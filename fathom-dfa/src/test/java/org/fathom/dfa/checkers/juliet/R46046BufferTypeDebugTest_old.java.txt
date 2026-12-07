@@ -1,0 +1,54 @@
+/*
+ * R460-46 — diagnostic: check whether the BAD
+ * function also has an `inputBuffer[recvResult]`
+ * access. If so, fixing the buffer bound could
+ * turn the BAD TP into a FN.
+ */
+package org.fathom.dfa.checkers.juliet;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+import org.junit.jupiter.api.Test;
+
+public class R46046BufferTypeDebugTest {
+
+    private static final Path CONNECT_SOCKET_01 = Paths.get(
+            "D:\\work\\tools\\testcase",
+            "Juliet_Test_Suite_v1.3_for_C_Cpp-master",
+            "C", "testcases",
+            "CWE121_Stack_Based_Buffer_Overflow", "s01",
+            "CWE121_Stack_Based_Buffer_Overflow__CWE129_connect_socket_01.c");
+
+    @Test
+    void dumpBad() throws IOException {
+        if (!Files.isDirectory(CONNECT_SOCKET_01.getParent())) {
+            return;
+        }
+        String rawSrc = new String(Files.readAllBytes(CONNECT_SOCKET_01));
+        TacProgram prog = new TacBuilder()
+                .build(TacDemo.parse(rawSrc));
+        for (TacFunction f : prog.functions()) {
+            if (f.name() == null || !f.name().contains("bad")) continue;
+            System.err.println("==== " + f.name() + " ====");
+            for (var block : f.blocks()) {
+                for (var ins : block.instructions()) {
+                    String s = ins.toString();
+                    if (s.contains("inputBuffer")
+                            || s.contains("recvResult")
+                            || s.contains("buffer")
+                            || s.contains("ArrayStore")
+                            || s.contains("ArrayLoad")) {
+                        System.err.println("  " + s);
+                    }
+                }
+            }
+        }
+    }
+}

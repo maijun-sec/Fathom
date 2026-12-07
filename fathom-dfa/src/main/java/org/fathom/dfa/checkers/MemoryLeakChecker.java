@@ -1,0 +1,1676 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.TUCatalogEntry;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+
+import org.fathom.dfa.analyze.FactKind;
+import org.fathom.dfa.analyze.DfaChecker;
+import org.fathom.dfa.analyze.DfaFunctionState;
+import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+
+/**
+ * CWE-401 (memory leak) and CWE-404 (improper resource shutdown / release).
+ *
+ * <h3>Strategy (v1)</h3>
+ *
+ * <ol>
+ *   <li>{@link #initFunction}: walk every instruction and collect
+ *       (a) every {@link TacInstruction.Alloca} (C-style stack
+ *       alloca, lowercase a), (b) every {@link TacInstruction.Alloc}
+ *       (C++ {@code new}/{@code new[]} heap alloc, uppercase A),
+ *       (c) every {@link TacInstruction.Call} whose target is an
+ *       allocation entry point
+ *       ({@link SinkFamilyRegistry#defaults()} "alloc" family),
+ *       (d) every {@link TacInstruction.Free} / {@code delete}
+ *       (acting on a TacVar), and (e) every
+ *       {@link TacInstruction.Return} value (these are not leaks —
+ *       the alloc is returned to the caller).</li>
+ *   <li>{@link #checkFunction}: any alloc that is not freed on at
+ *       least one path to function exit AND is not in the returned
+ *       set is reported as {@code MEMORY_LEAK}.</li>
+ *   <li>Inter-procedural propagation: any callee that takes a
+ *       parameter and frees it consumes the corresponding caller
+ *       allocation (the "free-on-arg" pattern).</li>
+ * </ol>
+ *
+ * <h3>False-positive control</h3>
+ *
+ * <ul>
+ *   <li>Returned allocs (CWE-401 good() function bodies typically
+ *       {@code return p;}) are excluded via
+ *       {@link #collectReturnedAddrs}.</li>
+ *   <li>Global allocs (assignments to global variables) are
+ *       excluded; the engine only sees per-function allocation
+ *       lifetimes.</li>
+ *   <li>Callees that free a parameter are summarised, so
+ *       {@code p = malloc(...); func(p);} is not reported as a
+ *       leak when {@code func} calls {@code free(p)}.</li>
+ * </ul>
+ *
+ * <h3>R68 — resource.alloc / resource.free families</h3>
+ *
+ * <p>R68 adds the file / handle / socket allocators (open, fopen,
+ * CreateFile, socket, ...) and their corresponding closers (fclose,
+ * CloseHandle, closesocket, ...) to the v1 "any free matches any
+ * alloc" model. This turns the Cwe404 "no free observed" cases
+ * into TPs but suppresses the "wrong free" cases (fopen +
+ * CloseHandle is treated as a valid pair). R68 lifts Cwe404's
+ * P/R from 53.4% / 8.6% to 74.1% / 58.6% (TP 40 → 272, +232).</p>
+ *
+ * <h3>R69 — per-family alloc / free precision</h3>
+ *
+ * <p>R69 refines the v1 model with a per-allocation family tag.
+ * Each alloc is now tagged with one of
+ * {@code heap / file / handle / socket / none}, derived from the
+ * underlying alloc call's family. Each free-family call is
+ * tagged similarly. The check in {@link #checkFunction} then:</p>
+ *
+ * <ul>
+ *   <li>Suppresses the report when the alloc is closed by a
+ *       matching-family free (file ↔ file, heap ↔ heap,
+ *       handle ↔ handle, socket ↔ socket);</li>
+ *   <li>Reports a {@code MEMORY_LEAK} finding with a "wrong-free"
+ *       message when the alloc is closed by a different-family
+ *       free (file + CloseHandle, handle + fclose, etc.);</li>
+ *   <li>Reports a {@code MEMORY_LEAK} finding with a "no-free"
+ *       message (CWE-401) when no free is observed.</li>
+ * </ul>
+ *
+ * <p>The R44 free-on-param summary is extended to track the set
+ * of free families used by each callee, so the caller is not
+ * reported when it passes an alloc to a callee that closes it
+ * with a matching free family. The matching family is correctly
+ * recognised as "freed".</p>
+ */
+public final class MemoryLeakChecker extends DfaChecker {
+
+    private final FactKind allocKind = CommonKinds.ALLOC;
+    private final FactKind noFreeKind = CommonKinds.NO_FREE;
+
+    /**
+     * Family tag for an allocation or free. R69 tracks the
+     * family per var so the check can distinguish "right
+     * free" (matching family, no report) from "wrong free"
+     * (mismatched family, Cwe404) and "no free" (Cwe401).
+     * The string values are the family names in
+     * {@code sink-families.properties}: {@code heap}, {@code
+     * file}, {@code handle}, {@code socket}, or the empty
+     * string for "no family" (e.g. a stack alloca).
+     */
+    public static final String FAMILY_HEAP = "heap";
+    public static final String FAMILY_FILE = "file";
+    public static final String FAMILY_HANDLE = "handle";
+    public static final String FAMILY_SOCKET = "socket";
+    /** R119-1: pthread_mutex / pthread_rwlock / critical
+     *  section family. The matching free is a
+     *  {@code pthread_mutex_unlock} /
+     *  {@code pthread_rwlock_unlock} /
+     *  {@code LeaveCriticalSection} call. Before R119-1
+     *  these allocs were registered with the checker
+     *  (so the un-freed mutex was flagged as a leak) but
+     *  the matching unlock was silently ignored because
+     *  {@link #freeFamilyForCall} only consulted the
+     *  four hard-coded families (heap / file / handle /
+     *  socket). R119-1 extends the free detection to also
+     *  consult the {@code resource.free} set, so a
+     *  {@code pthread_mutex_lock} / {@code pthread_mutex_unlock}
+     *  pair is correctly recognised as a "matched" pair
+     *  and the leak is suppressed. */
+    public static final String FAMILY_RESOURCE = "resource";
+    public static final String FAMILY_NONE = "";
+
+    /** Per-allocation metadata: the source instruction and the
+     *  family tag of the alloc call. R69 uses the family to
+     *  decide whether a free on the same var is "right" (no
+     *  report), "wrong" (Cwe404 report), or whether no free
+     *  is observed (Cwe401 report). R73 adds the
+     *  {@code selfRealloc} flag: when the alloc var is the
+     *  source of a same-named realloc call (e.g.
+     *  {@code x = realloc(x, ...)}), the previous allocation
+     *  may be lost if realloc returns NULL. Such an alloc
+     *  must be reported as Cwe401 even if the new var has a
+     *  matching free, because the original pointer has
+     *  been overwritten. */
+    private record AllocInfo(TacInstruction ins, String family, boolean selfRealloc) {
+        AllocInfo(TacInstruction ins, String family) { this(ins, family, false); }
+    }
+
+    private final Map<TacFunction, Map<String, AllocInfo>> allocByFunction = new LinkedHashMap<>();
+    /** var name → set of free families called on the var in
+     *  this function. R69: a free of the matching family
+     *  suppresses the report; a free of any other family
+     *  still suppresses the Cwe401 leak but raises a
+     *  Cwe404 wrong-free finding. */
+    private final Map<TacFunction, Map<String, Set<String>>> freedByFunction = new LinkedHashMap<>();
+    private final Map<TacFunction, Set<String>> returnedByFunction = new LinkedHashMap<>();
+    /** Callee name → (param name → set of free families the
+     *  callee uses on the param). Built from every function
+     *  in the store. R69 extended: in addition to the
+     *  {@link TacInstruction.Free} (C++ delete) match, we
+     *  also accept {@link TacInstruction.Call} to a free
+     *  family (fclose / CloseHandle / closesocket / free /
+     *  delete) with the param as the first argument. */
+    private final Map<String, Map<String, Set<String>>> calleeFreesParam = new HashMap<>();
+    /** R76: cross-function free summary via static
+     *  globals. For each function we record
+     *    (a) which file-scope static globals the
+     *        function writes (with the source var's
+     *        bare name), and
+     *    (b) which file-scope static globals the
+     *        function reads-and-then-frees (with the
+     *        set of free families used).
+     *  The cross-function matching at report time:
+     *  fn A writes global G → calls fn B → fn B
+     *  reads G and frees it. Then A's allocs are
+     *  matched as freed by B, eliminating the Juliet
+     *  CWE-401 45/81 false positives where
+     *  goodB2G() writes the pointer to a static
+     *  global and goodB2GSink() frees it. */
+    private final Map<TacFunction, Map<String, String>> writesToGlobal = new HashMap<>();
+    private final Map<TacFunction, Map<String, Set<String>>> readsAndFreesGlobal = new HashMap<>();
+    /** Per-program set of file-scope global variable
+     *  names, populated lazily. */
+    private final Map<org.fathom.tac.ir.TacProgram, Set<String>> globalNamesByProgram = new HashMap<>();
+
+    public MemoryLeakChecker() {
+        declareKinds(allocKind, noFreeKind);
+    }
+
+    @Override public String id() { return "MemoryLeak"; }
+    @Override public String description() { return "CWE-401/404: memory / resource leak or wrong-family close"; }
+    @Override public Finding.Severity defaultSeverity() { return Finding.Severity.MEDIUM; }
+
+    @Override public Set<FactKind> readKinds() { return Set.of(allocKind, noFreeKind); }
+
+    @Override
+    public void initFunction(DfaFunctionState fs) {
+        TacFunction fn = fs.function();
+        // R68+R69: union the legacy `alloc` family (heap
+        // allocators) with the file/handle/socket families.
+        // The family-tagged sub-families (file.alloc,
+        // handle.alloc, socket.alloc) carry the per-call
+        // family info; the union is used to detect "is
+        // this call an alloc".
+        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        Set<String> resourceAlloc = SinkFamilyRegistry.defaults()
+                .family("resource.alloc");
+        if (resourceAlloc != null && !resourceAlloc.isEmpty()) {
+            alloc = new HashSet<>(alloc);
+            alloc.addAll(resourceAlloc);
+        }
+        // R33: stack-allocator family. Calls to alloca /
+        // __builtin_alloca / ALLOCA return stack-bound memory
+        // that is reclaimed when the function returns. We
+        // deliberately do NOT add them to myAllocs — the
+        // "no free observed" code path below would otherwise
+        // still fire and report a phantom leak. Skipping
+        // them at the source is the only correct option.
+        Set<String> noFreeNeeded = SinkFamilyRegistry.defaults()
+                .family("no-free-needed");
+        Map<String, AllocInfo> myAllocs = new LinkedHashMap<>();
+        Map<String, Set<String>> myFreed = new LinkedHashMap<>();
+        // R69: the family-tagged free families. Each free
+        // call's callee name is checked against these in
+        // order; the first match wins. The v1 `free` /
+        // `delete` set and the v1 `resource.free` set are
+        // kept as fallbacks for any function name not
+        // covered by a tagged family.
+        Set<String> freeHeap = SinkFamilyRegistry.defaults()
+                .family("heap.free");
+        Set<String> freeFile = SinkFamilyRegistry.defaults()
+                .family("file.free");
+        Set<String> freeHandle = SinkFamilyRegistry.defaults()
+                .family("handle.free");
+        Set<String> freeSocket = SinkFamilyRegistry.defaults()
+                .family("socket.free");
+        // R119-1: the resource.free set is the catch-all
+        // for OS-level mutex / critical-section / lock
+        // resources. R118-3 added pthread_mutex_lock /
+        // pthread_mutex_trylock / EnterCriticalSection /
+        // tmpfile64 / ... to resource.alloc; the matching
+        // pthread_mutex_unlock / pthread_rwlock_unlock /
+        // LeaveCriticalSection entries are in resource.free.
+        // Until R119-1, freeFamilyForCall only consulted
+        // the four hard-coded families (heap / file /
+        // handle / socket) and silently ignored the
+        // resource.free set, so a matched
+        // pthread_mutex_lock + pthread_mutex_unlock pair
+        // was still reported as a leak. R119-1 fixes this
+        // by adding resource.free to the consulted sets.
+        Set<String> freeResource = SinkFamilyRegistry.defaults()
+                .family("resource.free");
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Alloca a) {
+                    myAllocs.putIfAbsent(a.target().name(),
+                            new AllocInfo(ins, FAMILY_NONE));
+                } else if (ins instanceof TacInstruction.Alloc a) {
+                    // R10: C++ `new` / `new[]` lowered as
+                    // TacInstruction.Alloc (uppercase-A). Without
+                    // this branch the CWE-401 `new_*` family
+                    // silently scores 0 TP because the lower-case
+                    // Alloca match above never fires.
+                    if (a.target() instanceof TacOperand.TacVar tv) {
+                        myAllocs.putIfAbsent(tv.name(),
+                                new AllocInfo(a, FAMILY_HEAP));
+                    }
+                } else if (ins instanceof TacInstruction.Call c
+                        && c.target() instanceof TacOperand.TacVar dst
+                        && isAllocCall(c, alloc)
+                        && !isNoFreeNeededCall(c, noFreeNeeded)) {
+                    String family = allocFamilyFor(c);
+                    // R119-1: pthread_mutex_lock /
+                    // pthread_rwlock_*lock / EnterCriticalSection
+                    // take the resource as their FIRST ARGUMENT,
+                    // not as their return value. The other
+                    // resource.alloc entries (CreateFile, socket,
+                    // ...) return the resource; mutex / critical
+                    // section acquire calls do not. To make the
+                    // matching unlock / leave suppress the leak,
+                    // we record the alloc under the first-arg var
+                    // for the resource family specifically. This
+                    // is a special-case because the resource
+                    // family is the only one in the registry
+                    // whose alloc functions take the resource
+                    // as an argument rather than returning it.
+                    if (FAMILY_RESOURCE.equals(family)
+                            && !c.arguments().isEmpty()
+                            && c.arguments().get(0) instanceof TacOperand.TacVar arg0) {
+                        myAllocs.putIfAbsent(arg0.name(),
+                                new AllocInfo(c, family));
+                    } else {
+                        myAllocs.putIfAbsent(dst.name(),
+                                new AllocInfo(c, family));
+                    }
+                } else if (ins instanceof TacInstruction.Free f
+                        && f.operand() instanceof TacOperand.TacVar fv) {
+                    myFreed.computeIfAbsent(fv.name(), k -> new HashSet<>())
+                            .add(FAMILY_HEAP);
+                } else if (ins instanceof TacInstruction.Call c
+                        && !c.arguments().isEmpty()) {
+                    String freeFam = freeFamilyForCall(c,
+                            freeHeap, freeFile, freeHandle, freeSocket,
+                            freeResource);
+                    if (freeFam != null) {
+                        TacOperand first = c.arguments().get(0);
+                        if (first instanceof TacOperand.TacVar fv) {
+                            myFreed.computeIfAbsent(fv.name(), k -> new HashSet<>())
+                                    .add(freeFam);
+                        }
+                    }
+                }
+            }
+        }
+        // Second pass: aliases. An Assign or Cast that takes a
+        // known-alloc var produces a new "alloc" var.
+        //   cast_0 = (T) call_0   ; call_0 is alloc → cast_0 is alloc
+        //   p_0     = call_0       ; same
+        //   p_0     = cast_0       ; chained
+        Set<String> seen = new HashSet<>(myAllocs.keySet());
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacVar src
+                            && !seen.contains(dst.name())
+                            && seen.contains(src.name())) {
+                        AllocInfo prev = myAllocs.get(src.name());
+                        myAllocs.putIfAbsent(dst.name(),
+                                new AllocInfo(a, prev.family()));
+                        seen.add(dst.name());
+                        changed = true;
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar dst
+                            && ca.source() instanceof TacOperand.TacVar src
+                            && !seen.contains(dst.name())
+                            && seen.contains(src.name())) {
+                        AllocInfo prev = myAllocs.get(src.name());
+                        myAllocs.putIfAbsent(dst.name(),
+                                new AllocInfo(ca, prev.family()));
+                        seen.add(dst.name());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        // R73: self-realloc detection. The Cwe401
+        // `malloc_realloc_*` family writes
+        //   data = malloc(N);
+        //   data = realloc(data, M);  // <-- self-realloc
+        // If realloc returns NULL, the original malloc'd
+        // block is lost. The `data` var is overwritten
+        // with NULL, and the subsequent `free(data)` only
+        // frees NULL (a no-op) on the failure path. My v1
+        // / R69 checker would mark the new `data` SSA
+        // version as freed and report no leak, missing
+        // the Cwe401 entirely.
+        //
+        // Detection: a realloc where the bare name of
+        // the destination matches the bare name of the
+        // first argument AND the source has a previous
+        // (non-NULL) alloc. The bare-name match catches
+        // the `x = realloc(x, ...)` shape; the
+        // previous-alloc check filters out the GOOD
+        // case `x = NULL; x = realloc(x, ...)` where
+        // the source is a NULL literal (not a previous
+        // malloc'd block).
+        //
+        // The TAC emits the realloc as
+        //   call_N = realloc(data_0, M)
+        //   cast_M = (T) call_N
+        //   data_1 = cast_M
+        // so the "destination" is reached by walking the
+        // result through Cast and Assign hops until we
+        // find a non-Cast/Assign def. The GOOD case with
+        // a different var writes
+        // `tmpData = realloc(data, M)` — the bare name
+        // of `tmpData` differs from `data` and we
+        // report no leak.
+        //
+        // This must run AFTER the alias closure so the
+        // source var's def chain is fully visible
+        // (e.g. `data_0 = cast = (T*) malloc` is
+        // resolved).
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                if (!isRealloc(c)) continue;
+                if (c.target() == null
+                        || !(c.target() instanceof TacOperand.TacVar dst)) continue;
+                if (c.arguments().isEmpty()) continue;
+                if (!(c.arguments().get(0) instanceof TacOperand.TacVar src)) continue;
+                String destBareName = followReallocDest(
+                        fn, dst, c, new java.util.HashSet<>());
+                if (destBareName == null
+                        || !bareName(src.name()).equals(destBareName)) continue;
+                // Walk back from `src` to find a
+                // previous alloc. If the source was
+                // assigned from a literal (NULL) or
+                // from a non-alloc var, there is no
+                // previous allocation and the realloc
+                // is a fresh alloc (no leak risk).
+                AllocInfo srcInfo = findSourceAlloc(
+                        fn, src, new java.util.HashSet<>());
+                if (srcInfo == null) continue;
+                // R73b: if the source's previous def is
+                // itself a realloc, this is a chain of
+                // reallocs (the inner realloc acted like
+                // malloc on a NULL/freed pointer and the
+                // outer realloc reallocates that result).
+                // The leak risk is on the INNER realloc
+                // (which is the malloc-equivalent and is
+                // already covered by the realloc's own
+                // self-realloc check) — not on the outer
+                // realloc. The GOOD Juliet
+                // `char_realloc_12` goodB2G has exactly
+                // this shape (two reallocs in if/else
+                // branches, the second realloc's source
+                // is the first realloc's result in the
+                // TAC's SSA).
+                if (isReallocInst(srcInfo.ins())) continue;
+                if (srcInfo.selfRealloc()) continue;
+                myAllocs.put(src.name(),
+                        new AllocInfo(srcInfo.ins(), srcInfo.family(), true));
+            }
+        }
+        // Aliases for `freed` are propagated backward
+        // along the alias graph: an Assign / Cast from a
+        // freed var (dst) means its source (src) is also
+        // "freed" for lifetime purposes. R69 also
+        // propagates the family set so a wrong-free alias
+        // still counts as wrong-free.
+        Map<String, Set<String>> freedAliases =
+                closeFreedUnderAlias(fn, myFreed);
+        allocByFunction.put(fn, myAllocs);
+        freedByFunction.put(fn, freedAliases);
+        returnedByFunction.put(fn, collectReturnedAddrs(fn));
+
+        // R76: scan for file-scope static global writes
+        // and "read global + free" patterns. The
+        // matching happens later when a caller reports
+        // a leak: if fn A writes global G then calls
+        // fn B, and fn B reads G and frees it, A's
+        // alloc is treated as freed. This recovers
+        // the CWE-401 45/81 family where goodB2G()
+        // pushes the pointer to a static global and
+        // goodB2GSink() pops it back and frees.
+        //
+        // R76 status: framework in place; the
+        // matching itself is blocked on the TAC layer
+        // (R97) populating program.globals() with the
+        // user-written `static char *` file-scope
+        // variables — currently only header-declared
+        // functions (malloc, free, …) are in
+        // globals(). When R97 lands, this code starts
+        // eliminating the 8 CWE-401 45/81 FPs out of
+        // the box.
+        analyzeGlobalFlows(fs, fn);
+
+        // Build cross-function free summary: any function that frees
+        // one of its parameters is recorded under
+        // calleeFreesParam[callee.name][paramName] = {families}.
+        // R69: include the family of the free call so the
+        // caller can check whether the callee's free matches
+        // the alloc's family. R44: also resolve the
+        // function-pointer callee through the Assign chain.
+        //
+        // Param matching: parameters are stored as bare
+        // names (e.g. "data") but the IR uses SSA versions
+        // (e.g. "data_0"). We accept either "paramName" or
+        // "paramName_<digits>" via the same prefix-with-
+        // underscore convention TaintChecker uses in
+        // {@code resolvesToParam}.
+        for (GlobalFunctionId fid : fs.store().allFunctionIds()) {
+            TacFunction callee = fs.store().function(fid).orElse(null);
+            if (callee == null) continue;
+            Set<String> paramNames = new HashSet<>();
+            for (TacOperand.TacVar p : callee.parameters()) paramNames.add(p.name());
+            Map<String, Set<String>> freesByParam = new HashMap<>();
+            for (TacBasicBlock block : callee.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Free f
+                            && f.operand() instanceof TacOperand.TacVar v
+                            && matchesParam(v, paramNames)) {
+                        // Free's operand may be "data_0" or
+                        // just "data" depending on whether
+                        // the param was reassigned. We
+                        // record under the bare param name
+                        // so the caller can look up by its
+                        // own var name.
+                        String key = canonicalParamName(v, paramNames);
+                        freesByParam.computeIfAbsent(key, k -> new HashSet<>())
+                                .add(FAMILY_HEAP);
+                    } else if (ins instanceof TacInstruction.Call c
+                            && !c.arguments().isEmpty()) {
+                        String freeFam = freeFamilyForCall(c,
+                                freeHeap, freeFile, freeHandle, freeSocket,
+                                freeResource);
+                        if (freeFam == null) continue;
+                        TacOperand first = c.arguments().get(0);
+                        if (first instanceof TacOperand.TacVar fv
+                                && matchesParam(fv, paramNames)) {
+                            String key = canonicalParamName(fv, paramNames);
+                            freesByParam
+                                    .computeIfAbsent(key, k -> new HashSet<>())
+                                    .add(freeFam);
+                        }
+                    }
+                }
+            }
+            if (!freesByParam.isEmpty()) {
+                Map<String, Set<String>> existing = calleeFreesParam.get(callee.name());
+                if (existing == null) {
+                    calleeFreesParam.put(callee.name(), freesByParam);
+                } else {
+                    for (Map.Entry<String, Set<String>> e : freesByParam.entrySet()) {
+                        existing.computeIfAbsent(e.getKey(), k -> new HashSet<>())
+                                .addAll(e.getValue());
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    public void initState(DfaState s) {
+        TacInstruction ins = s.instruction();
+        // Annotate the source for new allocations; the actual leak
+        // is reported in checkFunction.
+        if (ins instanceof TacInstruction.Alloca) {
+            s.annotate(allocKind);
+        } else if (ins instanceof TacInstruction.Alloc) {
+            // R10: C++ `new` / `new[]` (uppercase Alloc). Without
+            // this branch the CWE-401 `new_*` family silently
+            // scores 0 TP.
+            s.annotate(allocKind);
+        } else if (ins instanceof TacInstruction.Call c
+                && c.target() instanceof TacOperand.TacVar) {
+            Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+            if (isAllocCall(c, alloc)
+                    && !isNoFreeNeededCall(c, SinkFamilyRegistry.defaults()
+                            .family("no-free-needed"))) {
+                s.annotate(allocKind);
+            }
+        }
+    }
+
+    /** R33: case-insensitive prefix match on the "no-free-needed"
+     *  family (alloca / __builtin_alloca / ALLOCA / ...). */
+    private static boolean isNoFreeNeededCall(TacInstruction.Call c,
+                                              Set<String> noFreeNeeded) {
+        String name = calleeOperandName(c.function());
+        if (name == null) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("_")) lower = lower.substring(1);
+        for (String prefix : noFreeNeeded) {
+            String p = prefix.toLowerCase(java.util.Locale.ROOT);
+            while (p.startsWith("_")) p = p.substring(1);
+            if (lower.equals(p) || lower.startsWith(p + "_")
+                    || lower.startsWith(p)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R69: compute the alloc family for a call by checking
+     * the family-tagged {@code file.alloc / handle.alloc /
+     * socket.alloc / heap.alloc} sets in order. The first
+     * match wins. Returns {@link #FAMILY_HEAP} for a call
+     * in the {@code alloc} family that is not in any of the
+     * tagged sub-families (i.e. the legacy {@code malloc /
+     * calloc / realloc / new} entries) and
+     * {@link #FAMILY_NONE} for non-alloc calls (defensive
+     * default; the caller should not invoke this on
+     * non-alloc calls).
+     */
+    private static String allocFamilyFor(TacInstruction.Call c) {
+        SinkFamilyRegistry reg = SinkFamilyRegistry.defaults();
+        String name = calleeOperandName(c.function());
+        if (name == null) return FAMILY_NONE;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("_")) lower = lower.substring(1);
+        if (matchesPrefix(lower, reg.family("file.alloc"))) return FAMILY_FILE;
+        if (matchesPrefix(lower, reg.family("handle.alloc"))) return FAMILY_HANDLE;
+        if (matchesPrefix(lower, reg.family("socket.alloc"))) return FAMILY_SOCKET;
+        if (matchesPrefix(lower, reg.family("heap.alloc"))) return FAMILY_HEAP;
+        // R119-1: pthread_mutex_lock / pthread_rwlock_*lock /
+        // EnterCriticalSection are in resource.alloc but
+        // not in any of the file/handle/socket/heap.alloc
+        // sets. Without this branch, allocFamilyFor would
+        // fall through to FAMILY_HEAP, and the alloc
+        // family would not match the FREE family
+        // (FAMILY_RESOURCE) that R119-1 added to
+        // freeFamilyForCall. The leak would still be
+        // reported even when the matching unlock is
+        // present. We check resource.alloc after the four
+        // specific families so that pthread_mutex_lock
+        // is correctly attributed to FAMILY_RESOURCE.
+        if (matchesPrefix(lower, reg.family("resource.alloc"))) return FAMILY_RESOURCE;
+        return FAMILY_HEAP;
+    }
+
+    /**
+     * R69: compute the free family for a call by checking
+     * the family-tagged {@code file.free / handle.free /
+     * socket.free / heap.free} sets in order. Returns
+     * {@code null} if the call is not a free-family call
+     * (in which case the caller should not treat it as a
+     * free). The first match wins, which is important when
+     * a function name is in multiple families (it usually
+     * isn't, but the precedence is heap → file → handle →
+     * socket so that a shared helper like
+     * {@code FreeEnvironmentStringsA} is treated as a
+     * handle-family free).
+     */
+    private static String freeFamilyForCall(TacInstruction.Call c,
+            Set<String> heap, Set<String> file,
+            Set<String> handle, Set<String> socket,
+            Set<String> resource) {
+        String name = calleeOperandName(c.function());
+        if (name == null) return null;
+        if (matchesExactOrSuffix(name, heap)) return FAMILY_HEAP;
+        if (matchesExactOrSuffix(name, file)) return FAMILY_FILE;
+        if (matchesExactOrSuffix(name, handle)) return FAMILY_HANDLE;
+        if (matchesExactOrSuffix(name, socket)) return FAMILY_SOCKET;
+        // R119-1: the resource.free set is the catch-all for
+        // OS-level mutex / critical-section / lock resources.
+        // Until R119-1, this was silently ignored and a
+        // matched pthread_mutex_lock + pthread_mutex_unlock
+        // pair was still reported as a leak. We check it
+        // last because some entries in resource.free (e.g.
+        // `close`, `unlink`) are also in the more specific
+        // file/handle families — the first match wins to
+        // preserve the existing family attribution.
+        if (matchesExactOrSuffix(name, resource)) return FAMILY_RESOURCE;
+        return null;
+    }
+
+    /**
+     * Case-insensitive prefix match on a normalised callee
+     * name against a family set. Used for the
+     * {@code alloc.*} families where the v1 convention is
+     * to strip the leading underscore and prefix-match
+     * case-insensitively.
+     */
+    private static boolean matchesPrefix(String lowerName, Set<String> family) {
+        if (family == null) return false;
+        for (String prefix : family) {
+            String p = prefix.toLowerCase(java.util.Locale.ROOT);
+            while (p.startsWith("_")) p = p.substring(1);
+            if (lowerName.startsWith(p)) return true;
+        }
+        return false;
+    }
+
+    /** Exact-or-suffix match (callee name is the family
+     *  entry exactly, or the family entry followed by
+     *  {@code _<digits>}). Used for the {@code *.free}
+     *  families where the v1 isFreeCall convention is
+     *  exact-or-suffix case-sensitive. */
+    private static boolean matchesExactOrSuffix(String name, Set<String> family) {
+        if (family == null) return false;
+        for (String f : family) {
+            if (name.equals(f) || name.startsWith(f + "_")) return true;
+        }
+        return false;
+    }
+
+    @Override
+    public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
+        TacFunction fn = fs.function();
+        Map<String, AllocInfo> myAllocs = allocByFunction.get(fn);
+        Map<String, Set<String>> myFreed = freedByFunction.get(fn);
+        Set<String> returned = returnedByFunction.get(fn);
+        if (myAllocs == null) return;
+        // R23: the returned set is closed forward under the
+        // alias relation so that an alloc whose result passes
+        // through one or more Assign / Cast hops before the
+        // Return is correctly recognised as "returned, not
+        // leaked". The canonical pattern is
+        //   int* p = (int*) malloc(4); return p;
+        // where the malloc result is `call_0`, the cast
+        // produces `cast_0`, and `p_0 = cast_0` is what the
+        // Return actually carries. Without this closure
+        // `call_0` is reported as a leak even though the
+        // underlying allocation escapes via the cast chain.
+        Set<String> returnedClosed = closeReturnedUnderAlias(fn, returned);
+        for (Map.Entry<String, AllocInfo> e : myAllocs.entrySet()) {
+            String name = e.getKey();
+            AllocInfo info = e.getValue();
+            String allocFamily = info.family();
+            if (allocFamily.equals(FAMILY_NONE)) continue; // stack alloca, no leak to report
+            if (returnedClosed.contains(name)) continue;
+            // R73: self-realloc'd allocs are always leaked
+            // on the failure path of the realloc. The new
+            // SSA version of the var (the realloc result)
+            // may be freed on the success path, but the
+            // original pointer has been overwritten with
+            // NULL when realloc fails. Report the original
+            // alloc as Cwe401 even if the destination has
+            // a matching free. The Cwe401
+            // `malloc_realloc_char_*` family follows this
+            // shape; without this branch the Cwe401
+            // self-realloc pattern slips through as
+            // TN-to-FN.
+            if (info.selfRealloc()) {
+                reporter.report(new Finding(
+                        Finding.Kind.MEMORY_LEAK,
+                        Finding.Severity.MEDIUM,
+                        "Local allocation " + name
+                                + " in " + fn.name()
+                                + " is overwritten by self-realloc"
+                                + " (alloc family: " + allocFamily
+                                + "); the original pointer is lost"
+                                + " if realloc returns NULL",
+                        fn, info.ins(), null, null));
+                continue;
+            }
+            // R69: distinguish "right free" (matching
+            // family), "wrong free" (mismatched family,
+            // Cwe404), and "no free" (Cwe401).
+            Set<String> localFreeFamilies = myFreed.get(name);
+            Set<String> calleeFreeFamilies =
+                    passedToCalleeThatFreesParamFamilies(fn, name);
+            // R76: also union the cross-function free
+            // summary that goes through a file-scope
+            // static global. The Juliet CWE-401 45/81
+            // family writes the pointer to a static
+            // global then frees it in a callee; without
+            // this branch the goodB2G() path reports
+            // a phantom leak because the engine only
+            // sees the malloc in goodB2G() and the
+            // free in goodB2GSink() with no parameter
+            // connection.
+            Set<String> calleeFreeViaGlobalFamilies =
+                    passedToCalleeThatFreesViaGlobalFamilies(fn, name);
+            Set<String> allFreeFamilies = union(
+                    union(localFreeFamilies, calleeFreeFamilies),
+                    calleeFreeViaGlobalFamilies);
+            if (allFreeFamilies == null || allFreeFamilies.isEmpty()) {
+                // Cwe401: no free observed.
+                reporter.report(new Finding(
+                        Finding.Kind.MEMORY_LEAK,
+                        Finding.Severity.MEDIUM,
+                        "Local allocation " + name
+                                + " is never freed in " + fn.name()
+                                + " (alloc family: " + allocFamily + ")",
+                        fn, info.ins(), null, null));
+                continue;
+            }
+            if (allFreeFamilies.contains(allocFamily)) {
+                // Right free: alloc + matching-family free observed.
+                continue;
+            }
+            // Cwe404: wrong-free observed (free exists, but
+            // from a non-matching family).
+            String wrongFamilies = String.join(",", allFreeFamilies);
+            reporter.report(new Finding(
+                    Finding.Kind.MEMORY_LEAK,
+                    Finding.Severity.MEDIUM,
+                    "Local allocation " + name
+                            + " in " + fn.name()
+                            + " is freed with wrong-family function"
+                            + " (alloc family: " + allocFamily
+                            + ", free family: " + wrongFamilies + ")",
+                    fn, info.ins(), null, null));
+        }
+    }
+
+    private static Set<String> union(Set<String> a, Set<String> b) {
+        if (a == null || a.isEmpty()) return b;
+        if (b == null || b.isEmpty()) return a;
+        Set<String> out = new HashSet<>(a);
+        out.addAll(b);
+        return out;
+    }
+
+    /**
+     * R69: backward alias closure over the freed map. If
+     * {@code dst} is in the freed set and {@code src ← dst}
+     * (i.e. {@code dst = src} or {@code dst = (T) src}),
+     * then {@code src} inherits the freed set of
+     * {@code dst}. This handles the canonical C
+     * {@code p = (int*) malloc(4); free(p);} pattern
+     * where the alloc produces {@code call_0}, the cast
+     * produces {@code cast_0}, the assignment produces
+     * {@code p_0}, and the free is on {@code p_0}. Without
+     * the closure the {@code call_0} and {@code cast_0}
+     * allocs would still be reported as leaks.
+     *
+     * <p>The family set is propagated alongside the closure:
+     * a wrong-free on {@code p_0} (mismatched family) is
+     * also a wrong-free on {@code call_0}, not a leak.
+     * The closure is fixed-point via backward propagation
+     * through the alias graph.</p>
+     */
+    private static Map<String, Set<String>> closeFreedUnderAlias(
+            TacFunction fn, Map<String, Set<String>> freed) {
+        Map<String, Set<String>> closed = new HashMap<>();
+        for (Map.Entry<String, Set<String>> e : freed.entrySet()) {
+            closed.put(e.getKey(), new HashSet<>(e.getValue()));
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacVar src
+                            && closed.containsKey(dst.name())
+                            && !closed.containsKey(src.name())) {
+                        closed.put(src.name(), new HashSet<>(closed.get(dst.name())));
+                        changed = true;
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar dst
+                            && ca.source() instanceof TacOperand.TacVar src
+                            && closed.containsKey(dst.name())
+                            && !closed.containsKey(src.name())) {
+                        closed.put(src.name(), new HashSet<>(closed.get(dst.name())));
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return closed;
+    }
+
+    /**
+     * R23: walk the backward alias graph from every name in
+     * {@code seed} and add every name reachable via one or
+     * more {@link TacInstruction.Assign} /
+     * {@link TacInstruction.Cast} hops. This is the dual of
+     * {@link #closeFreedUnderAlias} and closes the loop for
+     * the standard "allocate → cast → assign → return"
+     * pattern where the alloc result and the Return's
+     * payload carry different SSA names (e.g.
+     * {@code call_0 = malloc(4); cast_0 = (int*)call_0;
+     * p_0 = cast_0; return p_0;}). Without the closure
+     * the alloc result ({@code call_0}) is reported as a
+     * leak even though the underlying memory escapes via
+     * the cast chain. The walk is the same direction as
+     * {@link #closeFreedUnderAlias} (dst-in-closed →
+     * add src) because the alloc-to-return chain flows
+     * {@code src ← dst} in the IR: the destination of
+     * an Assign inherits the alias of its source.
+     */
+    private static Set<String> closeReturnedUnderAlias(TacFunction fn, Set<String> seed) {
+        if (seed == null) return Set.of();
+        Set<String> closed = new HashSet<>(seed);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacVar src
+                            && closed.contains(dst.name())
+                            && !closed.contains(src.name())) {
+                        closed.add(src.name());
+                        changed = true;
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar dst
+                            && ca.source() instanceof TacOperand.TacVar src
+                            && closed.contains(dst.name())
+                            && !closed.contains(src.name())) {
+                        closed.add(src.name());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return closed;
+    }
+
+    private boolean passedToCalleeThatFreesParam(TacFunction fn, String varName) {
+        return passedToCalleeThatFreesParamFamilies(fn, varName) != null;
+    }
+
+    /**
+     * R76: cross-function free summary via file-scope
+     * static globals. If {@code fn} writes a global
+     * {@code G} with the value of {@code varName} and
+     * later calls a function that reads {@code G} and
+     * frees it, return the set of free families used
+     * by that callee.
+     *
+     * <p>Without this, the Juliet CWE-401 45 family
+     * (static global data flow) reports a leak in
+     * {@code goodB2G} even though {@code goodB2GSink}
+     * does free the pointer — the engine only sees
+     * the alloc in {@code goodB2G} and the free in
+     * {@code goodB2GSink} in two separate functions
+     * with no parameter connection.</p>
+     */
+    private Set<String> passedToCalleeThatFreesViaGlobalFamilies(
+            TacFunction fn, String varName) {
+        Map<String, String> writes = writesToGlobal.get(fn);
+        if (writes == null || writes.isEmpty()) return null;
+        Set<String> allocAliases = computeAliasClass(fn, allocByFunction.get(fn), varName);
+        if (allocAliases == null) return null;
+        // Collect every (global, sourceVar) where sourceVar
+        // aliases the alloc.
+        Map<String, String> matchingGlobals = new HashMap<>();
+        for (Map.Entry<String, String> e : writes.entrySet()) {
+            String g = e.getKey();
+            String src = e.getValue();
+            if (src == null) continue;
+            if (allocAliases.contains(src)
+                    || allocAliases.contains(bareName(src))
+                    || bareName(src).equals(varName)) {
+                matchingGlobals.put(g, src);
+            }
+        }
+        if (matchingGlobals.isEmpty()) return null;
+        // For every Call in fn, look up the callee and
+        // see whether the callee reads+freed any of the
+        // matching globals.
+        Set<String> out = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                for (String calleeName : resolveCalleeNames(c, fn)) {
+                    if (calleeName == null) continue;
+                    // Find the callee's TAC function by name.
+                    TacFunction callee = findFunctionByName(fn, calleeName);
+                    if (callee == null) continue;
+                    Map<String, Set<String>> reads =
+                            readsAndFreesGlobal.get(callee);
+                    if (reads == null) continue;
+                    for (String g : matchingGlobals.keySet()) {
+                        Set<String> fams = reads.get(g);
+                        if (fams == null) continue;
+                        if (out == null) out = new HashSet<>();
+                        out.addAll(fams);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Resolve a callee name (as a bare string) to the
+     *  corresponding {@link TacFunction} in the
+     *  store, by walking the entry's function list.
+     *  Returns {@code null} if the name can't be
+     *  resolved (function pointer, external function,
+     *  etc.). */
+    private TacFunction findFunctionByName(TacFunction caller, String name) {
+        if (caller == null) return null;
+        GlobalTACStore store = callerStore.get(caller);
+        if (store == null) return null;
+        for (TUCatalogEntry e : store.allTUs()) {
+            for (TacFunction f : e.program().functions()) {
+                if (name.equals(f.name())) return f;
+            }
+        }
+        return null;
+    }
+
+    /** R76: scan a single function for the two
+     *  cross-global free patterns:
+     *  (a) {@code <global> = <local>} (write)
+     *  (b) {@code <local> = <global>; ...; free(<local>)}
+     *      (read + free)
+     *  Records the result in
+     *  {@link #writesToGlobal} /
+     *  {@link #readsAndFreesGlobal}. */
+    private void analyzeGlobalFlows(
+            DfaFunctionState fs, TacFunction fn) {
+        // Lazy: build the global-name set from the
+        // program that owns this function.
+        Set<String> globals = globalsForFn(fs, fn);
+        if (globals == null || globals.isEmpty()) return;
+        Map<String, String> writes = new HashMap<>();
+        Map<String, Set<String>> readsFrees = new HashMap<>();
+        // For tracking "which local var came from which
+        // global", keyed by the local var's SSA name.
+        Map<String, String> lastReadFromGlobal = new HashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign a) {
+                    TacOperand dst = a.target();
+                    TacOperand src = a.source();
+                    if (dst instanceof TacOperand.TacVar d
+                            && globals.contains(d.name())) {
+                        // (a) write to global.
+                        if (src instanceof TacOperand.TacVar s) {
+                            writes.put(d.name(), s.name());
+                        } else if (src instanceof TacOperand.TacConst) {
+                            writes.put(d.name(), null);
+                        }
+                        lastReadFromGlobal.remove(d.name());
+                    } else if (src instanceof TacOperand.TacVar s
+                            && globals.contains(s.name())
+                            && dst instanceof TacOperand.TacVar d) {
+                        // (b) read from global into local.
+                        lastReadFromGlobal.put(d.name(), s.name());
+                    }
+                } else if (ins instanceof TacInstruction.Free f) {
+                    if (f.operand() instanceof TacOperand.TacVar v) {
+                        String g = lastReadFromGlobal.get(v.name());
+                        if (g == null) g = lastReadFromGlobal.get(bareName(v.name()));
+                        if (g != null) {
+                            readsFrees.computeIfAbsent(g, k -> new HashSet<>())
+                                    .add(FAMILY_HEAP);
+                        }
+                    }
+                } else if (ins instanceof TacInstruction.Call c
+                        && !c.arguments().isEmpty()) {
+                    String freeFam = freeFamilyForCall(c,
+                            SinkFamilyRegistry.defaults().family("heap.free"),
+                            SinkFamilyRegistry.defaults().family("file.free"),
+                            SinkFamilyRegistry.defaults().family("handle.free"),
+                            SinkFamilyRegistry.defaults().family("socket.free"),
+                            SinkFamilyRegistry.defaults().family("resource.free"));
+                    if (freeFam == null) continue;
+                    TacOperand first = c.arguments().get(0);
+                    if (first instanceof TacOperand.TacVar v) {
+                        String g = lastReadFromGlobal.get(v.name());
+                        if (g == null) g = lastReadFromGlobal.get(bareName(v.name()));
+                        if (g != null) {
+                            readsFrees.computeIfAbsent(g, k -> new HashSet<>())
+                                    .add(freeFam);
+                        }
+                    }
+                }
+            }
+        }
+        if (!writes.isEmpty()) writesToGlobal.put(fn, writes);
+        if (!readsFrees.isEmpty()) readsAndFreesGlobal.put(fn, readsFrees);
+    }
+
+    /** Cache the per-program set of file-scope global
+     *  variable names. Keyed by program. */
+    private Set<String> globalsForFn(DfaFunctionState fs, TacFunction fn) {
+        if (callerStore.get(fn) == null) callerStore.put(fn, fs.store());
+        // R78: use only the globals of the TU that owns
+        // this function. Walking every TU in the store
+        // (which the earlier R78 union-rewrite did)
+        // leaks the user-written static globals from
+        // sibling TUs into this function's view, which
+        // inflates Cwe415 / Cwe401 cross-TU family-split
+        // FPs (R80 evidence: +42 FPs on JulietTestRunnerCwe415).
+        // The Cwe-401 45/81 family is a *single*-TU
+        // pattern; the per-TU filter is correct for
+        // both single-TU and family-split cases.
+        org.fathom.tac.ir.TacProgram owner = fnProgram.get(fn);
+        if (owner == null) {
+            // Resolve which program owns `fn` by walking
+            // the store once.
+            for (TUCatalogEntry e : fs.store().allTUs()) {
+                org.fathom.tac.ir.TacProgram p = e.program();
+                for (TacFunction f : p.functions()) {
+                    fnProgram.put(f, p);
+                }
+            }
+            owner = fnProgram.get(fn);
+        }
+        if (owner == null) return Set.of();
+        Set<String> names = globalNamesByProgram.get(owner);
+        if (names == null) {
+            names = new HashSet<>();
+            for (org.fathom.tac.ir.TacProgram.GlobalVariable g : owner.globals()) {
+                names.add(g.name());
+            }
+            globalNamesByProgram.put(owner, names);
+        }
+        return names;
+    }
+
+    /** Cache from a function to the {@link org.fathom.tac.ir.TacProgram}
+     *  that owns it. Populated lazily by
+     *  {@link #globalsForFn}. */
+    private final Map<TacFunction, org.fathom.tac.ir.TacProgram> fnProgram = new HashMap<>();
+
+    /** Map from a function back to the store that
+     *  contains it. Populated lazily by
+     *  {@link #globalsForFn}. */
+    private final Map<TacFunction, GlobalTACStore> callerStore = new HashMap<>();
+
+    /**
+     * R69: returns the union of free families used by every
+     * callee in {@code fn} that frees a parameter that is
+     * an alias of {@code varName}, or {@code null} if no
+     * such callee exists. The caller can then check whether
+     * the alloc family is in the returned set (right free),
+     * absent (no free), or has overlapping but non-matching
+     * entries (wrong free).
+     *
+     * <p>R69: the R44 walk only matched the call-site arg
+     * against the alloc by exact bare-name equality, which
+     * worked for the v1 C++ delete case ({@code p = new X;
+     * func(p); delete p;}) but missed the Cwe404 case
+     * ({@code call_0 = fopen(...); data = call_0;
+     * goodB2G1Sink(data); fclose(data_0);}) because the
+     * call-site arg is an alias of the alloc (data ≠
+     * call_0) and the callee frees the param under its
+     * own name. The fix: precompute the alias class of
+     * every var in {@code myAllocs} (i.e. the connected
+     * component in the Assign/Cast graph) and accept any
+     * call-site arg that lands in the alloc's class.</p>
+     */
+    private Set<String> passedToCalleeThatFreesParamFamilies(
+            TacFunction fn, String varName) {
+        Map<String, AllocInfo> myAllocs = allocByFunction.get(fn);
+        if (myAllocs == null) return null;
+        Set<String> allocAliases = computeAliasClass(fn, myAllocs, varName);
+        if (allocAliases == null) return null;
+        Set<String> out = null;
+        // Look for any Call within this function whose target
+        // name has a free-param summary that matches the
+        // alloc's alias class.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call c) {
+                    // R44: resolve the callee through the
+                    // function-pointer Assign chain so
+                    // `funcPtr(data)` where
+                    // `funcPtr = goodB2GSink` matches
+                    // calleeFreesParam[goodB2GSink] =
+                    // {data}. Without the resolution the
+                    // call site sees callee = "funcPtr"
+                    // (a TacVar) and the lookup fails,
+                    // reporting the alloc as leaked even
+                    // though the callee frees the param.
+                    // The walk is bounded to a few hops
+                    // to avoid runaway on a function
+                    // pointer that aliases another
+                    // function pointer.
+                    for (String calleeName : resolveCalleeNames(c, fn)) {
+                        if (calleeName == null) continue;
+                        Map<String, Set<String>> frees =
+                                calleeFreesParam.get(calleeName);
+                        if (frees == null) continue;
+                        // For each arg in the call, check if
+                        // it is an alias of the alloc. If
+                        // yes, the call passes the alloc to
+                        // the callee, and the callee's free
+                        // family for the corresponding param
+                        // applies.
+                        for (TacOperand arg : c.arguments()) {
+                            if (!(arg instanceof TacOperand.TacVar tv)) continue;
+                            String argName = tv.name();
+                            // Strip SSA version: the arg's
+                            // bare name (or with a numeric
+                            // suffix) might match the
+                            // alloc's alias.
+                            String argBare = bareName(argName);
+                            if (!allocAliases.contains(argBare)
+                                    && !allocAliases.contains(argName)) continue;
+                            // The arg is the alloc (or an
+                            // alias). Find the callee's
+                            // matching free family. The
+                            // callee records frees by the
+                            // param's bare name, which we
+                            // need to match against the
+                            // arg's name.
+                            Set<String> fams = frees.get(argBare);
+                            if (fams == null) fams = frees.get(argName);
+                            if (fams == null) {
+                                // Try prefix match
+                                for (Map.Entry<String, Set<String>> e : frees.entrySet()) {
+                                    if (argBare.startsWith(e.getKey() + "_")
+                                            || argName.startsWith(e.getKey() + "_")) {
+                                        fams = e.getValue();
+                                        break;
+                                    }
+                                }
+                            }
+                            if (fams == null) continue;
+                            if (out == null) out = new HashSet<>();
+                            out.addAll(fams);
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R69: compute the connected component of var names in
+     * the Assign / Cast graph that includes {@code varName}.
+     * Two vars are in the same class iff one is the source
+     * of an Assign or Cast whose target is the other (in
+     * either direction). The result is the set of bare
+     * names in the class; SSA versions are stripped.
+     *
+     * <p>Used by
+     * {@link #passedToCalleeThatFreesParamFamilies} to
+     * recognise that a call-site arg is an alias of the
+     * alloc even when the names differ ({@code call_0} vs
+     * {@code data}).</p>
+     */
+    private static Set<String> computeAliasClass(
+            TacFunction fn, Map<String, AllocInfo> myAllocs, String varName) {
+        // The alloc var must itself be in myAllocs (after
+        // the R23 alias closure, all aliases of an alloc
+        // are in the map). If not, return null (defensive).
+        if (!myAllocs.containsKey(varName)) {
+            // Try with stripped SSA suffix
+            String bare = bareName(varName);
+            if (!myAllocs.containsKey(bare)) return null;
+        }
+        // Build the adjacency on demand: for each var, the
+        // vars that share an Assign / Cast with it.
+        Set<String> visited = new HashSet<>();
+        Deque<String> work = new ArrayDeque<>();
+        work.add(varName);
+        work.add(bareName(varName));
+        while (!work.isEmpty()) {
+            String cur = work.poll();
+            if (!visited.add(cur)) continue;
+            // Find all Assign / Cast that touch `cur`
+            // (as source or target).
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand.TacVar dst = null;
+                    TacOperand.TacVar src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        if (a.target() instanceof TacOperand.TacVar tv) dst = tv;
+                        if (a.source() instanceof TacOperand.TacVar tv) src = tv;
+                    } else if (ins instanceof TacInstruction.Cast ca) {
+                        if (ca.target() instanceof TacOperand.TacVar tv) dst = tv;
+                        if (ca.source() instanceof TacOperand.TacVar tv) src = tv;
+                    }
+                    if (dst == null || src == null) continue;
+                    String dstBare = bareName(dst.name());
+                    String srcBare = bareName(src.name());
+                    if (dstBare.equals(cur) && !visited.contains(srcBare)) {
+                        work.add(srcBare);
+                    }
+                    if (srcBare.equals(cur) && !visited.contains(dstBare)) {
+                        work.add(dstBare);
+                    }
+                }
+            }
+        }
+        return visited;
+    }
+
+    /** Strip a trailing {@code _<digits>} SSA suffix from
+     *  a var name. {@code data_0} → {@code data},
+     *  {@code data} → {@code data}, {@code call_123} →
+     *  {@code call}. Used to match SSA-suffixed names
+     *  against bare param names. */
+    private static String bareName(String name) {
+        int idx = name.lastIndexOf('_');
+        if (idx > 0) {
+            String tail = name.substring(idx + 1);
+            if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                return name.substring(0, idx);
+            }
+        }
+        return name;
+    }
+
+    /**
+     * R44: resolve the set of possible callee names for
+     * {@code call}. Returns the empty set if the call has
+     * no callable target. The set can have more than one
+     * entry when a function pointer aliases multiple
+     * targets across the function (rare in Juliet but
+     * possible in real C).
+     *
+     * <p>Path A — direct call (callee is a TacConst
+     * string): a single-element set with the literal
+     * callee name.</p>
+     *
+     * <p>Path B — function pointer (callee is a TacVar):
+     * walk the Assign chain looking for
+     * {@code funcPtr = <function-name>}. The source of
+     * the Assign is a TacConst (the function name) when
+     * the C source is
+     * {@code void (*funcPtr)(int) = someFunc;} or
+     * {@code funcPtr = someFunc;}. We follow up to N=4
+     * hops to handle rename chains like
+     * {@code funcPtr = tmp; tmp = someFunc;}.</p>
+     */
+    private static java.util.Set<String> resolveCalleeNames(
+            TacInstruction.Call c, TacFunction fn) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        TacOperand callee = c.function();
+        if (callee == null) return out;
+        if (callee instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            out.add(s);
+            return out;
+        }
+        if (callee instanceof TacOperand.TacVar tv) {
+            // Path B: walk the Assign chain.
+            java.util.Set<String> visited = new java.util.HashSet<>();
+            walkCalleeAssigns(fn, tv, 4, visited, out);
+            if (out.isEmpty()) {
+                // Fallback: the immediate callee name
+                // (TacVar with SSA suffix stripped). This
+                // matches the R0 behaviour and covers
+                // function-pointer calls whose Assign
+                // chain we can't statically resolve
+                // (e.g. funcPtr is a function parameter
+                // or a struct field — neither of which
+                // has a target binding in the IR).
+                out.add(calleeOperandName(callee));
+            }
+        }
+        return out;
+    }
+
+    private static void walkCalleeAssigns(
+            TacFunction fn, TacOperand.TacVar v, int depth,
+            java.util.Set<String> visited,
+            java.util.Set<String> out) {
+        if (depth <= 0) return;
+        String key = v.name() + "#" + v.version();
+        if (!visited.add(key)) return;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    TacOperand src = a.source();
+                    if (src instanceof TacOperand.TacConst cn
+                            && cn.value() instanceof String s) {
+                        out.add(s);
+                    } else if (src instanceof TacOperand.TacVar srcVar) {
+                        walkCalleeAssigns(fn, srcVar, depth - 1, visited, out);
+                    }
+                }
+            }
+        }
+    }
+
+    private static String calleeOperandName(TacOperand calleeOp) {
+        if (calleeOp instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) return s;
+        if (calleeOp instanceof TacOperand.TacVar tv) {
+            int idx = tv.name().lastIndexOf('_');
+            if (idx > 0) {
+                String tail = tv.name().substring(idx + 1);
+                if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                    return tv.name().substring(0, idx);
+                }
+            }
+            return tv.name();
+        }
+        return null;
+    }
+
+    /**
+     * R69: does the var {@code v} match any parameter in
+     * {@code paramNames}? Uses the same prefix-with-underscore
+     * convention TaintChecker uses in
+     * {@code resolvesToParam}: the var's name is either the
+     * bare param name (e.g. "data") or the bare name
+     * followed by {@code _<digits>} (e.g. "data_0").
+     */
+    private static boolean matchesParam(TacOperand.TacVar v,
+                                        Set<String> paramNames) {
+        String n = v.name();
+        if (paramNames.contains(n)) return true;
+        for (String p : paramNames) {
+            if (n.startsWith(p + "_")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R69: return the bare param name that {@code v}
+     * resolves to. Used to key the
+     * {@code calleeFreesParam} map under a stable name so
+     * the caller can look up by its own var name. The bare
+     * name is whichever member of {@code paramNames} is a
+     * prefix of {@code v.name()}.
+     */
+    private static String canonicalParamName(TacOperand.TacVar v,
+                                              Set<String> paramNames) {
+        String n = v.name();
+        if (paramNames.contains(n)) return n;
+        for (String p : paramNames) {
+            if (n.startsWith(p + "_")) return p;
+        }
+        return n;
+    }
+
+    private static boolean isAllocCall(TacInstruction.Call c, Set<String> alloc) {
+        String name = calleeOperandName(c.function());
+        if (name == null) return false;
+        // R15: case-insensitive prefix match. The C/C++ IR
+        // builder preserves the original case of macro-
+        // preserved callee names, and the Juliet harness uses
+        // e.g. `realloc` (lowercase) as the C runtime
+        // spelling, but a future C++ test might lower `new`
+        // through a macro that emits uppercase variants. We
+        // normalise both sides to lower case to be safe.
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("_")) lower = lower.substring(1);
+        for (String prefix : alloc) {
+            String p = prefix.toLowerCase(java.util.Locale.ROOT);
+            while (p.startsWith("_")) p = p.substring(1);
+            if (lower.startsWith(p)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R73: detect a {@code realloc} call by callee name.
+     * The realloc family is special: it takes ownership of
+     * the source pointer and returns a new pointer that may
+     * be the same as the source (on success) or NULL (on
+     * failure). The {@code x = realloc(x, ...)} self-
+     * assignment is a leak risk on the failure path, see
+     * {@code isAllocCall} for the related self-realloc
+     * detection in {@code initFunction}.
+     */
+    private static boolean isRealloc(TacInstruction.Call c) {
+        String name = calleeOperandName(c.function());
+        if (name == null) return false;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("_")) lower = lower.substring(1);
+        return lower.startsWith("realloc");
+    }
+
+    /** R73b: like {@link #isRealloc} but on a generic
+     *  instruction. Used to filter chain-of-reallocs
+     *  (the inner realloc's AllocInfo is itself a
+     *  realloc, so flagging the outer realloc as
+     *  self-realloc would double-count). */
+    private static boolean isReallocInst(TacInstruction ins) {
+        if (!(ins instanceof TacInstruction.Call c)) return false;
+        return isRealloc(c);
+    }
+
+    /**
+     * R73: walk forward from the realloc's result through
+     * Cast and Assign hops to find the user-visible
+     * destination. Returns the bare name of that var, or
+     * {@code null} if the chain is broken (e.g. the
+     * realloc result is used as an argument to another
+     * call). The {@code visited} set bounds the walk.
+     *
+     * <p>The TAC emits the C source {@code x = realloc(x, M)}
+     * as</p>
+     * <pre>
+     *   call_N = realloc(x_0, M)
+     *   cast_M = (T) call_N
+     *   x_1    = cast_M            // the user-visible dest
+     * </pre>
+     * so a single Cast hop followed by an Assign into the
+     * named var is the common shape. The GOOD case writes
+     * {@code tmpData = realloc(x, M)} — the Assign's target
+     * is {@code tmpData}, a different bare name than
+     * {@code x}. The walk follows the <em>uses</em> of
+     * {@code start} (which is the realloc's result) as a
+     * source operand, not its def. The bare-name
+     * comparison is done by the caller on the returned
+     * bare name vs. the source's bare name.</p>
+     */
+    private static String followReallocDest(
+            TacFunction fn, TacOperand.TacVar start,
+            TacInstruction.Call origin, java.util.Set<String> visited) {
+        // Forward walk: from `start` (the Call's target
+        // SSA var) to the user-visible destination. We
+        // search for any instruction where `start` is
+        // used as a *source* (RHS) operand, then take
+        // the *target* (LHS) of that instruction as the
+        // next step.
+        if (start == null) return null;
+        String key = start.name() + "#" + start.version();
+        if (!visited.add(key)) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == origin) continue; // skip the realloc call itself
+                TacOperand.TacVar userDest = null;
+                boolean isAssign = false;
+                if (ins instanceof TacInstruction.Cast) {
+                    TacInstruction.Cast ca =
+                            (TacInstruction.Cast) ins;
+                    if (operandIsVar(ca.source(), start)
+                            && ca.target() instanceof TacOperand.TacVar cdst) {
+                        // Cast result; recurse.
+                        return followReallocDest(fn, cdst, origin, visited);
+                    }
+                } else if (ins instanceof TacInstruction.Assign) {
+                    TacInstruction.Assign asg =
+                            (TacInstruction.Assign) ins;
+                    if (operandIsVar(asg.source(), start)
+                            && asg.target() instanceof TacOperand.TacVar adst) {
+                        // Assign: this is the
+                        // user-visible destination.
+                        return bareName(adst.name());
+                    }
+                } else if (ins instanceof TacInstruction.GetElementPtr) {
+                    TacInstruction.GetElementPtr gep =
+                            (TacInstruction.GetElementPtr) ins;
+                    // GEP chains are not common on the
+                    // realloc result; treat as a dead end.
+                    for (TacOperand op : gep.indices()) {
+                        if (operandIsVar(op, start)) return null;
+                    }
+                    if (operandIsVar(gep.base(), start)) return null;
+                } else if (ins instanceof TacInstruction.Call) {
+                    TacInstruction.Call other = (TacInstruction.Call) ins;
+                    for (TacOperand arg : other.arguments()) {
+                        if (operandIsVar(arg, start)) return null;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean operandIsVar(TacOperand op, TacOperand.TacVar v) {
+        if (op instanceof TacOperand.TacVar tv) {
+            return tv.name().equals(v.name()) && tv.version() == v.version();
+        }
+        return false;
+    }
+
+    /**
+     * R73: walk back from a var's def chain to find a
+     * previous heap allocation. Returns the {@link
+     * AllocInfo} of the first alloc encountered, or
+     * {@code null} if the var was assigned from a
+     * literal (NULL) or from a non-alloc var.
+     *
+     * <p>The C source {@code data = NULL; data = realloc(data, M);}
+     * lowers to</p>
+     * <pre>
+     *   data_0 = 0                // Assign TacConst 0
+     *   data_1 = realloc(data_0, M)  // realloc's first arg is data_0
+     * </pre>
+     * Walking back from `data_0` finds the Assign with a
+     * TacConst source (not an alloc), so we return null
+     * and the self-realloc detection does NOT fire. This
+     * filters the GOOD `realloc` first-alloc case.
+     *
+     * <p>The BAD C source {@code data = malloc(N); data = realloc(data, M);}
+     * lowers to</p>
+     * <pre>
+     *   data_0 = cast_0 = (T*) malloc(N)   // alias closure → data_0 is alloc
+     *   data_1 = realloc(data_0, M)
+     * </pre>
+     * Walking back from `data_0` finds the cast chain
+     * leading to the malloc Call (which IS an alloc).
+     * We return the malloc's AllocInfo and the
+     * self-realloc detection fires.</p>
+     */
+    private static AllocInfo findSourceAlloc(
+            TacFunction fn, TacOperand.TacVar start,
+            java.util.Set<String> visited) {
+        if (start == null) return null;
+        String key = start.name() + "_" + start.version();
+        if (!visited.add(key)) return null;
+        // Look for the def of `start` (the
+        // Assign / Cast / Call that produces this var).
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar insDst = null;
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar adst
+                        && adst.name().equals(start.name())
+                        && adst.version() == start.version()) {
+                    insDst = adst;
+                    // The Assign's source might be:
+                    // - TacConst (NULL): not an alloc
+                    // - TacVar: recurse
+                    TacOperand src = asg.source();
+                    if (src instanceof TacOperand.TacConst) return null;
+                    if (src instanceof TacOperand.TacVar) {
+                        TacOperand.TacVar srcVar = (TacOperand.TacVar) src;
+                        return findSourceAlloc(fn, srcVar, visited);
+                    }
+                    return null;
+                } else if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar cdst
+                        && cdst.name().equals(start.name())
+                        && cdst.version() == start.version()) {
+                    insDst = cdst;
+                    TacOperand src = ca.source();
+                    if (src instanceof TacOperand.TacConst) return null;
+                    if (src instanceof TacOperand.TacVar) {
+                        TacOperand.TacVar srcVar = (TacOperand.TacVar) src;
+                        return findSourceAlloc(fn, srcVar, visited);
+                    }
+                    return null;
+                } else if (ins instanceof TacInstruction.Call ca
+                        && ca.target() instanceof TacOperand.TacVar cdst
+                        && cdst.name().equals(start.name())
+                        && cdst.version() == start.version()) {
+                    // Direct Call def: this is an alloc.
+                    // We don't need to look up the
+                    // AllocInfo here — return a synthetic
+                    // marker that triggers selfRealloc.
+                    // (We can't easily look up the info
+                    // because myAllocs is keyed by bare
+                    // name and the dest is `call_N`.)
+                    return new AllocInfo(ca, FAMILY_HEAP);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Set<String> collectReturnedAddrs(TacFunction fn) {
+        Set<String> out = new HashSet<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Return r
+                        && r.value() instanceof TacOperand.TacVar v) {
+                    // Walk the def-use chain: any Alloc / Call-alloc
+                    // that produces `v` (or any Assign into v from
+                    // another TacVar) is "returned".
+                    for (TacBasicBlock b2 : fn.blocks()) {
+                        for (TacInstruction i2 : b2.instructions()) {
+                            TacOperand.TacVar dst = null;
+                            TacOperand src = null;
+                            if (i2 instanceof TacInstruction.Assign a) {
+                                dst = a.target() instanceof TacOperand.TacVar
+                                        ? (TacOperand.TacVar) a.target() : null;
+                                src = a.source();
+                            } else if (i2 instanceof TacInstruction.Cast ca) {
+                                dst = ca.target() instanceof TacOperand.TacVar
+                                        ? (TacOperand.TacVar) ca.target() : null;
+                                src = ca.source();
+                            } else if (i2 instanceof TacInstruction.Alloca al) {
+                                dst = al.target();
+                            } else if (i2 instanceof TacInstruction.Call ca
+                                    && ca.target() instanceof TacOperand.TacVar) {
+                                dst = (TacOperand.TacVar) ca.target();
+                            }
+                            if (dst != null && dst.name().equals(v.name())
+                                    && dst.version() == v.version()) {
+                                out.add(dst.name());
+                                if (src instanceof TacOperand.TacVar sv) {
+                                    out.add(sv.name());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+}

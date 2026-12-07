@@ -1,0 +1,139 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * Unit tests for the R0 shared tools. Verifies that
+ * {@link SinkFamilyRegistry} and {@link SafeVarAnalysis} are
+ * wired correctly and that the {@code alloc} family covers the
+ * same set the inlined NPD checker used to enumerate.
+ */
+class SharedR0ToolsTest {
+
+    @Test
+    void sinkFamilyRegistryDefaultsHasAlloc() {
+        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        assertNotNull(alloc);
+        // The original v2.4 inlined set in NullPtrDereferenceChecker
+        // listed: malloc, calloc, realloc, _aligned_malloc, strdup,
+        // strndup, wcsdup, alloca, operator new. The properties
+        // file should expose them all.
+        assertTrue(alloc.contains("malloc"));
+        assertTrue(alloc.contains("calloc"));
+        assertTrue(alloc.contains("realloc"));
+        assertTrue(alloc.contains("strdup"));
+        assertTrue(alloc.contains("alloca"));
+        assertTrue(alloc.contains("operator new"));
+    }
+
+    @Test
+    void sinkFamilyRegistryDefaultsHasTaintFamilies() {
+        Set<String> sources = SinkFamilyRegistry.defaults().family("taint.sources");
+        Set<String> sinks = SinkFamilyRegistry.defaults().family("taint.sinks");
+        assertNotNull(sources);
+        assertNotNull(sinks);
+        assertTrue(sources.contains("read"));
+        assertTrue(sources.contains("scanf"));
+        assertTrue(sinks.contains("system"));
+        assertTrue(sinks.contains("printf"));
+    }
+
+    @Test
+    void sinkFamilyRegistryDefaultsHasDangerousFunctions() {
+        Set<String> d = SinkFamilyRegistry.defaults().family("dangerous.functions");
+        assertNotNull(d);
+        assertTrue(d.contains("gets"));
+        assertTrue(d.contains("strcpy"));
+        assertTrue(d.contains("sprintf"));
+    }
+
+    @Test
+    void sinkFamilyRegistryRegisterAddsNewFamily() {
+        SinkFamilyRegistry r = SinkFamilyRegistry.empty();
+        r.register("test.custom", Set.of("foo", "bar"));
+        assertEquals(2, r.family("test.custom").size());
+        assertTrue(r.family("test.custom").contains("foo"));
+    }
+
+    @Test
+    void sinkFamilyRegistryFamilyReturnsEmptyForUnknown() {
+        assertEquals(0, SinkFamilyRegistry.defaults().family("does.not.exist").size());
+    }
+
+    @Test
+    void safeVarAnalysisRecognisesNullCheckNe() {
+        // Build a minimal function: `if (p != 0) { ... }` and check
+        // that the `then` block's safe set contains "p".
+        String src = "void good(int* p) { if (p != 0) { *p = 1; } }\n";
+        var prog = new org.fathom.tac.translate.TacBuilder()
+                .build(org.fathom.tac.TacDemo.parse(src));
+        var fn = prog.functions().get(0);
+        var safe = SafeVarAnalysis.computeSafeByBlock(fn);
+        assertNotNull(safe);
+        // At least one block should contain "p" in its safe set
+        // (the if-then block).
+        boolean anyBlock = safe.values().stream().anyMatch(s -> s.contains("p"));
+        assertTrue(anyBlock, "expected the then-block's safe set to contain 'p'");
+    }
+
+    @Test
+    void safeVarAnalysisRejectsBitwiseAnd() {
+        // `(p != 0) & (q == 0)` must NOT be treated as a null
+        // guard, because `&` does not short-circuit. The then
+        // block's safe set should not contain p.
+        String src = "void bad(int* p, int q) {\n"
+                   + "  if ((p != 0) & (q == 0)) { *p = 1; }\n"
+                   + "}\n";
+        var prog = new org.fathom.tac.translate.TacBuilder()
+                .build(org.fathom.tac.TacDemo.parse(src));
+        var fn = prog.functions().get(0);
+        var safe = SafeVarAnalysis.computeSafeByBlock(fn);
+        // The SafeVarAnalysis predicate recogniser only accepts
+        // simple NE/EQ on a TacVar; the `&` binary lowers to
+        // BinaryOp(BITAND), which doesn't match, so p should not
+        // appear in any block's safe set.
+        boolean anyBlock = safe.values().stream().anyMatch(s -> s.contains("p"));
+        assertEquals(false, anyBlock,
+                "bitwise & must not promote p to safe in the then branch");
+    }
+
+    @Test
+    void safeVarAnalysisIsNullLiteralRecognisesZero() {
+        org.fathom.tac.ir.TacOperand zero =
+                new org.fathom.tac.ir.TacOperand.TacConst(0L, null);
+        org.fathom.tac.ir.TacOperand one =
+                new org.fathom.tac.ir.TacOperand.TacConst(1L, null);
+        org.fathom.tac.ir.TacOperand str =
+                new org.fathom.tac.ir.TacOperand.TacConst("foo", null);
+        assertTrue(SafeVarAnalysis.isNullLiteral(zero));
+        assertEquals(false, SafeVarAnalysis.isNullLiteral(one));
+        assertEquals(false, SafeVarAnalysis.isNullLiteral(str));
+    }
+}

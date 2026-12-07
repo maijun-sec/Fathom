@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-reporter</artifactId>
+    <name>fathom-reporter</name>
+    <description>
+        SonarQube-compatible generic-issue report format for the
+        fathom-dfa checker pipeline. Defines the report schema
+        (issues with primary location + optional data-flow
+        locations), a converter from
+        {@code org.fathom.dfa.verify.Finding} into the schema,
+        and a Gson-based JSON emitter.
+
+        The format is a strict subset of SonarQube's "Generic
+        Issue Data" (sonar-issue.properties) extended with a
+        lightweight data-flow model that mirrors the SARIF
+        "codeFlow" location list, so the same report can be
+        consumed by both SonarQube and SARIF-style tooling.
+    </description>
+
+    <dependencies>
+        <!--
+            fathom-tac owns the SourceLocation / TacFunction /
+            TacInstruction records used to anchor Finding entries
+            and to build the reporter Location records. The
+            reporter module is intentionally independent of
+            fathom-dfa: the engine and the consumer share a
+            single canonical type (org.fathom.reporter.Finding)
+            so there is no circular dependency between analysis
+            and reporting.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-tac</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Gson is a direct dep (Maven Central, not p2) so we
+             can pin the version explicitly. -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <skipTests>false</skipTests>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

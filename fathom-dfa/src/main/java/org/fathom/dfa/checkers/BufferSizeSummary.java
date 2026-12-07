@@ -1,0 +1,1157 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.fathom.dfa.analyze.AddressCells;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
+
+/**
+ * Per-function summary of stack-allocated buffer sizes.
+ *
+ * <p>Because the TAC builder runs a {@code Mem2Reg} pass that
+ * promotes {@code Alloca -> Load -> Store} to direct SSA and
+ * <b>removes the {@code Alloca} instruction</b>, the v1 method
+ * of collecting alloca targets no longer works — the IR for
+ * {@code int arr[10]; arr[100] = 1;} is just a
+ * {@code GetElementPtr} and a {@code Store}, with no Alloca
+ * whose size we can read.</p>
+ *
+ * <p>This summary directly reads the <b>type carried on the
+ * {@code TacVar}</b> to recover the size. The TAC builder
+ * preserves the source-level type on every
+ * {@code TacOperand.TacVar} it emits, so even after Mem2Reg
+ * strips the Alloca, {@code arr_0} still carries the type
+ * {@code int[10]}.</p>
+ *
+ * <p>For load/store through a propagated pointer
+ * ({@code p = arr; *p}), we walk a single Assign hop to
+ * recover the underlying array type.</p>
+ */
+final class BufferSizeSummary {
+
+    /** {@code TacVar.name → array length} from Alloc / Assign LHS
+     *  type. R412 REVERTED (2026-08-09): the ssaKey
+     *  fix was applied consistently (every put/get site
+     *  via the {@link #ssaKey} helper) but the CWE-126
+     *  baseline regressed by -106 TP, matching the R398
+     *  v2 result exactly. The regression source is the
+     *  multi-hop walk
+     *  {@code data_1 → dataBadBuffer_0 → cast_0 → call_0}
+     *  — the put sites correctly record
+     *  {@code sizesByName["call_0"] = 50} but the
+     *  intermediate vars in the chain (dataBadBuffer_0,
+     *  cast_0) are NEVER in sizesByName (only their
+     *  assigns are tracked via pointsToByName), so the
+     *  ssaKey change doesn't help the GOOD case where
+     *  dataGoodBuffer_0 should resolve to 100. The
+     *  regression on the BAD case (-104 TP in
+     *  char_alloca_) is unexplained by synthetic tests.
+     *  Reverted to bare-name key pending the cast
+     *  source-size walker being taught to handle the
+     *  data_1 chain. */
+    private final Map<String, Long> sizesByName = new LinkedHashMap<>();
+
+    /** {@code name#version → size}: the EXACT-SSA counterpart of
+     *  {@link #sizesByName}.
+     *
+     *  <p>R615 (2026-11-17): {@link #sizesByName} is keyed by the
+     *  BARE variable name, so two allocations of the same "shape"
+     *  inside one function collide. The Juliet CWE805 struct
+     *  family is the canonical example:
+     *  <pre>
+     *    struct S *bad  = (struct S *)ALLOCA(50 * sizeof(struct S));
+     *    struct S *good = (struct S *)ALLOCA(100 * sizeof(struct S));
+     *  </pre>
+     *  The two ALLOCA call results are {@code call#0} (400 bytes)
+     *  and {@code call#1} (800 bytes); the bare-name table keeps
+     *  only the FIRST writer, so every def-use chain that walks
+     *  through {@code call} resolved to 400 bytes — i.e. the
+     *  "good" buffer was measured as if it were the "bad" one.
+     *  This map keeps the per-SSA value so the chain walk can
+     *  resolve the exact allocation.</p>
+     *
+     *  <p>Deliberately ADDITIVE: {@link #sizesByName} keeps its
+     *  historical "first writer wins" semantics for every
+     *  pre-existing lookup, and only the NEW chain lookups consult
+     *  this map. That keeps the blast radius of the change to the
+     *  def-use chain walk instead of the whole table.</p> */
+    private final Map<String, Long> sizesBySsa = new LinkedHashMap<>();
+
+    /** {@code TacVar.name → "this pointer points to an array of
+     *  length N"} (single-hop Assign-chain recovery). R412
+     *  REVERTED: same reason as {@link #sizesByName}. */
+    private final Map<String, Long> pointsToByName = new LinkedHashMap<>();
+
+    /** R52: per-name unit tag. {@code BYTES} for call-allocated
+     *  alloca/malloc results (the size argument is the byte
+     *  count). {@code ELEMENTS} for declared arrays and Alloca
+     *  of array type. The OOB checker uses this tag to decide
+     *  whether the bound needs to be divided by the pointee's
+     *  element size before comparing to a {@code data[i]}
+     *  element-index. Without the tag, the CWE805_wchar_t
+     *  declared-array family was wrongly divided by 4 (the
+     *  wchar_t size) and over-fired on the GOOD case.
+     *  R412 REVERTED: keyed by bare name, same as
+     *  {@link #sizesByName}. */
+    public enum Unit { BYTES, ELEMENTS, UNKNOWN }
+    private final Map<String, Unit> unitsByName = new LinkedHashMap<>();
+
+    /** Conservative default when we can't pin down a real
+     *  bound. 1 MiB &gt;&gt; any sane stack array. */
+    static final long UNKNOWN_BOUND = 1L << 20;
+
+    /** Owning function. Stored so {@link #castSourceSize} and
+     *  the second-pass TypeVar walk can resolve Cast
+     *  defs without the caller having to thread fn through
+     *  every public API. */
+    private final TacFunction ownerFn;
+
+    /** R617 (2026-11-17): the address-of cell model for
+     *  {@link #ownerFn} — see {@link AddressCells}. Built lazily
+     *  because most functions never take an address, and the model
+     *  scans every instruction of the function. */
+    private AddressCells cells;
+
+    /** The address-of cell model for this function (built on first
+     *  use). */
+    private AddressCells cells() {
+        if (cells == null) {
+            cells = AddressCells.of(ownerFn);
+        }
+        return cells;
+    }
+
+    private BufferSizeSummary(TacFunction ownerFn) {
+        this.ownerFn = ownerFn;
+    }
+
+    /** Build the summary for a function. v1.1: walk all TacVars
+     *  in the function and pull their types (which the TAC
+     *  builder preserves through mem2reg). */
+    static BufferSizeSummary forFunction(TacFunction fn) {
+        BufferSizeSummary s = new BufferSizeSummary(fn);
+        // First pass: Alloca sizes + Assign-chain propagation +
+        // R9.5: track malloc/calloc/realloc family call results as
+        // arrays of size = the first arg's constant value (when
+        // known). This lifts CWE-122/CWE-789 heap-buffer-overflow
+        // and uncontrolled-alloc recall: `p = malloc(10); p[100]`
+        // now knows p has size 10.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Alloca a) {
+                    Long len = arrayLength(a.allocatedType());
+                    if (len != null) {
+                        s.sizesByName.putIfAbsent(a.target().name(), len);
+                        s.sizesBySsa.putIfAbsent(ssaKey(a.target()), len);
+                        s.unitsByName.putIfAbsent(a.target().name(),
+                                a.allocatedType() instanceof TacType.Array
+                                        ? Unit.ELEMENTS
+                                        : Unit.BYTES);
+                    }
+                }
+                // R-NEW-3.1: track the alloca() / ALLOCA() library
+                // call. The IR builder emits `call_N = alloca(N)` for
+                // `char * p = (char *)ALLOCA(N);` and the C-side
+                // semantic is "p points to a buffer of N bytes". Without
+                // this, the OOB checker sees `p` as char* (no array
+                // type) and bails to UNKNOWN, which silently drops every
+                // CWE-121/122/806 case whose source is `char * p = (char
+                // *)ALLOCA(100); ... memcpy(dest, p, 99);`.
+                if (ins instanceof TacInstruction.Call call
+                        && call.target() instanceof TacOperand.TacVar dst
+                        && !call.arguments().isEmpty()
+                        && isAllocaCallee(call.function())) {
+                    Long size = asConstValueInFn(call.arguments().get(0), fn);
+                    if (size != null && size > 0) {
+                        s.sizesByName.putIfAbsent(dst.name(), size);
+                        s.sizesBySsa.putIfAbsent(ssaKey(dst), size);
+                        s.unitsByName.putIfAbsent(dst.name(), Unit.BYTES);
+                    }
+                }
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && asg.source() instanceof TacOperand.TacVar src) {
+                    Long srcLen = s.sizesByName.get(src.name());
+                    if (srcLen == null) {
+                        srcLen = arrayLength(src.type());
+                    }
+                    if (srcLen != null && srcLen > 1) {
+                        s.pointsToByName.put(dst.name(), srcLen);
+                    }
+                    // R53: unit propagation through the
+                    // Assign chain. Even when srcLen is
+                    // null (the source is a Pointer-typed
+                    // cast from an alloca, which never
+                    // contributes an arrayLength), we
+                    // should still propagate the source's
+                    // unit if we know it. Walk the chain
+                    // to find the source's effective unit
+                    // (BYTES for an alloca result, ELEMENTS
+                    // for a declared array, UNKNOWN
+                    // otherwise).
+                    Unit srcUnit = effectiveUnitForVar(s, fn, src);
+                    if (srcUnit != Unit.UNKNOWN) {
+                        s.unitsByName.putIfAbsent(dst.name(), srcUnit);
+                    }
+                }
+                // R9.5: malloc/calloc/realloc/new call-result tracking.
+                // For `p = malloc(N)`, record p with size N if N is a
+                // constant; otherwise fall back to the declared type
+                // length (already captured by addVarSizeFromIns below).
+                if (ins instanceof TacInstruction.Call call
+                        && call.target() instanceof TacOperand.TacVar dst
+                        && !call.arguments().isEmpty()
+                        && isAllocatorCallee(call.function())) {
+                    Long size = asConstValueInFn(call.arguments().get(0), fn);
+                    if (size == null && call.arguments().size() >= 2
+                            && isCallocCallee(call.function())) {
+                        // calloc(nmemb, size) — the requested buffer
+                        // is nmemb*size. We only constant-fold when both
+                        // are literals.
+                        Long nmemb = asConstValueInFn(call.arguments().get(0), fn);
+                        Long eltSize = asConstValueInFn(call.arguments().get(1), fn);
+                        if (nmemb != null && eltSize != null) {
+                            try { size = Math.multiplyExact(nmemb, eltSize); }
+                            catch (ArithmeticException e) { size = null; }
+                        }
+                    }
+                    if (size != null && size > 0) {
+                        s.sizesByName.putIfAbsent(dst.name(), size);
+                        s.sizesBySsa.putIfAbsent(ssaKey(dst), size);
+                        s.unitsByName.putIfAbsent(dst.name(), Unit.BYTES);
+                    }
+                }
+            }
+        }
+        // Second pass: sizes from TacVar types (the v1.1 key
+        // change). The TAC builder carries the declared type on
+        // every var, even after mem2reg.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                addVarSizeFromIns(s, ins);
+            }
+        }
+        return s;
+    }
+
+    /**
+     * R53: resolve the effective {@link Unit} of a var by
+     * walking its Assign/Cast/Call def-use chain. Returns
+     * {@link Unit#UNKNOWN} when no chain member recorded a
+     * unit (typically the case for declared arrays of
+     * plain types, which is fine because the bound is
+     * already in elements for those).
+     *
+     * <p>Used to propagate the BYTES unit from an
+     * {@code ALLOCA(N)} call result through a chain of
+     * {@code cast} / {@code assign} hops to a downstream
+     * pointer-typed var. Without this propagation, the
+     * OOB checker sees the var's bound in bytes but does
+     * not know to convert it down to elements for
+     * comparison against an array-index expression.</p>
+     */
+    private static Unit effectiveUnitForVar(BufferSizeSummary s,
+                                             TacFunction fn,
+                                             TacOperand.TacVar v) {
+        return effectiveUnitForVar(s, fn, v, new java.util.HashSet<>());
+    }
+
+    /** Bounded recursion with cycle guard. */
+    private static Unit effectiveUnitForVar(BufferSizeSummary s,
+                                             TacFunction fn,
+                                             TacOperand.TacVar v,
+                                             java.util.Set<String> visited) {
+        if (v == null) return Unit.UNKNOWN;
+        if (!visited.add(v.name() + "#" + v.version())) return Unit.UNKNOWN;
+        Unit direct = s.unitsByName.get(v.name());
+        if (direct != null) return direct;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()
+                        && ca.source() instanceof TacOperand.TacVar src) {
+                    Unit viaCast = effectiveUnitForVar(s, fn, src, visited);
+                    if (viaCast != Unit.UNKNOWN) return viaCast;
+                }
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()
+                        && asg.source() instanceof TacOperand.TacVar src) {
+                    Unit viaAssign = effectiveUnitForVar(s, fn, src, visited);
+                    if (viaAssign != Unit.UNKNOWN) return viaAssign;
+                }
+            }
+        }
+        return Unit.UNKNOWN;
+    }
+
+    /** {@code name#version} key for the exact-SSA size table
+     *  {@link #sizesBySsa}. */
+    private static String ssaKey(TacOperand.TacVar v) {
+        return v.name() + "#" + v.version();
+    }
+
+    /** True when {@code callee} is a heap allocator
+     *  (malloc/calloc/realloc/operator new/strdup/...). Used by
+     *  R9.5 to decide whether the call result is a fresh heap
+     *  buffer whose size we should record. */
+    private static boolean isAllocatorCallee(TacOperand callee) {
+        if (callee instanceof TacOperand.TacConst c
+                && c.value() instanceof String s) {
+            return matchesAllocatorName(s);
+        }
+        if (callee instanceof TacOperand.TacVar tv) {
+            String n = tv.name();
+            int idx = n.lastIndexOf('_');
+            String head = (idx > 0) ? n.substring(0, idx) : n;
+            return matchesAllocatorName(head);
+        }
+        return false;
+    }
+
+    private static boolean matchesAllocatorName(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.equals("malloc") || lower.equals("calloc")
+                || lower.equals("realloc") || lower.equals("strdup")
+                || lower.equals("strndup") || lower.equals("wcsdup")
+                || lower.startsWith("operator new");
+    }
+
+    /** True when {@code callee} is the stack-allocator intrinsic
+     *  {@code alloca} / {@code ALLOCA} (possibly with an SSA
+     *  suffix like {@code ALLOCA_0}, {@code __builtin_alloca_2},
+     *  etc.). Used by R-NEW-3.1 to record the size of the
+     *  returned buffer in {@link #sizesByName}. The TAC builder
+     *  emits the original source spelling of the macro / builtin
+     *  and adds a {@code _<digits>} suffix to make the var name
+     *  unique; we strip the suffix before comparing. */
+    private static boolean isAllocaCallee(TacOperand callee) {
+        if (callee instanceof TacOperand.TacConst c
+                && c.value() instanceof String s) {
+            return stripAllocaSuffix(s).equalsIgnoreCase("alloca")
+                    || stripAllocaSuffix(s).equalsIgnoreCase("__builtin_alloca");
+        }
+        if (callee instanceof TacOperand.TacVar tv) {
+            return stripAllocaSuffix(tv.name()).equalsIgnoreCase("alloca")
+                    || stripAllocaSuffix(tv.name()).equalsIgnoreCase("__builtin_alloca");
+        }
+        return false;
+    }
+
+    /** Strip a trailing {@code _<digits>} SSA suffix from
+     *  {@code name}. Returns {@code name} unchanged if the
+     *  tail isn't a digit run. */
+    private static String stripAllocaSuffix(String name) {
+        int idx = name.lastIndexOf('_');
+        if (idx <= 0) return name;
+        String tail = name.substring(idx + 1);
+        if (tail.isEmpty() || !tail.chars().allMatch(Character::isDigit)) {
+            return name;
+        }
+        return name.substring(0, idx);
+    }
+
+    private static boolean isCallocCallee(TacOperand callee) {
+        if (callee instanceof TacOperand.TacConst c
+                && c.value() instanceof String s) {
+            return "calloc".equals(s.toLowerCase(java.util.Locale.ROOT));
+        }
+        if (callee instanceof TacOperand.TacVar tv) {
+            int idx = tv.name().lastIndexOf('_');
+            String head = (idx > 0) ? tv.name().substring(0, idx) : tv.name();
+            return "calloc".equals(head.toLowerCase(java.util.Locale.ROOT));
+        }
+        return false;
+    }
+
+    /** Resolve a numeric constant from a TacOperand: TacConst with a
+     *  Number value, OR a string like "typeid" treated as 4, OR
+     *  a macro like "INT_MAX_0" resolved through the same
+     *  IntegerOverflowChecker macro table. Falls back to null
+     *  for symbolic operands.
+     *
+     * <p>R-NEW-3.1: also fold a one-hop {@code BinaryOp} whose
+     * two sides are themselves constant (e.g.
+     * {@code ALLOCA(100*4)} where the size is lowered to a
+     * BinaryOp). The fold is best-effort: if either side is
+     * symbolic we return null so the caller falls back to the
+     * UNKNOWN-BOUND path (which is the correct behaviour for
+     * runtime-variable alloca sizes).</p>
+     */
+    private static Long asConstValue(TacOperand op) {
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof Number n) return n.longValue();
+            if (v instanceof String s) {
+                if ("typeid".equals(s)) {
+                    // R53: the "typeid" placeholder is what the
+                    // ExpressionTranslator emits for an
+                    // un-evaluable sizeof(<type-id>). Before
+                    // R53, the placeholder was treated as 4L
+                    // (= sizeof(int) for 32-bit) regardless
+                    // of the actual operand type, which made
+                    // `(int64_t *)ALLOCA(50*sizeof(int64_t))`
+                    // fold to 50*4 = 200 bytes instead of
+                    // 50*8 = 400 bytes. The Cwe-805 int64_t
+                    // family (R52's targeted fix) silently
+                    // dropped every detection. The fix is to
+                    // use the placeholder's TacType.sizeBytes()
+                    // when available — the ExpressionTranslator
+                    // tags the placeholder with the operand's
+                    // type, so for `sizeof(int64_t)` the
+                    // placeholder carries Primitive(LONGLONG, 8)
+                    // and we return 8L. For unknown / non-
+                    // primitive types we fall back to 4L (the
+                    // legacy behaviour).
+                    org.fathom.tac.ir.TacType t = c.type();
+                    if (t != null && t.sizeBytes() > 0) {
+                        return (long) t.sizeBytes();
+                    }
+                    return 4L;
+                }
+                return resolveStdIntMacro(s);
+            }
+            return null;
+        }
+        if (op instanceof TacOperand.TacVar v) {
+            // For a TacVar operand we cannot reach a
+            // function-aware def-use walk from a static
+            // helper, so we just return null. The
+            // StringBoundTracker's asConstValue covers the
+            // multi-hop case at the cost of needing a
+            // StringBoundTracker handle, which the OOB
+            // checker's symbolic-size path already holds.
+            return null;
+        }
+        return null;
+    }
+
+    /** Same as {@link #asConstValue} but walks one hop through
+     *  {@code BinaryOp} when the operand is a TacVar whose def
+     *  is a {@code BinaryOp} with two constant sides. Lets
+     *  {@code ALLOCA(100*4)} / {@code malloc(100*sizeof(char))}
+     *  fold to 400, which the original (no-walk) asConstValue
+     *  couldn't reach because the size is lowered to a BinaryOp
+     *  by the TAC builder's v1 constant folder. */
+    private static Long asConstValueInFn(TacOperand op, TacFunction fn) {
+        Long direct = asConstValue(op);
+        if (direct != null) return direct;
+        if (op instanceof TacOperand.TacVar v) {
+            TacInstruction def = findAssignLikeDef(fn, v);
+            if (def instanceof TacInstruction.BinaryOp bo) {
+                Long l = asConstValue(bo.left());
+                Long r = asConstValue(bo.right());
+                if (l == null || r == null) return null;
+                try {
+                    return switch (bo.op()) {
+                        case PLUS  -> Math.addExact(l, r);
+                        case MINUS -> Math.subtractExact(l, r);
+                        case MULT  -> Math.multiplyExact(l, r);
+                        case DIV   -> (r == 0) ? null : l / r;
+                        case MOD   -> (r == 0) ? null : l % r;
+                        case SHL   -> (r >= 64) ? null : l << r;
+                        case SHR   -> (r >= 64) ? null : l >>> r;
+                        case BITAND -> l & r;
+                        case BITOR  -> l | r;
+                        case BITXOR -> l ^ r;
+                        default   -> null;
+                    };
+                } catch (ArithmeticException e) {
+                    return null;
+                }
+            }
+            if (def instanceof TacInstruction.Cast ca) {
+                return asConstValueInFn(ca.source(), fn);
+            }
+            if (def instanceof TacInstruction.Assign asg) {
+                return asConstValueInFn(asg.source(), fn);
+            }
+        }
+        return null;
+    }
+
+    /** Look up the single def of {@code v} in {@code fn}.
+     *  Recognises Assign, Cast and BinaryOp so the multi-hop
+     *  constant folder above can fold
+     *  {@code `alloca(100*4)`} without the engine having to
+     *  bring the full StringBoundTracker into scope. */
+    private static TacInstruction findAssignLikeDef(TacFunction fn,
+                                                    TacOperand.TacVar v) {
+        if (fn == null || v == null) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar target = null;
+                if (ins instanceof TacInstruction.Assign asg) target = asg.target() instanceof TacOperand.TacVar t ? t : null;
+                else if (ins instanceof TacInstruction.Cast ca) target = ca.target() instanceof TacOperand.TacVar t ? t : null;
+                else if (ins instanceof TacInstruction.BinaryOp bo) target = bo.target() instanceof TacOperand.TacVar t ? t : null;
+                if (target != null && target.name().equals(v.name())
+                        && target.version() == v.version()) {
+                    return ins;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** R9.5: shared macro table. Identical to the one in
+     *  IntegerOverflowChecker — duplicated here to avoid a
+     *  cross-module dependency. */
+    private static Long resolveStdIntMacro(String s) {
+        int idx = s.lastIndexOf('_');
+        String head = (idx > 0) ? s.substring(0, idx) : s;
+        switch (head) {
+            case "INT_MAX":  return 2147483647L;
+            case "INT_MIN":  return -2147483648L;
+            case "UINT_MAX": return 4294967295L;
+            case "SHRT_MAX": return 32767L;
+            case "SHRT_MIN": return -32768L;
+            case "USHRT_MAX":return 65535L;
+            case "LONG_MAX": return 9223372036854775807L;
+            case "LONG_MIN": return -9223372036854775808L;
+            case "CHAR_MAX": return 127L;
+            case "CHAR_MIN": return -128L;
+            case "UCHAR_MAX":return 255L;
+            case "INT8_MAX": return 127L;
+            case "INT8_MIN": return -128L;
+            case "INT16_MAX":return 32767L;
+            case "INT16_MIN":return -32768L;
+            case "INT32_MAX":return 2147483647L;
+            case "INT32_MIN":return -2147483648L;
+            case "INT64_MAX":return 9223372036854775807L;
+            case "INT64_MIN":return -9223372036854775808L;
+            case "UINT8_MAX":return 255L;
+            case "UINT16_MAX":return 65535L;
+            case "UINT32_MAX":return 4294967295L;
+            case "UINT64_MAX":return -1L;
+            default: return null;
+        }
+    }
+
+    /** Cache: extract sizes from every TacVar mentioned in the
+     *  function. */
+    static BufferSizeSummary fromTacVars(TacFunction fn) {
+        BufferSizeSummary s = new BufferSizeSummary(fn);
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                addVarSizeFromIns(s, ins);
+            }
+        }
+        return s;
+    }
+
+    private static void addVarSizeFromIns(BufferSizeSummary s, TacInstruction ins) {
+        if (ins instanceof TacInstruction.Alloca a) {
+            Long len = arrayLength(a.allocatedType());
+            if (len != null) s.sizesByName.putIfAbsent(a.target().name(), len);
+            return;
+        }
+        // R453 (2026-08-10): C++ `new T[N]` lowers to an
+        // `Alloc(dst, typeName, ctorArgs)` instruction where
+        // R453 tags `dst` with `Pointer(Array(T, N))`. Read the
+        // size from the dst's type and record it in
+        // `sizesByName` so the OOB checker can compare
+        // downstream array-index expressions against the
+        // C++ `new[]` buffer's size. Without this, the
+        // BufferSizeSummary only saw malloc/calloc calls, and
+        // the CWE-122 cpp_dest_* family (strcat/strcpy into
+        // `new char[50]`) had no bound recorded.
+        if (ins instanceof TacInstruction.Alloc ac
+                && ac.target() instanceof TacOperand.TacVar acDst) {
+            Long len = arrayLength(acDst.type());
+            if (len != null) {
+                s.sizesByName.putIfAbsent(acDst.name(), len);
+                s.sizesBySsa.putIfAbsent(ssaKey(acDst), len);
+                s.unitsByName.putIfAbsent(acDst.name(), Unit.BYTES);
+            }
+            return;
+        }
+        if (ins instanceof TacInstruction.Assign asg) {
+            putIfArray(s, asg.target());
+            putIfArray(s, asg.source());
+            return;
+        }
+        if (ins instanceof TacInstruction.GetElementPtr gep) {
+            // gep base is always an array/pointer; the result is
+            // typically an element pointer. Both can carry sizes.
+            putIfArray(s, gep.base());
+            return;
+        }
+        if (ins instanceof TacInstruction.ArrayLoad al) {
+            putIfArray(s, al.base());
+            return;
+        }
+        if (ins instanceof TacInstruction.ArrayStore as) {
+            putIfArray(s, as.base());
+            return;
+        }
+        if (ins instanceof TacInstruction.Load ld) {
+            putIfArray(s, ld.address());
+            return;
+        }
+        if (ins instanceof TacInstruction.Store st) {
+            putIfArray(s, st.address());
+            return;
+        }
+    }
+
+    private static void putIfArray(BufferSizeSummary s, TacOperand op) {
+        if (op instanceof TacOperand.TacVar v) {
+            Long len = arrayLength(v.type());
+            if (len != null && len > 1) {
+                s.sizesByName.putIfAbsent(v.name(), len);
+            }
+        }
+    }
+
+    /** Length of a {@link TacType.Array}, or null for
+     *  non-array types. R9.3: for {@link TacType.Struct} and
+     *  {@link TacType.Union}, return the size-bytes field (the
+     *  whole-object size) so the OOB checker has a real bound for
+     *  struct-local arrays (e.g. CWE-121's
+     *  {@code charVoid structCharVoid; memcpy(structCharVoid.charFirst,
+     *  src, sizeof(structCharVoid));} — the whole struct is
+     *  32 bytes, charFirst is the first 16). Returns null only
+     *  for sizes that genuinely cannot be resolved at parse time
+     *  (void, function, opaque pointer). */
+    /** R453 (2026-08-10): test-only accessor. Same as the
+     *  private {@link #arrayLength} but exposed for diagnostic
+     *  tests (R453Cwe122CppDestDiagnosticTest). Package-private
+     *  so test code in the same package can call it. */
+    static Long arrayLengthPublic(TacType t) { return arrayLength(t); }
+
+    /** R453 (2026-08-10): test-only helper. Builds a summary
+     *  for {@code fn} and looks up the size of {@code v}. Used
+     *  by R453Cwe122CppDestDiagnosticTest to confirm the IR
+     *  type propagation works end-to-end. */
+    static Long sizeOfPublicForDebug(TacOperand.TacVar v, TacFunction fn) {
+        BufferSizeSummary s = forFunction(fn);
+        long r = s.sizeOf(v);
+        if (r == UNKNOWN_BOUND) return null;
+        return r;
+    }
+
+    private static Long arrayLength(TacType t) {
+        if (t == null) return null;
+        if (t instanceof TacType.Array arr) {
+            // R460-46 (2026-08-17): treat a
+            // zero-length array as unknown bound.
+            // The TAC builder does not preprocess
+            // `#define` macros, so an array
+            // declared as `char buf[CHAR_ARRAY_SIZE]`
+            // (where CHAR_ARRAY_SIZE =
+            // `3 * sizeof(data) + 2`) is lowered
+            // to `Array(CHAR, 0)`. The pre-R460-46
+            // clamp `Math.max(1, 0) = 1` reported
+            // the bound as 1 byte, which made the
+            // OOB checker fire on every
+            // `inputBuffer[recvResult]` access in
+            // the CWE-121 s01 connect_socket
+            // goodB2G function (a known in-bounds
+            // access, because recv is bounded by
+            // `CHAR_ARRAY_SIZE - 1`). Returning
+            // null propagates as UNKNOWN_BOUND
+            // (1 MiB) through the OOB checker,
+            // which correctly skips the bound
+            // check (no `idx >= 1 MiB` witness for
+            // any recv/read result). Real C `int[0]`
+            // zero-length arrays (a GCC extension)
+            // are also handled conservatively:
+            // they get UNKNOWN_BOUND and any access
+            // is treated as potentially in-bounds.
+            // This is sound because the OOB
+            // checker's UNKNOWN_BOUND path is a
+            // pass-through (the Z3 query becomes
+            // `idx >= 1 MiB` which is UNSAT for
+            // any bounded recv result).
+            long len = arr.length();
+            if (len <= 0) return null;
+            return len;
+        }
+        if (t instanceof TacType.Pointer p) {
+            // R615 (2026-11-17): a pointer's pointee size is an
+            // ELEMENT size, not a BUFFER size. Dereferencing a
+            // pointer-to-struct / pointer-to-union here made
+            // `arrayLength` answer "sizeof(the struct)" for a
+            // pointer that actually points at the FIRST element
+            // of an N-element heap array.
+            //
+            // The damage: for
+            //   struct S *p = (struct S *)malloc(100 * sizeof(struct S));
+            //   for (i = 0; i < 100; i++) p[i].f = 1;
+            // `putIfArray` recorded `sizesByName["p"] = 8` (the
+            // struct's size) from the POINTER type. `sizeOfInternal`
+            // consults `sizesByName` BEFORE the malloc -> cast ->
+            // assign chain, so the authoritative 800-byte allocation
+            // size was shadowed by the bogus 8. The OOB checker then
+            // divided 8 bytes by the 8-byte element size and got a
+            // bound of ONE element, so every `p[i]` with i >= 1 was
+            // reported as a CWE-121 overflow. That produced the 356
+            // false positives on the Juliet CWE-416 `malloc_free_struct_*`
+            // corpus (272 of them on Juliet GOOD functions, i.e. code
+            // that is provably in bounds).
+            //
+            // Only an ARRAY pointee carries a real element count
+            // (`Pointer(Array(T,N))` is the C++ `new T[N]` shape the
+            // R453 fix relies on), so that is the only case we keep
+            // dereferencing. A pointer to a single struct/union still
+            // resolves through the assign/gep chain to the declared
+            // object's own size.
+            if (p.pointee() instanceof TacType.Array) {
+                return arrayLength(p.pointee());
+            }
+            return null;
+        }
+        if (t instanceof TacType.Struct s && s.sizeBytes() > 0) {
+            return (long) s.sizeBytes();
+        }
+        if (t instanceof TacType.Union u && u.sizeBytes() > 0) {
+            return (long) u.sizeBytes();
+        }
+        return null;
+    }
+
+    /** Best-effort size of the array that {@code base} indexes
+     *  into. Returns {@link #UNKNOWN_BOUND} when we can't pin
+     *  down the source. */
+    long sizeOf(TacOperand base) {
+        if (!(base instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
+        // Cycle guard: same var looked up twice would be
+        // an infinite chain (e.g. `a = b; b = a;`). The
+        // engine never produces real cycles but the
+        // cost of the check is one O(1) set op.
+        return sizeOfInternal(v, new java.util.HashSet<>());
+    }
+
+    /** R52: like {@link #sizeOf} but also returns the size
+     *  unit (BYTES for call-allocated alloca/malloc, ELEMENTS
+     *  for declared arrays). The OOB checker uses the unit
+     *  to decide whether the bound needs to be divided by
+     *  the pointee's element size before comparing to an
+     *  array-access element-index. */
+    public SizeResult sizeOfWithUnit(TacOperand base) {
+        if (!(base instanceof TacOperand.TacVar v)) {
+            return new SizeResult(UNKNOWN_BOUND, Unit.UNKNOWN);
+        }
+        long size = sizeOfInternal(v, new java.util.HashSet<>());
+        Unit u = unitsByName.get(v.name());
+        if (u == null) u = Unit.UNKNOWN;
+        return new SizeResult(size, u);
+    }
+
+    /** R52: bundle of size + unit. */
+    public static final class SizeResult {
+        public final long size;
+        public final Unit unit;
+        SizeResult(long size, Unit unit) { this.size = size; this.unit = unit; }
+    }
+
+    private long sizeOfInternal(TacOperand.TacVar v,
+                                 java.util.Set<String> visited) {
+        if (!visited.add(v.name() + "#" + v.version())) return UNKNOWN_BOUND;
+        // Direct: the var's name is in the summary.
+        Long direct = sizesByName.get(v.name());
+        if (direct != null) return direct;
+        // Indirect: the var was propagated from an array var.
+        Long via = pointsToByName.get(v.name());
+        if (via != null) return via;
+        // R-NEW-4.1: walk one hop through a Cast so
+        // `p = (int *)alloca(N)` resolves to N. The
+        // Cast's source var (e.g. call_0 from
+        // `cast_0 = (int*) call_0`) may have its size
+        // recorded in sizesByName when the source is a
+        // heap/stack allocator call. Without this, every
+        // CWE-805 int/struct family silently dropped to
+        // UNKNOWN because the cast var carries type
+        // Pointer (not Array) and the arrayLength fallback
+        // returned null.
+        Long castLen = castSourceSize(v, visited);
+        if (castLen != null) return castLen;
+        // R-NEW-4.2: walk one hop through an Assign
+        // chain. The C-style pattern
+        //   `p = q; q = (T*)alloca(N);`
+        // goes Assign → Assign → Cast → Call, and the
+        // first hop (`p = q`) has no Cast source for the
+        // round above to chase. Recurse on the Assign's
+        // source so the chain terminates at the Call.
+        Long assignLen = assignSourceSize(v, visited);
+        if (assignLen != null) return assignLen;
+        // R617 (2026-11-17): the address-of cell model. A load
+        // through a pointer that was initialised with `&x` reads
+        // x's cell, so the loaded value has x's size. Without this
+        // hop the Juliet CWE805_struct family (Flow Variant
+        // 32/41/44/45/51: "two pointers to the same value inside
+        // one function") resolved to UNKNOWN_BOUND and every
+        // access through the merged pointer was silently treated
+        // as in-bounds.
+        Long cellLen = addressCellSize(v, visited);
+        if (cellLen != null) return cellLen;
+        // R363: walk one hop through a GetElementPtr
+        // struct-field projection. The C-style pattern
+        //   `struct S { T f[N]; ... } s; ... p = s.f;`
+        // lowers to a GEP with base `s` and indices
+        // `[0]`. The GEP target's `v.type()` is
+        // `Pointer-to-T` (not `T[N]`), so the
+        // arrayLength fallback below returns `null`. The
+        // GEP-aware path looks at the base's struct
+        // layout, projects the indexed field, and
+        // returns the field's element count (or byte
+        // size for non-array fields). This is the fix
+        // for the CWE-121/CWE-122 wchar_t_type_overrun
+        // 36-FP-per-CWE bucket, where the pre-R363 code
+        // fell through to R49's struct-total bound
+        // (32 bytes for the wchar_t_type_overrun struct
+        // instead of the 16-element / 64-byte
+        // `charFirst` field).
+        Long gepLen = gepSourceSize(v, visited);
+        if (gepLen != null) return gepLen;
+        // R615 (2026-11-17): a MERGED pointer has no single
+        // definition, so none of the lookups above can answer for
+        // it. Resolve it from the phi's incoming definitions.
+        Long phiLen = phiSourceSize(v, visited);
+        if (phiLen != null) return phiLen;
+        // Last resort: the var's TacType may be an array even
+        // after mem2reg stripped the Alloca.
+        Long typeLen = arrayLength(v.type());
+        if (typeLen != null) return typeLen;
+        return UNKNOWN_BOUND;
+    }
+
+    /**
+     * R615 (2026-11-17): resolve the size of a PHI (merge) variable
+     * from its incoming definitions.
+     *
+     * <p>Why this is needed: a pointer assigned inside a branch and
+     * used after the merge is represented as
+     * {@code data_2 = phi(data_0@entry, data_1@if_then_1)}. The
+     * size tables are keyed by variable name and every one of them
+     * is populated from a single DEFINITION, so none of them can
+     * answer for the phi itself — {@link #sizeOfInternal} fell
+     * through to the declared-type fallback. For a
+     * pointer-to-struct that fallback yields null (the type
+     * carries an ELEMENT size, not a buffer size), so the bound
+     * became {@link #UNKNOWN_BOUND} and every access through the
+     * merged pointer was silently treated as in-bounds.</p>
+     *
+     * <p>Semantics: the merged pointer may hold ANY of the incoming
+     * values depending on the path, so the sound bound is the
+     * SMALLEST incoming bound (the checker then reports "may be
+     * out of bounds" only for accesses that overflow even the
+     * tightest incoming buffer). Incoming values whose size cannot
+     * be resolved are SKIPPED — an unresolved incoming means
+     * "unknown", never "zero".</p>
+     *
+     * <p>Each incoming is resolved with its own copy of the cycle
+     * guard so that one branch's exploration cannot mark a var as
+     * visited for a sibling branch.</p>
+     */
+    private Long phiSourceSize(TacOperand.TacVar v,
+                                java.util.Set<String> visited) {
+        if (ownerFn == null) return null;
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Phi phi)) continue;
+                if (!(phi.target() instanceof TacOperand.TacVar dst)) continue;
+                if (!dst.name().equals(v.name())
+                        || dst.version() != v.version()) {
+                    continue;
+                }
+                long best = UNKNOWN_BOUND;
+                for (TacInstruction.Phi.Incoming inc : phi.incoming()) {
+                    if (!(inc.source() instanceof TacOperand.TacVar iv)) {
+                        continue;
+                    }
+                    long sz = sizeOfInternal(iv, new java.util.HashSet<>(visited));
+                    if (sz == UNKNOWN_BOUND || sz <= 0) continue;
+                    if (sz < best) best = sz;
+                }
+                if (best == UNKNOWN_BOUND) return null;
+                return best;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R617 (2026-11-17): resolve the size of a value that was loaded
+     * through a pointer naming a named object.
+     *
+     * <p>The pattern (Juliet's CWE805_struct "two pointers to the
+     * same value" flow variants):</p>
+     * <pre>
+     *   twoIntsStruct  *data;
+     *   twoIntsStruct **dataPtr1 = &amp;data;
+     *   twoIntsStruct **dataPtr2 = &amp;data;
+     *   {
+     *     twoIntsStruct *data = *dataPtr1;
+     *     data = dataBadBuffer;          // 50 elements
+     *     *dataPtr1 = data;               // writes data's cell
+     *   }
+     *   {
+     *     twoIntsStruct *data = *dataPtr2;   // reads data's cell
+     *     for (i = 0; i &lt; 100; i++) data[i] = source[i];  // OOB
+     *   }
+     * </pre>
+     *
+     * <p>The second block's {@code data} is a {@code Load} through
+     * {@code dataPtr2}, and {@code dataPtr2} designates the object
+     * {@code data}. The object was last written through
+     * {@code dataPtr1} — also a pointer to {@code data} — so the
+     * loaded value is whatever was stored into that cell. This hop
+     * walks exactly that chain: Load address → designated object →
+     * stored value → its size.</p>
+     *
+     * <p>Conservative: when the cell holds several candidate values
+     * the SMALLEST resolvable bound wins (same convention as
+     * {@link #phiSourceSize}), so a cell that may hold a small buffer
+     * is treated as a small buffer.</p>
+     */
+    private Long addressCellSize(TacOperand.TacVar v,
+                                 java.util.Set<String> visited) {
+        if (ownerFn == null) return null;
+        AddressCells cells = cells();
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Load ld)) continue;
+                if (!(ld.target() instanceof TacOperand.TacVar dst)) continue;
+                if (!dst.name().equals(v.name())
+                        || dst.version() != v.version()) {
+                    continue;
+                }
+                String object = cells.designatedObject(ld.address());
+                if (object == null) continue;
+                long best = UNKNOWN_BOUND;
+                for (TacOperand.TacVar value : cells.cellValues(object)) {
+                    long sz = sizeOfInternal(value, visited);
+                    if (sz == UNKNOWN_BOUND || sz <= 0) continue;
+                    if (sz < best) best = sz;
+                }
+                if (best != UNKNOWN_BOUND) return best;
+            }
+        }
+        return null;
+    }
+
+    /** Look up the size via a single Assign hop. The
+     *  Assign's source must be a TacVar; we recurse into
+     *  the source to continue the chain. R-NEW-4.2. */
+    private Long assignSourceSize(TacOperand.TacVar v,
+                                  java.util.Set<String> visited) {
+        if (ownerFn == null) return null;
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()
+                        && asg.source() instanceof TacOperand.TacVar srcVar) {
+                    // Recurse into the source so the chain
+                    // walks through more Cast / Assign hops.
+                    long rec = sizeOfInternal(srcVar, visited);
+                    if (rec != UNKNOWN_BOUND) return rec;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** R363: look up the size via a single GetElementPtr
+     *  struct-field projection. The GEP base is a TacVar
+     *  whose type is a {@link TacType.Struct}; the GEP
+     *  {@code indices[0]} (when present and a constant
+     *  integer) names a field index. Returns the projected
+     *  field's element count for arrays (e.g. 16 for
+     *  {@code wchar_t[16]}) or the byte size for non-array
+     *  fields. Falls back to {@code null} when the GEP
+     *  base type is not a struct, when the index is
+     *  symbolic, or when the field lookup fails. */
+    private Long gepSourceSize(TacOperand.TacVar v,
+                                java.util.Set<String> visited) {
+        if (ownerFn == null) return null;
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.GetElementPtr)) {
+                    continue;
+                }
+                TacInstruction.GetElementPtr gep =
+                        (TacInstruction.GetElementPtr) ins;
+                TacOperand.TacVar dst = null;
+                if (gep.target() instanceof TacOperand.TacVar) {
+                    dst = (TacOperand.TacVar) gep.target();
+                }
+                if (dst == null
+                        || !dst.name().equals(v.name())
+                        || dst.version() != v.version()) {
+                    continue;
+                }
+                if (!(gep.base() instanceof TacOperand.TacVar)) {
+                    continue;
+                }
+                TacOperand.TacVar baseVar =
+                        (TacOperand.TacVar) gep.base();
+                {
+                    // The base's struct type. Try
+                    // sizeOfInternal first to chase an
+                    // Assign / Cast chain; if that
+                    // returns UNKNOWN_BOUND the base
+                    // type isn't directly known, so
+                    // fall back to the baseVar's
+                    // declared type.
+                    TacType baseType = baseVar.type();
+                    if (baseType == null) return null;
+                    // R363: explicit cast — Java 17 doesn't
+                    // support unconditional-pattern
+                    // `instanceof TacType.Struct s` (that
+                    // requires Java 21+). Profile rule:
+                    // use explicit cast.
+                    TacType.Struct structType = null;
+                    if (baseType instanceof TacType.Struct) {
+                        structType = (TacType.Struct) baseType;
+                    } else {
+                        return null;
+                    }
+                    int fieldIdx = -1;
+                    if (gep.indices().isEmpty()) {
+                        fieldIdx = 0;   // bare GEP = first field
+                    } else {
+                        TacOperand idx0 = gep.indices().get(0);
+                        // R363: use the existing asConstValue
+                        // helper (line 317) which already
+                        // boxes primitive Number values to
+                        // Long. Going through the helper
+                        // also handles the TacConst.value()
+                        // == null case (the helper returns
+                        // null for that).
+                        Long constIdx = asConstValue(idx0);
+                        if (constIdx != null) {
+                            fieldIdx = (int) constIdx.longValue();
+                        } else {
+                            // Symbolic index: bail.
+                            // (Real-world code with
+                            // `arr[loopvar].field` would
+                            // need a range analysis here;
+                            // R363 covers the common
+                            // constant-0 case.)
+                            return null;
+                        }
+                    }
+                    if (fieldIdx < 0 || fieldIdx >= structType.fields().size()) {
+                        return null;
+                    }
+                    TacType fieldType = structType.fields().get(fieldIdx);
+                    // The OOB checker compares
+                    // `concreteSize > bound` and
+                    // `concreteSize` is in bytes. The
+                    // checkCallSize caller will
+                    // multiply by pointee size for
+                    // R200 sourceName emission, but
+                    // the FORWARD fire threshold uses
+                    // element count (the pre-R362
+                    // semantics). We return the
+                    // element count for arrays; the
+                    // byte size for non-array fields
+                    // (so the forward threshold
+                    // doesn't over-fire on `p.field`
+                    // where p is a wchar_t*).
+                    if (fieldType instanceof TacType.Array) {
+                        TacType.Array arr = (TacType.Array) fieldType;
+                        return Math.max(1, arr.length());
+                    }
+                    return (long) fieldType.sizeBytes();
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Look up the size of the source of a Cast that
+     *  produced {@code v}, recursing through a single
+     *  Assign hop so {@code p = q; q = (T*) call}
+     *  resolves to {@code call}'s size. R-NEW-4.1. */
+    private Long castSourceSize(TacOperand.TacVar v,
+                                 java.util.Set<String> visited) {
+        if (ownerFn == null) return null;
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    TacOperand src = ca.source();
+                    if (src instanceof TacOperand.TacVar srcVar) {
+                        // R615 (2026-11-17): the exact-SSA size wins
+                        // over the bare-name one. Without it, a
+                        // function with two same-shaped allocations
+                        // (`ALLOCA(50*sizeof(S))` and
+                        // `ALLOCA(100*sizeof(S))`) resolved every
+                        // chain through the SECOND call result to
+                        // the FIRST call's size.
+                        Long exact = sizesBySsa.get(ssaKey(srcVar));
+                        if (exact != null) return exact;
+                        Long s = sizesByName.get(srcVar.name());
+                        if (s != null) return s;
+                        Long via = pointsToByName.get(srcVar.name());
+                        if (via != null) return via;
+                        // Recurse one hop so `p = (T*) q; q = ...`
+                        // still finds the underlying size.
+                        Long rec = sizeOfInternal(srcVar, visited);
+                        if (rec != UNKNOWN_BOUND) return rec;
+                    }
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Diagnostic: dump everything we know about a given
+     *  var name. */
+    String debugInfo(String name) {
+        // R412: debug helper accepts a bare name (no version);
+        // pick the first ssaKey with that base name so the
+        // diagnostic surfaces a real value when one exists.
+        Long s = null;
+        Long p = null;
+        for (var e : sizesByName.entrySet()) {
+            int idx = e.getKey().lastIndexOf('_');
+            String base = (idx > 0) ? e.getKey().substring(0, idx) : e.getKey();
+            if (base.equals(name)) { s = e.getValue(); break; }
+        }
+        for (var e : pointsToByName.entrySet()) {
+            int idx = e.getKey().lastIndexOf('_');
+            String base = (idx > 0) ? e.getKey().substring(0, idx) : e.getKey();
+            if (base.equals(name)) { p = e.getValue(); break; }
+        }
+        return "name=" + name
+                + " sizesByName=" + s
+                + " pointsToByName=" + p;
+    }
+}

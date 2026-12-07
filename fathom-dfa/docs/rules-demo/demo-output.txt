@@ -1,0 +1,86 @@
+﻿
+========================================================
+ fathom-rules �� fathom-dfa end-to-end demo
+========================================================
+
+loaded rule set:
+  7 taint rule(s):
+    - SqlInjection [type=SqlInjection, severity=CRITICAL, cwe=CWE-89]
+    - LdapInjection [type=LdapInjection, severity=CRITICAL, cwe=CWE-90]
+    - OsCommandInjection [type=CommandInjection, severity=CRITICAL, cwe=CWE-78]
+    - FormatString [type=FormatString, severity=HIGH, cwe=CWE-134]
+    - PathTraversal [type=PathTraversal, severity=HIGH, cwe=CWE-22]
+    - ProcessControl [type=ProcessControl, severity=HIGH, cwe=CWE-114]
+    - Taint [type=Taint, severity=MEDIUM, cwe=null]
+  1 flow rule(s):
+    - SqlInjectionViaCopy [through=4 without=0 guard=parameterised]
+  10 shared family(ies):
+    - taint.sources (56 members)
+    - taint.sinks (73 members)
+    - format-string.sinks (17 members)
+    - command.sinks (22 members)
+    - sql.sinks (10 members)
+    - ldap.sinks (8 members)
+    - file-path.sinks (14 members)
+    - process-control.sinks (21 members)
+    - path-sanitizers (4 members)
+    - taint.propagators (14 members)
+
+rule-driven registry: 8 checker(s):
+  - Taint
+  - SqlInjection
+  - LdapInjection
+  - OsCommandInjection
+  - FormatString
+  - PathTraversal
+  - ProcessControl
+  - SqlInjectionViaCopy
+
+[CWE-89-bad] 2 finding(s):
+    [CRITICAL] SqlInjection in bad@<unknown>: Tainted value flows into executeQuery
+    [HIGH] SqlInjectionViaCopy in bad@<unknown>: Tainted value flows into executeQuery
+    [OK] expected fire, got 2
+
+[CWE-89-goodSink] 0 finding(s):
+    [OK] expected silent, got 0
+
+[CWE-78-bad] 2 finding(s):
+    [HIGH] TAINT_FLOW in bad@<unknown>: Tainted value flows into system
+    [CRITICAL] OsCommandInjection in bad@<unknown>: Tainted value flows into system
+    [OK] expected fire, got 2
+
+[CWE-78-goodSink] 0 finding(s):
+    [OK] expected silent, got 0
+
+[CWE-134-bad] 2 finding(s):
+    [HIGH] TAINT_FLOW in bad@<unknown>: Tainted format string flows into printf
+    [HIGH] FormatString in bad@<unknown>: Tainted format string flows into printf
+    [OK] expected fire, got 2
+
+[CWE-134-goodSink] 0 finding(s):
+    [OK] expected silent, got 0
+
+[CWE-22-bad] 2 finding(s):
+    [HIGH] TAINT_FLOW in bad@<unknown>: Tainted value flows into fopen
+    [HIGH] PathTraversal in bad@<unknown>: Tainted value flows into fopen
+    [OK] expected fire, got 2
+
+[CWE-22-goodSink] 0 finding(s):
+    [OK] expected silent, got 0
+
+[CWE-90-bad] 2 finding(s):
+    [HIGH] TAINT_FLOW in bad@<unknown>: Tainted value flows into ldap_simple_bind_s
+    [CRITICAL] LdapInjection in bad@<unknown>: Tainted value flows into ldap_simple_bind_s
+    [OK] expected fire, got 2
+
+[CWE-114-bad] 2 finding(s):
+    [HIGH] TAINT_FLOW in bad@<unknown>: Tainted value flows into LoadLibrary
+    [HIGH] ProcessControl in bad@<unknown>: Tainted value flows into LoadLibrary
+    [OK] expected fire, got 2
+
+[benign] 0 finding(s):
+    [OK] expected silent, got 0
+
+========================================================
+ summary: 11 pass, 0 fail
+========================================================

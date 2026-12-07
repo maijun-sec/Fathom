@@ -1,0 +1,13 @@
+{
+  "kind": "BUFFER_OVERFLOW",
+  "severity": "HIGH",
+  "message": "Array index out of bounds in main",
+  "functionName": "main",
+  "file": "src/example.c",
+  "startLine": 12,
+  "startColumn": 5,
+  "endLine": 12,
+  "endColumn": 17,
+  "sourcePreview": "int p[argc] = 1;",
+  "counterexample": "index=10, size=4"
+}

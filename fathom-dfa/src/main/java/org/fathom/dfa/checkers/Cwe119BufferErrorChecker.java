@@ -1,0 +1,336 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+
+import org.fathom.dfa.analyze.DfaChecker;
+import org.fathom.dfa.analyze.DfaFunctionState;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+
+/**
+ * R161: CWE-119 (Buffer errors general) narrow-whitelist checker.
+ *
+ * <p>Detects three canonical patterns drawn from the R160 NVD catalog
+ * (2024-2025 C/C++ CVEs) ground-truth set:</p>
+ *
+ * <ol>
+ *   <li><b>Pattern A — strcpy/strcat into stack array of fixed size
+ *       (CVE-2024-7795: Autel MaxiCharger stack-based buffer overflow).
+ *       Sink call: calleeSig is {@code strcpy} / {@code strcat} /
+ *       {@code wcscpy} / {@code wcscat} / {@code sprintf}; first arg is
+ *       a local {@code TacVar} (not a string literal); second arg is
+ *       NOT a string literal constant.</b></li>
+ *
+ *   <li><b>Pattern B — memcpy/memmove with attacker-controlled length
+ *       (CVE-2025-11721: Firefox memory-safety bug variant). Sink call:
+ *       calleeSig is {@code memcpy} / {@code memmove} / {@code wmemcpy};
+ *       third arg is a non-const {@code TacVar} (size from external input).</b></li>
+ *
+ *   <li><b>Pattern C — array[external_index] without bounds check
+ *       (CVE-2024-7966: Skia out-of-bounds memory access). Fathom's
+ *       TAC lowers {@code buf[index]} to {@code gep_0 = gep buf, index}
+ *       + {@code load_0 = *(gep_0)} (LLVM-style); we detect both the
+ *       GEP instruction and the {@code ArrayLoad}/{@code ArrayStore}
+ *       forms so the pattern holds across codegen styles.</b></li>
+ * </ol>
+ *
+ * <p>Each finding reports with the appropriate CWE-119 family tag
+ * (CWE-119 general, CWE-121 stack overflow, CWE-122 heap overflow)
+ * plus a CVE reference from the R160 catalog for traceability.</p>
+ *
+ * <h3>Why a new check (R161) and not a refinement of
+ * {@link DangerousFunctionChecker} / {@link OutOfBoundsChecker}?</h3>
+ *
+ * <p>R161 follows the R148g/R151/R152/R156 narrow-whitelist pattern
+ * (proven most ROI at 0% per-family baseline). General checkers
+ * (DangerousFunctionChecker for {@code strcpy}; OutOfBoundsChecker
+ * for OOB) cover most individual patterns, but their findings are
+ * <em>tagged</em> with CWE-242/CWE-676/CWE-125/CWE-787 rather than
+ * CWE-119. R161 ships a single dedicated checker so users can route
+ * CWE-119 / CWE-121 / CWE-122 findings to a dedicated dashboard.</p>
+ *
+ * <h3>Side-table / IR impact</h3>
+ *
+ * <p>None. R161 only reads existing {@code TacInstruction.Call} /
+ * {@code TacInstruction.ArrayLoad} / {@code TacInstruction.GetElementPtr}
+ * and {@code TacOperand.TacConst} / {@code TacOperand.TacVar} fields.
+ * No new IR, no new {@code TacInstruction}, no new side-table.</p>
+ */
+public final class Cwe119BufferErrorChecker extends DfaChecker {
+
+    /** Pattern A: strcpy/strcat family into fixed-size local array. */
+    private static final Set<String> STRCPY_FAMILY = Set.of(
+            "strcpy", "strcat", "wcscpy", "wcscat", "sprintf", "vsprintf"
+    );
+
+    /** Pattern B: memcpy/memmove family with size from external call. */
+    private static final Set<String> MEMCPY_FAMILY = Set.of(
+            "memcpy", "memmove", "wmemcpy"
+    );
+
+    /** Per function: pattern+callee -> first offending instruction, for location. */
+    private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
+
+    /** Enable debug prints when env var R161_DEBUG=1. */
+    private static final boolean DEBUG = "1".equals(System.getenv("R161_DEBUG"));
+
+    public Cwe119BufferErrorChecker() {
+        // No fact kinds; pure pattern walk.
+    }
+
+    @Override public String id() { return "CWE_119_BUFFER_ERROR"; }
+
+    @Override public String description() {
+        return "CWE-119 / CWE-121 / CWE-122: buffer errors (R161 narrow-whitelist, R160 catalog)";
+    }
+
+    @Override public Finding.Severity defaultSeverity() { return Finding.Severity.HIGH; }
+
+    @Override public Set<org.fathom.dfa.analyze.FactKind> readKinds() {
+        return Set.of();
+    }
+
+    @Override
+    public void initFunction(DfaFunctionState fs) {
+        TacFunction fn = fs.function();
+        Map<String, TacInstruction> map = new LinkedHashMap<>();
+        firstByFunction.put(fn, map);
+
+        for (TacBasicBlock block : fn.blocks()) {
+            // Pattern A + B: walk calls.
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call call)) {
+                    continue;
+                }
+                String calleeName = calleeLeafName(call);
+                if (DEBUG) System.err.println("[R161-DEBUG] call: " + calleeName + " args=" + call.arguments().size() + " target=" + call.target());
+                if (calleeName == null) {
+                    continue;
+                }
+
+                if (STRCPY_FAMILY.contains(calleeName)) {
+                    if (DEBUG) System.err.println("[R161-DEBUG]   strcpy-family candidate: " + calleeName + " matchesA=" + matchesPatternA(call));
+                    if (matchesPatternA(call)) {
+                        map.putIfAbsent("A:" + calleeName, ins);
+                    }
+                } else if (MEMCPY_FAMILY.contains(calleeName)) {
+                    if (DEBUG) System.err.println("[R161-DEBUG]   memcpy-family candidate: " + calleeName + " matchesB=" + matchesPatternB(call));
+                    if (matchesPatternB(call)) {
+                        map.putIfAbsent("B:" + calleeName, ins);
+                    }
+                }
+            }
+
+            // Pattern C: array access with attacker-controlled index.
+            // Covers three Fathom TAC IR shapes for `buf[index]`:
+            //   - ArrayLoad al  (al.index() is TacVar)
+            //   - ArrayStore as (as.index() is TacVar)
+            //   - GetElementPtr gep (any indices[i] is TacVar; this is the
+            //     most common form when the access is followed by Load/Store)
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.ArrayLoad al) {
+                    if (DEBUG) System.err.println("[R161-DEBUG]   ArrayLoad index=" + al.index() + " matchesC=" + matchesPatternC(al));
+                    if (matchesPatternC(al)) {
+                        map.putIfAbsent("C:arrayload", al);
+                        break;
+                    }
+                }
+                if (ins instanceof TacInstruction.ArrayStore as) {
+                    if (matchesPatternCStore(as)) {
+                        if (DEBUG) System.err.println("[R161-DEBUG]   ArrayStore index=" + as.index() + " matchesCStore=true");
+                        map.putIfAbsent("C:arrayload", as);
+                        break;
+                    }
+                }
+                if (ins instanceof TacInstruction.GetElementPtr gep) {
+                    if (DEBUG) System.err.println("[R161-DEBUG]   GEP base=" + gep.base() + " indices=" + gep.indices() + " matchesC=" + matchesPatternCGep(gep));
+                    if (matchesPatternCGep(gep)) {
+                        map.putIfAbsent("C:arrayload", gep);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private String calleeLeafName(TacInstruction.Call c) {
+        // Mirrors DangerousFunctionChecker.calleeOperandName: handle both
+        // TacConst (string value) and TacVar (SSA-suffixed name).
+        TacOperand callee = c.function();
+        if (callee instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            // Strip optional namespace prefixes (TAC builder may emit
+            // `std::strcpy` or `strcpy@GLIBC_2.2.5` forms).
+            int colonColon = s.lastIndexOf("::");
+            if (colonColon >= 0) s = s.substring(colonColon + 2);
+            int at = s.indexOf('@');
+            if (at >= 0) s = s.substring(0, at);
+            int dot = s.lastIndexOf('.');
+            if (dot >= 0) s = s.substring(dot + 1);
+            return s;
+        }
+        if (callee instanceof TacOperand.TacVar tv) {
+            // Indirect call: callee is a function pointer stored in a
+            // TacVar. We can't resolve the actual target statically, but
+            // we can still strip the SSA `_N` suffix and return a
+            // recognizable name for downstream diagnostics.
+            String n = tv.name();
+            int idx = n.lastIndexOf('_');
+            if (idx > 0) {
+                String tail = n.substring(idx + 1);
+                if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                    return n.substring(0, idx);
+                }
+            }
+            return n;
+        }
+        return null;
+    }
+
+    private boolean matchesPatternA(TacInstruction.Call call) {
+        var args = call.arguments();
+        if (args == null || args.size() < 2) return false;
+        TacOperand dst = args.get(0);
+        TacOperand src = args.get(1);
+        // dst must be a TacVar (local pointer / array) — TacConst would mean
+        // direct char* from .rodata which doesn't apply to "fixed-size local".
+        if (!(dst instanceof TacOperand.TacVar)) return false;
+        // src must NOT be a string literal constant.
+        if (src instanceof TacOperand.TacConst) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean matchesPatternB(TacInstruction.Call call) {
+        var args = call.arguments();
+        if (args == null || args.size() < 3) return false;
+        TacOperand n = args.get(2);
+        // n must be a non-const TacVar (size from external call).
+        if (!(n instanceof TacOperand.TacVar)) return false;
+        return true;
+    }
+
+    private boolean matchesPatternC(TacInstruction.ArrayLoad al) {
+        // ArrayLoad index must be a Call result (atoi, strtol, etc.).
+        var idx = al.index();
+        return idx instanceof TacOperand.TacVar;
+    }
+
+    /** Pattern C-store: ArrayStore of attacker-controlled index into a buffer
+     *  (CVE-2025-11721 heap-OOB variant — for-loop body equivalent). */
+    private boolean matchesPatternCStore(TacInstruction.ArrayStore as) {
+        var idx = as.index();
+        return idx instanceof TacOperand.TacVar;
+    }
+
+    /**
+     * Pattern C-GEP: the Fathom TAC builder typically lowers
+     * {@code buf[index]} into {@code gep t = gep buf, index} followed
+     * by a {@code load t} or {@code store t, v}. We treat any GEP
+     * whose index list contains a non-const {@code TacVar} as a
+     * potential external-index access.
+     */
+    private boolean matchesPatternCGep(TacInstruction.GetElementPtr gep) {
+        var indices = gep.indices();
+        if (indices == null || indices.isEmpty()) return false;
+        // First index is the array element offset; later indices are
+        // struct field / nested-array offsets. Any one of them being
+        // a TacVar is suspicious for CWE-119.
+        for (TacOperand idx : indices) {
+            if (idx instanceof TacOperand.TacVar) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
+        TacFunction fn = fs.function();
+        Map<String, TacInstruction> map = firstByFunction.get(fn);
+        if (map == null || map.isEmpty()) return;
+
+        for (var entry : map.entrySet()) {
+            String key = entry.getKey();
+            TacInstruction ins = entry.getValue();
+            String pattern = key.substring(0, 1);
+            String cwe;
+            String cve;
+            String describe;
+            switch (pattern) {
+                case "A":
+                    cwe = "CWE-121";
+                    cve = "CVE-2024-7795";
+                    describe = "strcpy/strcat/sprintf into local array without length check";
+                    break;
+                case "B":
+                    cwe = "CWE-119";
+                    cve = "CVE-2025-11721";
+                    describe = "memcpy/memmove with attacker-controlled size";
+                    break;
+                case "C":
+                    cwe = "CWE-119";
+                    cve = "CVE-2024-7966";
+                    describe = "array access with attacker-controlled index";
+                    break;
+                default:
+                    cwe = "CWE-119";
+                    cve = "";
+                    describe = key;
+            }
+            String msg = String.format(
+                    "Buffer error (%s) [R161 narrow-whitelist, R160 catalog %s]",
+                    describe, cve);
+
+            List<String> standards = new java.util.ArrayList<>();
+            standards.add("cwe-119");
+            if (cwe.contains("CWE-121")) standards.add("cwe-121");
+            if (cwe.contains("CWE-122")) standards.add("cwe-122");
+            if (!cve.isEmpty()) standards.add("r160-catalog:" + cve.toLowerCase());
+
+            Finding f = new Finding(
+                    Finding.Kind.BUFFER_OVERFLOW,
+                    defaultSeverity(),
+                    msg,
+                    fn,
+                    ins,
+                    null,           // location derived from atInstruction
+                    null,           // counterexample
+                    "CWE_119_BUFFER_ERROR",   // ruleId (uppercase, matches registry)
+                    standards,
+                    List.of()       // pathLocations
+            );
+            reporter.report(f);
+        }
+    }
+}

@@ -1,0 +1,219 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.fathom.dfa.analyze.AnalysisEngine;
+import org.fathom.dfa.analyze.Checker;
+import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.InMemoryGlobalTACStore;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+import org.junit.jupiter.api.Test;
+
+/**
+ * R161: CWE-119 / CWE-121 / CWE-122 narrow-whitelist checker.
+ *
+ * <p>Detects three canonical patterns from the R160 NVD catalog:</p>
+ * <ol>
+ *   <li><b>Pattern A</b> — strcpy/strcat/sprintf into local array
+ *       (CVE-2024-7795: Autel stack-based buffer overflow).</li>
+ *   <li><b>Pattern B</b> — memcpy/memmove with attacker-controlled length
+ *       (CVE-2025-11721: Firefox memory-safety bug variant).</li>
+ *   <li><b>Pattern C</b> — array access with external index
+ *       (CVE-2024-7966: Skia out-of-bounds memory access).
+ *       Covers both ArrayLoad and ArrayStore.</li>
+ * </ol>
+ *
+ * <p>Each test exercises a single CVE-grounded pattern in isolation,
+ * plus a regression-guard test for a properly-bounded memcpy.</p>
+ */
+class Cwe119BufferErrorCheckerTest {
+
+    private static final String RULE = "CWE_119_BUFFER_ERROR";
+
+    private static GlobalTACStore storeOf(String src) {
+        InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
+        s.register(new TacBuilder().build(TacDemo.parse(src)), "test.c");
+        return s;
+    }
+
+    private static int runAndCount(String src) {
+        GlobalTACStore store = storeOf(src);
+        FindingReporter reporter = new FindingReporter();
+        CheckerRegistry reg = CheckerRegistry.builder()
+                .addClass(Cwe119BufferErrorChecker.class)
+                .build();
+        new AnalysisEngine(store, reg, reporter).run();
+        int n = 0;
+        for (Finding f : reporter.findings()) {
+            if (RULE.equals(f.ruleId())) n++;
+        }
+        return n;
+    }
+
+    @Test
+    void checkerIsRegistered() {
+        CheckerRegistry r = CheckerRegistry.builder()
+                .addClass(Cwe119BufferErrorChecker.class)
+                .build();
+        assertEquals(1, r.size());
+        Checker c = r.checkers().get(0);
+        assertEquals("CWE_119_BUFFER_ERROR", c.id());
+        assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
+    }
+
+    /**
+     * Pattern A: strcpy into local array fires.
+     * Mirrors CVE-2024-7795 (Autel MaxiCharger stack overflow).
+     */
+    @Test
+    void patternAStrcpyIntoLocalArrayFires() {
+        String src = "#include <string.h>\n"
+                   + "int bad(const char *input) {\n"
+                   + "    char token[32];\n"
+                   + "    strcpy(token, input);\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected at least one CWE_119_BUFFER_ERROR finding for strcpy "
+                + "into local array, got " + n);
+    }
+
+    /**
+     * Pattern A negative: strcpy with string-literal source should NOT fire,
+     * because the source is a compile-time constant and cannot overflow the
+     * destination.
+     */
+    @Test
+    void patternAStrcpyWithLiteralSourceDoesNotFire() {
+        String src = "#include <string.h>\n"
+                   + "int ok(void) {\n"
+                   + "    char token[32];\n"
+                   + "    strcpy(token, \"hello\");\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected no CWE_119_BUFFER_ERROR finding for strcpy with "
+                + "compile-time literal source, got " + n);
+    }
+
+    /**
+     * Pattern B: memcpy with attacker-controlled size fires.
+     * Mirrors CVE-2025-11721 (Firefox memory-safety bug variant).
+     */
+    @Test
+    void patternBMemcpyWithVarSizeFires() {
+        String src = "#include <string.h>\n"
+                   + "int bad(unsigned char *data, size_t n) {\n"
+                   + "    unsigned char buffer[64];\n"
+                   + "    memcpy(buffer, data, n);\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected at least one CWE_119_BUFFER_ERROR finding for "
+                + "memcpy with variable size, got " + n);
+    }
+
+    /**
+     * Pattern C: ArrayLoad with attacker-controlled index fires.
+     * Mirrors CVE-2024-7966 (Skia out-of-bounds memory access).
+     */
+    @Test
+    void patternCArrayLoadWithVarIndexFires() {
+        String src = "int bad(unsigned char *buf, int index) {\n"
+                   + "    return buf[index];\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected at least one CWE_119_BUFFER_ERROR finding for "
+                + "ArrayLoad with variable index, got " + n);
+    }
+
+    /**
+     * Pattern C-store: ArrayStore with attacker-controlled index fires.
+     * Same CVE family as ArrayLoad — covers for-loop body equivalents
+     * where the attacker controls the write index.
+     */
+    @Test
+    void patternCArrayStoreWithVarIndexFires() {
+        String src = "int bad(unsigned char *buf, int index, unsigned char val) {\n"
+                   + "    buf[index] = val;\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected at least one CWE_119_BUFFER_ERROR finding for "
+                + "ArrayStore with variable index, got " + n);
+    }
+
+    /**
+     * Regression guard: a function with no calls/array access must not fire.
+     */
+    @Test
+    void noFireForTrivialFunction() {
+        String src = "int ok(int x) {\n"
+                   + "    int y = x + 1;\n"
+                   + "    return y;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected no CWE_119_BUFFER_ERROR finding for trivial "
+                + "arithmetic function, got " + n);
+    }
+
+    /**
+     * Sanity: build the program directly (without checker registry)
+     * to confirm the test harness can parse the C source.
+     */
+    @Test
+    void tacBuilderAcceptsAllTestInputs() {
+        String[] inputs = new String[] {
+            "#include <string.h>\n"
+            + "int bad(const char *input) {\n"
+            + "    char token[32];\n"
+            + "    strcpy(token, input);\n"
+            + "    return 0;\n"
+            + "}\n",
+            "#include <string.h>\n"
+            + "int bad(unsigned char *data, size_t n) {\n"
+            + "    unsigned char buffer[64];\n"
+            + "    memcpy(buffer, data, n);\n"
+            + "    return 0;\n"
+            + "}\n"
+        };
+        for (String src : inputs) {
+            TacProgram prog = new TacBuilder().build(TacDemo.parse(src));
+            assertTrue(prog != null && !prog.functions().isEmpty(),
+                    "TacBuilder should produce at least one function");
+        }
+    }
+}

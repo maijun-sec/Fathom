@@ -1,0 +1,295 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.store;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+
+import org.fathom.tac.ir.SourceMap;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+
+/**
+ * In-memory implementation of {@link GlobalTACStore}.
+ *
+ * <p>Functions are deduplicated by content hash; globally by
+ * (name, linkage, init-shape) hash. All state lives in RAM; no disk
+ * I/O is performed.</p>
+ */
+public final class InMemoryGlobalTACStore implements GlobalTACStore {
+
+    // R172b: thread-safe collections so {@link #register} can be called
+    // concurrently from the Fathom-scan TAC build pool without
+    // ConcurrentModificationException. Pre-R172b, the three collections
+    // below were {@link LinkedHashMap}/{@link ArrayList} — a {@code put} on
+    // one thread while another iterates (or {@code resize}s the map's
+    // internal table) trips CME.
+    //
+    // Note: the per-key state inside each map (e.g. the {@code Set} value
+    // in {@link #callGraph}) is still updated via {@code merge}, which
+    // is atomic per key for {@link ConcurrentHashMap}. The
+    // weakly-consistent iterator semantics of CHM mean a reader iterating
+    // {@link #allFunctionIds()} may not see a function that was added
+    // after iteration started; that's the standard CHM contract and is
+    // fine for our use case (callers re-read after all TUs are
+    // registered).
+    private final Map<GlobalFunctionId, TUCatalogEntry> byFunctionId = new ConcurrentHashMap<>();
+    private final List<TUCatalogEntry> tus = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, GlobalFunctionId> contentHashToId = new ConcurrentHashMap<>();
+    private final Map<GlobalFunctionId, Set<GlobalFunctionId>> callGraph = new ConcurrentHashMap<>();
+    /** R172b: {@code volatile} so {@link #catalog()} readers see a fresh value. */
+    private volatile TUCatalog catalog;
+    private final boolean readOnly;
+
+    public InMemoryGlobalTACStore() { this(false); }
+    public InMemoryGlobalTACStore(boolean readOnly) { this.readOnly = readOnly; }
+
+    @Override
+    public TUCatalogEntry register(TacProgram program, String sourceFile) {
+        Objects.requireNonNull(program, "program");
+        Objects.requireNonNull(sourceFile, "sourceFile");
+        if (readOnly) throw new UnsupportedOperationException("read-only");
+
+        TUCatalogEntry entry = new TUCatalogEntry(sourceFile, program, null, 0L);
+        for (TacFunction fn : program.functions()) {
+            String hash = contentHash(fn);
+            // R89: use the function's qualifiedName (C++ namespace
+            // qualified, e.g. "CWE23_..._ifstream_01::bad") as the
+            // GlobalFunctionId symbol. This is the canonical identity
+            // for cross-TU call-graph resolution. Two functions with
+            // the same leaf name but different C++ namespaces (the
+            // Juliet s01 bucket has ..._fopen_01::bad and
+            // ..._ifstream_01::bad side by side) get distinct ids
+            // automatically, so resolveToRealFunction in
+            // GlobalCallGraphBuilder no longer needs to fall back
+            // to filename-path heuristics.
+            //
+            // The legacy bare-name field is still carried for
+            // R86-compat code that matches on it (e.g.
+            // SuppressionRule patterns in AbstractJulietTestRunner).
+            GlobalFunctionId proposed = newId(sourceFile, fn);
+            GlobalFunctionId canonical = contentHashToId.computeIfAbsent(hash, k -> {
+                callGraph.put(proposed, Collections.emptySet());
+                return proposed;
+            });
+            byFunctionId.put(canonical, entry);
+            addCallEdges(canonical, fn, program);
+        }
+        tus.add(entry);
+        catalog = null;
+        return entry;
+    }
+
+    @Override
+    public TUCatalogEntry register(IASTTranslationUnit tu, String sourceFile) {
+        TacProgram program = new TacBuilder().build(tu);
+        return register(program, sourceFile);
+    }
+
+    @Override
+    public Optional<TacFunction> function(GlobalFunctionId id) {
+        TUCatalogEntry e = byFunctionId.get(id);
+        if (e == null) return Optional.empty();
+        for (TacFunction fn : e.program().functions()) {
+            if (newId(e.sourceFile(), fn).equals(id)) return Optional.of(fn);
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    public Optional<SourceMap> sourceMapOf(GlobalFunctionId id) {
+        TUCatalogEntry e = byFunctionId.get(id);
+        if (e == null) return Optional.empty();
+        return Optional.ofNullable(e.program()).map(TacProgram::sourceMap);
+    }
+
+    @Override
+    public Set<GlobalFunctionId> allFunctionIds() {
+        // R614: a sorted set, not the ConcurrentHashMap's key set. The
+        // TUs are parsed by a parallel worker pool, so they are
+        // registered in whatever order the workers finish, and a
+        // ConcurrentHashMap's iteration order depends on the insertion
+        // history. That order decides the order the functions are
+        // analysed in and therefore the order the findings come out
+        // in - so two scans of the same code produced differently
+        // ordered reports.
+        java.util.Set<GlobalFunctionId> out = new java.util.TreeSet<>(
+                java.util.Comparator.comparing(GlobalFunctionId::toString));
+        out.addAll(byFunctionId.keySet());
+        return Collections.unmodifiableSet(out);
+    }
+
+    @Override
+    public List<TUCatalogEntry> allTUs() { return List.copyOf(tus); }
+
+    @Override
+    public Map<GlobalFunctionId, Set<GlobalFunctionId>> callGraph() {
+        return Collections.unmodifiableMap(callGraph);
+    }
+
+    /**
+     * R172b: thread-safe lazy init. The pre-R172b version had a check-then-
+     * act race: two threads could both see {@code catalog == null}, both
+     * build one, both write it back. Double-checked locking on the
+     * {@code volatile catalog} field is the standard fix; we accept that a
+     * stale catalog can be returned for a brief window after a
+     * {@link #register} call (the {@code catalog = null} in register
+     * triggers a re-build on the next call). In practice {@code catalog()}
+     * is only called after all TUs are registered.
+     */
+    @Override
+    public TUCatalog catalog() {
+        TUCatalog c = catalog;
+        if (c == null) {
+            synchronized (this) {
+                c = catalog;
+                if (c == null) {
+                    c = new TUCatalog();
+                    for (Map.Entry<GlobalFunctionId, TUCatalogEntry> e : byFunctionId.entrySet()) {
+                        c.register(e.getValue(), e.getKey());
+                    }
+                    catalog = c;
+                }
+            }
+        }
+        return c;
+    }
+
+    @Override
+    public long diskBytes() { return 0L; }
+
+    @Override
+    public void close() { /* no-op */ }
+
+    private static GlobalFunctionId newId(String sourceFile, TacFunction fn) {
+        // R89: TacFunction.qualifiedName() exists for forward
+        // use by the R89-2 cross-TU work but the IR identity
+        // here is still keyed off the bare fn.name() so every
+        // consumer that matches the bare form (TaintChecker,
+        // MemoryLeakChecker, AbstractJulietTestRunner
+        // .expandFamilyNames) keeps working without a
+        // global refactor. R89-2 will switch the symbol to
+        // fn.qualifiedName() once the qualified-name-driven
+        // taint / leak resolution is in place.
+        return new GlobalFunctionId("file:" + sourceFile, fn.name());
+    }
+
+    /** SHA-256 of the canonical instruction list. */
+    static String contentHash(TacFunction fn) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            for (TacBasicBlockExt b : sortedBlocks(fn)) {
+                md.update(b.label.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                for (TacInstruction ins : b.instructions) {
+                    md.update(ins.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    md.update((byte) "\n".charAt(0));
+                }
+                md.update((byte) 0);
+            }
+            return HexFormat.of().formatHex(md.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static List<TacBasicBlockExt> sortedBlocks(TacFunction fn) {
+        List<TacBasicBlockExt> out = new ArrayList<>();
+        fn.blocks().forEach(b -> out.add(new TacBasicBlockExt(b.label(), b.instructions())));
+        out.sort((x, y) -> x.label.compareTo(y.label));
+        return out;
+    }
+
+    private record TacBasicBlockExt(String label, List<TacInstruction> instructions) {}
+
+    private void addCallEdges(GlobalFunctionId caller, TacFunction fn, TacProgram program) {
+        // R614: LinkedHashSet, not HashSet. The call-graph edge set's
+        // iteration order feeds the depth-first walk that computes the
+        // reverse post-order, which is the order the engine analyses
+        // functions in, which is the order the findings come out in.
+        // A HashSet's iteration order is unspecified, so the SARIF
+        // results came out in a different order on every run and every
+        // CI diff was pure noise.
+        Set<GlobalFunctionId> succs = new java.util.LinkedHashSet<>();
+        for (var block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call c) {
+                    extractCallees(c.function(), succs);
+                } else if (ins instanceof TacInstruction.Invoke iv) {
+                    extractCallees(iv.function(), succs);
+                } else if (ins instanceof TacInstruction.VariadicCall vc) {
+                    extractCallees(vc.function(), succs);
+                }
+            }
+        }
+        callGraph.merge(caller, succs, (old, add) -> {
+            // R614: keep the insertion order (see above).
+            Set<GlobalFunctionId> u = new java.util.LinkedHashSet<>(old);
+            u.addAll(add);
+            return u;
+        });
+    }
+
+    private void extractCallees(org.fathom.tac.ir.TacOperand callee,
+                                Set<GlobalFunctionId> succs) {
+        if (callee instanceof org.fathom.tac.ir.TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof String s && !s.isBlank()) {
+                succs.add(new GlobalFunctionId("inline", s));
+            }
+        } else if (callee instanceof org.fathom.tac.ir.TacOperand.TacVar v) {
+            succs.add(new GlobalFunctionId("indirect", v.name()));
+        }
+    }
+
+    public static byte[] serialize(TUCatalogEntry entry) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+            oos.writeObject(entry.program());
+        }
+        return baos.toByteArray();
+    }
+
+    @SuppressWarnings("unchecked")
+    public static TacProgram deserialize(byte[] data) throws IOException, ClassNotFoundException {
+        try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(data))) {
+            return (TacProgram) ois.readObject();
+        }
+    }
+}

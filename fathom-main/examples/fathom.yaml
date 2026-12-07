@@ -1,0 +1,49 @@
+# Minimal fathom-scan configuration.
+#
+# Copy to ./fathom.yaml and edit. Run with:
+#   fathom-scan -c fathom.yaml
+# or override any field on the command line (CLI wins on conflict):
+#   fathom-scan -c fathom.yaml -o /tmp/scan.ndjson -r USE_AFTER_FREE
+
+# What to scan: directory, compile_commands.json, or a single .c/.cpp file.
+input: ./src
+
+# Where the report goes. .json → aggregate; .ndjson → stream; null → stdout.
+output: ./build/fathom-report.ndjson
+
+# TAC cache directory (null = off). Default is ./.fathom-cache if cache: is
+# absent entirely. Set to null to disable caching (slower re-runs).
+cache: ./.fathom-cache
+
+# Worker pool size. 0 = auto (Runtime.availableProcessors()).
+parallelism: 0
+
+# Rules to enable. Empty = all built-in rules. Use NAME or UUID.
+# See USAGE.md for the full list of built-in rule IDs.
+rules: []
+
+# ─── Parser options ────────────────────────────────────────────────
+parser:
+  # C/C++ standard: c11, c++14, c++17, c++20, gnu11, ...
+  languageStandard: c++17
+  # Force-include modeled <stddef.h>, <inttypes.h>, <stdint.h>, etc.
+  useBuiltinHeaders: true
+  # Treat a TU parse failure as fatal. Default false (skip + log).
+  failOnParseError: false
+
+# ─── Pre-defined macros (KEY=VALUE) ───────────────────────────────
+# Overrides builtins like LLONG_MAX, INT_MAX, SIZE_LONG, etc.
+macros:
+  # SIZE_LONG: "8"     # LP64 default; uncomment to force 4 on legacy 32-bit target
+  USE_MY_RUNTIME: "1"
+
+# ─── Additional -I include paths ──────────────────────────────────
+includes:
+  - ./include
+  - ./third_party/headers
+
+# ─── Report output options ────────────────────────────────────────
+output-options:
+  ndjson: true        # true = streaming line-delimited JSON; false = aggregate
+  pretty: false       # pretty-print JSON (auto: on for aggregate, off for NDJSON)
+  logProgress: true   # print progress to stderr

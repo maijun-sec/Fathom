@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-dfa</artifactId>
+    <name>fathom-dfa</name>
+    <description>
+        Global TAC storage (multi-translation-unit) and sparse
+        forward / backward data-flow analyses over the SSA-form IR
+        produced by fathom-tac.
+    </description>
+
+    <properties>
+        <main.class>org.fathom.dfa.DFADemo</main.class>
+    </properties>
+
+    <dependencies>
+        <!--
+            fathom-tac owns the IR types (TacFunction / TacInstruction /
+            TacOperand / TacBasicBlock / TacType / TacProgram / SourceLocation)
+            that every DFA pass operates on. It also transitively pulls in
+            the Eclipse CDT p2 bundle graph via fathom-parser so anything
+            that imports IAST* nodes (VerifyDemo etc.) compiles.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-tac</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-rules</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!--
+            fathom-reporter owns the canonical Finding record
+            and FindingReporter (replaces the old
+            org.fathom.dfa.verify.Finding, which is now removed).
+            The engine emits Finding; the consumer module and
+            style checkers all see the same type.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-reporter</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+
+        <!--
+            z3-turnkey bundles the Z3 SMT solver (com.microsoft.z3.*)
+            as a single fat-jar with native libraries inside. The
+            solver package probes for com.microsoft.z3.Context at
+            runtime; if the class is on the classpath the Z3 path is
+            enabled, otherwise the pure-Java LocalSolver fallback is
+            used. See fathom-dfa/docs/Z3-SETUP.md for details.
+        -->
+        <dependency>
+            <groupId>tools.aqua</groupId>
+            <artifactId>z3-turnkey</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec.maven.plugin.version}</version>
+                <configuration>
+                    <mainClass>${main.class}</mainClass>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <skipTests>false</skipTests>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <!--
+        R607: the corpus gate.
+
+        The ~50 Juliet corpus runners (JulietTestRunnerCwe190,
+        JulietTestRunnerCwe121, ...) are named so that they do NOT
+        match surefire's default includes (`**/Test*.java`,
+        `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java`).
+        The consequence: `mvn test` has NEVER executed them — the
+        real-corpus regression gate did not exist, and the only
+        corpus numbers in the project came from tests that happen to
+        sweep the corpus as a side effect (R449Cwe190FpscandumpTest
+        prints the CWE-190 block, R450Z3QueryCacheTest the CWE-191
+        one).
+
+        This profile adds the corpus runners to the include set so
+        the gate can be run on demand:
+
+            mvn -o -pl fathom-dfa test -Pjuliet
+
+        It is a PROFILE, not the default, because the full sweep
+        takes hours (CWE-78 alone was ~27 min in the 2026-08-14
+        run); the default build must stay fast.
+    -->
+    <profiles>
+        <profile>
+            <id>juliet</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <version>3.2.5</version>
+                        <configuration>
+                            <skipTests>false</skipTests>
+                            <includes>
+                                <include>**/Test*.java</include>
+                                <include>**/*Test.java</include>
+                                <include>**/*Tests.java</include>
+                                <include>**/*TestCase.java</include>
+                                <include>**/JulietTestRunner*.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

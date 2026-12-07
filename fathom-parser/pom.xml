@@ -1,0 +1,423 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                              http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-parser</artifactId>
+    <name>fathom-parser</name>
+    <description>
+        AST parsing layer for fathom. Self-contained: owns the
+        Eclipse CDT p2 bundle download / install / dependency graph so the
+        rest of the project just depends on this module. Exposes a
+        project-level C/C++ parsing facade ({@code CdtProjectParser}) and
+        a single-TU utility ({@code AstParseUtil}) for the rest of the
+        project to consume. The bundled jars propagate transitively to
+        fathom-tac and fathom-main via this module's
+        dependencies block.
+    </description>
+
+    <properties>
+        <!-- entry point used by exec:java and the shaded jar -->
+        <main.class>org.fathom.cdtparser.ParserExample</main.class>
+
+        <!--
+            Eclipse release + p2 build stamp used as a single source of
+            truth for the local-p2-repo layout. Bump these together when
+            migrating to a newer Eclipse release train.
+
+            NOTE: CDT core jumped 8.4 -> 9.3 (MAJOR) when moving from
+            2024-12 to 2026-06. All Eclipse Platform bundles moved to
+            the 2026-06 release train. org.osgi.service.prefs is
+            unchanged (1.1.2 is still the current OSGi spec baseline
+            in the Eclipse SDK).
+        -->
+        <cdt.eclipse.version>2026-06</cdt.eclipse.version>
+        <cdt.p2.build>202606101000</cdt.p2.build>
+
+        <!--
+            Per-bundle version pins. Used both for the dependency
+            declarations in this module and for the local-p2-repo layout
+            (./local-p2-repo/p2/eclipse/plugin/<name>/<version>/).
+        -->
+        <cdt.core.version>9.3.100.202512101642</cdt.core.version>
+        <cdt.core.native.version>6.6.200.202603111352</cdt.core.native.version>
+        <eclipse.core.runtime.version>3.34.200.v20251220-0953</eclipse.core.runtime.version>
+        <eclipse.core.resources.version>3.24.0.v20260518-1150</eclipse.core.resources.version>
+        <eclipse.core.filesystem.version>1.11.400.v20251107-0507</eclipse.core.filesystem.version>
+        <eclipse.core.contenttype.version>3.9.800.v20251105-1620</eclipse.core.contenttype.version>
+        <eclipse.core.expressions.version>3.9.600.v20260514-2026</eclipse.core.expressions.version>
+        <eclipse.core.filebuffers.version>3.8.600.v20260426-1223</eclipse.core.filebuffers.version>
+        <eclipse.core.jobs.version>3.15.800.v20260325-1353</eclipse.core.jobs.version>
+        <eclipse.core.variables.version>3.6.800.v20260427-0433</eclipse.core.variables.version>
+        <eclipse.equinox.common.version>3.20.400.v20260512-1534</eclipse.equinox.common.version>
+        <eclipse.equinox.preferences.version>3.12.100.v20251111-0704</eclipse.equinox.preferences.version>
+        <eclipse.equinox.registry.version>3.12.600.v20250906-0651</eclipse.equinox.registry.version>
+        <eclipse.equinox.app.version>1.7.600.v20251211-1038</eclipse.equinox.app.version>
+        <eclipse.osgi.version>3.24.200.v20260515-1403</eclipse.osgi.version>
+        <eclipse.osgi.services.version>3.12.300.v20250707-1221</eclipse.osgi.services.version>
+        <osgi.service.prefs.version>1.1.2.202109301733</osgi.service.prefs.version>
+        <eclipse.text.version>3.14.700.v20260326-1107</eclipse.text.version>
+        <eclipse.ltk.core.refactoring.version>3.15.200.v20260421-0620</eclipse.ltk.core.refactoring.version>
+    </properties>
+
+    <repositories>
+        <!--
+            Local file-based repository for the pre-downloaded Eclipse CDT
+            bundles. The build downloads the bundles into ${cdt.lib.dir}
+            via maven-antrun-plugin and then mirrors them into
+            ./local-p2-repo so Maven's resolver can find them without
+            contacting the alimaven mirror (which does not host these
+            artifacts). The mirror of choice is set via cdt.mirror and
+            the mirror layout is published by the official Eclipse
+            download site at releases/YYYY-MM/<stamp>/plugins/.
+        -->
+        <repository>
+            <id>local-p2</id>
+            <name>Local Eclipse CDT p2 bundles (pre-downloaded)</name>
+            <url>file://${project.basedir}/local-p2-repo</url>
+            <releases>
+                <enabled>true</enabled>
+                <updatePolicy>never</updatePolicy>
+                <checksumPolicy>ignore</checksumPolicy>
+            </releases>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
+
+    <dependencies>
+        <!--
+            org.eclipse.cdt.core exposes GPPLanguage / GCCLanguage and the
+            IASTTranslationUnit API. The host-native fragment is kept
+            on the classpath because several ICodeReaderFactory
+            implementations expect it.
+        -->
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.cdt.core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.cdt.core.native</artifactId>
+        </dependency>
+
+        <!-- Minimum Eclipse runtime surface that CDT touches at parse-time.
+             Exported as compile-scope so fathom-tac / fathom-main pick
+             them up transitively. -->
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.runtime</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.resources</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.filesystem</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.contenttype</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.expressions</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.filebuffers</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.jobs</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.core.variables</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.equinox.common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.equinox.preferences</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.equinox.registry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.equinox.app</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.osgi</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.osgi.services</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.osgi.service.prefs</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.text</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>p2.eclipse.plugin</groupId>
+            <artifactId>org.eclipse.ltk.core.refactoring</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
+        <!--
+            fathom-rules supplies the StyleRule data class and
+            the StyleRuleMatcher AST that the style-rule executor
+            (in this module) walks against the CDT IASTNode tree.
+            A forward-only dependency: fathom-rules depends on
+            no other fathom module, so depending on it here
+            cannot create a cycle. The user's source code can
+            load a RuleSet via RuleSetLoader, pass taint rules
+            to fathom-dfa, and pass style rules to
+            fathom-parser's StyleRuleChecker; both engines
+            produce findings tagged with the ruleId from
+            fathom-rules.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-rules</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <dependencyManagement>
+        <dependencies>
+            <!--
+                Centralise the p2 bundle coordinates inside this module so
+                the rest of the project can pull them transitively. We use
+                the global default scope (compile) and let child modules
+                depend on the artifactIds they actually need.
+            -->
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.cdt.core</artifactId>
+                <version>${cdt.core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.cdt.core.native</artifactId>
+                <version>${cdt.core.native.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.runtime</artifactId>
+                <version>${eclipse.core.runtime.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.resources</artifactId>
+                <version>${eclipse.core.resources.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.filesystem</artifactId>
+                <version>${eclipse.core.filesystem.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.contenttype</artifactId>
+                <version>${eclipse.core.contenttype.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.expressions</artifactId>
+                <version>${eclipse.core.expressions.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.filebuffers</artifactId>
+                <version>${eclipse.core.filebuffers.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.jobs</artifactId>
+                <version>${eclipse.core.jobs.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.core.variables</artifactId>
+                <version>${eclipse.core.variables.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.equinox.common</artifactId>
+                <version>${eclipse.equinox.common.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.equinox.preferences</artifactId>
+                <version>${eclipse.equinox.preferences.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.equinox.registry</artifactId>
+                <version>${eclipse.equinox.registry.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.equinox.app</artifactId>
+                <version>${eclipse.equinox.app.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.osgi</artifactId>
+                <version>${eclipse.osgi.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.osgi.services</artifactId>
+                <version>${eclipse.osgi.services.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.osgi.service.prefs</artifactId>
+                <version>${osgi.service.prefs.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.text</artifactId>
+                <version>${eclipse.text.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>p2.eclipse.plugin</groupId>
+                <artifactId>org.eclipse.ltk.core.refactoring</artifactId>
+                <version>${eclipse.ltk.core.refactoring.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.code.gson</groupId>
+                <artifactId>gson</artifactId>
+                <version>${gson.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <plugins>
+            <!--
+                Step 1+2: bundles used to be downloaded by maven-antrun and
+                installed by maven-install-plugin from ${cdt.lib.dir}. That
+                pipeline has been replaced by the file:// repository declared
+                at the project level (./local-p2-repo). Maven reads the bundles
+                directly from local-p2-repo, so the slow download.eclipse.org
+                hop and the install-file phase are both avoided.
+
+                To refresh the local-p2 repo (e.g. when bumping the Eclipse
+                release), populate it via a one-shot script and commit the
+                new bundles. See the project README for details.
+            -->
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+
+            <!-- Convenience: `mvn exec:java` runs the demo without packaging. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec.maven.plugin.version}</version>
+                <configuration>
+                    <mainClass>${main.class}</mainClass>
+                    <!--
+                        Some Eclipse runtime classes touch JDK internals via
+                        reflection. On Java 17+ this is fine, but on Java 9+
+                        the JVM prints "WARNING: An illegal reflective access
+                        operation has occurred". We silence the warning so the
+                        demo output stays readable.
+                    -->
+                    <arguments>
+                        <argument>--add-opens=java.base/java.lang=ALL-UNNAMED</argument>
+                        <argument>--add-opens=java.base/java.util=ALL-UNNAMED</argument>
+                    </arguments>
+                </configuration>
+            </plugin>
+
+            <!-- Build a fat-jar so the demo can be launched standalone. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>standalone</shadedClassifierName>
+                            <transformers>
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>${main.class}</mainClass>
+                                </transformer>
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <!-- OSGi metadata is meaningless in a fat jar -->
+                                        <exclude>META-INF/MANIFEST.MF</exclude>
+                                        <exclude>OSGI-OPT/**</exclude>
+                                        <!-- Signed JARs from Eclipse cause
+                                             "Invalid signature file digest" errors
+                                             when repackaged, drop the sigs. -->
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>META-INF/ECLIPSEF.*</exclude>
+                                        <!-- Plugin.xml files duplicate -->
+                                        <exclude>plugin.xml</exclude>
+                                        <exclude>plugin.properties</exclude>
+                                        <exclude>.api_description</exclude>
+                                        <exclude>about.html</exclude>
+                                        <exclude>about_files/**</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

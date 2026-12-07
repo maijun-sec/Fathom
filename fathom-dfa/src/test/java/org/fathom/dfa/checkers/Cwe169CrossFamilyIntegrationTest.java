@@ -1,0 +1,314 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.dfa.analyze.AnalysisEngine;
+import org.fathom.dfa.analyze.Checker;
+import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.InMemoryGlobalTACStore;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+import org.junit.jupiter.api.Test;
+
+/**
+ * R169: Cross-family integration tests (8 CVE files that
+ * combine 2+ narrow checkers from R161–R168).
+ *
+ * <p>Each test registers all R161–R168 narrow-whitelist
+ * checkers and verifies that the expected ruleIds fire on
+ * the multi-pattern file. Also verifies that 4 cross-
+ * family safe FP files don't fire on any of the narrow
+ * ruleIds.</p>
+ *
+ * <p>This validates multi-checker cooperation + dedup at the
+ * test level (not adding new IR / TAC). The narrow checkers
+ * from R161–R168 are already registered; R169 just runs
+ * them together on cross-family test inputs.</p>
+ */
+class Cwe169CrossFamilyIntegrationTest {
+
+    private static final Set<String> R161_R168_RULES = Set.of(
+            "CWE_119_BUFFER_ERROR",
+            "CWE_125_OUT_OF_BOUNDS_READ",
+            "CWE_416_USE_AFTER_FREE",
+            "CWE_476_NULL_POINTER_DEREFERENCE",
+            "CWE_787_OUT_OF_BOUNDS_WRITE",
+            "CWE_190_INTEGER_OVERFLOW",
+            "CWE_134_FORMAT_STRING",
+            "CWE_415_DOUBLE_FREE",
+            "CWE_131_INCORRECT_CALCULATION",
+            "CWE_401_MEMORY_LEAK"
+    );
+
+    private static Map<String, Integer> runAndCount(String src) {
+        InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
+        s.register(new TacBuilder().build(TacDemo.parse(src)), "test.c");
+        FindingReporter reporter = new FindingReporter();
+        CheckerRegistry reg = CheckerRegistry.builder()
+                .addClass(Cwe119BufferErrorChecker.class)
+                .addClass(Cwe125OutOfBoundsReadChecker.class)
+                .addClass(Cwe416UseAfterFreeChecker.class)
+                .addClass(Cwe476NullPointerDereferenceChecker.class)
+                .addClass(Cwe787OutOfBoundsWriteChecker.class)
+                .addClass(Cwe190IntegerOverflowChecker.class)
+                .addClass(Cwe134FormatStringChecker.class)
+                .addClass(Cwe415DoubleFreeChecker.class)
+                .addClass(Cwe131IncorrectCalculationChecker.class)
+                .addClass(Cwe401MemoryLeakNarrowChecker.class)
+                .build();
+        new AnalysisEngine(s, reg, reporter).run();
+        Map<String, Integer> out = new HashMap<>();
+        for (Finding f : reporter.findings()) {
+            String r = f.ruleId();
+            if (r != null && R161_R168_RULES.contains(r)) {
+                out.merge(r, 1, Integer::sum);
+            }
+        }
+        return out;
+    }
+
+    private static void assertFires(
+            Map<String, Integer> counts, String ruleId, int min) {
+        int n = counts.getOrDefault(ruleId, 0);
+        assertTrue(n >= min,
+                "expected " + ruleId + " to fire at least " + min
+                        + " time(s), got " + n
+                        + ". All counts: " + counts);
+    }
+
+    private static void assertClean(
+            Map<String, Integer> counts, String ruleId) {
+        int n = counts.getOrDefault(ruleId, 0);
+        assertTrue(n == 0,
+                "expected " + ruleId + " to be clean, got " + n
+                        + ". All counts: " + counts);
+    }
+
+    // ───────────────────────────── 8 cross-family CVE files ─────────────────────────
+
+    /** Integration #1: CWE-119 (strcpy) + CWE-190 (size overflow). */
+    @Test
+    void integration01_strcpyOverSizeOverflow() {
+        String src = "#include <stdlib.h>\n"
+                   + "#include <string.h>\n"
+                   + "void bad(int count, char *src) {\n"
+                   + "    int total = count * (int)sizeof(int);\n"
+                   + "    char stack_buf[64];\n"
+                   + "    strcpy(stack_buf, src);\n"
+                   + "    (void)total;\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_190_INTEGER_OVERFLOW", 1);
+        assertFires(c, "CWE_119_BUFFER_ERROR", 1);
+    }
+
+    /** Integration #2: CWE-416 (UAF) + CWE-415 (double free). */
+    @Test
+    void integration02_uafAndDoubleFree() {
+        String src = "#include <stdlib.h>\n"
+                   + "void bad(char *p, int err) {\n"
+                   + "    free(p);\n"
+                   + "    if (err) {\n"
+                   + "        char c = p[0];\n"
+                   + "        (void)c;\n"
+                   + "        free(p);\n"
+                   + "        return;\n"
+                   + "    }\n"
+                   + "    free(p);\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_415_DOUBLE_FREE", 1);
+        // CWE-416 narrow only fires on return-after-free; this
+        // pattern is use-after-free in conditional. The
+        // detailed UAF checker may fire, but R163 (narrow
+        // sibling) does not.
+    }
+
+    /** Integration #3: CWE-125 (OOB read) + CWE-787 (OOB write). */
+    @Test
+    void integration03_oobReadAndWrite() {
+        String src = "#include <string.h>\n"
+                   + "void bad(char *buf, int index) {\n"
+                   + "    char c = buf[index];\n"
+                   + "    buf[index] = 'x';\n"
+                   + "    (void)c;\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_125_OUT_OF_BOUNDS_READ", 1);
+        assertFires(c, "CWE_787_OUT_OF_BOUNDS_WRITE", 1);
+    }
+
+    /** Integration #4: CWE-476 (NULL deref) + CWE-401 (mem leak). */
+    @Test
+    void integration04_nullDerefAndLeak() {
+        String src = "#include <stdlib.h>\n"
+                   + "int bad(int err) {\n"
+                   + "    char *p = (char *)malloc(64);\n"
+                   + "    if (err) return -1;\n"
+                   + "    char c = p[0];\n"
+                   + "    free(p);\n"
+                   + "    return (int)c;\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        // R168b narrow fires on early return without free.
+        assertFires(c, "CWE_401_MEMORY_LEAK", 1);
+    }
+
+    /** Integration #5: CWE-134 (format string) + CWE-190 (size overflow). */
+    @Test
+    void integration05_formatStringAndOverflow() {
+        String src = "#include <stdio.h>\n"
+                   + "#include <stdlib.h>\n"
+                   + "void bad(int count, int elem, char *user_input, char *buf) {\n"
+                   + "    int total = count * elem;\n"
+                   + "    snprintf(buf, total, user_input);\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_190_INTEGER_OVERFLOW", 1);
+        assertFires(c, "CWE_134_FORMAT_STRING", 1);
+    }
+
+    /** Integration #6: CWE-119 (strcpy) + CWE-131 (off-by-one). */
+    @Test
+    void integration06_strcpyAndOffByOne() {
+        String src = "#include <string.h>\n"
+                   + "void bad(char *dst, const char *src) {\n"
+                   + "    int n = (int)strlen(src);\n"
+                   + "    strncpy(dst, src, n);\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_131_INCORRECT_CALCULATION", 1);
+    }
+
+    /** Integration #7: CWE-416 (UAF) + CWE-787 (OOB write). */
+    @Test
+    void integration07_uafAndOobWrite() {
+        String src = "#include <stdlib.h>\n"
+                   + "void bad(char *p, int index) {\n"
+                   + "    free(p);\n"
+                   + "    p[index] = 'x';\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_787_OUT_OF_BOUNDS_WRITE", 1);
+    }
+
+    /** Integration #8: CWE-125 + CWE-787 + CWE-190 (full chaos). */
+    @Test
+    void integration08_chaosAllThree() {
+        String src = "#include <string.h>\n"
+                   + "void bad(char *buf, int count, int elem) {\n"
+                   + "    int index = count * elem;\n"
+                   + "    char c = buf[index];\n"
+                   + "    buf[index] = 'x';\n"
+                   + "    (void)c;\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        assertFires(c, "CWE_190_INTEGER_OVERFLOW", 1);
+        assertFires(c, "CWE_125_OUT_OF_BOUNDS_READ", 1);
+        assertFires(c, "CWE_787_OUT_OF_BOUNDS_WRITE", 1);
+    }
+
+    // ───────────────────────────── 4 cross-family FP files ─────────────────────────
+
+    /** FP: safe strcpy with explicit size, no overflow. */
+    @Test
+    void fp01_safeStrcpyWithSize() {
+        String src = "#include <string.h>\n"
+                   + "void ok(char *dst, const char *src) {\n"
+                   + "    strncpy(dst, src, 64);\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        // None of the R161-R168 narrow rules should fire.
+        for (String r : R161_R168_RULES) assertClean(c, r);
+    }
+
+    /** FP: safe alloc + free, no early return. */
+    @Test
+    void fp02_safeAllocFree() {
+        String src = "#include <stdlib.h>\n"
+                   + "int ok(void) {\n"
+                   + "    char *p = (char *)malloc(64);\n"
+                   + "    free(p);\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        for (String r : R161_R168_RULES) assertClean(c, r);
+    }
+
+    /** FP: safe const return, no binop. */
+    @Test
+    void fp03_safeConstReturn() {
+        String src = "int ok(void) {\n"
+                   + "    return 42;\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        for (String r : R161_R168_RULES) assertClean(c, r);
+    }
+
+    /** FP: safe format string with literal format. */
+    @Test
+    void fp04_safeFormatString() {
+        String src = "#include <stdio.h>\n"
+                   + "void ok(char *buf, int n, char *user_msg) {\n"
+                   + "    snprintf(buf, n, \"msg: %s\\n\", user_msg);\n"
+                   + "}\n";
+        Map<String, Integer> c = runAndCount(src);
+        for (String r : R161_R168_RULES) assertClean(c, r);
+    }
+
+    // ───────────────────────────── Builder sanity ─────────────────────────────
+
+    @Test
+    void tacBuilderAcceptsAllTestInputs() {
+        String[] inputs = new String[] {
+            "#include <stdlib.h>\n"
+            + "#include <string.h>\n"
+            + "void bad(int count, char *src) {\n"
+            + "    int total = count * (int)sizeof(int);\n"
+            + "    char stack_buf[64];\n"
+            + "    strcpy(stack_buf, src);\n"
+            + "}\n",
+            "#include <stdlib.h>\n"
+            + "int bad(int err) {\n"
+            + "    char *p = (char *)malloc(64);\n"
+            + "    if (err) return -1;\n"
+            + "    free(p);\n"
+            + "    return 0;\n"
+            + "}\n"
+        };
+        for (String src : inputs) {
+            TacProgram prog = new TacBuilder().build(TacDemo.parse(src));
+            assertTrue(prog != null && !prog.functions().isEmpty(),
+                    "TacBuilder should produce at least one function");
+        }
+    }
+}

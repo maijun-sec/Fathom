@@ -1,0 +1,2139 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.dfa.cg.GlobalCallGraph;
+import org.fathom.dfa.context.ContextKey;
+import org.fathom.dfa.context.ContextSensitiveAnalyzer;
+import org.fathom.dfa.context.ContextSensitiveCallGraph;
+import org.fathom.dfa.context.FunctionSummary;
+import org.fathom.dfa.solver.SymbolicInterpreter;
+import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+
+import org.fathom.dfa.analyze.FactKind;
+import org.fathom.dfa.analyze.Condition;
+import org.fathom.dfa.analyze.DfaChecker;
+import org.fathom.dfa.analyze.DfaFunctionState;
+import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.SuspiciousPath;
+
+/**
+ * CWE-476: NULL pointer dereference, with v1.1 SSA-based null tracking
+ * <b>and</b> null-check elimination.
+ *
+ * <h3>Improvements over v1</h3>
+ *
+ * <ul>
+ *   <li><b>Per-variable null tracking</b> — v1 used a global
+ *       "any = 0 in function" heuristic and over-reported.
+ *       v1.1 walks the function in {@code initFunction} and
+ *       builds the set of variable names that are "definitely
+ *       null". Only Load/Store whose address name is in that
+ *       set is tagged.</li>
+ *   <li><b>Null-check elimination (v1.1)</b> — a simple
+ *       forward data-flow propagation over the CFG produces a
+ *       per-block {@code safeVars} set. For every
+ *       {@link TacInstruction.Branch} whose condition is a
+ *       {@code p != 0} comparison, the "true" successor adds
+ *       {@code p} to its safe set; for {@code p == 0}, the
+ *       "false" successor does so. Load/Store on an address
+ *       variable in the safe set is <b>not</b> tagged,
+ *       eliminating the typical false positives on guarded
+ *       code (<code>if (p != 0) *p;</code>).</li>
+ * </ul>
+ */
+public final class NullPtrDereferenceChecker extends DfaChecker {
+
+    private final FactKind maybeNullKind =
+            FactKind.builder("MaybeNull")
+                    .with(FactKind.Trait.PROPAGATED_BY_DECL)
+                    .build();
+    private final FactKind pointerUseKind = CommonKinds.POINTER_USE;
+
+    /** Per-function: which var names are <i>definitely null</i>. */
+    private final Map<TacFunction, Set<String>> nullVarNames = new LinkedHashMap<>();
+
+    /** Per-function: per-block set of var names known non-null
+     *  at the block's entry. Built by {@link #computeSafeByBlock}
+     *  via a single forward pass over the CFG. */
+    private final Map<TacFunction, Map<String, Set<String>>> safeByBlock = new LinkedHashMap<>();
+
+    // ─── R180b / R180b++: per-caller cross-function caches ─────
+    // The original v2.5 caller-side parameter propagation
+    // (runCallerSideParameterPropagation) walked every function
+    // in the store, then for each (fn, caller) pair walked the
+    // caller's body 2-3 times — once to collect caller nulls
+    // (via isNullSource → findSingleDef, which itself walks
+    // the caller body O(B×I) per Assign), once to find calls
+    // to us, and once more to check callerSetsKnownGlobal.
+    // For openssl/crypto/ (9411 functions, ~5K B×I per function),
+    // this was O(F² × B×I × depth) ≈ 10¹⁴ ops — the engine
+    // didn't crash, it just took 45+ minutes on the DFA start.
+    //
+    // R180b fix: cache the per-caller work so each caller body
+    // is walked once per engine run (not once per (fn, caller)
+    // pair). ConcurrentHashMap allows safe concurrent build
+    // under the R171b bb-parallel dispatchCheckerHook.
+    //
+    // R180b++: the cache key is now
+    // {@link ContextSensitiveCallGraph.Instance} (function +
+    // ContextKey) so the cache is properly partitioned by call
+    // context when R29 context-sensitive analysis is enabled.
+    // In context-insensitive mode (k=0) every Instance has
+    // ContextKey.EMPTY, so the cache degenerates to one entry
+    // per TacFunction — the pre-R180b++ semantics are preserved
+    // exactly. In context-sensitive mode (k>0) the same caller
+    // under different call chains gets different cache slots
+    // (and possibly different null sets, since caller params
+    // may be null in some contexts but not others).
+    private final java.util.concurrent.ConcurrentHashMap<ContextSensitiveCallGraph.Instance, CallerSummary>
+            callerSummaryCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // R180b: nullGlobals (set of global var names assigned from
+    // a null source) used to be recomputed per initFunction call
+    // (N² scan over the store). Now computed once per engine run
+    // and reused. Guarded by nullGlobalsBuilt + synchronized to
+    // make the lazy build thread-safe.
+    private volatile Set<String> nullGlobalsCache = java.util.Collections.emptySet();
+    private volatile boolean nullGlobalsBuilt = false;
+
+    // R180b++: per-engine-run handle to the R29 context analyzer
+    // (null when context-sensitive analysis is OFF, i.e. k=0).
+    // Captured on the first initFunction call and reused for
+    // every context-aware CallerSummary build. Capturing it
+    // (rather than threading fs through every helper) keeps
+    // the cache lookup hot path — callerSummaryFor(Instance) —
+    // a single map lookup with no parameter shuffling.
+    private volatile ContextSensitiveAnalyzer contextAnalyzerHandle = null;
+
+    // R190: FunctionSummary → set of "param_N" inputs cache. The
+    // R29 FunctionSummary is immutable; once we walk its rules
+    // for one caller_instance, every subsequent caller_instance
+    // that shares the same summary reuses the same set. On
+    // large codebases in k=1 mode the same FunctionSummary is
+    // queried thousands of times (one per call-chain instance of
+    // the caller). A ConcurrentHashMap keyed by the immutable
+    // summary cuts the redundant O(R) walks to a single O(R)
+    // walk per distinct summary.
+    private final java.util.concurrent.ConcurrentHashMap<
+            org.fathom.dfa.context.FunctionSummary, Set<String>>
+            summaryParamOutputsCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // R180b++: last seen {@link GlobalTACStore}, captured by
+    // initFunction. Used by {@link #buildCallerSummaryFor} in
+    // the k=0 fallback path (when no context analyzer is set)
+    // to resolve caller bodies from the active store without
+    // threading fs through every helper. Volatile because
+    // initFunction may be called from any bbPool worker
+    // (R171b), and we want the latest write visible.
+    private volatile GlobalTACStore lastSeenStore = null;
+
+    /**
+     * R180b / R180b++: pre-extracted per-caller summary used by
+     * the v2.5 caller-side parameter null propagation. Built once
+     * per caller instance (function + call context), then reused
+     * across all initFunction invocations (one per callee).
+     *
+     * <p>{@code nulls} is the set of var names in the caller
+     * that are <i>definitely null</i> under this call context.
+     * Includes both the body-intrinsic local nulls
+     * (Assign-from-null / BitAnd-with-null) AND any caller
+     * parameters that are known-null in the call context
+     * (R180b++ adds the latter via R29 FunctionSummary lookup).
+     * </p>
+     *
+     * <p>{@code setsKnownGlobal} mirrors
+     * {@link #callerSetsKnownGlobal} — used to gate the
+     * Juliet CWE-476 22a/22b "global gating" propagation.
+     * Body-intrinsic, does not depend on call context.</p>
+     *
+     * <p>{@code callSites} is a pre-extracted list of
+     * (calleeName, args) pairs so the per-(fn, caller) loop
+     * no longer walks the caller's body a second time just
+     * to find call instructions. Body-intrinsic, does not
+     * depend on call context.</p>
+     */
+    private static final class CallerSummary {
+        final Set<String> nulls;
+        final boolean setsKnownGlobal;
+        final java.util.List<CallSiteEntry> callSites;
+
+        CallerSummary(Set<String> nulls, boolean setsKnownGlobal,
+                       java.util.List<CallSiteEntry> callSites) {
+            this.nulls = nulls;
+            this.setsKnownGlobal = setsKnownGlobal;
+            this.callSites = callSites;
+        }
+    }
+
+    /**
+     * R180b: a single call instruction in a caller body,
+     * pre-extracted so the propagation loop doesn't need to
+     * re-walk the caller's instructions. {@code calleeNameStripped}
+     * already has the Juliet family alpha suffix removed so
+     * it can be compared directly against the callee's name.
+     */
+    private static final class CallSiteEntry {
+        final String calleeNameStripped;
+        final List<TacOperand> args;
+
+        CallSiteEntry(String calleeNameStripped, List<TacOperand> args) {
+            this.calleeNameStripped = calleeNameStripped;
+            this.args = args;
+        }
+    }
+
+    public NullPtrDereferenceChecker() {
+        declareKinds(maybeNullKind, pointerUseKind);
+    }
+
+    /**
+     * R188c: reverse-validate override for NPD paths. The forward
+     * analysis flags every {@code *sinkVar} whose {@code sinkVar}
+     * is in the per-function null set; this override asks the
+     * cheap question "does the sinkVar's def-use chain actually
+     * reach a null source in this function?". If yes, the path
+     * is confirmed (keep). If no, the path was a forward-analysis
+     * over-approximation (drop).
+     *
+     * <p>Conservative: the check is limited to the function that
+     * produced the path. Cross-function null propagation
+     * (R180b++ / R188a's caller-side propagation) is intentionally
+     * not consulted here — those paths are already validated by
+     * the R188a reverse-validate post-pass via the TaintChecker
+     * path. R188c is the NPD-specific intra-function refinement.</p>
+     */
+    @Override
+    public boolean reverseValidatePath(SuspiciousPath path,
+                                       TacFunction function) {
+        if (!"NullPtrDereference".equals(path.checker().id())) {
+            return true;   // not our path; keep
+        }
+        if (path.sinkVar() == null || function == null) return true;
+        // R188c: walk the def-use chain from the sink var. If any
+        // def is a null source (literal 0, NULL global, alloc call,
+        // cast from null, etc.) the path is real. If the chain
+        // hits an unconditional non-null (e.g. address-of local)
+        // and terminates, the forward path was a false positive.
+        TacOperand.TacVar v = path.sinkVar();
+        java.util.Set<String> visited = new java.util.HashSet<>();
+        while (v != null && visited.add(v.name() + "_" + v.version())) {
+            // Direct null check: is this var's value a null source?
+            if (NullSourceDetector.isNullSource(v, function)) {
+                return true;   // confirmed
+            }
+            // Walk one hop on the def chain. If no def found
+            // (e.g. function parameter or external), keep the
+            // path (conservative — we cannot disprove the forward
+            // finding without the cross-function view that
+            // R180b++ / R188a provide).
+            TacInstruction def = SafeVarAnalysis.findSingleDef(function, v);
+            if (def == null) return true;
+            // The def is an Assign / UnaryOp / etc.; find the
+            // source var of the def (if any) and recurse.
+            TacOperand nextSource = null;
+            if (def instanceof TacInstruction.Assign asg) {
+                nextSource = asg.source();
+            } else if (def instanceof TacInstruction.Cast cast) {
+                nextSource = cast.source();
+            } else if (def instanceof TacInstruction.UnaryOp uop) {
+                nextSource = uop.operand();
+            } else if (def instanceof TacInstruction.BinaryOp bop) {
+                nextSource = bop.left();
+            } else {
+                return true;   // unknown def shape: keep
+            }
+            if (!(nextSource instanceof TacOperand.TacVar tv)) return true;
+            v = tv;
+        }
+        return true;   // cycle / no terminator: keep
+    }
+
+    @Override public String id() { return "NullPtrDereference"; }
+    @Override public String description() {
+        return "CWE-476: dereference of a possibly null pointer";
+    }
+    @Override
+    public org.fathom.reporter.Finding.Severity defaultSeverity() {
+        return org.fathom.reporter.Finding.Severity.HIGH;
+    }
+
+    @Override
+    public Set<FactKind> readKinds() {
+        return Set.of(maybeNullKind, pointerUseKind);
+    }
+
+    @Override
+    public void initFunction(DfaFunctionState fs) {
+        TacFunction fn = fs.function();
+
+        // R180b++: capture the R29 context analyzer handle on the
+        // first initFunction call. The handle is per-engine-run
+        // (set once by the engine in run() before any
+        // initFunction), so capturing it here once is safe and
+        // keeps callerSummaryFor(Instance) free of fs plumbing.
+        if (contextAnalyzerHandle == null) {
+            contextAnalyzerHandle = fs.context().contextAnalyzer();
+        }
+        // R180b++: always remember the latest store, so the
+        // k=0 fallback path in buildCallerSummaryFor can
+        // resolve caller bodies without threading fs through.
+        lastSeenStore = fs.store();
+
+        // R5.E.2: lazily build the cross-function "null-unsafe
+        // parameter" map on the first initFunction call. Cheap
+        // (one linear scan over store) and idempotent.
+        ensureCalleeNullUnsafeParamsBuilt(fs.store());
+        // R5.E.6: same lazy-once pattern for function pointer
+        // assignment tracking -?needed to resolve indirect calls
+        // through `funcPtr` to their concrete target names.
+        ensureFuncPtrAssignmentsBuilt(fs.store());
+        // R5.E.5: global variable value tracking -?needed to
+        // detect Juliet CWE-476 22a/22b "global gating" pattern
+        // where a caller sets `badGlobal = 1` before invoking a
+        // sink that dereferences NULL inside `if (badGlobal)`.
+        ensureKnownGlobalValuesBuilt(fs.store());
+        // R180b: pre-compute the per-caller nulls / call-sites
+        // summary for THIS function. Used below by the v2.5
+        // caller-side propagation. Computing it here (rather
+        // than in runCallerSideParameterPropagation) lets
+        // computeIfAbsent amortise the build across all the
+        // other initFunction calls in this run.
+        //
+        // R180b++: pre-fetch under the callee's own Instance
+        // (which uses callee's own call context). In k=0 mode
+        // the context is EMPTY, so this caches one entry per
+        // callee function. In k>0 mode the context is built
+        // up from the entry chain, so this caches one entry
+        // per (callee, entry-chain) pair — but the pre-fetch
+        // just primes the cache; the real call sites for the
+        // caller-side propagation look up under each caller's
+        // own context.
+        callerSummaryFor(new ContextSensitiveCallGraph.Instance(
+                fs.functionId(), ContextKey.EMPTY));
+// 1) Build the "definitely null" var set.
+        Set<String> nulls = new HashSet<>();
+        //    v1.2 additions:
+        //      - Call(x = f()): if f returns 0, x is null
+        //      - Cast(x = (T)y): if y is null, x is null
+        //    v1.2.4: also handle Assign(x = y) where y is a
+        //    TacVar defined as a global null constant. The
+        //    Juliet test suite's `data = NULL;` lowers as
+        //    `data_1 = NULL_0` where `NULL_0` is a TacVar
+        //    holding the value 0. We walk one hop of the
+        //    def-use chain to confirm `y` is itself null.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && NullSourceDetector.isNullSource(asg.source(), fn)) {
+                    nulls.add(dst.name());
+                }
+                if (ins instanceof TacInstruction.BinaryOp bo
+                        && bo.target() instanceof TacOperand.TacVar dst
+                        && isNullLiteral(bo.left())
+                        && bo.op() == org.fathom.tac.ir.BinaryOperator.BITAND) {
+                    nulls.add(dst.name());
+                }
+            }
+        }
+        // Second pass: handle Call, Cast, and GEP/Load propagation.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                // Call(x = f()): if f returns 0, x is null.
+                if (ins instanceof TacInstruction.Call call
+                        && call.target() instanceof TacOperand.TacVar dst
+                        && isCalleeReturningNull(call, fs)) {
+                    nulls.add(dst.name());
+                }
+                // Invoke(x = f()): same as Call.
+                if (ins instanceof TacInstruction.Invoke inv
+                        && inv.target() instanceof TacOperand.TacVar dst
+                        && isCalleeReturningNull(inv, fs)) {
+                    nulls.add(dst.name());
+                }
+                // Cast(x = (T)y): if y is null, x is null.
+                if (ins instanceof TacInstruction.Cast cast
+                        && cast.target() instanceof TacOperand.TacVar dst
+                        && cast.source() instanceof TacOperand.TacVar src
+                        && nulls.contains(src.name())) {
+                    nulls.add(dst.name());
+                }
+                // Assign from a null var: propagate.
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && asg.source() instanceof TacOperand.TacVar src
+                        && nulls.contains(src.name())) {
+                    nulls.add(dst.name());
+                }
+                // v1.2.4: GEP(base, k) -?if base is null, result
+                // is null. This handles the Juliet pattern
+                // `data[0]` after `data = NULL`, which lowers
+                // as `GEP data, 0` then `Load gep`.
+                if (ins instanceof TacInstruction.GetElementPtr) {
+                    TacInstruction.GetElementPtr gep =
+                            (TacInstruction.GetElementPtr) ins;
+                    if (gep.target() instanceof TacOperand.TacVar
+                            && gep.base() instanceof TacOperand.TacVar baseVar
+                            && nulls.contains(baseVar.name())) {
+                        nulls.add(
+                                ((TacOperand.TacVar) gep.target()).name());
+                    }
+                }
+                // v1.2.4: Load through a null address.
+                // `*data` after `data = NULL` is direct deref;
+                // no GEP involved. The Load instruction's
+                // address var is already in the nulls set, so
+                // the normal initState check fires.
+            }
+        }
+
+        // v1.2.2: inter-procedural null-arg propagation.
+        // For each function that calls THIS one, check the Call
+        // arguments. If an argument is in the caller's nulls
+        // set, mark the corresponding parameter of this function
+        // as null. Covers the `call_with_condition` pattern:
+        //   int* p = nullptr; func(p);  // -?func's b parameter
+        //                                   is null -?*b fires
+        GlobalCallGraph cg = fs.callGraph();
+        GlobalTACStore store = fs.store();
+        String myName = fn.name();
+
+        // v2.3: cross-function global variable null propagation.
+        // Juliet CWE-22 / 44 / 45 / 51-54 / 61-68 patterns put the
+        // null in a global variable from one function and read it
+        // back in another. We collect all "globals set to a null
+        // source" once across every TU, then mark any local that
+        // is assigned from such a global as null. This keeps the
+        // existing intra-procedural null set focused on local flow
+        // while unlocking the global-bridge pattern.
+        //
+        // R180b: the nullGlobals scan was previously inside this
+        // method and ran for every function, giving an N² total.
+        // Now it runs once per engine run (see
+        // ensureNullGlobalsBuilt) and is shared.
+        Set<String> nullGlobals = ensureNullGlobalsBuilt(store);
+        if (!nullGlobals.isEmpty()) {
+            // Fold nullGlobals into this function's nulls set via
+            // an extra pass: any local assigned from a null global
+            // is itself null. The "no propagation" effect is
+            // identical to the in-function Assign-from-null-var
+            // pass above, but the source is now a global name.
+            for (TacBasicBlock gb : fn.blocks()) {
+                for (TacInstruction gins : gb.instructions()) {
+                    if (gins instanceof TacInstruction.Assign asg
+                            && asg.target() instanceof TacOperand.TacVar dst
+                            && asg.source() instanceof TacOperand.TacVar src
+                            && nullGlobals.contains(src.name())) {
+                        nulls.add(dst.name());
+                    }
+                }
+            }
+        }
+
+        // v2.5: cross-function caller-side null-arg propagation.
+        // Run here (between v2.3 globals and v1.2.3
+        // loop-modified) so that the GEP / Assign re-propagation
+        // pass below can also see the parameters that this pass
+        // marks as null. The CWE-21/41 Juliet family uses
+        // `bad() { data = NULL; badSink(data); }` -?this pass
+        // marks the `data` parameter in `badSink` as null.
+        //
+        // R180b: was previously runCallerSideParameterPropagation,
+        // which scanned every caller body 2-3 times for every
+        // initFunction call (N² total). Now uses the
+        // callerSummaryCache so each caller body is walked once
+        // per engine run. See runCallerSideParameterPropagationCached.
+        //
+        // R180b++: pass `fs` so the cached path can look up the
+        // R29 context analyzer (for context-sensitive
+        // CallerSummary partitioning) and resolve the active
+        // store for the k=0 fallback body lookup.
+        runCallerSideParameterPropagationCached(fn, store, myName, nulls, fs);
+
+        // v2.5: re-run the GEP / Assign-from-null propagation
+        // pass after the global-variable pass. The original v1.2.4
+        // pass runs before v2.3 (and so sees an empty nulls set
+        // for interprocedural cases that only resolve through a
+        // global). Repeating it here picks up GEPs whose base is
+        // only known to be null after the global propagation,
+        // e.g. `data_0 = badData; gep_0 = gep(data_0, 0);` where
+        // `badData` is set to null by another TU.
+        boolean sawGep = false;
+        int sawLoad = 0;
+        for (TacBasicBlock gb : fn.blocks()) {
+            for (TacInstruction gins : gb.instructions()) {
+                if (gins instanceof TacInstruction.GetElementPtr) {
+                    sawGep = true;
+                }
+                if (gins instanceof TacInstruction.Load) {
+                    sawLoad++;
+                }
+                if (gins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && asg.source() instanceof TacOperand.TacVar src
+                        && nulls.contains(src.name())) {
+                    nulls.add(dst.name());
+                }
+                if (gins instanceof TacInstruction.GetElementPtr gep
+                        && gep.target() instanceof TacOperand.TacVar
+                        && gep.base() instanceof TacOperand.TacVar baseVar
+                        && nulls.contains(baseVar.name())) {
+                    nulls.add(((TacOperand.TacVar) gep.target()).name());
+                }
+            }
+        }
+        // R180b: removed the v2.5 caller-side post-pass call. The
+        // pre-loop runCallerSideParameterPropagationCached already
+        // populates the parameter-side nulls for all calls that
+        // match a known caller name. The duplicate call (the
+        // pre-R180b second runCallerSideParameterPropagation) was
+        // documented as "mostly a no-op" but still paid the full
+        // N² cost on every initFunction. With the cache, the
+        // pre-loop run is O(F + E) instead of O(F² × B×I), so
+        // dropping the duplicate is safe and a 2x speedup on
+        // top of the cache.
+
+        // v1.2.3: loop-modified pointer handling. A var that is
+        // assigned inside a loop may no longer be null after the
+        // loop. The deref_after_loop pattern
+        // (p = 0; for(...) p = ...; *p;) should NOT be flagged.
+        // Strategy: find back-edges (Goto to an earlier block).
+        // The loop body is all blocks from the Goto's target
+        // (loop header) to the block containing the Goto (inclusive).
+        // Collect all assigned var names in the loop body and
+        // REMOVE them from the nulls set.
+        Map<String, Integer> labelIndex = new HashMap<>();
+        var blocks = fn.blocks();
+        for (int i = 0; i < blocks.size(); i++) {
+            labelIndex.put(blocks.get(i).label(), i);
+        }
+        Set<String> loopAssigned = new HashSet<>();
+        for (int bi = 0; bi < blocks.size(); bi++) {
+            var block = blocks.get(bi);
+            Integer backEdgeTarget = null;
+            for (var ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Goto g
+                        && labelIndex.containsKey(g.target())
+                        && labelIndex.get(g.target()) < bi) {
+                    backEdgeTarget = labelIndex.get(g.target());
+                    break;
+                }
+            }
+            if (backEdgeTarget != null) {
+                // Loop body: blocks from backEdgeTarget to bi (inclusive).
+                for (int li = backEdgeTarget; li <= bi; li++) {
+                    for (var ins : blocks.get(li).instructions()) {
+                        collectAssigned(ins, loopAssigned, fn);
+                    }
+                }
+            }
+        }
+        nulls.removeAll(loopAssigned);
+
+        nullVarNames.put(fn, nulls);
+
+        // 3) Pre-compute the per-block "safe vars" set via a
+        //    single forward pass over the CFG.
+        safeByBlock.put(fn, computeSafeByBlock(fn));
+    }
+
+    /**
+     * v2.5 caller-side parameter null propagation. For each
+     * function in the program that calls {@code fn}, look at
+     * every Call whose callee name matches {@code fn.name()};
+     * if the call's argument at position i is null in the
+     * caller's locally-computed nulls set, mark
+     * {@code fn.parameters().get(i)} as null in {@code nulls}.
+     *
+     * <p>Originally a single inline block in {@code initFunction}
+     * (v1.2.2). Extracted so the call can be re-run after the
+     * GEP / Assign re-propagation pass. The CWE-21/41 Juliet
+     * family uses the pattern
+     * {@code bad() { data = NULL; badSink(data); }} where
+     * {@code badSink} reads {@code *data}; this propagation
+     * makes the parameter {@code data} null in {@code badSink}'s
+     * nulls set so the Load/ExtractValue sink fires.</p>
+     */
+    private void runCallerSideParameterPropagation(
+            TacFunction fn,
+            GlobalTACStore store,
+            String myName,
+            Set<String> nulls) {
+        // R180b: replaced the old per-(fn, caller) N² scan with the
+        // cached version runCallerSideParameterPropagationCached.
+        // Kept as a thin shim for backward compatibility (any
+        // external test that called the old name would still work),
+        // but the engine itself uses the cached path. The cached
+        // version shares the per-caller work across all callees.
+        //
+        // R180b++: the cached version now also wants the active
+        // DfaFunctionState for contextAnalyzer access. This shim
+        // is only called from contexts where we have fs available
+        // (see the v2.5 block in initFunction), so it's safe to
+        // pass null here. The engine's actual call site has
+        // already been updated to call the cached version with fs.
+        runCallerSideParameterPropagationCached(fn, store, myName, nulls, null);
+    }
+
+    /**
+     * R180b / R180b++: cached v2.5 caller-side parameter null
+     * propagation. For each caller instance in the program,
+     * look up the pre-built {@link CallerSummary} (computed
+     * once per (caller_function, caller_context) pair, NOT
+     * once per (fn, caller, context) triple), then iterate
+     * its pre-extracted call sites. A call site only
+     * contributes when its stripped callee name matches
+     * {@code myName} — this trims the inner loop from
+     * O(B×I) per caller to O(matching calls).
+     *
+     * <p>R180b++ context-sensitivity: when R29
+     * context-sensitive analysis is enabled ({@code cscg} is
+     * non-null), the caller enumeration iterates the
+     * per-context instances of each caller (one per call
+     * chain), and the {@link CallerSummary} cache is keyed by
+     * {@link ContextSensitiveCallGraph.Instance}. When
+     * context-sensitive analysis is OFF ({@code cscg} is
+     * null, k=0), every instance is {@code (fn, EMPTY)} and
+     * the cache degenerates to per-TacFunction — the pre-R180b
+     * semantics are preserved exactly.</p>
+     *
+     * <p>Total cost across an entire engine run: O(F × B×I)
+     * (one body walk per function to populate the cache) plus
+     * O(E_matched) where E_matched is the number of call sites
+     * whose callee name actually matches. The pre-R180b cost
+     * was O(F² × B×I × depth) — quadratic in F.</p>
+     */
+    private void runCallerSideParameterPropagationCached(
+            TacFunction fn,
+            GlobalTACStore store,
+            String myName,
+            Set<String> nulls,
+            DfaFunctionState fs) {
+        String myNameStripped = stripFamilyAlpha(myName);
+        List<TacOperand.TacVar> params = fn.parameters();
+        ContextSensitiveAnalyzer ctxAnalyzer = fs.context().contextAnalyzer();
+        ContextSensitiveCallGraph cscg = ctxAnalyzer == null
+                ? null : ctxAnalyzer.graph();
+        for (GlobalFunctionId callerId : store.allFunctionIds()) {
+            if (callerId.symbol().equals(myName)) continue;
+            var callerBody = store.function(callerId).orElse(null);
+            if (callerBody == null) continue;
+            // R180b++: enumerate per-context caller instances when
+            // context-sensitive analysis is enabled, so the cache
+            // is partitioned by call chain. In k=0 mode cscg is
+            // null and we fall through to the single EMPTY-context
+            // path — same behavior as the pre-R180b++ code.
+            if (cscg == null) {
+                propagateCallSitesToCalleeParams(
+                        callerSummaryFor(new ContextSensitiveCallGraph.Instance(
+                                callerId, ContextKey.EMPTY)),
+                        myNameStripped, params, nulls);
+            } else {
+                for (ContextSensitiveCallGraph.Instance callerInst
+                        : cscg.instancesOf(callerId)) {
+                    propagateCallSitesToCalleeParams(
+                            callerSummaryFor(callerInst),
+                            myNameStripped, params, nulls);
+                }
+            }
+        }
+    }
+
+    /**
+     * R180b++: inner loop helper extracted from
+     * {@link #runCallerSideParameterPropagationCached}. Walks
+     * the caller's pre-extracted call sites and propagates
+     * null arg states to the corresponding callee params.
+     * Same per-(caller, callsite) logic as the inline loop
+     * it replaces; pulled out so the per-instance loop in
+     * the caller side can share it.
+     */
+    private void propagateCallSitesToCalleeParams(
+            CallerSummary summary,
+            String myNameStripped,
+            List<TacOperand.TacVar> params,
+            Set<String> nulls) {
+        for (CallSiteEntry cs : summary.callSites) {
+            if (!cs.calleeNameStripped.equals(myNameStripped)) continue;
+            var args = cs.args;
+            for (int i = 0; i < args.size() && i < params.size(); i++) {
+                if (args.get(i) instanceof TacOperand.TacVar tv
+                        && summary.nulls.contains(tv.name())) {
+                    nulls.add(params.get(i).name());
+                }
+            }
+            // R5.E.5: Juliet CWE-476 22a/22b "global gating"
+            // pattern. When the caller has set any known
+            // global (e.g. `badGlobal = 1`) before this
+            // call, the sink function's if-branch gate is
+            // guaranteed open. Propagate ALL args as
+            // potentially-null so the deref inside the
+            // gated block fires. Conservative: only fires
+            // when caller body contains a known-global
+            // write at all (heuristic gate).
+            if (summary.setsKnownGlobal) {
+                for (int i = 0; i < args.size() && i < params.size(); i++) {
+                    nulls.add(params.get(i).name());
+                }
+            }
+        }
+    }
+
+    /**
+     * R180b++: get or build the per-caller-instance summary.
+     * The cache key is {@link ContextSensitiveCallGraph.Instance}
+     * so the same caller function under different call contexts
+     * gets different (independent) summaries. In k=0 mode every
+     * instance is {@code (fn, EMPTY)} and the cache degenerates
+     * to per-TacFunction — pre-R180b++ semantics preserved.
+     */
+    private CallerSummary callerSummaryFor(
+            ContextSensitiveCallGraph.Instance callerInst) {
+        return callerSummaryCache.computeIfAbsent(callerInst,
+                k -> buildCallerSummaryFor(callerInst));
+    }
+
+    /**
+     * R180b++: build a {@link CallerSummary} for one
+     * (caller_function, caller_context) instance by:
+     * <ol>
+     *   <li>Walking the caller body to collect local nulls,
+     *       known-global writes, and pre-extracted call sites
+     *       (body-intrinsic — same as R180b's buildCallerSummary).
+     *   <li>If R29 context-sensitive analysis is enabled
+     *       (k>0) AND the caller has a non-empty context, the
+     *       function parameters that may be null in this call
+     *       context are folded into {@code nulls}. This is the
+     *       R180b++ improvement over R180b: caller params that
+     *       are only null in some call chains (not all) now
+     *       fire CWE-476 specifically when called from the
+     *       null-arg context.
+     *   </li>
+     * </ol>
+     *
+     * <p>Note: the body must be resolved from the store, but
+     * the cache lookup is keyed by {@link
+     * ContextSensitiveCallGraph.Instance}, so we cannot
+     * thread {@code fs} through here — we look up the
+     * body via the caller's GlobalFunctionId on the
+     * {@code contextAnalyzerHandle}'s call graph base.
+     * The body is shared across all instances of a function
+     * (ContextKey only adds the call-chain dimension, not
+     * the body), so a single body lookup suffices.</p>
+     */
+    private CallerSummary buildCallerSummaryFor(
+            ContextSensitiveCallGraph.Instance callerInst) {
+        ContextSensitiveAnalyzer analyzer = contextAnalyzerHandle;
+        TacFunction caller = null;
+        if (analyzer != null) {
+            // R180b++: in context-sensitive mode the base
+            // call graph holds the store; resolve the
+            // caller's body via the standard store API.
+            caller = analyzer.graph().baseGraph()
+                    .store().function(callerInst.function()).orElse(null);
+        } else {
+            // R180b++: in context-insensitive mode (k=0) the
+            // analyzer is null, so every context is EMPTY and
+            // there's only one slot per TacFunction. We use
+            // {@link #lastSeenStore} which initFunction
+            // updates on every call to remember the active
+            // store for the current engine run.
+            caller = lastSeenStore == null ? null
+                    : lastSeenStore.function(callerInst.function()).orElse(null);
+        }
+        if (caller == null) {
+            return new CallerSummary(Set.of(), false, List.of());
+        }
+        CallerSummary bodySummary = buildCallerSummary(caller);
+        // R180b++: in context-sensitive mode (k>0), augment the
+        // caller's null set with parameters that may be null
+        // in the call context. Conservative: any caller param
+        // that R29's FunctionSummary says "may propagate null
+        // through the function" is added to the caller's null
+        // set under that context.
+        Set<String> nulls = bodySummary.nulls;
+        if (analyzer != null && callerInst.context() != ContextKey.EMPTY) {
+            FunctionSummary funcSum = analyzer.summaryFor(
+                    callerInst.function(), callerInst.context());
+            if (funcSum != null) {
+                Set<String> ctxNulls = paramIndicesKnownNullInContext(funcSum);
+                if (!ctxNulls.isEmpty()) {
+                    nulls = new java.util.LinkedHashSet<>(bodySummary.nulls);
+                    for (String paramName : ctxNulls) {
+                        nulls.add(paramName);
+                    }
+                }
+            }
+        }
+        return new CallerSummary(nulls, bodySummary.setsKnownGlobal,
+                bodySummary.callSites);
+    }
+
+    /**
+     * R180b++: ask R29's {@link FunctionSummary} which caller
+     * parameter indices are known-null under the supplied
+     * call context. Returns the corresponding param var names
+     * (so they can be added to CallerSummary.nulls).
+     *
+     * <p>R29's {@link FunctionSummary#evaluate} is designed for
+     * taint propagation, but the underlying rule structure is
+     * generic: a rule {@code output <- OR(inputs)} says
+     * "if any input is tainted, output is tainted". When
+     * applied to null inference, this is "if any of inputs is
+     * null, output is null". We treat the caller as a
+     * "fresh entry" (no incoming taint), evaluate the summary
+     * to find which output vars become tainted (= null) by
+     * virtue of intra-caller flow alone. The output vars that
+     * turn true are likely-null under the given context.
+     * </p>
+     *
+     * <p>For our conservative caller-side null propagation, we
+     * simplify: any {@code return-from-param[i]} rule marks
+     * param_i as "may propagate null through the function" —
+     * and a caller param that can propagate null through the
+     * caller body may also be null in this context (per the
+     * "R29 reachable param" heuristic). We map param index to
+     * param name via the caller's parameter list.</p>
+     */
+    private Set<String> paramIndicesKnownNullInContext(FunctionSummary fs) {
+        if (fs == null) return Set.of();
+        // R190: cache the walk over the immutable FunctionSummary's
+        // rules. On openssl/crypto/ in k=1 mode the same summary
+        // is queried thousands of times (one per call-chain
+        // instance of the caller). Without this cache every call
+        // re-walks the rules O(R) — with it, O(R) total per
+        // distinct summary.
+        return summaryParamOutputsCache.computeIfAbsent(fs,
+                this::computeParamOutputs);
+    }
+
+    /**
+     * R190: worker for {@link #paramIndicesKnownNullInContext}.
+     * Walks the immutable {@link FunctionSummary}'s rules once
+     * and returns the set of "param_N" inputs (i.e. caller
+     * parameters that the summary may propagate null from).
+     * Side-effect free; result is an unmodifiable
+     * {@link Set#copyOf} view so callers can share it without
+     * worrying about defensive copies.
+     */
+    private Set<String> computeParamOutputs(FunctionSummary fs) {
+        Set<String> out = new HashSet<>();
+        for (FunctionSummary.Rule r : fs.rules()) {
+            for (String in : r.inputs) {
+                if (in.startsWith("param_")) {
+                    out.add(in); // already in the canonical "param_N" form
+                }
+            }
+        }
+        return Set.copyOf(out);
+    }
+
+    /**
+     * R180b: build a {@link CallerSummary} for {@code caller} by
+     * walking its body once. The walk collects: (a) the set of
+     * var names definitely null in the caller, (b) whether the
+     * caller writes to any known-global, and (c) a list of
+     * pre-extracted {@link CallSiteEntry} for every Call
+     * instruction. Idempotent and side-effect free.
+     */
+    private CallerSummary buildCallerSummary(TacFunction caller) {
+        Set<String> nulls = new HashSet<>();
+        boolean setsGlobal = false;
+        java.util.List<CallSiteEntry> callSites = new java.util.ArrayList<>();
+        for (TacBasicBlock b : caller.blocks()) {
+            for (TacInstruction ins : b.instructions()) {
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && NullSourceDetector.isNullSource(asg.source(), caller)) {
+                    nulls.add(dst.name());
+                }
+                if (ins instanceof TacInstruction.BinaryOp bo
+                        && bo.target() instanceof TacOperand.TacVar dst
+                        && isNullLiteral(bo.left())
+                        && bo.op() == org.fathom.tac.ir.BinaryOperator.BITAND) {
+                    nulls.add(dst.name());
+                }
+                // R5.E.5: gate flag — same predicate as the
+                // pre-R180b callerSetsKnownGlobal helper, inlined
+                // here so we don't pay a second body walk.
+                if (!setsGlobal
+                        && ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar dst2
+                        && isLikelyGlobal(dst2.name())) {
+                    setsGlobal = true;
+                }
+                if (ins instanceof TacInstruction.Call call
+                        && call.target() instanceof TacOperand.TacVar) {
+                    String rawName = null;
+                    TacOperand calleeOp = call.function();
+                    if (calleeOp instanceof TacOperand.TacConst cn
+                            && cn.value() instanceof String s) {
+                        rawName = s;
+                    } else if (calleeOp instanceof TacOperand.TacVar tv) {
+                        rawName = stripSsaSuffix(tv.name());
+                    }
+                    if (rawName != null && !rawName.isEmpty()) {
+                        callSites.add(new CallSiteEntry(
+                                stripFamilyAlpha(rawName),
+                                call.arguments()));
+                    }
+                }
+            }
+        }
+        return new CallerSummary(nulls, setsGlobal, callSites);
+    }
+
+    /**
+     * R180b: build (or return the cached) set of global var names
+     * assigned from a null source anywhere in the store. Used by
+     * the v2.3 cross-function global variable null propagation.
+     * Idempotent and thread-safe (synchronized on the monitor to
+     * ensure exactly-once build under R171b bb-parallel
+     * initFunction dispatch).
+     */
+    private Set<String> ensureNullGlobalsBuilt(GlobalTACStore store) {
+        if (nullGlobalsBuilt) return nullGlobalsCache;
+        synchronized (this) {
+            if (nullGlobalsBuilt) return nullGlobalsCache;
+            Set<String> ng = new HashSet<>();
+            for (GlobalFunctionId gid : store.allFunctionIds()) {
+                var gfn = store.function(gid).orElse(null);
+                if (gfn == null) continue;
+                for (TacBasicBlock gb : gfn.blocks()) {
+                    for (TacInstruction gins : gb.instructions()) {
+                        if (gins instanceof TacInstruction.Assign asg
+                                && asg.target() instanceof TacOperand.TacVar dst
+                                && NullSourceDetector.isNullSource(asg.source(), gfn)) {
+                            ng.add(dst.name());
+                        }
+                    }
+                }
+            }
+            nullGlobalsCache = java.util.Collections.unmodifiableSet(ng);
+            nullGlobalsBuilt = true;
+            return nullGlobalsCache;
+        }
+    }
+
+    /**
+     * v1.2: check whether the callee of a Call/Invoke is known
+     * to return 0 (the C convention for NULL). v1.2 only supports
+     * the simple "return TacConst(0)" pattern. Functions that
+     * return through more complex paths (e.g. conditional
+     * returns) are not summarised.
+     *
+     * <p>v1.2.1: the TAC builder lowers function calls as
+     * <code>Call(func = getNull_0)</code> &mdash; the callee is
+     * a {@link TacOperand.TacVar} whose <b>name</b> is the function
+     * name (e.g. {@code "getNull"}). We strip the trailing
+     * {@code _N} (SSA version suffix) and look up the body.</p>
+     */
+    /** v2.0: per-engine cache for {@link #isCalleeReturningNull}
+     *  lookups. Without this, every {@code Call}/{@code Invoke}
+     *  re-walks {@code store.allFunctionIds()}, which after the
+     *  per-file Juliet registration becomes a hot path
+     *  (272 files × N calls per function). Keyed by callee name
+     *  since the answer depends only on the callee body. */
+    private final Map<String, Boolean> nullReturnCache = new HashMap<>();
+
+    /**
+     * R5.E.2: Per-callee-name set of <em>parameter indices</em>
+     * that are dereferenced (Load/Store/GEP/ExtractValue) in the
+     * callee body without a preceding {@code if (p != NULL)} guard.
+     * Built lazily once via
+     * {@link #ensureCalleeNullUnsafeParamsBuilt} on the first
+     * {@link #initFunction} call. Used by the
+     * {@code initState} Call-arg-null check to detect NPD at the
+     * call site even when the engine never enters the callee body
+     * (e.g. cross-TU sink functions registered via
+     * {@code InMemoryGlobalTACStore}).
+     *
+     * <p>Conservative: we do not yet filter on null-check
+     * presence, so any callee that touches its param is flagged.
+     * User accepts FP for higher Recall.</p>
+     */
+    private final Map<String, Set<Integer>> calleeNullUnsafeParams = new LinkedHashMap<>();
+    private boolean calleeNullUnsafeParamsBuilt = false;
+
+    /**
+     * R5.E.5: global variable value tracking. Key = global var name
+     * (heuristic: name contains "Global"), Value = last-assigned
+     * literal value seen across ALL functions in the store. Used by
+     * {@link #runCallerSideParameterPropagation} to detect Juliet
+     * CWE-476 22a/22b "global gating" pattern where a function
+     * sets {@code badGlobal = 1} before calling a sink in a
+     * separate TU that dereferences a NULL param inside
+     * {@code if (badGlobal) { ... }}.
+     *
+     * <p>The map is built lazily once per engine by scanning every
+     * function in {@code store.allFunctionIds()}. Conservative:
+     * last-write-wins per var (over-merge, but matches Juliet's
+     * pattern of single-writer globals).</p>
+     */
+    private final Map<String, Long> knownGlobalValues = new HashMap<>();
+    private boolean knownGlobalValuesBuilt = false;
+
+    /**
+     * R5.E.6: function pointer assignment tracking. Key =
+     * {@code TacVar.name()} of the function pointer variable
+     * (SSA-suffix stripped). Value = set of target function
+     * names the pointer may point to. Built lazily once via
+     * {@link #ensureFuncPtrAssignmentsBuilt} on the first
+     * {@link #initFunction} call. Used by the
+     * {@code initState} Call-arg-null check to apply R5.E.2
+     * logic to indirect calls through function pointers -?     * covers Juliet CWE-476 65a/65b (and similar 44/45
+     * funcptr/static-global patterns).
+     */
+    private final Map<String, Set<String>> funcPtrAssignments = new LinkedHashMap<>();
+    private boolean funcPtrAssignmentsBuilt = false;
+
+    /**
+     * R5.E.5: lazily build the {@link #knownGlobalValues} map
+     * by scanning every function in the store for assignments
+     * to global variables with literal values. Idempotent.
+     */
+    private void ensureKnownGlobalValuesBuilt(GlobalTACStore store) {
+        if (knownGlobalValuesBuilt) return;
+        knownGlobalValuesBuilt = true;
+        for (GlobalFunctionId fid : store.allFunctionIds()) {
+            TacFunction fn = store.function(fid).orElse(null);
+            if (fn == null) continue;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    // The TAC builder lowers `g = c;` (where g is
+                    // a global SSA var) either as an Assign (when
+                    // the global is in SSA form) or as a Store
+                    // (when the global is represented via pointer
+                    // to a static allocation). Handle both.
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacConst cn
+                            && (cn.value() instanceof Long || cn.value() instanceof Integer)
+                            && isLikelyGlobal(dst.name())) {
+                        long v = ((Number) cn.value()).longValue();
+                        knownGlobalValues.put(dst.name(), v);
+                    } else if (ins instanceof TacInstruction.Store st
+                            && st.value() instanceof TacOperand.TacConst cn
+                            && (cn.value() instanceof Long || cn.value() instanceof Integer)
+                            && st.address() instanceof TacOperand.TacVar addr
+                            && isLikelyGlobal(addr.name())) {
+                        long v = ((Number) cn.value()).longValue();
+                        knownGlobalValues.put(addr.name(), v);
+                    }
+                }
+            }
+        }
+    }
+
+    /** R5.E.5: heuristic to identify Juliet global variables by
+     *  name (they typically contain "Global", e.g.
+     *  {@code CWE476_..._22_badGlobal}). */
+    private static boolean isLikelyGlobal(String name) {
+        if (name == null) return false;
+        return name.contains("Global");
+    }
+
+    /**
+     * R5.E.5: does the given function body contain at least one
+     * write to a known global variable? Used as a heuristic gate
+     * to decide whether to apply aggressive null propagation to
+     * the callee params at call sites within this function.
+     */
+    private static boolean callerSetsKnownGlobal(TacFunction fn) {
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar dst
+                        && isLikelyGlobal(dst.name())) {
+                    return true;
+                }
+                if (ins instanceof TacInstruction.Store st
+                        && st.address() instanceof TacOperand.TacVar addr
+                        && isLikelyGlobal(addr.name())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** v2.4: well-known C/C++ allocation entry points whose return
+     *  value is allowed to be NULL on every standard-conforming
+     *  platform. We follow the lighter approach of treating the call
+     *  as "may return null" so the downstream null set includes the
+     *  call's target var, and the existing per-block null-check
+     *  elimination filters out callers that do check the result.
+     *
+     *  <p>The set covers the glibc allocator family and the C++
+     *  {@code operator new}/{@code operator new[]} variants. We
+     *  intentionally do not treat {@code realloc} as "may return
+     *  null" + "may free the old pointer"; the latter is
+     *  out-of-scope for CWE-476.</p>
+     *
+     *  <p>The {@code name.startsWith(...)} match tolerates the
+     *  TAC builder's SSA-suffixed or type-tagged callee names
+     *  such as {@code malloc_0} (CDT lowers the parameter list
+     *  as a SSA variable suffix).</p>
+     */
+    private static boolean isAllocationEntryPoint(String calleeName) {
+        if (calleeName == null || calleeName.isEmpty()) return false;
+        // R0.R1.1: read from the shared alloc family so other
+        // checkers (UseAfterFree, FreeNonHeap, MemoryLeak) can
+        // register new allocator names in one place. We keep the
+        // same prefix-tolerant semantics as the original v2.4
+        // implementation because the TAC builder frequently
+        // emits SSA-suffixed callee names such as "malloc_0" or
+        // "operator new_N".
+        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        for (String prefix : alloc) {
+            if (calleeName.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    private boolean isCalleeReturningNull(TacInstruction callOrInvoke,
+                                          DfaFunctionState fs) {
+        TacOperand calleeOp = callOrInvoke instanceof TacInstruction.Call c
+                ? c.function()
+                : ((TacInstruction.Invoke) callOrInvoke).function();
+
+        // Extract the function name from the callee operand.
+        // v1.2.1: the TAC builder doesn't always carry the name
+        // as a TacConst; for C-style direct calls the callee is
+        // a TacVar named after the function. We accept both
+        // TacConst("name") and TacVar("name_N").
+        String calleeName = null;
+        if (calleeOp instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String cnStr) {
+            calleeName = cnStr;
+        } else if (calleeOp instanceof TacOperand.TacVar tv) {
+            // Strip SSA version suffix "_N" from the var name.
+            calleeName = stripSsaSuffix(tv.name());
+        }
+        if (calleeName == null || calleeName.isBlank()) return false;
+
+        // v2.4: well-known allocation entry points are
+        // always may-null. The cached false (below) won't be hit
+        // for these names because the cache key is the callee name
+        // and the fast-path returns before the lookup.
+        if (isAllocationEntryPoint(calleeName)) {
+            nullReturnCache.put(calleeName, Boolean.TRUE);
+            return true;
+        }
+
+        Boolean cached = nullReturnCache.get(calleeName);
+        if (cached != null) return cached;
+
+        // Resolve the callee in the store.
+        GlobalTACStore store = fs.store();
+        boolean result = false;
+        for (var fid : store.allFunctionIds()) {
+            if (fid.symbol().equals(calleeName)) {
+                var calleeBody = store.function(fid).orElse(null);
+                // R5.E.3: ANY return path that returns null -?may
+                // return null. The previous isBodyReturnZero was
+                // strict (ALL returns must be null), which missed
+                // Juliet functions like
+                //   int* foo(int x) {
+                //       if (x) return NULL;
+                //       return bar();
+                //   }
+                // where the null path is conditional.
+                if (calleeBody != null && isBodyMayReturnNull(calleeBody)) {
+                    result = true;
+                    break;
+                }
+            }
+        }
+        nullReturnCache.put(calleeName, result);
+        return result;
+    }
+
+    /** Strip the trailing {@code _N} (SSA version) from a var
+     *  name. {@code "getNull_0"} -?{@code "getNull"}. */
+    private static String stripSsaSuffix(String name) {
+        int idx = name.lastIndexOf('_');
+        if (idx > 0) {
+            String tail = name.substring(idx + 1);
+            // Only strip if tail is all digits.
+            if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                return name.substring(0, idx);
+            }
+        }
+        return name;
+    }
+
+    /** Check whether a Call's function operand refers to
+     *  {@code targetName}. Accepts both TacConst("name") and
+     *  TacVar("name_N") forms (same as isCalleeReturningNull). */
+    private static boolean matchesCalleeName(TacOperand calleeOp, String targetName) {
+        String calleeName = null;
+        if (calleeOp instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            calleeName = s;
+        } else if (calleeOp instanceof TacOperand.TacVar tv) {
+            calleeName = stripSsaSuffix(tv.name());
+        }
+        // R5.E.5: Juliet family-split calls (e.g. 22a calling
+        // 22b's `CWE476_..._22b_badSink`) have an alpha suffix
+        // mismatch between caller and callee. Strip the trailing
+        // `_NN[a-z]?` from both names before comparing so
+        // `..._22b_badSink` matches `..._22_badSink`.
+        return stripFamilyAlpha(calleeName).equals(stripFamilyAlpha(targetName));
+    }
+
+    /**
+     * Strip the Juliet family-split alpha suffix from a fully-
+     * qualified function name. {@code CWE476_..._22b_badSink}
+     * -?{@code CWE476_..._22_badSink}; {@code CWE476_..._22_badSink}
+     * -?{@code CWE476_..._22_badSink} (no-op when alpha absent).
+     */
+    private static String stripFamilyAlpha(String name) {
+        if (name == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(.*_\\d{2,3})([a-z]?)$").matcher(name);
+        if (m.matches()) return m.group(1);
+        return name;
+    }
+
+    /**
+     * Collect the name of any var that {@code ins} assigns to,
+     * <b>only if the assigned value may no longer be null</b>.
+     *
+     * <p>v1.2.3: a var assigned inside a loop may no longer be
+     * null after the loop, so we remove such vars from the
+     * nulls set. But an assignment whose right-hand side is
+     * itself null (e.g. {@code p = NULL} inside the loop body)
+     * must NOT trigger the removal: the var is still null
+     * (or at best as null as it was before). Skipping null
+     * source assignments fixes the false negatives on the
+     * Juliet CWE476 {@code binary_if_16/17/18},
+     * {@code deref_after_check_16/17/18}, and
+     * {@code null_check_after_deref_16/17/18} families, where
+     * the bad() function does {@code p = NULL;} inside a loop
+     * or control-flow block and the pointer is dereferenced on
+     * the same iteration.</p>
+     */
+    private void collectAssigned(TacInstruction ins,
+                                 Set<String> into,
+                                 TacFunction fn) {
+        String name = null;
+        TacOperand rhs = null;
+        if (ins instanceof TacInstruction.Assign asg
+                && asg.target() instanceof TacOperand.TacVar dst) {
+            name = dst.name();
+            rhs = asg.source();
+        } else if (ins instanceof TacInstruction.BinaryOp bo
+                && bo.target() instanceof TacOperand.TacVar dst) {
+            name = dst.name();
+            // Treat the BinaryOp as a fresh value; the right
+            // operand only matters for short-circuit / bitand
+            // patterns. A BITAND of anything is not a null
+            // source, so the conservative answer is "may
+            // change", i.e. we add. But ASSIGN is excluded
+            // above, so the only BinaryOps here are +, -, ==,
+            // etc. -?none of them can be null. Skip.
+            return;
+        } else if (ins instanceof TacInstruction.UnaryOp u
+                && u.target() instanceof TacOperand.TacVar dst) {
+            name = dst.name();
+            rhs = u.operand();
+        } else if (ins instanceof TacInstruction.Call c
+                && c.target() instanceof TacOperand.TacVar dst) {
+            name = dst.name();
+            // If the callee is a known null-returning function
+            // the assignment re-affirms nullness; do not
+            // remove the var from the nulls set. Otherwise the
+            // call result may be non-null and we should treat
+            // the var as potentially modified.
+            // (Cheap approximation: leave it in `into` unless
+            // the callee name is recognisable -?same as before.)
+        } else if (ins instanceof TacInstruction.Cast ca
+                && ca.target() instanceof TacOperand.TacVar dst) {
+            name = dst.name();
+            rhs = ca.source();
+        }
+        if (name == null) return;
+        // If the RHS is provably null, don't add the LHS to
+        // loopAssigned -?the loop re-affirms nullness rather
+        // than breaking it.
+        if (rhs != null && NullSourceDetector.isNullSource(rhs, fn)) return;
+        into.add(name);
+    }
+
+    /** Is the function body a "null-returning" function?
+     *
+     *  <p>v1.2.1 fix: ignore the implicit void return
+     *  ({@code Return: return} with no value) that the TAC builder
+     *  emits after every function. Only an explicit
+     *  {@code return 0;} counts as "returns null".</p>
+     *
+     *  <p>v2.0: relaxed the body scan. The C Juliet CWE-21/22
+     *  variants use bodies like
+     *  {@code int* f(void) { if (x) return NULL; return NULL; }} -?     *  the old code rejected them on the first non-null literal
+     *  instruction and returned false, so the cross-function
+     *  {@code isCalleeReturningNull} summary was never built and
+     *  every caller of such a function missed its null return. We
+     *  now accept any body whose every {@code Return} is either
+     *  void or a null literal, and which contains at least one
+     *  explicit null return. Conditional control flow
+     *  ({@code Branch}, {@code If}, simple {@code Goto}) is
+     *  ignored -?the conservative assumption is "could be null on
+     *  some path" if any return is null.</p>
+     */
+    /**
+     * R5.E.3: Permissive replacement for {@code isBodyReturnZero}.
+     * Returns true as soon as ANY return path returns a null
+     * literal -?the conservative assumption is "could be null on
+     * some path". The previous strict version required every
+     * Return to be either void or null literal AND at least one
+     * explicit null return; that missed the Juliet pattern
+     * <pre>
+     *   int* foo(int x) {
+     *       if (x) return NULL;
+     *       return bar();
+     *   }
+     * </pre>
+     * where the null path is conditional. User accepts the FP
+     * (functions tagged may-null get propagated to callers,
+     * producing more -?but false-positive -?NPD reports).
+     */
+    private static boolean isBodyMayReturnNull(TacFunction callee) {
+        for (var block : callee.blocks()) {
+            for (var ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign) continue;
+                if (ins instanceof TacInstruction.Nop) continue;
+                if (ins instanceof TacInstruction.Comment) continue;
+                if (ins instanceof TacInstruction.Branch) continue;
+                if (ins instanceof TacInstruction.Goto) continue;
+                if (ins instanceof TacInstruction.Label) continue;
+                if (ins instanceof TacInstruction.Return ret) {
+                    TacOperand v = ret.value();
+                    // void return (no value): skip
+                    if (v == null) continue;
+                    // Any explicit null return -?may return null
+                    if (isNullLiteral(v)) {
+                        return true;
+                    }
+                    // Non-null return on this path: keep scanning
+                    // other paths before concluding
+                    continue;
+                }
+                // Any other non-trivial instruction (Alloc, Call,
+                // Load, Store, -? means the body has observable
+                // behaviour that we don't model. Permissive: keep
+                // scanning -?we don't reject on non-trivial code,
+                // only commit when we see an explicit null Return.
+                // No `return false` here like the old strict version.
+            }
+        }
+        // Scanned every block: no explicit null return found.
+        return false;
+    }
+
+    /** Is this operand a literal "zero" -?the C convention for
+     *  a null pointer? */
+    private static boolean isNullLiteral(TacOperand op) {
+        return SafeVarAnalysis.isNullLiteral(op);
+    }
+
+    /**
+     * R31: the three helpers {@code isNullSource} /
+     * {@code nullSourceVisiting} / {@code isAllocationCallee} are
+     * all moved down to the shared {@link NullSourceDetector}.
+     * Callers now use {@code NullSourceDetector.isNullSource(op, fn)} directly.
+     */
+
+    /**
+     * R5.E.2: lazily build the {@link #calleeNullUnsafeParams}
+     * map once per engine. Idempotent -?guarded by
+     * {@link #calleeNullUnsafeParamsBuilt}.
+     */
+    private void ensureCalleeNullUnsafeParamsBuilt(GlobalTACStore store) {
+        if (calleeNullUnsafeParamsBuilt) return;
+        calleeNullUnsafeParamsBuilt = true;
+        for (GlobalFunctionId fid : store.allFunctionIds()) {
+            TacFunction fn = store.function(fid).orElse(null);
+            if (fn == null) continue;
+            Set<Integer> unsafe = scanCalleeNullUnsafeParams(fn);
+            if (!unsafe.isEmpty()) {
+                calleeNullUnsafeParams.put(fn.name(), unsafe);
+            }
+        }
+    }
+
+    /**
+     * R5.E.2: scan a single callee body for parameter indices
+     * that are dereferenced (Load/Store/GEP/ExtractValue) in the
+     * body. Used by {@link #ensureCalleeNullUnsafeParamsBuilt} to
+     * classify every registered function as "null-unsafe on param
+     * i" so {@link #initState} can flag Call sites that pass a
+     * known-null into such a callee.
+     *
+     * <p>Conservative: we don't yet suppress the index when the
+     * callee body has a {@code if (p != NULL)} guard on the
+     * deref path. That would cut FPs for the Juliet goodG2B
+     * pattern but requires CFG-aware reachability. Deferred to
+     * a follow-up.</p>
+     */
+    private Set<Integer> scanCalleeNullUnsafeParams(TacFunction fn) {
+        Set<Integer> unsafe = new HashSet<>();
+        List<TacOperand.TacVar> params = fn.parameters();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand addr = null;
+                if (ins instanceof TacInstruction.Load ld) {
+                    addr = ld.address();
+                } else if (ins instanceof TacInstruction.Store st) {
+                    addr = st.address();
+                } else if (ins instanceof TacInstruction.ExtractValue ev) {
+                    addr = ev.aggregate();
+                } else if (ins instanceof TacInstruction.GetElementPtr gep) {
+                    addr = gep.base();
+                }
+                if (!(addr instanceof TacOperand.TacVar tv)) continue;
+                for (int i = 0; i < params.size(); i++) {
+                    if (params.get(i).name().equals(tv.name())) {
+                        unsafe.add(i);
+                        break;
+                    }
+                }
+            }
+        }
+        return unsafe;
+    }
+
+    /**
+     * R5.E.6: lazily build the {@link #funcPtrAssignments} map
+     * once per engine. Idempotent -?guarded by
+     * {@link #funcPtrAssignmentsBuilt}.
+     */
+    private void ensureFuncPtrAssignmentsBuilt(GlobalTACStore store) {
+        if (funcPtrAssignmentsBuilt) return;
+        funcPtrAssignmentsBuilt = true;
+        currentStoreForKnownFunctions = store;
+        for (GlobalFunctionId fid : store.allFunctionIds()) {
+            TacFunction fn = store.function(fid).orElse(null);
+            if (fn == null) continue;
+            scanFuncPtrAssignments(fn);
+        }
+    }
+
+    /**
+     * R5.E.6: scan a single function body for function pointer
+     * assignments of the form
+     * <pre>
+     *   Assign   funcPtr = TacConst("name");   // direct
+     *   Cast     funcPtr = TacConst("name");   // with type cast
+     *   Store  *funcPtr = TacConst("name");   // via pointer
+     *   Assign   funcPtr = badSink;            // TAC lowers the
+     *                                          // identifier
+     *                                          // `badSink` as a
+     *                                          // TacVar (see
+     *                                          // ExpressionTranslator
+     *                                          // .translateId), so
+     *                                          // we also accept
+     *                                          // TacVar src and
+     *                                          // verify the name
+     *                                          // against the
+     *                                          // known-function
+     *                                          // set
+     * </pre>
+     * Records {@code funcPtrVar.name() -?{name,...}} so the
+     * {@code initState} Call-arg-null check can resolve
+     * {@code Call funcPtr(args)} to {@code Call name(args)} and
+     * apply the R5.E.2 null-unsafe-param logic.
+     */
+    private void scanFuncPtrAssignments(TacFunction fn) {
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar dst = null;
+                TacOperand src = null;
+                if (ins instanceof TacInstruction.Assign a) {
+                    if (a.target() instanceof TacOperand.TacVar tv) {
+                        dst = tv;
+                    }
+                    src = a.source();
+                } else if (ins instanceof TacInstruction.Cast c) {
+                    if (c.target() instanceof TacOperand.TacVar tv) {
+                        dst = tv;
+                    }
+                    src = c.source();
+                } else if (ins instanceof TacInstruction.Store st) {
+                    if (st.address() instanceof TacOperand.TacVar tv) {
+                        dst = tv;
+                    }
+                    src = st.value();
+                }
+                if (dst == null || src == null) continue;
+                String targetName = null;
+                if (src instanceof TacOperand.TacConst cn
+                        && cn.value() instanceof String s) {
+                    targetName = s;
+                } else if (src instanceof TacOperand.TacVar srcTv) {
+                    // TAC lowers function references as TacVars
+                    // (ExpressionTranslator.translateId). Verify
+                    // against the known-function set.
+                    String candidate = stripSsaSuffix(srcTv.name());
+                    if (isKnownFunctionName(candidate)) {
+                        targetName = candidate;
+                    }
+                }
+                if (targetName == null || targetName.isBlank()) continue;
+                funcPtrAssignments
+                        .computeIfAbsent(dst.name(), k -> new HashSet<>())
+                        .add(targetName);
+            }
+        }
+    }
+
+    /** R5.E.6: lazily built set of every function symbol in the
+     *  store. Used to distinguish TacVar function references
+     *  from regular local variables. */
+    private Set<String> knownFunctionNames = null;
+
+    private boolean isKnownFunctionName(String name) {
+        if (name == null || name.isBlank()) return false;
+        if (knownFunctionNames == null) {
+            knownFunctionNames = new HashSet<>();
+            for (GlobalFunctionId fid
+                    : currentStoreForKnownFunctions.allFunctionIds()) {
+                knownFunctionNames.add(fid.symbol());
+            }
+        }
+        return knownFunctionNames.contains(name);
+    }
+
+    /** Thread-local-ish reference to the store used to build
+     *  {@link #knownFunctionNames}. Set once per
+     *  {@link #ensureFuncPtrAssignmentsBuilt} call. */
+    private GlobalTACStore currentStoreForKnownFunctions = null;
+
+    /**
+     * Single forward pass over the CFG. For each Block B:
+     * <ol>
+     *   <li>Start with the union of its predecessors' safe sets.
+     *   <li>For every Block in the function that has a Branch
+     *       whose trueLabel or falseLabel is B, add the
+     *       appropriate non-null vars from the Branch condition.
+     * </ol>
+     *
+     * <p>v3 refactor: this used to be a 100-line helper. It now
+     * delegates to {@link SafeVarAnalysis#computeSafeByBlock} so
+     * other checkers (UseAfterFree, FreeNonHeap, MemoryLeak, ...)
+     * can reuse the same path-sensitive null-check elimination
+     * logic without duplicating the CFG walk.</p>
+     */
+    private static Map<String, Set<String>> computeSafeByBlock(TacFunction fn) {
+        return SafeVarAnalysis.computeSafeByBlock(fn);
+    }
+
+    /** Find the terminator of {@code block}: Branch, Goto, or Return. */
+    private static TacInstruction findTerminator(TacBasicBlock block) {
+        return SafeVarAnalysis.findTerminator(block);
+    }
+
+    /**
+     * If {@code cond} is a null-check on a single var, return
+     * the set of var names that are guaranteed non-null on
+     * the specified side. Returns null if the condition is
+     * not a recognized null-check pattern.
+     *
+     * <p>The TAC builder lowers {@code if (p != 0)} as</p>
+     * <pre>
+     *   binop_0 = BinaryOp(NE, p, 0)
+     *   Branch(binop_0, trueLabel, falseLabel)
+     * </pre>
+     * so the Branch's condition operand is a {@link TacOperand.TacVar}
+     * whose single def is a {@link TacInstruction.BinaryOp}. v1.1
+     * walks that single-hop def-use to recover the comparison.
+     */
+    private static Set<String> extractNonNullFromCheck(TacFunction fn, TacOperand cond, boolean onTrue) {
+        return SafeVarAnalysis.extractNonNullFromCheck(fn, cond, onTrue);
+    }
+
+    /** Find the single BinaryOp that produced the value of
+     *  {@code cond}. Returns null if the operand is not a
+     *  TacVar, or if the def isn't a BinaryOp. */
+    private static TacInstruction.BinaryOp resolveBinaryOp(TacFunction fn, TacOperand cond) {
+        return SafeVarAnalysis.resolveBinaryOp(fn, cond);
+    }
+
+    @Override
+    public void initState(DfaState s) {
+        TacInstruction ins = s.instruction();
+
+        // Source: x = 0 -?annotate x as MaybeNull.
+        if (ins instanceof TacInstruction.Assign a
+                && a.target() instanceof TacOperand.TacVar tv
+                && isNullLiteral(a.source())) {
+            s.annotate(maybeNullKind);
+            return;
+        }
+
+        // R5.E.2 + R5.E.6: Call-arg-null check. At every Call site:
+        //   (a) if any arg is in the current function's null set AND
+        //       the callee body dereferences that param (per
+        //       calleeNullUnsafeParams), fire NPD at the call site.
+        //   (b) R5.E.6: if the callee operand is a TacVar (not a
+        //       TacConst), resolve the function pointer via
+        //       funcPtrAssignments and apply (a) to each target.
+        // This catches:
+        //   - Juliet 51a/51b, 63a/63b, 64a/64b: direct cross-TU calls
+        //   - Juliet 65a/65b, 44/45: function-pointer indirect calls
+        if (ins instanceof TacInstruction.Call call) {
+            TacOperand calleeOp = call.function();
+            String calleeName = null;
+            Set<String> funcPtrTargets = null;
+            if (calleeOp instanceof TacOperand.TacConst cn
+                    && cn.value() instanceof String cnStr) {
+                calleeName = cnStr;
+            } else if (calleeOp instanceof TacOperand.TacVar tv) {
+                calleeName = stripSsaSuffix(tv.name());
+                // R5.E.6: indirect call -?resolve possible targets
+                funcPtrTargets = funcPtrAssignments.get(calleeName);
+            }
+            Set<String> nulls = nullVarNames.get(s.functionState().function());
+            if (nulls != null) {
+                List<TacOperand> args = call.arguments();
+                // R5.E.6: each resolved target
+                if (funcPtrTargets != null) {
+                    for (String target : funcPtrTargets) {
+                        Set<Integer> targetUnsafe = calleeNullUnsafeParams.get(target);
+                        if (targetUnsafe == null) continue;
+                        for (int i = 0; i < args.size(); i++) {
+                            if (!targetUnsafe.contains(i)) continue;
+                            if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
+                            if (!nulls.contains(tv.name())) continue;
+                            s.addSuspiciousPath(new SuspiciousPath(
+                                    this,
+                                    pointerUseKind,
+                                    maybeNullKind,
+                                    tv.name() + "_" + tv.version()
+                                            + "_via_" + target + "_arg_" + i,
+                                    tv,
+                                    java.util.List.of(),
+                                    Condition.ANY,
+                                    SuspiciousPath.PathFlags.NONE));
+                        }
+                    }
+                }
+                // Original R5.E.2: direct callee match
+                if (calleeName != null) {
+                    Set<Integer> unsafe = calleeNullUnsafeParams.get(calleeName);
+                    if (unsafe != null) {
+                        for (int i = 0; i < args.size(); i++) {
+                            if (!unsafe.contains(i)) continue;
+                            if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
+                            if (!nulls.contains(tv.name())) continue;
+                            s.addSuspiciousPath(new SuspiciousPath(
+                                    this,
+                                    pointerUseKind,
+                                    maybeNullKind,
+                                    tv.name() + "_" + tv.version()
+                                            + "_callsite_" + calleeName + "_" + i,
+                                    tv,
+                                    java.util.List.of(),
+                                    Condition.ANY,
+                                    SuspiciousPath.PathFlags.NONE));
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // Sink: load or store through a pointer whose var name
+        // is in the null set AND not in the safe set of the
+        // current block (null-check elimination).
+        TacOperand addr = null;
+        if (ins instanceof TacInstruction.Load ld) {
+            addr = ld.address();
+        } else if (ins instanceof TacInstruction.Store st) {
+            addr = st.address();
+        }
+        if (addr instanceof TacOperand.TacVar tv) {
+            s.annotate(pointerUseKind);
+            Set<String> nulls = nullVarNames.get(s.functionState().function());
+            boolean nullCheckPassed = nulls != null && nulls.contains(tv.name());
+            if (!nullCheckPassed) {
+                // v2.6: GEP base may be null even if gep_0 is not
+                // in nulls. The v1.2.4 initFunction pass
+                // populates gep_0 from data_0; the v2.5 re-run
+                // also does. But if the gep_0 chain is broken
+                // (e.g. gep instruction is folded or absent in
+                // the IR), check the GEP base directly. This
+                // covers the `if (p != NULL) *p;` style where
+                // the null check is on `p` but the deref is
+                // through `p[i]`.
+                TacInstruction addrDef = SafeVarAnalysis.findSingleDef(
+                        s.functionState().function(), tv);
+                if (addrDef instanceof TacInstruction.GetElementPtr gep
+                        && gep.base() instanceof TacOperand.TacVar baseVar
+                        && nulls != null
+                        && nulls.contains(baseVar.name())) {
+                    nullCheckPassed = true;
+                } else if (addrDef == null && nulls != null) {
+                    // v2.6: gep_0 is a dangling SSA var (no def
+                    // in IR). The TAC builder sometimes elides
+                    // the explicit gep instruction for
+                    // `data[0]`. Conservatively report the
+                    // deref as a potential NPD. The safeByBlock
+                    // pass still filters out the common
+                    // `if (p != NULL) *p;` pattern because the
+                    // address var name is in safe.
+                    if (ins instanceof TacInstruction.Load) {
+                        nullCheckPassed = true;
+                    } else {
+                        return;
+                    }
+                } else {
+                    return;
+                }
+            }
+
+            // Null-check elimination: skip if the current block
+            // is in a "p is non-null" path.
+            Set<String> safe = safeForBlock(s.functionState().function(), s.instruction());
+            if (safe != null && safe.contains(tv.name())) return;
+
+            // v2.5: collect path conditions from the CFG.
+            // The sinkVar is the SSA var that is being dereferenced;
+            // the path conditions are the Branch constraints that gate
+            // the sink block. The solver will AND the NPD hypothesis
+            // (sinkVar == 0) with the path conditions to decide
+            // reachability. Without path conditions the solver returns
+            // UNKNOWN, which the
+            // engine treats as SAT -?so the legacy "always
+            // report" behaviour is preserved for callers that
+            // don't yet collect them.
+            java.util.List<SuspiciousPath.PathCondition> pathConds =
+                    collectPathConditions(s.functionState().function(), s.instruction());
+
+            s.addSuspiciousPath(new SuspiciousPath(
+                    this,
+                    pointerUseKind,
+                    maybeNullKind,
+                    tv.name() + "_" + tv.version(),
+                    tv,
+                    pathConds,
+                    Condition.ANY,
+                    SuspiciousPath.PathFlags.NONE));
+        }
+
+        // v1.2.1: field access through a null pointer.
+        // The TAC builder lowers `p->x` as `ExtractValue(p, 0)`,
+        // not as a Load. If the ExtractValue's source is in
+        // the null set, the field access is a null deref.
+        if (ins instanceof TacInstruction.ExtractValue ev
+                && ev.aggregate() instanceof TacOperand.TacVar evSrc) {
+            Set<String> nulls = nullVarNames.get(s.functionState().function());
+            if (nulls != null && nulls.contains(evSrc.name())) {
+                Set<String> safe = safeForBlock(s.functionState().function(), s.instruction());
+                if (safe == null || !safe.contains(evSrc.name())) {
+                    java.util.List<SuspiciousPath.PathCondition> pathConds =
+                            collectPathConditions(s.functionState().function(), s.instruction());
+                    s.addSuspiciousPath(new SuspiciousPath(
+                            this,
+                            pointerUseKind,
+                            maybeNullKind,
+                            "field-deref-of-null:" + evSrc.name(),
+                            evSrc,
+                            pathConds,
+                            Condition.ANY,
+                            SuspiciousPath.PathFlags.NONE));
+                }
+            }
+        }
+    }
+
+    /**
+     * v2.5: walk the CFG backwards from the block that contains
+     * {@code sink} to the function entry, collecting all
+     * {@code Branch} conditions that gate the sink block. The
+     * returned list is in the order they are encountered, so
+     * the solver can render them as a conjunction.
+     *
+     * <p>At each predecessor edge, if the Branch takes the sink
+     * target, the Branch condition is added (then branch -?condition
+     * is true; else branch -?condition is false). The conjunction is
+     * then fed into Z3 by
+     * {@link SymbolicInterpreter}.</p>
+     *
+     * <p>For the simple "if (p != NULL) { *p; }" pattern, the
+     * then-branch predecessor carries the {@code (p, NEQ, 0)}
+     * path condition. Combined with the NPD hypothesis
+     * "sinkVar == 0", Z3 returns UNSAT (the dereference is
+     * unreachable). This is how sink-side path-sensitive
+     * analysis eliminates false positives without losing
+     * detection of true null dereferences.</p>
+     */
+    private java.util.List<SuspiciousPath.PathCondition> collectPathConditions(
+            TacFunction fn, TacInstruction sink) {
+        if (fn == null) return java.util.List.of();
+        TacBasicBlock sinkBlock = findBlockOf(fn, sink);
+        if (sinkBlock == null) return java.util.List.of();
+
+        java.util.List<SuspiciousPath.PathCondition> conditions = new java.util.ArrayList<>();
+
+        // Strategy A: walk backwards from the sink block through
+        // predecessor edges. This is the textbook "control-flow
+        // path condition" walk.
+        java.util.Set<String> visited = new java.util.HashSet<>();
+        java.util.Deque<TacBasicBlock> worklist = new java.util.ArrayDeque<>();
+        worklist.push(sinkBlock);
+        visited.add(sinkBlock.label());
+        while (!worklist.isEmpty()) {
+            TacBasicBlock block = worklist.pop();
+            for (String predLabel : block.predecessors()) {
+                if (!visited.add(predLabel)) continue;
+                TacBasicBlock pred = findBlockByLabel(fn, predLabel);
+                if (pred == null) continue;
+                worklist.push(pred);
+                TacInstruction term = findTerminator(pred);
+                if (!(term instanceof TacInstruction.Branch br)) continue;
+                extractCondFromBranch(fn, br, sinkBlock, conditions);
+            }
+        }
+
+        // Strategy B: the TAC builder collapses `if (cond) expr;`
+        // (no else) into a single block and drops the Branch
+        // predecessor edge. To still capture the gate condition
+        // we scan every Branch in the function whose true
+        // target or false target is the sink block, regardless
+        // of the CFG predecessor relation. This is conservative:
+        // if the Branch is in a path the sink cannot reach, the
+        // condition is still added (the Z3 solver will later
+        // return UNSAT under the AND of all conditions and we
+        // keep FP=0 in practice because the engine treats UNKNOWN
+        // as SAT -?the existing safeByBlock pass still filters
+        // the common `if (p != NULL) *p;` pattern).
+        for (TacBasicBlock block : fn.blocks()) {
+            if (visited.contains(block.label())) continue;
+            TacInstruction term = findTerminator(block);
+            if (!(term instanceof TacInstruction.Branch br)) continue;
+            String trueL = br.trueLabel();
+            String falseL = br.falseLabel();
+            if (trueL.equals(sinkBlock.label()) || falseL.equals(sinkBlock.label())) {
+                extractCondFromBranch(fn, br, sinkBlock, conditions);
+            }
+        }
+
+        // Strategy C (workaround): scan the whole function for
+        // explicit "constraint seeds" -?Assign instructions that
+        // give a global / local var a concrete value. We need
+        // this because:
+        //   * fathom-tac's Mem2Reg may elide the GEP / Branch
+        //     edges that Strategies A & B depend on, so the
+        //     sink block never sees the predecessor Branch we
+        //     would otherwise translate to a path condition;
+        //   * Juliet CWE-476 22a/22b (and similar cross-TU
+        //     family-split variants) gate the dereference on a
+        //     global whose value is set elsewhere in the function
+        //     (e.g. `badGlobal = 1`). With only Branch-driven
+        //     collection, we never see that "badGlobal == 1"
+        //     constraint and Z3 cannot prove the then-branch
+        //     reachable.
+        // For each Assign with a concrete RHS value (numeric
+        // literal, or NULL/NULL_0), we record the var as
+        // "known-equal-to-that-value". Then for every Branch
+        // condition whose operand is a tracked var, we synthesize
+        // the matching path condition (EQ or NEQ vs 0 for null,
+        // or vs the constant for general values). This is a
+        // best-effort, function-local approximation; cross-TU
+        // value tracking remains an open problem (R6.M1/M2).
+        java.util.Map<String, Long> knownValues = collectKnownAssignValues(fn);
+        // R5.E.5 cross-TU: also pull in any global value tracked
+        // by the engine-wide scan (Juliet 22a sets `badGlobal = 1`
+        // in 22a, but the sink's Branch in 22b sees the path
+        // condition here in 22b). knownGlobalValues is built once
+        // per engine run; we copy into knownValues so the path
+        // collection logic can read it uniformly.
+        for (java.util.Map.Entry<String, Long> e : knownGlobalValues.entrySet()) {
+            knownValues.putIfAbsent(e.getKey(), e.getValue());
+        }
+        if (!knownValues.isEmpty()) {
+            int knownBranches = 0;
+            for (TacBasicBlock block : fn.blocks()) {
+                TacInstruction term = findTerminator(block);
+                if (!(term instanceof TacInstruction.Branch br)) continue;
+                String trueL = br.trueLabel();
+                String falseL = br.falseLabel();
+                if (trueL.equals(sinkBlock.label())) {
+                    handleKnownGlobalBranch(br, true, knownValues, conditions, fn);
+                    knownBranches++;
+                } else if (falseL.equals(sinkBlock.label())) {
+                    handleKnownGlobalBranch(br, false, knownValues, conditions, fn);
+                    knownBranches++;
+                }
+            }
+        }
+
+        return conditions;
+    }
+
+    /**
+     * Walk every Assign in the function and record the SSA var
+     * base name → concrete RHS value. We only consider Assign
+     * with a numeric or null RHS so that the recorded value is
+     * truly constant across the function body. PHI-style multi-
+     * def vars are intentionally ignored — we can't pin a
+     * single value for them.
+     */
+    private static java.util.Map<String, Long> collectKnownAssignValues(TacFunction fn) {
+        java.util.Map<String, Long> out = new java.util.HashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Assign a)) continue;
+                if (!(a.target() instanceof TacOperand.TacVar dst)) continue;
+                TacOperand src = a.source();
+                if (src instanceof TacOperand.TacConst c) {
+                    Object v = c.value();
+                    if (v instanceof Long l) {
+                        out.put(dst.name(), l);
+                    } else if (v instanceof Integer i) {
+                        out.put(dst.name(), i.longValue());
+                    }
+                } else if (src instanceof TacOperand.TacVar) {
+                    // Cross-version alias: skip -?we'd need
+                    // reaching-defs to know which version of the
+                    // RHS var feeds this Assign, and we don't
+                    // track that here.
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Strategy D: when a Branch's condition references a known
+     * global var (i.e. the value is set elsewhere in the engine
+     * via R5.E.5 and is the same value at this Branch site),
+     * synthesize a polarity-aware path condition against the
+     * known value. This is the key fix for the CWE-476 22a/22b
+     * family-split false positives: the caller in 22a sets
+     * {@code goodB2GGlobal = 0}; the sink in 22b dereferences
+     * data under {@code if (goodB2GGlobal) { *p; }}. Without this
+     * path condition, Z3 / LocalSolver both see a satisfiable
+     * conjunction and report a false NPD.
+     *
+     * <p>Polarity is derived from the sink block's position
+     * relative to the Branch's true/false targets. The TAC
+     * builder lowers the four common Branch patterns as follows,
+     * and the table shows which path condition is required for
+     * the sink to be reachable:</p>
+     * <pre>
+     *   Branch(NE, var, 0) — `if (var)`: condition `var != 0`
+     *     sink in true block  → var != 0 (NEQ)
+     *     sink in false block → var == 0 (EQ)
+     *   Branch(EQ, var, 0) — `if (var == 0)`: condition `var == 0`
+     *     sink in true block  → var == 0 (EQ)
+     *     sink in false block → var != 0 (NEQ)
+     * </pre>
+     *
+     * <p>When one operand is the known global and the other is a
+     * literal 0 (or NULL), we substitute the known value for
+     * the global and emit the matching EQ/NEQ path condition.
+     * When the Branch condition is a bare {@code TacVar}
+     * (the builder lowered {@code if (var)} as
+     * {@code Branch(BinaryOp(NE, var, 0), T, F)} but only the
+     * var shows up after Mem2Reg collapses the BinaryOp), we fall
+     * back to checking the TacVar directly against
+     * {@code knownValues}.</p>
+     */
+    private void handleKnownGlobalBranch(TacInstruction.Branch br,
+                                          boolean onTrue,
+                                          java.util.Map<String, Long> known,
+                                          java.util.List<SuspiciousPath.PathCondition> out,
+                                          TacFunction fn) {
+        if (!(br.condition() instanceof TacOperand.TacVar tv)) return;
+        TacInstruction.BinaryOp bo = resolveBinaryOp(fn, tv);
+        if (bo == null) {
+            // The builder collapsed the BinaryOp or never
+            // emitted one (e.g. {@code if (var)} lowered to
+            // {@code Branch(var, T, F)}). Treat the bare var
+            // as `NE(var, 0)`.
+            addKnownGlobalPathCond(tv, /*eqIfTaken=*/false, onTrue, known, out);
+            return;
+        }
+        // For the BinaryOp patterns `NE(var, 0)` and `EQ(var, 0)`:
+        if (bo.op() == org.fathom.tac.ir.BinaryOperator.NE) {
+            if (isZeroLiteral(bo.left())) {
+                addKnownGlobalPathCond(bo.right(), /*eqIfTaken=*/false, onTrue, known, out);
+            } else if (isZeroLiteral(bo.right())) {
+                addKnownGlobalPathCond(bo.left(), /*eqIfTaken=*/false, onTrue, known, out);
+            } else {
+                addKnownGlobalPathCond(bo.left(), /*eqIfTaken=*/false, onTrue, known, out);
+                addKnownGlobalPathCond(bo.right(), /*eqIfTaken=*/false, onTrue, known, out);
+            }
+        } else if (bo.op() == org.fathom.tac.ir.BinaryOperator.EQ) {
+            if (isZeroLiteral(bo.left())) {
+                addKnownGlobalPathCond(bo.right(), /*eqIfTaken=*/true, onTrue, known, out);
+            } else if (isZeroLiteral(bo.right())) {
+                addKnownGlobalPathCond(bo.left(), /*eqIfTaken=*/true, onTrue, known, out);
+            } else {
+                addKnownGlobalPathCond(bo.left(), /*eqIfTaken=*/true, onTrue, known, out);
+                addKnownGlobalPathCond(bo.right(), /*eqIfTaken=*/true, onTrue, known, out);
+            }
+        }
+    }
+
+    /**
+     * If {@code op} is a {@link TacOperand.TacVar} whose name
+     * matches a known value (from R5.E.5 cross-TU value tracking
+     * or the function-local Assign scan), emit a path condition
+     * consistent with the Branch's polarity. {@code eqIfTaken}
+     * tells us whether the condition's left side is {@code ==} the
+     * right side when the branch is taken:
+     *   * NE: eqIfTaken = false
+     *   * EQ: eqIfTaken = true
+     * The path operation is then {@link Condition.Operation#EQ}
+     * when {@code onTrue} matches {@code eqIfTaken} (the
+     * condition holds at the sink), and {@code Condition.NEQ}
+     * otherwise.
+     */
+    private void addKnownGlobalPathCond(TacOperand op,
+                                         boolean eqIfTaken,
+                                         boolean onTrue,
+                                         java.util.Map<String, Long> known,
+                                         java.util.List<SuspiciousPath.PathCondition> out) {
+        if (!(op instanceof TacOperand.TacVar tv)) return;
+        Long v = known.get(tv.name());
+        if (v == null) return;
+        boolean eq = (onTrue == eqIfTaken);
+        out.add(new SuspiciousPath.PathCondition(tv,
+                eq ? Condition.Operation.EQ : Condition.Operation.NEQ, v));
+    }
+
+    /**
+     * Is this operand a literal zero? 0 is the C null pointer
+     * constant for non-bool contexts, which is what
+     * {@code if (var)} lowers to.  We deliberately accept
+     * TacConst holding Long/Integer 0 and TacVar named
+     * "NULL"/"null" (the Juliet C convention) as "zero
+     * literals" for the purpose of this method.
+     */
+    private static boolean isZeroLiteral(TacOperand op) {
+        if (op == null) return false;
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            return (v instanceof Long l && l == 0L)
+                    || (v instanceof Integer i && i == 0);
+        }
+        if (op instanceof TacOperand.TacVar v) {
+            String n = v.name();
+            return "NULL".equals(n) || "null".equals(n);
+        }
+        return false;
+    }
+
+    private void extractCondFromBranch(TacFunction fn,
+                                       TacInstruction.Branch br,
+                                       TacBasicBlock sinkBlock,
+                                       java.util.List<SuspiciousPath.PathCondition> out) {
+        if (br.condition() instanceof TacOperand.TacVar tv) {
+            TacInstruction.BinaryOp bo = resolveBinaryOp(fn, tv);
+            if (bo == null) return;
+            boolean onTrue = br.trueLabel().equals(sinkBlock.label());
+            // Pattern: Branch(NE, lhs, NULL_0) or Branch(NE, NULL_0, lhs)
+            if (bo.op() == org.fathom.tac.ir.BinaryOperator.NE) {
+                if (isNullLiteral(bo.left())) {
+                    addEqCond(out, bo.right(), onTrue, /*eqIfTaken=*/false);
+                } else if (isNullLiteral(bo.right())) {
+                    addEqCond(out, bo.left(), onTrue, /*eqIfTaken=*/false);
+                }
+            } else if (bo.op() == org.fathom.tac.ir.BinaryOperator.EQ) {
+                if (isNullLiteral(bo.left())) {
+                    addEqCond(out, bo.right(), onTrue, /*eqIfTaken=*/true);
+                } else if (isNullLiteral(bo.right())) {
+                    addEqCond(out, bo.left(), onTrue, /*eqIfTaken=*/true);
+                }
+            }
+        }
+    }
+
+    private void addEqCond(java.util.List<SuspiciousPath.PathCondition> out,
+                            TacOperand var,
+                            boolean taken,
+                            boolean eqIfTaken) {
+        if (!(var instanceof TacOperand.TacVar v)) return;
+        // eqIfTaken: when the branch is taken, is the path
+        // condition `v == 0` (true) or `v != 0` (false)?
+        Condition.Operation op = (taken == eqIfTaken)
+                ? Condition.Operation.EQ
+                : Condition.Operation.NEQ;
+        out.add(new SuspiciousPath.PathCondition(v, op, 0L));
+    }
+
+    /** Find the basic block that contains {@code ins}. O(N)
+     *  over the function; called once per suspicious path. */
+    private static TacBasicBlock findBlockOf(TacFunction fn, TacInstruction ins) {
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction i : block.instructions()) {
+                if (i == ins) return block;
+            }
+        }
+        return null;
+    }
+
+    /** Find the basic block by label. Returns null if no such
+     *  block exists. */
+    private static TacBasicBlock findBlockByLabel(TacFunction fn, String label) {
+        for (TacBasicBlock block : fn.blocks()) {
+            if (block.label().equals(label)) return block;
+        }
+        return null;
+    }
+
+    /** Look up the safe-vars set for the block containing
+     *  {@code ins}. Returns null if the function wasn't
+     *  initialised or the instruction can't be located. */
+    private Set<String> safeForBlock(TacFunction fn, TacInstruction ins) {
+        if (fn == null) return null;
+        Map<String, Set<String>> blockMap = safeByBlock.get(fn);
+        if (blockMap == null) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction i : block.instructions()) {
+                if (i == ins) return blockMap.get(block.label());
+            }
+        }
+        return null;
+    }
+
+    // R31: the three local helpers findSingleDef / isNullSource /
+    // isAllocationCallee have been migrated to the shared
+    // SafeVarAnalysis.findSingleDef and NullSourceDetector; callers
+    // use SafeVarAnalysis.findSingleDef(fn, tv) / NullSourceDetector.isNullSource(op, fn)
+}

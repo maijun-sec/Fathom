@@ -1,0 +1,567 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
+
+/**
+ * Per-function upper-bound length for a string flowing through a named
+ * SSA pointer.
+ *
+ * <p>Juliet CWE-121 / CWE-122 / CWE-124 / CWE-126 / CWE-127, grouped under
+ * CWE-806, have a recurring pattern that vanilla OutOfBoundsChecker cannot
+ * reason about:</p>
+ *
+ * <pre>
+ *   char * data = (char *) ALLOCA(100);
+ *   memset(data, 'A', 99);
+ *   data[99] = '\0';
+ *   char dest[50];
+ *   memcpy(dest, data, strlen(data) * sizeof(char));
+ * </pre>
+ *
+ * <p>The bad case fills {@code data} with 99 'A' characters and copies 99
+ * bytes into the 50-byte dest -- a classic OOB. The good case uses 49 'A'
+ * characters, which is safe. Both have the same symbolic size
+ * {@code strlen(data)} for the memcpy argument. Intuitively, the bad case
+ * can only be triggered via an unbounded Z3 query (unsound -- any value
+ * works) or by tracking {@code strlen(data) <= 99} (the memset length) --
+ * which is exactly what we want.</p>
+ *
+ * <p>This class does that tracking. One linear scan over the function body:
+ * for each {@code memset(p, c, n)} call record {@code strlen(p) <= n};
+ * for each {@code fgets(p, n, fp)} record {@code strlen(p) <= n-1};
+ * for each {@code strncpy(p, src, n)} record {@code strlen(p) <= n};
+ * for each {@code strcpy(p, q)} / {@code wcscpy(p, q)} propagate
+ * {@code strlen(p) <= strlen(q)} (the caller can chase the source via a
+ * single-hop Assign chain). Lookup is by pointer; later "tighter" memsets
+ * overwrite the looser prior bound.</p>
+ *
+ * <p>The upper bound is conservative: when analysis cannot determine it,
+ * the tracker reports {@link #UNKNOWN_BOUND} (effectively infinity). The
+ * OOB checker treats an unknown bound as unbounded, falling back to the
+ * per-buffer alloca/malloc size from {@link BufferSizeSummary} -- i.e.
+ * the prior behaviour.</p>
+ */
+final class StringBoundTracker {
+
+    /** "No bound" sentinel. Larger than any realistic string. */
+    static final long UNKNOWN_BOUND = Long.MAX_VALUE;
+
+    /** {@code TacVar.name() -> strlen <= N} (the tightest bound seen so
+     *  far). The "0" sentinel is reserved for "look up the source via
+     *  the Assign chain" (used by {@code strcpy} / {@code wcscpy}); a
+     *  real strlen bound of 0 is essentially never seen in practice. */
+    private final Map<String, Long> strlenByName = new LinkedHashMap<>();
+    private final Map<String, Long> wcslenByName = new LinkedHashMap<>();
+    /** Owning function; stored so the public lookup methods can walk the
+     *  Assign / Cast chain without the caller having to pass it
+     *  explicitly. */
+    private final TacFunction ownerFn;
+
+    private StringBoundTracker(TacFunction ownerFn) {
+        this.ownerFn = ownerFn;
+    }
+
+    static StringBoundTracker forFunction(TacFunction fn) {
+        StringBoundTracker t = new StringBoundTracker(fn);
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                t.foldInstruction(ins, fn);
+            }
+        }
+        return t;
+    }
+
+    /**
+     * Best-effort upper bound on {@code strlen(var)} (or {@code wcslen}
+     * when the pointer has been used in a wide-string context). Returns
+     * {@link #UNKNOWN_BOUND} when no bound was recorded.
+     */
+    long strlenBoundOf(TacOperand op) {
+        return strlenBoundOf(op, ownerFn, new java.util.HashSet<>());
+    }
+
+    long wcslenBoundOf(TacOperand op) {
+        return wcslenBoundOf(op, ownerFn, new java.util.HashSet<>());
+    }
+
+    private long strlenBoundOf(TacOperand op, TacFunction fn,
+                                java.util.Set<String> visited) {
+        if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
+        if (!visited.add(v.name())) return UNKNOWN_BOUND; // cycle guard
+        Long direct = strlenByName.get(v.name());
+        if (direct != null && direct > 0) return direct;
+        if (fn != null) {
+            TacInstruction def = findAssignDef(fn, v);
+            // R-NEW-1.1: walk Cast as well as Assign so the
+            // bound follows `cast_0 = (char *) call_0` chains.
+            if (def instanceof TacInstruction.Assign asg) {
+                Long srcBound = strlenBoundOf(asg.source(), fn, visited);
+                if (srcBound != UNKNOWN_BOUND) return srcBound;
+            } else if (def instanceof TacInstruction.Cast ca) {
+                Long srcBound = strlenBoundOf(ca.source(), fn, visited);
+                if (srcBound != UNKNOWN_BOUND) return srcBound;
+            } else if (def instanceof TacInstruction.BinaryOp bo) {
+                // R-NEW-2.1: fold `100 * sizeof(char)` and
+                // friends when both sides resolve to a
+                // concrete number. This unlocks every
+                // Juliet memcpy/strncpy size argument that
+                // uses sizeof-as-a-multiplier (the C
+                // idiom `memcpy(dst, src, N*sizeof(T))`),
+                // which is in basically every CWE-121/122
+                // case. The fold is exact: if either side
+                // doesn't resolve, we bail (return UNKNOWN).
+                Long l = asConstValue(bo.left());
+                Long r = asConstValue(bo.right());
+                if (l != null && r != null) {
+                    try {
+                        long folded = switch (bo.op()) {
+                            case PLUS  -> Math.addExact(l, r);
+                            case MINUS -> Math.subtractExact(l, r);
+                            case MULT  -> Math.multiplyExact(l, r);
+                            case DIV   -> (r == 0) ? UNKNOWN_BOUND : l / r;
+                            case MOD   -> (r == 0) ? UNKNOWN_BOUND : l % r;
+                            case SHL   -> (r >= 64) ? UNKNOWN_BOUND : l << r;
+                            case SHR   -> (r >= 64) ? UNKNOWN_BOUND : l >>> r;
+                            case BITAND -> l & r;
+                            case BITOR  -> l | r;
+                            case BITXOR -> l ^ r;
+                            default   -> UNKNOWN_BOUND;
+                        };
+                        if (folded > 0) return folded;
+                    } catch (ArithmeticException e) {
+                        // fall through to UNKNOWN
+                    }
+                }
+            }
+        }
+        return UNKNOWN_BOUND;
+    }
+
+    private long wcslenBoundOf(TacOperand op, TacFunction fn,
+                                java.util.Set<String> visited) {
+        if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
+        if (!visited.add(v.name())) return UNKNOWN_BOUND;
+        Long direct = wcslenByName.get(v.name());
+        if (direct != null && direct > 0) return direct;
+        if (fn != null) {
+            TacInstruction def = findAssignDef(fn, v);
+            if (def instanceof TacInstruction.Assign asg) {
+                Long srcBound = wcslenBoundOf(asg.source(), fn, visited);
+                if (srcBound != UNKNOWN_BOUND) return srcBound;
+            } else if (def instanceof TacInstruction.Cast ca) {
+                Long srcBound = wcslenBoundOf(ca.source(), fn, visited);
+                if (srcBound != UNKNOWN_BOUND) return srcBound;
+            } else if (def instanceof TacInstruction.BinaryOp bo) {
+                Long l = asConstValue(bo.left());
+                Long r = asConstValue(bo.right());
+                if (l != null && r != null) {
+                    try {
+                        long folded = switch (bo.op()) {
+                            case PLUS  -> Math.addExact(l, r);
+                            case MINUS -> Math.subtractExact(l, r);
+                            case MULT  -> Math.multiplyExact(l, r);
+                            case DIV   -> (r == 0) ? UNKNOWN_BOUND : l / r;
+                            case MOD   -> (r == 0) ? UNKNOWN_BOUND : l % r;
+                            case SHL   -> (r >= 64) ? UNKNOWN_BOUND : l << r;
+                            case SHR   -> (r >= 64) ? UNKNOWN_BOUND : l >>> r;
+                            case BITAND -> l & r;
+                            case BITOR  -> l | r;
+                            case BITXOR -> l ^ r;
+                            default   -> UNKNOWN_BOUND;
+                        };
+                        if (folded > 0) return folded;
+                    } catch (ArithmeticException e) {
+                        // fall through
+                    }
+                }
+            }
+        }
+        return UNKNOWN_BOUND;
+    }
+
+    /** Conservative ceiling for the size of a memcpy that uses
+     *  {@code strlen(op) * elem} as the byte count. We take the min of
+     *  the {@code strlen} bound and the alloca / malloc size from the
+     *  {@code BufferSizeSummary}. */
+    long upperBoundForMemcpy(TacOperand op, long fallbackAllocaSize) {
+        long strlen = strlenBoundOf(op);
+        long wcslen = wcslenBoundOf(op);
+        long best = Math.min(strlen, wcslen);
+        if (best == UNKNOWN_BOUND) {
+            return fallbackAllocaSize;
+        }
+        // Cap by the underlying buffer size so we never
+        // claim a strlen is larger than the storage can
+        // possibly hold.
+        return Math.min(best, fallbackAllocaSize);
+    }
+
+    // ------------------------ folding pass ------------------------
+
+    private void foldInstruction(TacInstruction ins, TacFunction fn) {
+        // Stack array Alloca: `target = alloca T[N], name` --
+        // the buffer can hold at most N-1 chars (the last byte
+        // is reserved for the NUL terminator in any well-formed
+        // C string). R41.2 fix: the previous version recorded
+        // N as the strlen bound, which over-approximated by one
+        // and caused Juliet CWE-121/122/193's
+        // `char source[10+1] = "AAAAAAAAAA"` to report
+        // strlenBound(source) = 11, then 11 >= 10 (dataBadBuffer)
+        // fired a false positive on the goodG2B variant
+        // (dataGoodBuffer[11], where 11 < 11 would be a
+        // self-equality match -- but 11 was wrong). Recording
+        // N-1 instead of N correctly yields strlenBound = 10
+        // for source[11] and lets the OOB checker's
+        // `10 < 11` rule suppress the goodG2B FP. Naked
+        // non-string buffers (raw byte arrays) are not affected
+        // because the Alloca fold only triggers for
+        // `isCharLikeType` / `isWideType`.
+        if (ins instanceof TacInstruction.Alloca al
+                && al.allocatedType() instanceof TacType.Array arr
+                && arr.length() > 1   // need at least 2 slots for a NUL-terminated string
+                && isCharLikeType(arr.element())) {
+            // N-1 chars (the last slot is the NUL).
+            long maxStrlen = arr.length() - 1L;
+            recordNarrow(al.target(), maxStrlen, isWideType(arr.element()));
+            return;
+        }
+        if (!(ins instanceof TacInstruction.Call call)) {
+            // R41.2: pick up the strlen of a string-literal
+            // Assign so the bound follows the actual source
+            // data, not the buffer size. The Alloca fold above
+            // records a conservative `N-1` upper bound on the
+            // buffer; the Assign fold below narrows it to the
+            // literal's character count when the source is a
+            // string literal TacConst. Example
+            //   `char source[10+1] = "AAAAAAAAAA";`
+            //   -> Assign: source_0 = "AAAAAAAAAA"
+            //   -> recordNarrow(source_0, 10)
+            // The follow-up OOB check then computes
+            // `strlenBound(source) = min(10, 10) = 10`, which is
+            // the actual string length (and the safe upper
+            // bound for the dest bound = 10 in the bad case =
+            // fires as TP; dest bound = 11 in the goodG2B case
+            // = 10 < 11 = suppressed). Without the literal
+            // fold, the bad case still fires correctly (10 >=
+            // 10) but the OOB check is fragile against
+            // declarations where the buffer size exceeds the
+            // literal length by 1.
+            if (ins instanceof TacInstruction.Assign asg
+                    && asg.target() instanceof TacOperand.TacVar dst
+                    && asg.source() instanceof TacOperand.TacConst cn
+                    && cn.value() instanceof String lit) {
+                // The literal is stored as a Java String;
+                // its .length() is the number of code points
+                // (UTF-16), which for ASCII Juliet literals
+                // equals the C-side character count. We don't
+                // attempt to model multi-byte encodings here
+                // (Juliet's corpus is ASCII-only for the
+                // string-literal cases).
+                long litLen = lit.length();
+                if (litLen > 0) {
+                    recordNarrow(dst, litLen, false);
+                }
+            }
+            return;
+        }
+        String callee = calleeName(call);
+        if (callee == null) return;
+        // dest = ALLOCA(n)  -- the call result is a buffer of n
+        // bytes. Subsequent Cast/Assign chain inherits the
+        // bound via the Assign walk in strlenBoundOf. The
+        // size argument may be a literal (e.g.
+        // `100*sizeof(char)` lowered to a constant 400) or a
+        // symbolic value; we only record when it folds.
+        if ("alloca".equals(callee) || "ALLOCA".equals(callee)) {
+            if (call.target() instanceof TacOperand.TacVar dst
+                    && call.arguments().size() >= 1) {
+                Long n = asConstValue(call.arguments().get(0));
+                if (n != null && n > 0) {
+                    recordNarrow(dst, n, false);
+                }
+            }
+            return;
+        }
+        // dest = memset(dest, c, n) -> strlen(dest) <= n
+        if (isMemset(callee) && call.target() instanceof TacOperand.TacVar dst
+                && call.arguments().size() >= 3) {
+            Long n = asConstValue(call.arguments().get(2));
+            if (n != null) {
+                recordNarrow(dst, n, false);
+                // R-NEW-1.1: also record on the first argument
+                // (the destination pointer the caller passed
+                // in) because that's the name downstream code
+                // actually looks up via Assign chains. The
+                // memset Call's return-value var is rarely the
+                // same SSA var as the source pointer (the TAC
+                // builder preserves both, e.g.
+                // `call_2 = memset_0(data_1, 'A', 99)` and the
+                // subsequent strcpy uses `data_1`, not
+                // `call_2`). Without this, the per-call
+                // tracking missed every real-world CWE-806
+                // pattern that the OOB checker has to reason
+                // about.
+                if (call.arguments().get(0) instanceof TacOperand.TacVar dstPtr) {
+                    recordNarrow(dstPtr, n, false);
+                }
+            }
+            return;
+        }
+        // dest = fgets(dest, n, fp) -> strlen(dest) <= n-1
+        if (isFgets(callee) && call.target() instanceof TacOperand.TacVar dst
+                && call.arguments().size() >= 2) {
+            Long n = asConstValue(call.arguments().get(1));
+            if (n != null && n > 0) {
+                recordNarrow(dst, n - 1, false);
+            }
+            return;
+        }
+        // dest = strncpy(dest, src, n) / strncat / memcpy ->
+        // strlen(dest) <= n
+        if (isStrncpy(callee) && call.target() instanceof TacOperand.TacVar dst
+                && call.arguments().size() >= 3) {
+            Long n = asConstValue(call.arguments().get(2));
+            if (n != null) {
+                recordNarrow(dst, n, false);
+            }
+            return;
+        }
+        // dest = wcsncpy / wmemcpy -> wcslen(dest) <= n
+        if (isWideStrncpy(callee) && call.target() instanceof TacOperand.TacVar dst
+                && call.arguments().size() >= 3) {
+            Long n = asConstValue(call.arguments().get(2));
+            if (n != null) {
+                recordNarrow(dst, n, true);
+            }
+            return;
+        }
+        // dest = strcpy / strcat -> strlen(dest) depends on
+        // strlen(src). The single-hop Assign walk in
+        // strlenBoundOf resolves the dependency.
+        if (isStrcpy(callee) && call.target() instanceof TacOperand.TacVar dst
+                && call.arguments().size() >= 2) {
+            // Sentinel 0 = "go look at the Assign chain".
+            if (!strlenByName.containsKey(dst.name())) {
+                strlenByName.put(dst.name(), 0L);
+            }
+        }
+        // dest = wcscpy / wcscat -> wcslen(dest) depends on
+        // wcslen(src).
+        if (isWcscpy(callee) && call.target() instanceof TacOperand.TacVar dst
+                && call.arguments().size() >= 2) {
+            if (!wcslenByName.containsKey(dst.name())) {
+                wcslenByName.put(dst.name(), 0L);
+            }
+        }
+    }
+
+    private void recordNarrow(TacOperand.TacVar dst, long n, boolean wide) {
+        if (n < 0) return;
+        Map<String, Long> map = wide ? wcslenByName : strlenByName;
+        Long current = map.get(dst.name());
+        if (current == null || n < current) {
+            map.put(dst.name(), n);
+        }
+    }
+
+    private static String calleeName(TacInstruction.Call call) {
+        TacOperand callee = call.function();
+        if (callee instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            return stripSsaSuffix(s);
+        }
+        if (callee instanceof TacOperand.TacVar tv) {
+            return stripSsaSuffix(tv.name());
+        }
+        return null;
+    }
+
+    private static String stripSsaSuffix(String name) {
+        int idx = name.lastIndexOf('_');
+        if (idx > 0) {
+            String tail = name.substring(idx + 1);
+            if (!tail.isEmpty()
+                    && tail.chars().allMatch(Character::isDigit)) {
+                return name.substring(0, idx);
+            }
+        }
+        return name;
+    }
+
+    private static boolean isMemset(String s) {
+        return "memset".equals(s) || "wmemset".equals(s);
+    }
+
+    private static boolean isFgets(String s) {
+        return "fgets".equals(s) || "fgetws".equals(s)
+                || "gets".equals(s); // unsafe gets, but same shape
+    }
+
+    private static boolean isStrncpy(String s) {
+        return "strncpy".equals(s) || "strncat".equals(s)
+                || "memcpy".equals(s) || "memmove".equals(s);
+    }
+
+    private static boolean isWideStrncpy(String s) {
+        return "wcsncpy".equals(s) || "wcsncat".equals(s)
+                || "wmemcpy".equals(s) || "wmemmove".equals(s);
+    }
+
+    private static boolean isStrcpy(String s) {
+        return "strcpy".equals(s) || "strcat".equals(s);
+    }
+
+    private static boolean isWcscpy(String s) {
+        return "wcscpy".equals(s) || "wcscat".equals(s);
+    }
+
+    /** True for character-shaped types (char, unsigned char, signed
+     *  char, char8_t) whose sizeBytes is 1. The Alloca fold uses
+     *  this to decide whether a stack-allocated array is a
+     *  string-shaped buffer worth tracking. */
+    private static boolean isCharLikeType(TacType t) {
+        if (t instanceof TacType.Primitive p) {
+            String tag = p.tag();
+            return "char".equals(tag) || "uchar".equals(tag)
+                    || "schar".equals(tag) || "char8".equals(tag);
+        }
+        return false;
+    }
+
+    /** True for wide-character types (wchar_t, char16_t, char32_t)
+     *  whose sizeBytes is 2 or 4. */
+    private static boolean isWideType(TacType t) {
+        if (t instanceof TacType.Primitive p) {
+            String tag = p.tag();
+            return "wchar".equals(tag) || "char16".equals(tag)
+                    || "char32".equals(tag);
+        }
+        return false;
+    }
+
+    /**
+     * Resolve a numeric constant from a TacOperand. The size argument
+     * of memset / fgets / strncpy is usually a literal (e.g.
+     * {@code 100-1}, {@code strlen(src)}), so constant-folded forms
+     * like {@code 99} (the result of {@code 100-1} lowered by the TAC
+     * builder) are the common shape. Returns null for symbolic
+     * operands.
+     */
+    private Long asConstValue(TacOperand op) {
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof Number n) return n.longValue();
+            if (v instanceof Character ch) return (long) ch;
+            return null;
+        }
+        // R-NEW-1.5: walk one hop through BinaryOp so
+        //   `100-1`, `100*4`, `50+1`, `5<<3` and the like
+        // fold to their constant value. The TAC builder
+        // preserves these as BinaryOp(+, -, *, <<, >>, &, |)
+        // instructions because the v1 constant folder
+        // doesn't run on integer-typed operands. The fold
+        // is exact: only fold when both operands resolve to
+        // a number; bail otherwise. This unlocks the
+        // ALLOCA(100*4) / memset(data, 'A', 100-1) family
+        // that the OOB checker has to reason about for
+        // every CWE-121/122/806 case.
+        if (op instanceof TacOperand.TacVar v) {
+            TacInstruction def = findAssignDef(ownerFn, v);
+            if (def instanceof TacInstruction.BinaryOp bo) {
+                Long l = asConstValue(bo.left());
+                Long r = asConstValue(bo.right());
+                if (l == null || r == null) return null;
+                try {
+                    return switch (bo.op()) {
+                        case PLUS  -> Math.addExact(l, r);
+                        case MINUS -> Math.subtractExact(l, r);
+                        case MULT  -> Math.multiplyExact(l, r);
+                        case DIV   -> (r == 0) ? null : l / r;
+                        case MOD   -> (r == 0) ? null : l % r;
+                        case SHL   -> (r >= 64) ? null : l << r;
+                        case SHR   -> (r >= 64) ? null : l >>> r;
+                        case BITAND -> l & r;
+                        case BITOR  -> l | r;
+                        case BITXOR -> l ^ r;
+                        default   -> null;
+                    };
+                } catch (ArithmeticException e) {
+                    return null;
+                }
+            }
+            if (def instanceof TacInstruction.Cast ca) {
+                // `cast_0 = (T) K` -- recurse to the source so a
+                // (size_t)(100*4) cast still folds.
+                return asConstValue(ca.source());
+            }
+        }
+        return null;
+    }
+
+    private TacInstruction findAssignDef(TacFunction fn,
+                                           TacOperand.TacVar v) {
+        if (fn == null || v == null) return null;
+        // R-NEW-1.1 / 1.5: also follow Cast and BinaryOp
+        // instructions. The TAC builder emits
+        // `cast_0 = (T) call_0` for the typical
+        // `char * p = (char *)ALLOCA(N);` lowering, and
+        // `binop_N = K1 OP K2` for the constant-folder
+        // bypasses that show up in memset/strncpy/memcpy
+        // size arguments (`100-1`, `100*4`, etc.). Without
+        // recognising these as defs, the strlen-bound walk
+        // dead-ends and reports UNKNOWN even though the
+        // underlying value is fully resolved in the same
+        // function.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign asg
+                        && asg.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return asg;
+                }
+                if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return ca;
+                }
+                if (ins instanceof TacInstruction.BinaryOp bo
+                        && bo.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return bo;
+                }
+            }
+        }
+        return null;
+    }
+}

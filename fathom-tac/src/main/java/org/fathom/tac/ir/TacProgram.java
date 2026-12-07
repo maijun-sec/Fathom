@@ -1,0 +1,364 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.tac.ir;
+
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Top-level TAC container: one per translation unit.
+ */
+public final class TacProgram implements Serializable {
+
+    public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
+
+    public record GlobalVariable(
+            String name,
+            TacType type,
+            TacOperand initializer,
+            Linkage linkage,
+            boolean isConst,
+            boolean isVolatile) implements Serializable {
+        public GlobalVariable {
+            Objects.requireNonNull(name, "GlobalVariable.name");
+            Objects.requireNonNull(type, "GlobalVariable.type");
+            Objects.requireNonNull(linkage, "GlobalVariable.linkage");
+        }
+        @Override public String toString() {
+            StringBuilder sb = new StringBuilder("@").append(name).append(" = ");
+            sb.append(linkage.toString().toLowerCase()).append(" global ");
+            if (isConst) sb.append("const ");
+            if (isVolatile) sb.append("volatile ");
+            sb.append(type);
+            if (initializer != null) sb.append(" ").append(initializer);
+            return sb.toString();
+        }
+    }
+
+    /**
+     * Per-function problem collected during translation. The
+     * {@code kind} is one of:
+     * <ul>
+     *   <li>{@code "PARSE_PROBLEM"} — {@code IASTProblem} node
+     *       embedded in the AST by CDT (e.g. missing
+     *       declaration, syntax error).</li>
+     *   <li>{@code "TRANSLATION_ERROR"} — a translator threw
+     *       while lowering a function body. Other functions in
+     *       the same TU are unaffected.</li>
+     *   <li>{@code "UNHANDLED_NODE"} — translator hit an AST
+     *       node shape it does not know how to lower; a stub
+     *       {@code Comment} is emitted instead.</li>
+     * </ul>
+     * The v3 R3 design intentionally collects rather than
+     * raises so the per-file parse-and-analyse pipeline keeps
+     * running on every function in the TU.
+     */
+    public record FunctionProblem(
+            String functionName,
+            String kind,
+            String message,
+            String nodeClass,
+            int line,
+            int column) implements Serializable {
+        public FunctionProblem {
+            Objects.requireNonNull(kind, "FunctionProblem.kind");
+        }
+        @Override public String toString() {
+            String loc = line > 0 ? " (" + line + ":" + column + ")" : "";
+            String fn = (functionName == null || functionName.isEmpty())
+                    ? "<global>" : functionName;
+            return "[" + kind + "] " + fn + loc + " : " + message
+                    + (nodeClass == null ? "" : " <" + nodeClass + ">");
+        }
+    }
+
+    private final List<GlobalVariable> globals;
+    private final Map<String, TacFunction> functions;
+    private final List<String> preprocessorNotes;
+    private final Map<String, List<FunctionProblem>> functionProblems =
+            new LinkedHashMap<>();
+    private final List<FunctionProblem> programProblems = new ArrayList<>();
+    private final SourceMap sourceMap = new SourceMap();
+    /**
+     * R134: program-level enum tag side table. Holds tags
+     * for {@link TacOperand.TacVar}s that were created at
+     * file scope (e.g. the placeholder TacVars emitted for
+     * each enumerator in a top-level {@code enum Foo {...}}
+     * declaration). These never make it into a function
+     * block — {@code TacBuilderContext.emit} is a no-op
+     * when there is no current block — so the per-function
+     * side table cannot see them; the program-level table
+     * preserves the tags past the build so the
+     * {@code MixedEnumsChecker} (R134) can reason about
+     * file-scope enum-to-enum type relationships in a
+     * follow-up round (R134+). Keyed by
+     * {@link TacOperand.TacVar#toString()} (the
+     * {@code name_version} form) for the same reason as
+     * {@link TacFunction#enumTags()}: structural record
+     * equality is the right "same SSA name+version"
+     * semantics.
+     */
+    private final Map<String, String> enumTags =
+            new java.util.HashMap<>();
+
+    /**
+     * R150: per-program C++ class-hierarchy map. Each entry
+     * records a single {@code : Base} inheritance edge from
+     * the child class to its direct parent class (both
+     * stored as the short / unqualified class name; the
+     * enclosing namespace is irrelevant for the lookup
+     * because the
+     * {@link org.fathom.tac.ir.TacFunction#enclosingClass()}
+     * is namespace-free). Keyed by child, value is parent.
+     * Populated by
+     * {@link
+     * org.fathom.tac.translate.DeclarationTranslator#translateClassSpecifier}
+     * when it walks an {@code ICPPASTClassSpecifier}
+     * with a base clause. Side-table (R107/R132/R147)
+     * pattern: stored on the program object directly
+     * because the class hierarchy is per-TU and never
+     * changes after translation finishes. Future R-round
+     * implementor walks (R150-increment) BFS up this map
+     * to resolve virtual-dispatch call targets in
+     * cross-file C++ test cases like Juliet's
+     * {@code ..._81a.cpp} / {@code ..._81_bad.cpp}
+     * split-flow pattern.
+     */
+    private final Map<String, String> classToParent =
+            new java.util.HashMap<>();
+
+    public TacProgram() {
+        this.globals = new ArrayList<>();
+        this.functions = new LinkedHashMap<>();
+        this.preprocessorNotes = new ArrayList<>();
+    }
+
+    public void addGlobal(GlobalVariable global) { globals.add(global); }
+
+    public void addGlobal(TacOperand.TacVar global) {
+        TacType t = global.type() == null ? TacType.UNKNOWN : global.type();
+        globals.add(new GlobalVariable(
+                global.name(), t, null,
+                Linkage.EXTERNAL, false, false));
+    }
+
+    public List<GlobalVariable> globals() {
+        return Collections.unmodifiableList(globals);
+    }
+
+    /**
+     * R609: add a function to the program.
+     *
+     * <p>The map used to be keyed by the bare function name alone, so two
+     * functions that share a leaf name — a C++ method of two different
+     * classes, or two overloads of the same function — made the second
+     * one <em>overwrite</em> the first.  The method was then missing from
+     * the program altogether, so it was never analysed.</p>
+     *
+     * <p>The key is now the enclosing class and the leaf name
+     * ({@code Class::method}) when the function has one, and the leaf name
+     * otherwise — the same shape for a C function as before.  A collision
+     * on that key (two overloads in one class) gets a numeric suffix, so
+     * no function is ever lost.</p>
+     */
+    public void addFunction(TacFunction fn) {
+        if (fn == null) {
+            return;
+        }
+        String key = fn.name();
+        String cls = fn.enclosingClass();
+        if (cls != null && !cls.isEmpty()) {
+            key = cls + "::" + fn.name();
+        }
+        if (functions.containsKey(key)) {
+            String base = key;
+            int n = 1;
+            while (functions.containsKey(key)) {
+                key = base + "#" + n++;
+            }
+        }
+        functions.put(key, fn);
+    }
+
+    /**
+     * R609: look a function up by name.
+     *
+     * <p>An exact key hit wins.  Otherwise the leaf name is matched, so
+     * {@code function("value")} still finds a method called {@code value}
+     * even though the map is keyed by {@code Class::value}.</p>
+     */
+    public TacFunction function(String name) {
+        TacFunction fn = functions.get(name);
+        if (fn != null) {
+            return fn;
+        }
+        for (TacFunction candidate : functions.values()) {
+            if (candidate.name().equals(name)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+    public List<TacFunction> functions() {
+        return Collections.unmodifiableList(new ArrayList<>(functions.values()));
+    }
+
+    public void addPreprocessorNote(String note) { preprocessorNotes.add(note); }
+    public List<String> preprocessorNotes() {
+        return Collections.unmodifiableList(preprocessorNotes);
+    }
+
+    /**
+     * R134: record an enum-name tag for a {@link TacOperand.TacVar}
+     * at program scope. Mirrors {@link TacFunction#recordEnumTag}
+     * for vars that exist outside any function (file-scope enum
+     * placeholders are the canonical case). Keyed by
+     * {@link TacOperand.TacVar#toString()}; multiple tags with
+     * different names are merged into a {@code "MIXED:a+b+..."}
+     * sentinel, identical to the per-function side table's
+     * contract.
+     */
+    public void recordEnumTag(TacOperand.TacVar var, String enumName) {
+        if (var == null || enumName == null || enumName.isEmpty()) return;
+        String key = var.toString();
+        String existing = enumTags.get(key);
+        if (existing == null) {
+            enumTags.put(key, enumName);
+        } else if (!existing.equals(enumName) && !existing.startsWith("MIXED:")) {
+            if (existing.compareTo(enumName) <= 0) {
+                enumTags.put(key, "MIXED:" + existing + "+" + enumName);
+            } else {
+                enumTags.put(key, "MIXED:" + enumName + "+" + existing);
+            }
+        } else if (existing.startsWith("MIXED:") && !existing.contains(enumName)) {
+            String rest = existing.substring("MIXED:".length());
+            java.util.Set<String> names = new java.util.LinkedHashSet<>(
+                    java.util.Arrays.asList(rest.split("\\+")));
+            names.add(enumName);
+            StringBuilder sb = new StringBuilder("MIXED:");
+            boolean first = true;
+            for (String n : names) {
+                if (!first) sb.append('+');
+                sb.append(n);
+                first = false;
+            }
+            enumTags.put(key, sb.toString());
+        }
+    }
+
+    /**
+     * R134: read-only view of the program-level enum tag
+     * side table. Used by the {@code MixedEnumsChecker}
+     * (R134) to consult file-scope tags that aren't visible
+     * from any function's tag map. The key is
+     * {@link TacOperand.TacVar#toString()}.
+     */
+    public Map<String, String> enumTags() {
+        return Collections.unmodifiableMap(enumTags);
+    }
+
+    /**
+     * R150: record a C++ class-hierarchy edge
+     * {@code child} → {@code parent} (a single inheritance
+     * base). Idempotent: a second call for the same
+     * {@code child} overwrites the prior entry (the second
+     * call wins). Both names are stored as the short /
+     * unqualified class name; the {@link
+     * org.fathom.tac.translate.DeclarationTranslator}
+     * strips the enclosing namespace from the AST
+     * qualifier before calling this. The first call should
+     * be the translator's "walking an
+     * {@code ICPPASTClassSpecifier} with a base clause"
+     * handler; the implementor walk's BFS reads
+     * {@link #classToParent()} to walk up the chain.
+     */
+    public void registerClassParent(String child, String parent) {
+        if (child == null || child.isEmpty()) return;
+        if (parent == null || parent.isEmpty()) return;
+        classToParent.put(child, parent);
+    }
+
+    /**
+     * R150: read-only view of the per-program C++
+     * class-hierarchy map. Empty when the source has no
+     * {@code : Base} inheritance (C sources, or C++ with
+     * only concrete classes). The R150-increment
+     * implementor walk uses this as the BFS frontier for
+     * resolving virtual-dispatch call targets.
+     */
+    public Map<String, String> classToParent() {
+        return Collections.unmodifiableMap(classToParent);
+    }
+
+    public SourceMap sourceMap() { return sourceMap; }
+
+    /**
+     * Record a per-function problem.  The {@code functionName}
+     * is the entry point the problem was attributed to; pass
+     * {@code null} or the empty string for problems that
+     * cannot be associated with a particular function (e.g.
+     * a top-level IASTProblem before the first function
+     * declaration is processed).
+     */
+    public void addFunctionProblem(FunctionProblem p) {
+        Objects.requireNonNull(p, "FunctionProblem");
+        String key = (p.functionName() == null || p.functionName().isEmpty())
+                ? "<global>" : p.functionName();
+        functionProblems.computeIfAbsent(key, k -> new ArrayList<>()).add(p);
+    }
+
+    public void addProgramProblem(FunctionProblem p) {
+        Objects.requireNonNull(p, "FunctionProblem");
+        programProblems.add(p);
+    }
+
+    public List<FunctionProblem> functionProblems(String functionName) {
+        String key = (functionName == null || functionName.isEmpty())
+                ? "<global>" : functionName;
+        return Collections.unmodifiableList(
+                functionProblems.getOrDefault(key, Collections.emptyList()));
+    }
+
+    public Map<String, List<FunctionProblem>> allFunctionProblems() {
+        return Collections.unmodifiableMap(functionProblems);
+    }
+
+    public List<FunctionProblem> programProblems() {
+        return Collections.unmodifiableList(programProblems);
+    }
+
+    public boolean hasProblems() {
+        return !functionProblems.isEmpty() || !programProblems.isEmpty();
+    }
+
+    @Override
+    public String toString() {
+        return "TacProgram(" + functions.size() + " fns, "
+                + globals.size() + " globals, "
+                + functionProblems.size() + " fn with problems)";
+    }
+}

@@ -1,0 +1,2229 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.clang.translate;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.clang.ast.AstNode;
+import org.fathom.clang.ast.AstTranslationUnit;
+import org.fathom.tac.ir.BinaryOperator;
+import org.fathom.tac.ir.LoopInfo;
+import org.fathom.tac.ir.SourceLocation;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.ir.TacType;
+import org.fathom.tac.ir.UnaryOperator;
+import org.fathom.tac.translate.Mem2Reg;
+import org.fathom.tac.translate.TacBuilderContext;
+
+/**
+ * Lowers the compact Clang AST into the Fathom TAC IR.
+ *
+ * <p>The SSA / phi / CFG machinery is <em>not</em> re-implemented here:
+ * every version bump, block seal and phi placement goes through the
+ * shared {@link TacBuilderContext}, exactly like the Eclipse CDT
+ * backend does.  That is deliberate — the merge-point phi semantics are
+ * the part of the frontend that is easiest to get subtly wrong, and a
+ * second implementation would be a second set of bugs.</p>
+ *
+ * <p>Clang shapes the translator has to know about:</p>
+ * <ul>
+ *   <li>an assignment is a <em>binary operator</em> with the {@code =}
+ *       spelling, not a dedicated node;</li>
+ *   <li>{@code +=} and friends are a separate compound-assignment
+ *       operator;</li>
+ *   <li>expression statements are not wrapped in a node of their own —
+ *       they appear directly as a child of the compound statement;</li>
+ *   <li>a {@code for} statement reports its three clauses as unnamed
+ *       children, so they are told apart by source position.</li>
+ * </ul>
+ */
+public final class ClangTranslator {
+
+    private final TacBuilderContext ctx;
+    private final ClangTypeMapper types;
+    /** The file the translation unit came from — used for source ranges. */
+    private final String file;
+    /**
+     * The source location of the statement / expression being lowered.
+     * Every instruction emitted while it is current is tagged with it,
+     * so the downstream findings point at real source ranges.
+     */
+    private SourceLocation current;
+
+    /**
+     * Lambdas that were written inside the function being lowered.  A
+     * closure body is <em>not</em> inlined: inlining it would let the
+     * closure's {@code return} terminate the enclosing function, which
+     * destroys the control-flow graph.  The body is lowered afterwards
+     * as a function of its own.
+     */
+    private final List<AstNode> pendingLambdas = new ArrayList<>();
+    /** The lambda ids, in the order they were written. */
+    private final Map<String, AstNode> lambdasById = new HashMap<>();
+    /** Variables that hold a lambda, mapped to that lambda's id. */
+    private final Map<String, String> lambdaByVariable = new HashMap<>();
+    /** The class whose method is currently being lowered. */
+    private String currentClass = "";
+    /** A counter that keeps the closure ids unique across the file. */
+    private int lambdaCounter;
+
+    private ClangTranslator(TacBuilderContext ctx, ClangTypeMapper types, String file) {
+        this.ctx = ctx;
+        this.types = types;
+        this.file = file;
+    }
+
+    /** Emit an instruction tagged with the current source location. */
+    private void emit(TacInstruction ins) {
+        ctx.emit(ins, current);
+    }
+
+    /** The source location of a node, or {@code null}. */
+    private SourceLocation locationOf(AstNode node) {
+        if (node == null || file == null) {
+            return null;
+        }
+        int line = node.line();
+        int column = node.column();
+        if (line < 1 || column < 1) {
+            return null;
+        }
+        int endLine = Math.max(line, node.endLine());
+        int endColumn = node.endColumn();
+        if (endLine == line && endColumn < column) {
+            endColumn = column;
+        }
+        try {
+            return new SourceLocation.Builder(file, line, column)
+                    .end(endLine, endColumn)
+                    .build();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** Translate a whole translation unit into a {@link TacProgram}. */
+    public static TacProgram translate(AstTranslationUnit tu) {
+        ClangTypeMapper types = new ClangTypeMapper();
+        types.harvest(tu.records());
+        TacBuilderContext ctx = new TacBuilderContext();
+        ctx.resetNamespaceStack();
+        ctx.resetClassStack();
+        ctx.resetClassFieldAssignments();
+
+        ClangTranslator t = new ClangTranslator(ctx, types, tu.file());
+
+        for (AstTranslationUnit.Diagnostic d : tu.diagnostics()) {
+            // R613: a diagnostic from a system header is the build
+            // environment talking about itself, not a problem of the code
+            // under analysis.  It keeps its own prefix so that the two
+            // kinds can be told apart.
+            ctx.addDiagnostic((d.system() ? "clang-system " : "clang ")
+                    + d.severity() + " " + d.line() + ":"
+                    + d.column() + " " + d.message());
+        }
+
+        for (AstNode d : tu.declarations()) {
+            try {
+                t.declaration(d);
+            } catch (Throwable ex) {
+                ctx.addProgramProblem(new TacProgram.FunctionProblem(
+                        "<global>",
+                        "TRANSLATION_ERROR",
+                        ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage(),
+                        d == null ? "<null>" : d.kind(),
+                        d == null ? -1 : d.line(),
+                        d == null ? -1 : d.column()));
+            }
+        }
+
+        int promoted = 0;
+        for (TacFunction fn : ctx.program().functions()) {
+            promoted += Mem2Reg.run(fn);
+        }
+        if (promoted > 0) {
+            ctx.addDiagnostic("mem2reg: promoted " + promoted + " alloca(s)");
+        }
+        ctx.addDiagnostic("clang frontend: " + ctx.program().functions().size()
+                + " fns, " + ctx.program().globals().size() + " globals");
+        return ctx.program();
+    }
+
+    // ==================================================================
+    //  declarations
+    // ==================================================================
+
+    private void declaration(AstNode d) {
+        if (d == null) {
+            return;
+        }
+        switch (d.kind()) {
+            case "Function":
+                function(d);
+                return;
+            case "Var":
+                globalVariable(d);
+                return;
+            case "Namespace":
+                namespace(d);
+                return;
+            case "Record":
+                record(d);
+                return;
+            case "Enum":
+                enumeration(d);
+                return;
+            case "Typedef":
+                typedef(d);
+                return;
+            case "Template":
+                template(d);
+                return;
+            case "Linkage":
+                for (AstNode child : d.nodes("children")) {
+                    declaration(child);
+                }
+                return;
+            case "StaticAssert":
+            case "Using":
+            case "UnknownDecl":
+                return;
+            default:
+                ctx.addDiagnostic("clang: unhandled declaration kind " + d.kind());
+        }
+    }
+
+    private void function(AstNode fn) {
+        function(fn, null);
+    }
+
+    /**
+     * Lower one function.
+     *
+     * @param note a comment emitted as the first instruction of the
+     *             function, used to report a limitation of the lowering
+     */
+    private void function(AstNode fn, String note) {
+        // R611: a function *declaration* without a body is not a
+        // definition.  The CDT backend lowers an IASTFunctionDefinition
+        // only, so a declaration (`void *malloc(unsigned long);`)
+        // never becomes a TAC function there.  Lowering it here would
+        // make the two backends disagree on the set of functions, and
+        // would put an empty function into the call graph that has no
+        // counterpart in the CDT IR.
+        if (fn.node("body") == null) {
+            return;
+        }
+        String bare = fn.str("name", "anon_fn");
+        String parent = fn.str("parent", "");
+        String ns = ctx.currentNamespace();
+        String qualified;
+        if (!parent.isEmpty()) {
+            qualified = parent + "::" + bare;
+        } else if (!ns.isEmpty()) {
+            qualified = ns + bare;
+        } else {
+            qualified = bare;
+        }
+
+        TacType ret = types.toTac(fn.type("ret"));
+        List<TacOperand.TacVar> params = new ArrayList<>();
+        for (AstNode p : fn.nodes("params")) {
+            String pname = p.str("name", "?");
+            if (pname.isEmpty()) {
+                pname = "?";
+            }
+            TacType ptype = types.toTac(p.type());
+            TacOperand.TacVar pv = new TacOperand.TacVar(pname, 0, ptype);
+            params.add(pv);
+            ctx.recordDeclaredType(pname, ptype);
+        }
+
+        TacFunction f = new TacFunction(bare, qualified, ret, params);
+        if (!parent.isEmpty()) {
+            f.setEnclosingClass(parent);
+        }
+        ctx.addFunction(f);
+        ctx.recordFunctionLocation(bare, locationOf(fn));
+        ctx.enterFunction(f);
+        // R609: the function's own location is the fall-back for
+        // everything the body does not narrow down itself.
+        ctx.pushLocation(locationOf(fn));
+        String previousClass = currentClass;
+        currentClass = parent;
+        try {
+            // R610: the same self-documenting entry comment the CDT
+            // backend emits (DeclarationTranslator.translateFunction), so
+            // the two backends' TAC are directly comparable — the
+            // backend-neutral TAC differ keys off the instruction list.
+            ctx.emitComment("function " + bare + " entry"
+                    + " (qualified=" + qualified
+                    + ", mangled=" + f.mangledName() + ")");
+            if (note != null) {
+                ctx.emitComment(note);
+            }
+            memberInitialisers(fn);
+            AstNode body = fn.node("body");
+            if (body != null) {
+                statement(body);
+            }
+        } catch (Throwable ex) {
+            ctx.addFunctionProblem(new TacProgram.FunctionProblem(
+                    bare,
+                    "TRANSLATION_ERROR",
+                    ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage(),
+                    "ClangFunction",
+                    fn.line(),
+                    fn.column()));
+            if (ctx.hasCurrentBlock() && !ctx.currentBlock().isTerminated()) {
+                emit(new TacInstruction.Return(null));
+            }
+        } finally {
+            currentClass = previousClass;
+            ctx.popLocation();
+            ctx.exitFunction();
+        }
+        // The closures written inside this function are lowered now, as
+        // functions of their own: inlining them would let the closure's
+        // `return` terminate the enclosing function.
+        translatePendingLambdas();
+    }
+
+    /**
+     * The member initialiser list of a constructor.
+     *
+     * <p>The TAC does not model the content of an object, so an
+     * initialiser is lowered as an assignment to a local named after the
+     * field.  The value is therefore visible, but it does not reach the
+     * methods that read the field.</p>
+     */
+    private void memberInitialisers(AstNode fn) {
+        for (AstNode init : fn.nodes("inits")) {
+            String field = init.str("field", "?");
+            TacType type = types.toTac(init.type("type"));
+            TacOperand value = expression(init.node("value"));
+            TacOperand.TacVar v = ctx.declareVariable(field, type);
+            ctx.recordVariableLocation(v, locationOf(init));
+            emit(new TacInstruction.Assign(v,
+                    value == null ? new TacOperand.TacConst(0L, type) : value));
+        }
+    }
+
+    /**
+     * Lower the closures that were written inside the function that has
+     * just been finished.
+     *
+     * <p>A closure becomes a function whose parameters are the captured
+     * variables followed by the closure's own parameters.  The call site
+     * passes the captured values ahead of the call arguments, so the
+     * captured data flow stays visible.</p>
+     */
+    private void translatePendingLambdas() {
+        if (pendingLambdas.isEmpty()) {
+            return;
+        }
+        List<AstNode> lambdas = new ArrayList<>(pendingLambdas);
+        pendingLambdas.clear();
+        for (AstNode lambda : lambdas) {
+            lambdaFunction(lambda);
+        }
+    }
+
+    /** Lower one closure as a function of its own. */
+    private void lambdaFunction(AstNode lambda) {
+        String id = lambda.str("id", "lambda");
+        List<TacOperand.TacVar> params = new ArrayList<>();
+        for (AstNode capture : lambda.nodes("captures")) {
+            String name = capture.str("name", "?");
+            TacType type = types.toTac(capture.type("type"));
+            params.add(new TacOperand.TacVar(name, 0, type));
+            ctx.recordDeclaredType(name, type);
+        }
+        for (AstNode p : lambda.nodes("params")) {
+            String name = p.str("name", "?");
+            if (name.isEmpty()) {
+                name = "?";
+            }
+            TacType type = types.toTac(p.type());
+            params.add(new TacOperand.TacVar(name, 0, type));
+            ctx.recordDeclaredType(name, type);
+        }
+        TacType ret = types.toTac(lambda.type("retType"));
+        TacFunction f = new TacFunction(id, id, ret, params);
+        ctx.addFunction(f);
+        ctx.recordFunctionLocation(id, locationOf(lambda));
+        ctx.enterFunction(f);
+        try {
+            AstNode body = lambda.node("body");
+            if (body != null) {
+                statement(body);
+            }
+        } catch (Throwable ex) {
+            ctx.addFunctionProblem(new TacProgram.FunctionProblem(
+                    id,
+                    "TRANSLATION_ERROR",
+                    ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage(),
+                    "ClangLambda",
+                    lambda.line(),
+                    lambda.column()));
+            if (ctx.hasCurrentBlock() && !ctx.currentBlock().isTerminated()) {
+                emit(new TacInstruction.Return(null));
+            }
+        } finally {
+            ctx.exitFunction();
+        }
+    }
+
+    private void globalVariable(AstNode v) {
+        String name = v.str("name", "");
+        if (name.isEmpty()) {
+            return;
+        }
+        TacType type = types.toTac(v.type());
+        ctx.recordDeclaredType(name, type);
+        TacOperand.TacVar global = new TacOperand.TacVar(name, 0, type);
+        ctx.addGlobal(global);
+        ctx.recordGlobalLocation(name, locationOf(v));
+        // The initializer of a file-scope variable is a constant
+        // expression; there is no enclosing function block to emit it
+        // into, so it is recorded as the global's value instead.
+        AstNode init = v.node("init");
+        if (init != null) {
+            ctx.emitComment("global var: " + name + " " + type
+                    + " linkage=" + (v.str("storage", "external")));
+        }
+    }
+
+    private void namespace(AstNode ns) {
+        String name = ns.str("name", "");
+        if (name.isEmpty()) {
+            for (AstNode child : ns.nodes("children")) {
+                declaration(child);
+            }
+            return;
+        }
+        ctx.pushNamespace(name);
+        try {
+            for (AstNode child : ns.nodes("children")) {
+                declaration(child);
+            }
+        } finally {
+            ctx.popNamespace(name);
+        }
+    }
+
+    private void record(AstNode r) {
+        // The layout itself is carried by the type mapper (harvested from
+        // the sidecar's record table); nothing else to do here.
+        String name = r.str("name", "");
+        if (!name.isEmpty() && r.flag("isDefinition")) {
+            ctx.addDiagnostic("clang: record " + name + " declared");
+        }
+        // The methods of a record are children of the record cursor, so
+        // they never reach the top level on their own.
+        for (AstNode m : r.nodes("methods")) {
+            function(m);
+        }
+    }
+
+    private void enumeration(AstNode e) {
+        String name = e.str("name", "");
+        if (name.isEmpty()) {
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        List<Long> values = new ArrayList<>();
+        for (AstNode c : e.nodes("enumerators")) {
+            names.add(c.str("name", "?"));
+            values.add((long) c.i("value", 0));
+        }
+        ctx.recordEnumDecl(new org.fathom.tac.ir.EnumDeclInfo(
+                name, names, values, false));
+    }
+
+    private void typedef(AstNode t) {
+        String name = t.str("name", "");
+        if (name.isEmpty()) {
+            return;
+        }
+        ctx.recordDeclaredType(name, types.toTac(t.type()));
+    }
+
+    private void template(AstNode t) {
+        // A template contributes its instantiations; the sidecar already
+        // resolved the instantiations it could see, so the children are
+        // ordinary declarations.
+        for (AstNode child : t.nodes("children")) {
+            declaration(child);
+        }
+        AstNode fn = t.node("fn");
+        if (fn == null) {
+            return;
+        }
+        // libclang exposes the *pattern* of a template but never its
+        // instantiations, so the pattern body is what can be analysed.
+        // That limit is reported rather than silently accepted.
+        String name = t.str("name", "?");
+        ctx.addDiagnostic("clang: template '" + name
+                + "' — only the pattern body is analysed; libclang does"
+                + " not expose the instantiations of a template");
+        function(fn, "clang: template '" + name + "' — only the pattern"
+                + " body is analysed; libclang does not expose the"
+                + " instantiations of a template");
+    }
+
+    // ==================================================================
+    //  statements
+    // ==================================================================
+
+    private void statement(AstNode s) {
+        if (s == null) {
+            return;
+        }
+        SourceLocation previous = current;
+        current = locationOf(s);
+        // R609: the shared helpers (gep / load / store / alloca) record
+        // their location from this stack, so the instructions they emit
+        // point at the statement that caused them.
+        ctx.pushLocation(current);
+        try {
+            statementInner(s);
+        } finally {
+            ctx.popLocation();
+            current = previous;
+        }
+    }
+
+    private void statementInner(AstNode s) {
+        switch (s.kind()) {
+            case "Compound": {
+                ctx.enterScope();
+                for (AstNode child : s.nodes("children")) {
+                    statement(child);
+                    if (!ctx.hasCurrentBlock()) {
+                        break;
+                    }
+                }
+                ctx.exitScope();
+                return;
+            }
+            case "DeclStmt": {
+                for (AstNode d : s.nodes("decls")) {
+                    localDeclaration(d);
+                }
+                return;
+            }
+            case "ExprStmt": {
+                expression(s.node("expr"));
+                emit(new TacInstruction.Nop());
+                return;
+            }
+            case "NullStmt":
+                emit(new TacInstruction.Nop());
+                return;
+            case "If":
+                ifStatement(s);
+                return;
+            case "While":
+                whileStatement(s);
+                return;
+            case "Do":
+                doStatement(s);
+                return;
+            case "For":
+                forStatement(s);
+                return;
+            case "RangeFor":
+                rangeForStatement(s);
+                return;
+            case "Switch":
+                switchStatement(s);
+                return;
+            case "Case":
+            case "Default":
+                // Handled by the enclosing switch.
+                return;
+            case "Return": {
+                AstNode e = s.node("expr");
+                TacOperand v = e == null ? null : expression(e);
+                emit(new TacInstruction.Return(v));
+                // R610: seal the block behind the return, exactly like
+                // the CDT backend's `StatementTranslator.translateReturn`
+                // does.  The sealed block is where the function's
+                // implicit end-of-function return lands, so without the
+                // seal the Clang backend emits one instruction less per
+                // function than the CDT backend and the two IRs differ.
+                ctx.sealCurrentBlock(ctx.newLabel("after_return"));
+                return;
+            }
+            case "Break":
+                if (ctx.currentBreakLabel() != null) {
+                    emit(new TacInstruction.Goto(ctx.currentBreakLabel()));
+                    // R610: the CDT backend seals the block behind a
+                    // break as well (`after_break`).
+                    ctx.sealCurrentBlock(ctx.newLabel("after_break"));
+                }
+                return;
+            case "Continue":
+                if (ctx.currentContinueLabel() != null) {
+                    emit(new TacInstruction.Goto(ctx.currentContinueLabel()));
+                    // R610: the CDT backend seals the block behind a
+                    // continue as well (`after_continue`).
+                    ctx.sealCurrentBlock(ctx.newLabel("after_continue"));
+                }
+                return;
+            case "Goto": {
+                // R611: the label is named exactly like the CDT backend
+                // names it (the bare source label), so the two backends'
+                // TAC are directly comparable.  The CDT backend also
+                // seals the block behind a goto (`after_goto`), which
+                // keeps the goto the last instruction of its block and
+                // gives the unreachable code that follows its own block.
+                emit(new TacInstruction.Goto(s.str("label", "?")));
+                ctx.sealCurrentBlock(ctx.newLabel("after_goto"));
+                return;
+            }
+            case "Label": {
+                String label = s.str("label", "?");
+                // The fall-through into the label: when the current
+                // block is still open, the CDT backend emits the edge
+                // before it opens the label's block.
+                if (ctx.hasCurrentBlock() && !ctx.currentBlock().isTerminated()) {
+                    emit(new TacInstruction.Goto(label));
+                }
+                ctx.sealCurrentBlock(label);
+                statement(s.node("body"));
+                return;
+            }
+            case "UnknownStmt":
+                // R618: name the Clang cursor kind that fell through, so
+                // the coverage matrix says *which* construct was lost.
+                ctx.emitComment("unhandled statement: ckind="
+                        + s.str("ckind", "?")
+                        + (s.has("note") ? " note=" + s.str("note", "") : ""));
+                return;
+            default:
+                ctx.emitComment("unhandled statement kind " + s.kind());
+        }
+    }
+
+    private void localDeclaration(AstNode d) {
+        if (d == null) {
+            return;
+        }
+        if (!"Var".equals(d.kind())) {
+            declaration(d);
+            return;
+        }
+        String name = d.str("name", "");
+        if (name.isEmpty()) {
+            return;
+        }
+        TacType type = types.toTac(d.type());
+        if (d.flag("isArray")) {
+            int len = 0;
+            String sizeText = d.str("arraySize", null);
+            if (sizeText != null) {
+                len = (int) parseInt(sizeText);
+            }
+            type = new TacType.Array(elementOf(type), Math.max(0L, len));
+        }
+        ctx.recordDeclaredType(name, type);
+        TacOperand.TacVar v = ctx.declareVariable(name, type);
+        ctx.recordVariableLocation(v, locationOf(d));
+        AstNode init = d.node("init");
+        if (init != null) {
+            if ("InitList".equals(init.kind())) {
+                initializerList(v, init, type);
+            } else {
+                TacOperand value = expression(init);
+                emit(new TacInstruction.Assign(v, value));
+                if ("Lambda".equals(init.kind())) {
+                    // The variable holds the closure, so a call through
+                    // it can be resolved to the closure's function.
+                    String id = init.str("id", null);
+                    if (id != null) {
+                        lambdaByVariable.put(name, id);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Field-by-field initialisation of an aggregate. */
+    private void initializerList(TacOperand.TacVar target, AstNode list, TacType type) {
+        TacType aggregate = ClangTypeMapper.aggregateOf(type);
+        List<AstNode> inits = list.nodes("inits");
+        if (aggregate instanceof TacType.Struct s) {
+            List<String> fieldNames = s.fieldNames();
+            List<TacType> fieldTypes = s.fields();
+            for (int i = 0; i < inits.size(); i++) {
+                AstNode in = inits.get(i);
+                String field;
+                AstNode valueNode;
+                if ("Designated".equals(in.kind())) {
+                    // `{.x = 4}` names the field it initialises.  The CDT
+                    // backend lowers a designated initialiser into a field
+                    // store; the same shape is used here so the value
+                    // reaches the field it belongs to.
+                    AstNode designator = in.node("designator");
+                    field = designator == null ? null : designator.str("name", null);
+                    valueNode = in.node("value");
+                    if (field == null) {
+                        ctx.emitComment("designated initialiser without a field name");
+                        continue;
+                    }
+                    int ord = ClangTypeMapper.fieldOrdinalOf(aggregate, field);
+                    if (ord < 0) {
+                        ctx.emitComment("designated initialiser names an unknown field: " + field);
+                        continue;
+                    }
+                    TacType fieldType = ord < fieldTypes.size()
+                            ? fieldTypes.get(ord) : TacType.UNKNOWN;
+                    TacOperand value = valueNode == null
+                            ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
+                            : expression(valueNode);
+                    TacOperand.TacVar rebuilt = ctx.freshVersion(
+                            "init_" + field, aggregate);
+                    emit(new TacInstruction.InsertValue(
+                            rebuilt, target, value, List.of(ord)));
+                    target = rebuilt;
+                    continue;
+                }
+                if (i >= fieldNames.size()) {
+                    ctx.emitComment("initializer list has more elements than the struct has fields");
+                    break;
+                }
+                field = fieldNames.get(i);
+                TacType fieldType = i < fieldTypes.size() ? fieldTypes.get(i) : TacType.UNKNOWN;
+                TacOperand value;
+                if ("InitList".equals(in.kind())) {
+                    TacOperand.TacVar nested = ctx.freshVersion(
+                            "init_" + field, fieldType);
+                    initializerList(nested, in, fieldType);
+                    value = nested;
+                } else {
+                    value = expression(in);
+                }
+                int ordinal = ClangTypeMapper.fieldOrdinalOf(aggregate, field);
+                TacOperand.TacVar rebuilt = ctx.freshVersion(
+                        "init_" + field, aggregate);
+                emit(new TacInstruction.InsertValue(rebuilt, target, value, List.of(ordinal)));
+                target = rebuilt;
+            }
+            emit(new TacInstruction.Assign(target, target));
+            return;
+        }
+        TacType array = arrayOf(type);
+        if (array != null) {
+            // A brace-init list of an array is an element-wise store.
+            // The CDT backend lowers it the same way (an ArrayStore per
+            // clause); without it the whole initialiser was dropped and
+            // the array stayed empty.
+            for (int i = 0; i < inits.size(); i++) {
+                AstNode in = inits.get(i);
+                TacOperand value;
+                if ("InitList".equals(in.kind())) {
+                    value = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+                } else if ("Designated".equals(in.kind())) {
+                    AstNode valueNode = in.node("value");
+                    value = valueNode == null
+                            ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
+                            : expression(valueNode);
+                } else {
+                    value = expression(in);
+                }
+                TacOperand index = new TacOperand.TacConst((long) i,
+                        new TacType.Primitive(TacType.PrimitiveKind.INT, 0));
+                emit(new TacInstruction.ArrayStore(target, index, value));
+            }
+            return;
+        }
+        ctx.emitComment("initializer list for a non-aggregate type");
+    }
+
+    /** Peel a type down to the array it describes, or {@code null}. */
+    private static TacType arrayOf(TacType t) {
+        TacType cur = t;
+        for (int depth = 0; depth < 16 && cur != null; depth++) {
+            if (cur instanceof TacType.Array) {
+                return cur;
+            }
+            if (cur instanceof TacType.Qualified q) { cur = q.inner(); continue; }
+            if (cur instanceof TacType.Atomic a) { cur = a.base(); continue; }
+            if (cur instanceof TacType.Pointer p) { cur = p.pointee(); continue; }
+            if (cur instanceof TacType.Reference r) { cur = r.referent(); continue; }
+            return null;
+        }
+        return null;
+    }
+
+    private void ifStatement(AstNode s) {
+        TacOperand cond = expression(s.node("cond"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
+        }
+        String thenLabel = ctx.newLabel("if_then");
+        String elseLabel = s.node("els") != null ? ctx.newLabel("if_else") : null;
+        String mergeLabel = ctx.newLabel("if_merge");
+
+        if (elseLabel != null) {
+            emit(new TacInstruction.Branch(cond, thenLabel, elseLabel));
+        } else {
+            emit(new TacInstruction.Branch(cond, thenLabel, mergeLabel));
+        }
+        ctx.sealCurrentBlock(thenLabel);
+        statement(s.node("then"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(mergeLabel));
+        }
+        if (elseLabel != null) {
+            ctx.sealCurrentBlock(elseLabel);
+            statement(s.node("els"));
+            if (ctx.hasCurrentBlock()) {
+                emit(new TacInstruction.Goto(mergeLabel));
+            }
+        }
+        ctx.sealCurrentBlock(mergeLabel);
+    }
+
+    private void whileStatement(AstNode s) {
+        String testLabel = ctx.newLabel("while_test");
+        String bodyLabel = ctx.newLabel("while_body");
+        String exitLabel = ctx.newLabel("while_exit");
+        ctx.pushLoop(exitLabel, testLabel);
+        String preTestLabel = ctx.currentBlock() == null
+                ? null : ctx.currentBlock().label();
+        emit(new TacInstruction.Goto(testLabel));
+        ctx.sealCurrentBlock(testLabel);
+        // R610: the R140 LoopPhi at the while-loop's test block, exactly
+        // like the CDT backend's `StatementTranslator.translateWhile`.
+        // The induction var is the condition's leftmost identifier; the
+        // look-up happens BEFORE the condition is translated so the var's
+        // pre-loop SSA version is used.
+        if (preTestLabel != null && s.node("cond") != null) {
+            String varName = leftmostRefName(s.node("cond"));
+            if (varName != null) {
+                TacOperand.TacVar indVar = ctx.currentDef(varName);
+                if (indVar != null) {
+                    emitLoopPhi(indVar, testLabel, preTestLabel, bodyLabel);
+                }
+            }
+        }
+        TacOperand cond = expression(s.node("cond"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
+        }
+        emit(new TacInstruction.Branch(cond, bodyLabel, exitLabel));
+        ctx.sealCurrentBlock(bodyLabel);
+        statement(s.node("body"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(testLabel));
+        }
+        ctx.sealCurrentBlock(exitLabel);
+        ctx.popLoop();
+        // R609: a while-loop has no init / step slots, so the entry is
+        // non-canonical and only the structural labels are populated.
+        ctx.recordLoop(new LoopInfo(testLabel, bodyLabel, testLabel, exitLabel,
+                null, null, null, null, null, false));
+    }
+
+    private void doStatement(AstNode s) {
+        String bodyLabel = ctx.newLabel("do_body");
+        String testLabel = ctx.newLabel("do_test");
+        String exitLabel = ctx.newLabel("do_exit");
+        ctx.pushLoop(exitLabel, testLabel);
+        emit(new TacInstruction.Goto(bodyLabel));
+        ctx.sealCurrentBlock(bodyLabel);
+        statement(s.node("body"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(testLabel));
+        }
+        ctx.sealCurrentBlock(testLabel);
+        // R610: the R140 LoopPhi at the do-while's test block.  The
+        // test block has exactly one predecessor (the body's back edge),
+        // so both the pre-label and the back-label are the body block.
+        // The look-up happens AFTER the body is translated, so the var's
+        // version is the one the first condition check sees.
+        if (s.node("cond") != null) {
+            String varName = leftmostRefName(s.node("cond"));
+            if (varName != null) {
+                TacOperand.TacVar indVar = ctx.currentDef(varName);
+                if (indVar != null) {
+                    emitLoopPhi(indVar, testLabel, bodyLabel, bodyLabel);
+                }
+            }
+        }
+        TacOperand cond = expression(s.node("cond"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
+        }
+        emit(new TacInstruction.Branch(cond, bodyLabel, exitLabel));
+        ctx.sealCurrentBlock(exitLabel);
+        ctx.popLoop();
+        // R609: a do-while's step target is its test block, the same
+        // shape as the while-loop's.
+        ctx.recordLoop(new LoopInfo(testLabel, bodyLabel, testLabel, exitLabel,
+                null, null, null, null, null, false));
+    }
+
+    /**
+     * R610: emit the {@link TacInstruction.LoopPhi} of the R135 / R140
+     * structural marker, exactly like the CDT backend's
+     * {@code StatementTranslator.emitLoopPhi}.  The Phi is the no-op
+     * form: both incoming edges carry the induction variable's current
+     * SSA version.  It is structurally meaningful (the target IS the
+     * induction variable and the header label IS the loop's test block)
+     * without rewriting the SSA, and the R136 / R137 consumers use it
+     * to recognise the loop's re-entry point.
+     */
+    private void emitLoopPhi(TacOperand.TacVar indVar,
+                             String testLabel,
+                             String preLabel,
+                             String backLabel) {
+        List<TacInstruction.Phi.Incoming> inc = new ArrayList<>();
+        inc.add(new TacInstruction.Phi.Incoming(preLabel, indVar));
+        inc.add(new TacInstruction.Phi.Incoming(backLabel, indVar));
+        emit(new TacInstruction.LoopPhi(indVar, testLabel, inc));
+    }
+
+    /**
+     * R610: the name of the leftmost identifier of an expression — the
+     * candidate induction variable of a loop.  The walk is depth-first
+     * and left-to-right, mirroring the CDT backend's
+     * {@code StatementTranslator.leftmostIdExpression}: for {@code i < 10}
+     * it yields {@code i}, for {@code a.b.c < 10} it yields {@code a},
+     * for {@code 1 < i} it yields {@code i}, and for {@code (i + 1) < 10}
+     * it yields {@code i}.
+     */
+    private String leftmostRefName(AstNode e) {
+        if (e == null) {
+            return null;
+        }
+        switch (e.kind()) {
+            case "Ref": {
+                String n = e.str("name", "");
+                return n.isEmpty() ? null : n;
+            }
+            case "Bin": {
+                String l = leftmostRefName(e.node("lhs"));
+                return l != null ? l : leftmostRefName(e.node("rhs"));
+            }
+            case "Un":
+                return leftmostRefName(e.node("operand"));
+            case "Cond": {
+                String c = leftmostRefName(e.node("cond"));
+                if (c != null) return c;
+                String t = leftmostRefName(e.node("then"));
+                return t != null ? t : leftmostRefName(e.node("els"));
+            }
+            case "Call":
+                return leftmostRefName(e.node("callee"));
+            case "Member":
+            case "Index":
+                return leftmostRefName(e.node("base"));
+            case "Cast":
+                return leftmostRefName(e.node("sub"));
+            default:
+                return null;
+        }
+    }
+
+    private void forStatement(AstNode s) {
+        String testLabel = ctx.newLabel("for_test");
+        String bodyLabel = ctx.newLabel("for_body");
+        String stepLabel = ctx.newLabel("for_step");
+        String exitLabel = ctx.newLabel("for_exit");
+        ctx.pushLoop(exitLabel, stepLabel);
+
+        AstNode init = s.node("init");
+        if (init != null) {
+            if ("DeclStmt".equals(init.kind())) {
+                statement(init);
+            } else {
+                expression(init);
+                emit(new TacInstruction.Nop());
+            }
+        }
+
+        String preTestLabel = ctx.currentBlock() == null
+                ? null : ctx.currentBlock().label();
+        emit(new TacInstruction.Goto(testLabel));
+        ctx.sealCurrentBlock(testLabel);
+
+        // R610: the R135 LoopPhi at the for-loop's test block, exactly
+        // like the CDT backend's `StatementTranslator.translateFor`.  A
+        // canonical for-loop's induction variable comes from the
+        // detected induction triple; a non-canonical one (no step, or a
+        // step that is not a simple advance) falls back to the
+        // condition's leftmost identifier, whose back edge is the body
+        // block.
+        //
+        // The induction triple is detected ONCE, here, and reused for the
+        // LoopInfo below.  The CDT backend detects it twice (once for the
+        // LoopPhi and once for the LoopInfo), which re-translates the
+        // initialiser / bound / step a second time; for the common
+        // shapes that re-translation emits nothing (a literal, a plain
+        // identifier), but for an initialiser that is a call it would
+        // emit the call twice.  Detecting it once keeps the two backends
+        // in agreement without the duplicate.
+        LoopInduction induction = detectCanonicalFor(s);
+        if (preTestLabel != null) {
+            TacOperand.TacVar indVar = null;
+            String backLabel = null;
+            if (induction != null) {
+                indVar = induction.var;
+                backLabel = stepLabel;
+            } else {
+                String varName = leftmostRefName(s.node("cond"));
+                if (varName != null) {
+                    TacOperand def = ctx.currentDef(varName);
+                    if (def instanceof TacOperand.TacVar v) {
+                        indVar = v;
+                        backLabel = bodyLabel;
+                    }
+                }
+            }
+            if (indVar != null) {
+                emitLoopPhi(indVar, testLabel, preTestLabel, backLabel);
+            }
+        }
+        TacOperand cond = expression(s.node("cond"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
+        }
+        emit(new TacInstruction.Branch(cond, bodyLabel, exitLabel));
+        ctx.sealCurrentBlock(bodyLabel);
+        statement(s.node("body"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(stepLabel));
+        }
+        ctx.sealCurrentBlock(stepLabel);
+        AstNode inc = s.node("inc");
+        if (inc != null) {
+            expression(inc);
+            emit(new TacInstruction.Nop());
+        }
+        emit(new TacInstruction.Goto(testLabel));
+        ctx.sealCurrentBlock(exitLabel);
+        ctx.popLoop();
+
+        // R609: record the loop's structural side-table entry, mirroring
+        // the CDT backend (StatementTranslator.translateFor).  The
+        // side-table is what the loop-bound rule consumes; without it the
+        // rule never fires on this backend, because the rule is a pure
+        // consumer of the induction triple and the four labels.
+        if (induction != null) {
+            ctx.recordLoop(new LoopInfo(testLabel, bodyLabel, stepLabel, exitLabel,
+                    induction.var, induction.init, induction.bound, induction.step,
+                    induction.op, true));
+        } else {
+            ctx.recordLoop(new LoopInfo(testLabel, bodyLabel, stepLabel, exitLabel,
+                    null, null, null, null, null, false));
+        }
+        // R610: the R132-loop comment, so an IR dump can be grepped for
+        // the loop structure without consulting the side-table.  It goes
+        // into the exit block (the current block at this point) and names
+        // the header label, exactly like the CDT backend.
+        ctx.emitComment("R132-loop: header=" + testLabel
+                + " body=" + bodyLabel
+                + " step=" + stepLabel
+                + " exit=" + exitLabel
+                + (induction != null
+                    ? " induction=" + induction.var
+                      + " init=" + induction.init
+                      + " bound=" + induction.bound
+                      + " op=" + induction.op
+                      + " step=" + induction.step
+                    : ""));
+    }
+
+    /**
+     * The induction triple of a canonical {@code for (T i = init; i OP
+     * bound; i += step)} loop, or {@code null} when the loop does not
+     * have that shape.
+     *
+     * <p>The detection mirrors the CDT backend's
+     * {@code StatementTranslator.detectCanonicalFor}: the condition has
+     * to be a sign comparison of a variable against an expression, the
+     * initialiser has to define that same variable, and the step has to
+     * advance it.  A loop that does not fit stays non-canonical, which
+     * tells the consumer to treat the loop as unanalysed rather than to
+     * assert a range that is not there.</p>
+     */
+    private LoopInduction detectCanonicalFor(AstNode s) {
+        AstNode cond = s.node("cond");
+        if (cond == null || !"Bin".equals(cond.kind())) {
+            return null;
+        }
+        BinaryOperator cmp = binaryOperator(cond.str("op", ""));
+        if (cmp != BinaryOperator.LT && cmp != BinaryOperator.LE
+                && cmp != BinaryOperator.GT && cmp != BinaryOperator.GE) {
+            return null;
+        }
+        AstNode lhs = cond.node("lhs");
+        if (lhs == null || !"Ref".equals(lhs.kind())) {
+            return null;
+        }
+        String varName = lhs.str("name", "");
+        if (varName.isEmpty()) {
+            return null;
+        }
+        TacOperand initExpr = null;
+        AstNode init = s.node("init");
+        if (init != null && "DeclStmt".equals(init.kind())) {
+            List<AstNode> decls = init.nodes("decls");
+            if (decls.size() != 1) {
+                return null;
+            }
+            AstNode d = decls.get(0);
+            if (!varName.equals(d.str("name", ""))) {
+                return null;
+            }
+            AstNode value = d.node("init");
+            if (value == null) {
+                return null;
+            }
+            initExpr = expression(value);
+        } else if (init != null) {
+            // `for (i = 0; ...)` — the initialiser is an assignment.
+            AstNode e = "ExprStmt".equals(init.kind()) ? init.node("expr") : init;
+            if (e == null || !"Bin".equals(e.kind()) || !"=".equals(e.str("op", ""))) {
+                return null;
+            }
+            AstNode lhsInit = e.node("lhs");
+            if (lhsInit == null || !"Ref".equals(lhsInit.kind())
+                    || !varName.equals(lhsInit.str("name", ""))) {
+                return null;
+            }
+            initExpr = expression(e.node("rhs"));
+        }
+        if (initExpr == null) {
+            return null;
+        }
+        TacOperand boundExpr = expression(cond.node("rhs"));
+        if (boundExpr == null) {
+            return null;
+        }
+        TacOperand stepExpr = null;
+        AstNode inc = s.node("inc");
+        if (inc == null) {
+            return null;
+        }
+        if ("Un".equals(inc.kind())) {
+            String uop = inc.str("op", "");
+            if (!"++".equals(uop) && !"--".equals(uop)) {
+                return null;
+            }
+            AstNode operand = inc.node("operand");
+            if (operand == null || !"Ref".equals(operand.kind())
+                    || !varName.equals(operand.str("name", ""))) {
+                return null;
+            }
+            stepExpr = new TacOperand.TacConst("++".equals(uop) ? 1L : -1L,
+                    TacType.UNKNOWN);
+        } else if ("CompoundAssign".equals(inc.kind())) {
+            String iop = inc.str("op", "");
+            if (!"+=".equals(iop) && !"-=".equals(iop)) {
+                return null;
+            }
+            AstNode lhsInc = inc.node("lhs");
+            if (lhsInc == null || !"Ref".equals(lhsInc.kind())
+                    || !varName.equals(lhsInc.str("name", ""))) {
+                return null;
+            }
+            stepExpr = expression(inc.node("rhs"));
+        } else {
+            return null;
+        }
+        if (stepExpr == null) {
+            return null;
+        }
+        return new LoopInduction(new TacOperand.TacVar(varName, 0, null),
+                initExpr, boundExpr, stepExpr, cmp);
+    }
+
+    /** The induction triple of a canonical for-loop. */
+    private record LoopInduction(TacOperand.TacVar var,
+                                 TacOperand init,
+                                 TacOperand bound,
+                                 TacOperand step,
+                                 BinaryOperator op) { }
+
+    private void rangeForStatement(AstNode s) {
+        String testLabel = ctx.newLabel("range_test");
+        String bodyLabel = ctx.newLabel("range_body");
+        String exitLabel = ctx.newLabel("range_exit");
+        ctx.pushLoop(exitLabel, testLabel);
+        AstNode var = s.node("var");
+        if (var != null) {
+            localDeclaration(var);
+        }
+        emit(new TacInstruction.Goto(testLabel));
+        ctx.sealCurrentBlock(testLabel);
+        TacOperand cond = expression(s.node("range"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
+        }
+        emit(new TacInstruction.Branch(cond, bodyLabel, exitLabel));
+        ctx.sealCurrentBlock(bodyLabel);
+        statement(s.node("body"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(testLabel));
+        }
+        ctx.sealCurrentBlock(exitLabel);
+        ctx.popLoop();
+    }
+
+    /**
+     * R610: lower a {@code switch} statement the way the CDT backend
+     * does ({@code StatementTranslator.translateSwitch}).
+     *
+     * <p>The previous Clang implementation walked the switch body
+     * straight-line and ignored the cases entirely: the dispatch was
+     * missing, the case bodies were not separated into blocks, and every
+     * case's code was emitted as if it were the only one.  A Juliet
+     * "flow variant" file selects its bad / good variant through exactly
+     * such a switch, so the Clang backend analysed <em>all</em> the
+     * variants as one straight-line path &mdash; which both duplicates
+     * the code (every array access appears twice) and loses the
+     * dispatch.</p>
+     *
+     * <p>The shape now matches the CDT backend: a {@code switch_dispatch}
+     * block holding the {@link TacInstruction.Switch}, one
+     * {@code case_body} block per case, a {@code default_body} block for
+     * the default, and a {@code break} that leaves to {@code switch_exit}.</p>
+     */
+    private void switchStatement(AstNode s) {
+        TacOperand cond = expression(s.node("cond"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        String exitLabel = ctx.newLabel("switch_exit");
+        // A `break` inside the switch leaves to the switch's exit; a
+        // `continue` inside it belongs to the enclosing loop.
+        ctx.pushLoop(exitLabel, exitLabel);
+
+        AstNode body = s.node("body");
+        List<AstNode> children = new ArrayList<>();
+        if (body != null) {
+            if ("Compound".equals(body.kind())) {
+                children.addAll(body.nodes("children"));
+            } else {
+                children.add(body);
+            }
+        }
+
+        String defaultLabel = exitLabel;
+        List<String> caseLabels = new ArrayList<>();
+        List<Long> caseValues = new ArrayList<>();
+        for (AstNode ch : children) {
+            if ("Case".equals(ch.kind())) {
+                caseLabels.add(ctx.newLabel("case_body"));
+                caseValues.add(caseValue(ch));
+            } else if ("Default".equals(ch.kind())) {
+                defaultLabel = ctx.newLabel("default_body");
+            }
+        }
+
+        if (!caseLabels.isEmpty()) {
+            List<TacInstruction.Case> cases = new ArrayList<>();
+            for (int i = 0; i < caseLabels.size(); i++) {
+                cases.add(new TacInstruction.Case(caseValues.get(i), caseLabels.get(i)));
+            }
+            String dispatchLabel = ctx.newLabel("switch_dispatch");
+            if (ctx.hasCurrentBlock()) {
+                emit(new TacInstruction.Goto(dispatchLabel));
+            }
+            ctx.sealCurrentBlock(dispatchLabel);
+            emit(new TacInstruction.Switch(cond, defaultLabel, cases));
+        } else if (!defaultLabel.equals(exitLabel)) {
+            String dispatchLabel = ctx.newLabel("switch_dispatch");
+            if (ctx.hasCurrentBlock()) {
+                emit(new TacInstruction.Goto(dispatchLabel));
+            }
+            ctx.sealCurrentBlock(dispatchLabel);
+            emit(new TacInstruction.Goto(defaultLabel));
+        }
+
+        int caseIdx = 0;
+        for (AstNode ch : children) {
+            if ("Case".equals(ch.kind())) {
+                ctx.sealCurrentBlock(caseLabels.get(caseIdx));
+                caseIdx++;
+                AstNode caseBody = ch.node("body");
+                if (caseBody != null) {
+                    statement(caseBody);
+                }
+            } else if ("Default".equals(ch.kind())) {
+                ctx.sealCurrentBlock(defaultLabel);
+                AstNode defaultBody = ch.node("body");
+                if (defaultBody != null) {
+                    statement(defaultBody);
+                }
+            } else {
+                // A statement between two cases belongs to the case that
+                // precedes it (e.g. the `break;` that ends a case).
+                statement(ch);
+            }
+        }
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(exitLabel));
+        }
+        ctx.popLoop();
+        ctx.sealCurrentBlock(exitLabel);
+    }
+
+    /**
+     * R610: the integer value of a {@code case} label, read without
+     * emitting an instruction (a case label is a constant, so lowering
+     * it as an expression would only add a dead instruction).
+     */
+    private long caseValue(AstNode caseNode) {
+        AstNode v = caseNode.node("value");
+        if (v == null) {
+            return 0L;
+        }
+        if ("IntLit".equals(v.kind())) {
+            try {
+                return parseInt(v.str("value", "0"));
+            } catch (RuntimeException ignored) {
+                // fall through to the generic path
+            }
+        }
+        TacOperand op = expression(v);
+        if (op instanceof TacOperand.TacConst c && c.value() instanceof Number n) {
+            return n.longValue();
+        }
+        return 0L;
+    }
+
+    // ==================================================================
+    //  expressions
+    // ==================================================================
+
+    private TacOperand expression(AstNode e) {
+        if (e == null) {
+            return null;
+        }
+        SourceLocation previous = current;
+        current = locationOf(e);
+        // R609: the expression's own location wins over the enclosing
+        // statement's, exactly like the CDT path, where the expression
+        // node is pushed on top of the statement node.
+        ctx.pushLocation(current);
+        try {
+            return expressionInner(e);
+        } finally {
+            ctx.popLocation();
+            current = previous;
+        }
+    }
+
+    private TacOperand expressionInner(AstNode e) {
+        switch (e.kind()) {
+            case "IntLit": {
+                TacType t = types.toTac(e.type());
+                return new TacOperand.TacConst(parseInt(e.str("value", "0")), t);
+            }
+            case "FloatLit": {
+                TacType t = types.toTac(e.type());
+                return new TacOperand.TacConst(parseDouble(e.str("value", "0")), t);
+            }
+            case "StrLit": {
+                TacType t = types.toTac(e.type());
+                return new TacOperand.TacConst(stripQuotes(e.str("value", "\"\"")), t);
+            }
+            case "CharLit": {
+                TacType t = types.toTac(e.type());
+                return new TacOperand.TacConst(parseChar(e.str("value", "0")), t);
+            }
+            case "BoolLit": {
+                TacType t = types.toTac(e.type());
+                return new TacOperand.TacConst(
+                        "true".equals(e.str("value", "false")), t);
+            }
+            case "Ref":
+                return reference(e);
+            case "Member":
+                return memberAccess(e);
+            case "Call":
+                return call(e);
+            case "Bin": {
+                String op = e.str("op", "");
+                if ("=".equals(op)) {
+                    return assignment(e);
+                }
+                return binary(e, op);
+            }
+            case "CompoundAssign":
+                return compoundAssign(e);
+            case "Un":
+                return unary(e);
+            case "Cond":
+                return conditional(e);
+            case "Index":
+                return arrayAccess(e);
+            case "Cast":
+                return cast(e);
+            case "SizeOf": {
+                TacType t = types.toTac(e.type());
+                // The value is the size of the *operand* type, not of
+                // the result type (which is size_t).
+                return new TacOperand.TacConst((long) e.i("value", 0), t);
+            }
+            case "This":
+                return new TacOperand.TacConst("this", TacType.UNKNOWN);
+            case "New": {
+                TacType t = types.toTac(e.type());
+                TacOperand.TacVar dst = ctx.freshVersion("new", t);
+                List<TacOperand> ctorArgs = new ArrayList<>();
+                for (AstNode a : e.nodes("args")) {
+                    TacOperand v = expression(a);
+                    if (v != null) {
+                        ctorArgs.add(v);
+                    }
+                }
+                String typeName = t instanceof TacType.Pointer p
+                        ? String.valueOf(p.pointee()) : String.valueOf(t);
+                emit(new TacInstruction.Alloc(dst, typeName, ctorArgs));
+                return dst;
+            }
+            case "Delete": {
+                AstNode operand = e.node("operand");
+                TacOperand v = operand == null ? null : expression(operand);
+                if (v != null) {
+                    emit(new TacInstruction.Free(v));
+                }
+                return v;
+            }
+            case "TypeRef":
+                return new TacOperand.TacConst(e.str("name", "?"), types.toTac(e.type()));
+            case "Lambda": {
+                // A closure is not inlined: inlining it would let the
+                // closure's `return` terminate the enclosing function and
+                // destroy its control-flow graph.  The body is lowered
+                // later as a function of its own.
+                String id = "lambda$" + (++lambdaCounter);
+                e.json().addProperty("id", id);
+                pendingLambdas.add(e);
+                lambdasById.put(id, e);
+                return new TacOperand.TacConst(id, TacType.UNKNOWN);
+            }
+            case "CompoundLit": {
+                // A compound literal — `(struct P){1, 2, 3}` — is an
+                // anonymous object with an initialiser.  It is lowered
+                // as a fresh aggregate that is initialised in place.
+                TacType t = types.toTac(e.type());
+                TacOperand.TacVar dst = ctx.freshVersion("compound", t);
+                AstNode init = e.node("init");
+                if (init != null && "InitList".equals(init.kind())) {
+                    initializerList(dst, init, t);
+                } else if (init != null) {
+                    TacOperand v = expression(init);
+                    emit(new TacInstruction.Assign(dst, v));
+                }
+                return dst;
+            }
+            case "Designated": {
+                // A designated initialiser only makes sense inside an
+                // initialiser list; reaching it here means the list was
+                // not recognised, so the value is kept and the designator
+                // is reported.
+                ctx.emitComment("designated initialiser outside an initializer list");
+                AstNode valueNode = e.node("value");
+                return valueNode == null
+                        ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
+                        : expression(valueNode);
+            }
+            case "InitList": {
+                // R618: an initialiser list used as an *expression* — the
+                // argument of `f({1, 2, 3})`, or `std::initializer_list<int>{…}`
+                // — was dropped whole, so none of its elements reached the
+                // TAC and nothing inside it was analysed.  An aggregate is
+                // lowered like a compound literal; for a non-aggregate
+                // type the elements are evaluated into temporaries so that
+                // they still take part in the data flow.
+                TacType t = types.toTac(e.type());
+                TacOperand.TacVar dst = ctx.freshVersion("init_list", t);
+                if (ClangTypeMapper.aggregateOf(t) != null || arrayOf(t) != null) {
+                    initializerList(dst, e, t);
+                    return dst;
+                }
+                TacOperand last = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+                int i = 0;
+                for (AstNode in : e.nodes("inits")) {
+                    AstNode valueNode = "Designated".equals(in.kind())
+                            ? in.node("value") : in;
+                    TacOperand v = valueNode == null
+                            ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
+                            : expression(valueNode);
+                    TacOperand.TacVar tmp = ctx.freshVersion("init_list_" + (i++), t);
+                    emit(new TacInstruction.Assign(tmp, v));
+                    last = tmp;
+                }
+                emit(new TacInstruction.Assign(dst, last));
+                return dst;
+            }
+            case "Implicit":
+                // R618: a value the *compiler* inserted - the default
+                // argument of a call - reaches libclang as an unexposed
+                // expression without children.  Its value is not exposed,
+                // but the construct itself was understood, so this is an
+                // unknown value and not a lost construct.
+                ctx.emitComment("compiler-inserted value lowered to an opaque constant");
+                return new TacOperand.TacConst(0L, TacType.UNKNOWN);
+            case "Requires":
+                // R618: a requires-expression states a constraint.  The
+                // compiler checked it before the translation unit
+                // compiled, and the TAC has no notion of constraints.
+                ctx.emitComment("requires-expression lowered to the constant true");
+                return new TacOperand.TacConst(1L, TacType.UNKNOWN);
+            case "Unknown":
+                // R618: name the Clang cursor kind that fell through, so
+                // the coverage matrix says *which* construct was lost
+                // instead of only that something was.
+                ctx.emitComment("unhandled expression: ckind="
+                        + e.str("ckind", "?")
+                        + (e.has("text") ? " text=" + e.str("text", "") : "")
+                        + (e.has("note") ? " note=" + e.str("note", "") : ""));
+                return new TacOperand.TacConst(0L, TacType.UNKNOWN);
+            default:
+                ctx.emitComment("unhandled expression kind " + e.kind());
+                return new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+    }
+
+    private TacOperand reference(AstNode e) {
+        String name = e.str("name", "?");
+        TacType type = ctx.declaredType(name);
+        if (type == null) {
+            type = types.toTac(e.type());
+        }
+        if ("field".equals(e.str("refKind", "var"))) {
+            // A field of the enclosing class, read through `this`.  The
+            // TAC does not model the content of an object, so the read
+            // yields an unknown value: a fresh allocation for a pointer,
+            // a zero for a value.  Both are *initialised*, so the read
+            // is not reported as an uninitialised access.
+            String owner = currentClass.isEmpty() ? "<unknown>" : currentClass;
+            int ordinal = ClangTypeMapper.fieldOrdinalOf(
+                    types.recordTypeOf(currentClass), name);
+            ctx.emitComment("field " + name + " of " + owner
+                    + ": read through this (value not modelled"
+                    + (ordinal >= 0 ? ", ordinal " + ordinal : "") + ")");
+            TacOperand.TacVar dst = ctx.freshVersion("field", type);
+            if (type instanceof TacType.Pointer p) {
+                // A fresh allocation is a *non-null* pointer, so the
+                // read is neither null nor uninitialised.
+                emit(new TacInstruction.Alloca(dst, p.pointee(), name, 0, false));
+            } else {
+                emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
+            }
+            return dst;
+        }
+        return ctx.currentVersion(name, type);
+    }
+
+    private TacOperand memberAccess(AstNode e) {
+        AstNode baseNode = e.node("base");
+        TacOperand owner = baseNode == null ? null : expression(baseNode);
+        String field = e.str("name", "?");
+        TacType type = types.toTac(e.type());
+
+        TacOperand aggregate = owner;
+        TacType ownerType = owner == null ? TacType.UNKNOWN : owner.type();
+        if (e.flag("arrow")) {
+            TacType pointee = (ownerType instanceof TacType.Pointer p)
+                    ? p.pointee() : TacType.UNKNOWN;
+            if (owner != null) {
+                aggregate = ctx.load(owner, pointee);
+            }
+            ownerType = pointee;
+        }
+        int index = ClangTypeMapper.fieldOrdinalOf(
+                ClangTypeMapper.aggregateOf(ownerType), field);
+        if (index < 0) {
+            index = 0;
+            ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+        } else {
+            ctx.emitComment("field " + field + ": ordinal " + index);
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("field", type);
+        if (aggregate == null) {
+            emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
+        } else {
+            emit(new TacInstruction.ExtractValue(dst, aggregate, List.of(index)));
+        }
+        return dst;
+    }
+
+    private TacOperand call(AstNode e) {
+        AstNode calleeNode = e.node("callee");
+        TacOperand fn;
+        List<TacOperand> args = new ArrayList<>();
+        for (AstNode a : e.nodes("args")) {
+            TacOperand v = expression(a);
+            if (v != null) {
+                args.add(v);
+            }
+        }
+        TacType ret = types.toTac(e.type());
+
+        if (e.flag("operatorCall")) {
+            // A closure call: the object is the closure itself and the
+            // callee is the implicit `operator()`.
+            AstNode objNode = e.node("obj");
+            String lambdaId = lambdaIdOf(objNode);
+            if (lambdaId != null) {
+                // The captured values are passed ahead of the arguments.
+                List<TacOperand> all = new ArrayList<>(capturedValues(lambdaId));
+                all.addAll(args);
+                args = all;
+                fn = new TacOperand.TacConst(lambdaId, ret);
+            } else {
+                TacOperand obj = objNode == null ? null : expression(objNode);
+                if (obj != null) {
+                    args.add(0, obj);
+                }
+                fn = new TacOperand.TacConst("operator()", ret);
+            }
+        } else if (e.flag("ctor")) {
+            // A constructor call has no callee: the class name is the
+            // callee, which is what the sink registry matches against.
+            fn = new TacOperand.TacConst(e.str("ctorName", "?"), ret);
+        } else if (calleeNode != null && "Member".equals(calleeNode.kind())) {
+            // A C++ member call: the method name is the IR callee so the
+            // sink-family registry can recognise `ifstream::open`.  The
+            // receiver is evaluated so the object read is visible, but it
+            // is not passed as an argument — the argument positions have
+            // to stay the ones the sink families expect.
+            AstNode baseNode = calleeNode.node("base");
+            if (baseNode != null) {
+                expression(baseNode);
+            }
+            fn = new TacOperand.TacConst(calleeNode.str("name", "?"),
+                    types.toTac(calleeNode.type()));
+        } else {
+            fn = calleeNode == null
+                    ? new TacOperand.TacConst("?", TacType.UNKNOWN)
+                    : expression(calleeNode);
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("call", ret);
+        emit(new TacInstruction.Call(dst, fn, args));
+        return dst;
+    }
+
+    /**
+     * The id of the closure a call object refers to, or {@code null} when
+     * the object is not a closure the translator knows about.
+     */
+    private String lambdaIdOf(AstNode objNode) {
+        AstNode n = objNode;
+        if (n != null && "Cast".equals(n.kind())) {
+            n = n.node("sub");
+        }
+        if (n == null || !"Ref".equals(n.kind())) {
+            return null;
+        }
+        return lambdaByVariable.get(n.str("name", ""));
+    }
+
+    /** The values of the captured variables, in the closure's order. */
+    private List<TacOperand> capturedValues(String lambdaId) {
+        List<TacOperand> out = new ArrayList<>();
+        AstNode lambda = lambdasById.get(lambdaId);
+        if (lambda == null) {
+            return out;
+        }
+        for (AstNode capture : lambda.nodes("captures")) {
+            String name = capture.str("name", "?");
+            TacType type = ctx.declaredType(name);
+            if (type == null) {
+                type = types.toTac(capture.type("type"));
+            }
+            out.add(ctx.currentVersion(name, type));
+        }
+        return out;
+    }
+
+    private TacOperand binary(AstNode e, String op) {
+        BinaryOperator tacOp = binaryOperator(op);
+        TacOperand lhs = expression(e.node("lhs"));
+        TacOperand rhs = expression(e.node("rhs"));
+        TacType type = types.toTac(e.type());
+        if (lhs == null) {
+            lhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        if (rhs == null) {
+            rhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        // R610: constant-fold an arithmetic operation on two numeric
+        // constants, exactly like the CDT backend's R108 const-fold
+        // (ExpressionTranslator.translateBinary).  Without the fold the
+        // Clang backend emits `bin_0 = 100 - 1` and then indexes an
+        // array with `bin_0`, so every downstream consumer (the OOB
+        // checkers, the loop-bound rule) sees an opaque runtime value
+        // where the CDT backend sees the literal `99`.  The two
+        // backends then disagree about the very same source file —
+        // the CDT side proves the index is in range, the Clang side
+        // cannot and reports a false positive.
+        //
+        // Only the arithmetic operators are folded: a folded
+        // comparison would carry no signedness information, which is
+        // exactly what the comparison existed to express.  This
+        // mirrors the CDT side operator for operator.
+        if (lhs instanceof TacOperand.TacConst lc
+                && rhs instanceof TacOperand.TacConst rc
+                && lc.value() instanceof Number ln
+                && rc.value() instanceof Number rn
+                && isArithmeticBinop(tacOp)) {
+            Long folded = foldArithmetic(tacOp, ln.longValue(), rn.longValue());
+            if (folded != null) {
+                return new TacOperand.TacConst(folded, type);
+            }
+        }
+        // R610: the temporary is named `binop`, not `bin`, because the
+        // downstream checkers recognise a pointer-arithmetic temporary
+        // by its *name prefix* — see TaintChecker's
+        // `startsWith("binop")` base-expansion and FreeNonHeapChecker's
+        // `startsWith("binop")` test.  A Clang-side `bin_*` temporary
+        // silently fails both tests, so the taint flow out of a
+        // pointer expression is lost.  The CDT backend names the same
+        // temporary `binop`, and the two backends must agree.
+        TacOperand.TacVar dst = ctx.freshVersion("binop", type);
+        emit(new TacInstruction.BinaryOp(dst, tacOp, lhs, rhs));
+        return dst;
+    }
+
+    /**
+     * R610: the operators the CDT backend constant-folds
+     * ({@code ExpressionTranslator.isArithmeticBinop}).
+     */
+    private static boolean isArithmeticBinop(BinaryOperator op) {
+        return op == BinaryOperator.PLUS
+                || op == BinaryOperator.MINUS
+                || op == BinaryOperator.MULT
+                || op == BinaryOperator.DIV
+                || op == BinaryOperator.MOD
+                || op == BinaryOperator.SHL
+                || op == BinaryOperator.SHR
+                || op == BinaryOperator.BITAND
+                || op == BinaryOperator.BITOR
+                || op == BinaryOperator.BITXOR;
+    }
+
+    /**
+     * R610: the fold itself, mirroring the CDT backend's
+     * {@code ExpressionTranslator.foldArithmetic}.  Returns {@code null}
+     * when the operation must not be folded (division by zero), in which
+     * case the caller keeps the runtime instruction.
+     */
+    private static Long foldArithmetic(BinaryOperator op, long l, long r) {
+        switch (op) {
+            case PLUS:   return l + r;
+            case MINUS:  return l - r;
+            case MULT:   return l * r;
+            case DIV:    return r == 0 ? null : l / r;
+            case MOD:    return r == 0 ? null : l % r;
+            case SHL:    return l << r;
+            case SHR:    return l >> r;
+            case BITAND: return l & r;
+            case BITOR:  return l | r;
+            case BITXOR: return l ^ r;
+            default:     return null;
+        }
+    }
+
+    private TacOperand compoundAssign(AstNode e) {
+        String op = e.str("op", "+=");
+        BinaryOperator compound = binaryOperator(op);
+        BinaryOperator plain = compound == null
+                ? BinaryOperator.PLUS : compound.compoundToPlain();
+        // R610: the same comment the CDT backend emits for a compound
+        // assignment, so the two IRs read the same.
+        ctx.emitComment("compound assignment " + compound + " lowered via " + plain);
+        AstNode lhsNode = e.node("lhs");
+        TacOperand rhs = expression(e.node("rhs"));
+        TacType type = types.toTac(e.type());
+        if (rhs == null) {
+            rhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        if (lhsNode == null || !"Ref".equals(lhsNode.kind())) {
+            ctx.emitComment("compound assignment to a non-variable target");
+            return rhs;
+        }
+        String name = lhsNode.str("name", "?");
+        TacOperand cur = ctx.currentVersion(name, type);
+        TacOperand.TacVar tmp = ctx.freshVersion("compound", type);
+        emit(new TacInstruction.BinaryOp(tmp, plain, cur, rhs));
+        TacOperand.TacVar dst = ctx.freshVersion(name, type);
+        emit(new TacInstruction.Assign(dst, tmp));
+        return dst;
+    }
+
+    private TacOperand unary(AstNode e) {
+        String op = e.str("op", "");
+        TacType type = types.toTac(e.type());
+        AstNode operandNode = e.node("operand");
+
+        // R618: a unary operator the compiler synthesised has no spelling
+        // of its own.  The sidecar recognises the implicit dereference of
+        // a range-based for loop (`*__begin`) and keeps it a dereference,
+        // because it is a real memory read.  Every other synthesised
+        // unary operator - the conversion of an imaginary literal to a
+        // complex type - is only a conversion, and the TAC cannot express
+        // it, so the operand's value is kept.
+        if (e.flag("synth") && op.isEmpty()) {
+            TacOperand operand = operandNode == null
+                    ? null : expression(operandNode);
+            ctx.emitComment("synthesised unary operator lowered to its operand");
+            return operand == null
+                    ? new TacOperand.TacConst(0L, TacType.UNKNOWN) : operand;
+        }
+
+        // `++` / `--` are lowered the same way the CDT backend lowers
+        // them: the operand is bumped into a fresh SSA version of the
+        // *variable*, so the next read of the variable observes the
+        // update.  A plain UnaryOp into a temporary would leave the
+        // variable's version untouched and freeze the induction
+        // variable of every loop.
+        if ("++".equals(op) || "--".equals(op)) {
+            boolean post = !e.flag("prefix");
+            if (operandNode == null || !"Ref".equals(operandNode.kind())) {
+                ctx.emitComment("inc/dec on a non-variable operand");
+                TacOperand fallback = operandNode == null
+                        ? null : expression(operandNode);
+                return fallback == null
+                        ? new TacOperand.TacConst(0L, type) : fallback;
+            }
+            String name = operandNode.str("name", "?");
+            TacOperand cur = ctx.currentVersion(name, type);
+            BinaryOperator binop = "++".equals(op)
+                    ? BinaryOperator.PLUS : BinaryOperator.MINUS;
+            TacOperand.TacVar tmp = ctx.freshVersion("incdec", type);
+            emit(new TacInstruction.BinaryOp(tmp, binop, cur,
+                    new TacOperand.TacConst(1L, type)));
+            TacOperand.TacVar dst = ctx.freshVersion(name, type);
+            emit(new TacInstruction.Assign(dst, tmp));
+            if (post) {
+                TacOperand.TacVar postValue = ctx.freshVersion("incdec_post", type);
+                emit(new TacInstruction.Assign(postValue, cur));
+                return postValue;
+            }
+            return dst;
+        }
+
+        UnaryOperator tacOp = unaryOperator(op, e.flag("prefix"));
+        TacOperand operand = expression(operandNode);
+        if (operand == null) {
+            operand = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        if (tacOp == null) {
+            ctx.emitComment("unknown unary operator " + op);
+            return operand;
+        }
+        // A dereference is a memory read: it must become a Load, like
+        // in the CDT backend, or every memory checker (null deref,
+        // uninitialised read, OOB) would never see the access.
+        if (tacOp == UnaryOperator.DEREF) {
+            TacOperand.TacVar dst = ctx.freshVersion("deref", type);
+            emit(new TacInstruction.Load(dst, operand));
+            return dst;
+        }
+        // The address of a named object designates that object; the
+        // CDT backend models it as an AddressOf constant so the
+        // downstream analyses can tell `&data` from a string literal.
+        if (tacOp == UnaryOperator.ADDR) {
+            return addressOf(operandNode, type);
+        }
+        // R610: constant-fold a sign / bit-not of a numeric constant,
+        // mirroring the CDT backend's R108 unary const-fold
+        // (ExpressionTranslator.translateUnary).  The CDT side folds
+        // `-9223372036854775807` and the wrapping `-1` of the
+        // `LLONG_MIN` macro expansion into a single literal; without
+        // the fold the Clang side emits a runtime UnaryOp that the
+        // integer-overflow checkers then annotate as an overflow sink
+        // and report.
+        if (operand instanceof TacOperand.TacConst tc
+                && tc.value() instanceof Number n
+                && (tacOp == UnaryOperator.PLUS
+                    || tacOp == UnaryOperator.MINUS
+                    || tacOp == UnaryOperator.BITNOT)) {
+            long x = n.longValue();
+            long folded;
+            switch (tacOp) {
+                case PLUS:   folded = x; break;
+                case MINUS:  folded = -x; break;
+                case BITNOT: folded = ~x; break;
+                default:     folded = x; break; // unreachable
+            }
+            return new TacOperand.TacConst(folded, type);
+        }
+        // R610: named `unop` to match the CDT backend's unary temporary.
+        TacOperand.TacVar dst = ctx.freshVersion("unop", type);
+        emit(new TacInstruction.UnaryOp(dst, tacOp, operand));
+        return dst;
+    }
+
+    /**
+     * The address of an lvalue, mirroring the CDT backend's
+     * {@code translateAddrOf}: a named object becomes an
+     * {@link TacOperand.AddressOf} constant, anything else keeps the
+     * legacy {@code "&?"} shape.
+     */
+    private TacOperand addressOf(AstNode operandNode, TacType ptrType) {
+        if (operandNode == null) {
+            return new TacOperand.TacConst("&?", ptrType);
+        }
+        if ("Ref".equals(operandNode.kind())) {
+            return new TacOperand.TacConst(
+                    new TacOperand.AddressOf(operandNode.str("name", ""), ""), ptrType);
+        }
+        if ("Member".equals(operandNode.kind())) {
+            AstNode base = operandNode.node("base");
+            if (base != null && "Ref".equals(base.kind())) {
+                return new TacOperand.TacConst(
+                        new TacOperand.AddressOf(base.str("name", ""),
+                                "." + operandNode.str("name", "?")), ptrType);
+            }
+            return new TacOperand.TacConst("&?", ptrType);
+        }
+        if ("Index".equals(operandNode.kind())) {
+            AstNode base = operandNode.node("base");
+            if (base != null && "Ref".equals(base.kind())) {
+                AstNode index = operandNode.node("index");
+                String suffix = index == null ? "[]" : "[" + index.str("value", "") + "]";
+                return new TacOperand.TacConst(
+                        new TacOperand.AddressOf(base.str("name", ""), suffix), ptrType);
+            }
+            return new TacOperand.TacConst("&?", ptrType);
+        }
+        return new TacOperand.TacConst("&?", ptrType);
+    }
+
+    private TacOperand conditional(AstNode e) {
+        TacOperand cond = expression(e.node("cond"));
+        if (cond == null) {
+            cond = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        // R610: the ternary's temporary and its block labels are named
+        // exactly like the CDT backend's (`ternary` / `ternary_then` /
+        // `ternary_else` / `ternary_merge`), so the two backends produce
+        // the same block labels and the same SSA names.
+        String thenLabel = ctx.newLabel("ternary_then");
+        String elseLabel = ctx.newLabel("ternary_else");
+        String mergeLabel = ctx.newLabel("ternary_merge");
+        emit(new TacInstruction.Branch(cond, thenLabel, elseLabel));
+        ctx.sealCurrentBlock(thenLabel);
+        TacOperand thenValue = expression(e.node("then"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(mergeLabel));
+        }
+        ctx.sealCurrentBlock(elseLabel);
+        TacOperand elseValue = expression(e.node("els"));
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(mergeLabel));
+        }
+        ctx.sealCurrentBlock(mergeLabel);
+        TacType type = types.toTac(e.type());
+        TacOperand.TacVar dst = ctx.freshVersion("ternary", type);
+        List<TacInstruction.Phi.Incoming> incoming = new ArrayList<>();
+        incoming.add(new TacInstruction.Phi.Incoming(
+                thenLabel, thenValue == null ? new TacOperand.TacConst(0L, type) : thenValue));
+        incoming.add(new TacInstruction.Phi.Incoming(
+                elseLabel, elseValue == null ? new TacOperand.TacConst(0L, type) : elseValue));
+        emit(new TacInstruction.Phi(dst, incoming));
+        return dst;
+    }
+
+    private TacOperand arrayAccess(AstNode e) {
+        TacOperand base = expression(e.node("base"));
+        TacOperand index = expression(e.node("index"));
+        TacType type = types.toTac(e.type());
+        if (base == null || index == null) {
+            return new TacOperand.TacConst(0L, type);
+        }
+        TacOperand.TacVar elemPtr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
+        return ctx.load(elemPtr, type);
+    }
+
+    private TacOperand cast(AstNode e) {
+        TacType type = types.toTac(e.type());
+        String kind = e.str("cast", "implicit");
+        TacOperand v = expression(e.node("sub"));
+        if (v == null) {
+            v = new TacOperand.TacConst(0L, type);
+        }
+        // The decay of a function or an array to a pointer is not a value
+        // conversion: the CDT backend models it by keeping the original
+        // operand, and emitting a Cast here would hide the callee's name
+        // behind a temporary (which would break every sink-family
+        // matcher that looks the callee up by name).
+        if ("fn2ptr".equals(kind) || "arr2ptr".equals(kind)) {
+            return v;
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("cast", type);
+        emit(new TacInstruction.Cast(dst, type, v));
+        return dst;
+    }
+
+    /**
+     * An assignment.  Clang models {@code a = b} as a binary operator
+     * with the {@code =} spelling, so the assignment is recognised here
+     * rather than by a dedicated node kind.
+     */
+    private TacOperand assignment(AstNode e) {
+        AstNode lhsNode = e.node("lhs");
+        TacOperand rhs = expression(e.node("rhs"));
+        TacType type = types.toTac(e.type());
+        if (rhs == null) {
+            rhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        if (lhsNode == null) {
+            TacOperand.TacVar tmp = ctx.freshVersion("assign", type);
+            emit(new TacInstruction.Assign(tmp, rhs));
+            return tmp;
+        }
+        if ("Ref".equals(lhsNode.kind())) {
+            String name = lhsNode.str("name", "?");
+            TacOperand.TacVar dst = ctx.freshVersion(name, type);
+            emit(new TacInstruction.Assign(dst, rhs));
+            return dst;
+        }
+        if ("Member".equals(lhsNode.kind())) {
+            AstNode baseNode = lhsNode.node("base");
+            TacOperand owner = baseNode == null ? null : expression(baseNode);
+            String field = lhsNode.str("name", "?");
+            TacType ownerType = owner == null ? TacType.UNKNOWN : owner.type();
+            boolean throughPointer = lhsNode.flag("arrow");
+            TacOperand aggregate = owner;
+            if (throughPointer && owner != null) {
+                TacType pointee = (ownerType instanceof TacType.Pointer p)
+                        ? p.pointee() : TacType.UNKNOWN;
+                aggregate = ctx.load(owner, pointee);
+                ownerType = pointee;
+            }
+            int index = ClangTypeMapper.fieldOrdinalOf(
+                    ClangTypeMapper.aggregateOf(ownerType), field);
+            if (index < 0) {
+                index = 0;
+            }
+            TacType aggType = aggregate == null || aggregate.type() == null
+                    ? TacType.UNKNOWN : aggregate.type();
+            TacOperand.TacVar rebuilt = ctx.freshVersion("field_assign_" + field, aggType);
+            emit(new TacInstruction.InsertValue(rebuilt, aggregate, rhs, List.of(index)));
+            if (throughPointer && owner != null) {
+                ctx.store(owner, rebuilt);
+            } else if (baseNode != null && "Ref".equals(baseNode.kind())) {
+                TacOperand.TacVar base = ctx.freshVersion(baseNode.str("name", "?"), aggType);
+                emit(new TacInstruction.Assign(base, rebuilt));
+            }
+            return rhs;
+        }
+        if ("Index".equals(lhsNode.kind())) {
+            TacOperand base = expression(lhsNode.node("base"));
+            TacOperand index = expression(lhsNode.node("index"));
+            if (base != null && index != null) {
+                TacOperand.TacVar elemPtr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
+                ctx.store(elemPtr, rhs);
+            }
+            return rhs;
+        }
+        if ("Un".equals(lhsNode.kind()) && "*".equals(lhsNode.str("op", ""))) {
+            // R617: `*p = v` writes *through* the pointer p, so the store
+            // target is p itself.  The CDT backend lowers it the same way
+            // (`*(p_0) = v_0`); without this case the write was dropped
+            // entirely — the assignment fell through to the generic
+            // `assign_0 = rhs`, and the memory the caller pointed at was
+            // never updated.
+            TacOperand addr = expression(lhsNode.node("operand"));
+            if (addr != null) {
+                ctx.store(addr, rhs);
+            }
+            return rhs;
+        }
+        TacOperand.TacVar tmp = ctx.freshVersion("assign", type);
+        emit(new TacInstruction.Assign(tmp, rhs));
+        return tmp;
+    }
+
+    // ==================================================================
+    //  helpers
+    // ==================================================================
+
+    private static TacType elementOf(TacType t) {
+        if (t instanceof TacType.Array a) {
+            return a.element();
+        }
+        return TacType.UNKNOWN;
+    }
+
+    static BinaryOperator binaryOperator(String op) {
+        if (op == null) {
+            return null;
+        }
+        switch (op) {
+            case "+": return BinaryOperator.PLUS;
+            case "-": return BinaryOperator.MINUS;
+            case "*": return BinaryOperator.MULT;
+            case "/": return BinaryOperator.DIV;
+            case "%": return BinaryOperator.MOD;
+            case "<<": return BinaryOperator.SHL;
+            case ">>": return BinaryOperator.SHR;
+            case "&": return BinaryOperator.BITAND;
+            case "|": return BinaryOperator.BITOR;
+            case "^": return BinaryOperator.BITXOR;
+            case "&&": return BinaryOperator.LOGICAL_AND;
+            case "||": return BinaryOperator.LOGICAL_OR;
+            case "==": return BinaryOperator.EQ;
+            case "!=": return BinaryOperator.NE;
+            case "<": return BinaryOperator.LT;
+            case "<=": return BinaryOperator.LE;
+            case ">": return BinaryOperator.GT;
+            case ">=": return BinaryOperator.GE;
+            // R618: the C++20 three-way comparison.  The TAC has no
+            // comparison-category type, so it is lowered as the `<` it
+            // generalises: the two operands are compared, which is what
+            // the downstream checkers need.  The result is a boolean
+            // rather than a `std::strong_ordering`, which is the one
+            // thing this lowering cannot express.
+            case "<=>": return BinaryOperator.LT;
+            case "=": return BinaryOperator.ASSIGN;
+            case "+=": return BinaryOperator.PLUS_ASSIGN;
+            case "-=": return BinaryOperator.MINUS_ASSIGN;
+            case "*=": return BinaryOperator.MULT_ASSIGN;
+            case "/=": return BinaryOperator.DIV_ASSIGN;
+            case "%=": return BinaryOperator.MOD_ASSIGN;
+            case "<<=": return BinaryOperator.SHL_ASSIGN;
+            case ">>=": return BinaryOperator.SHR_ASSIGN;
+            case "&=": return BinaryOperator.AND_ASSIGN;
+            case "|=": return BinaryOperator.OR_ASSIGN;
+            case "^=": return BinaryOperator.XOR_ASSIGN;
+            case ",": return BinaryOperator.COMMA;
+            default: return null;
+        }
+    }
+
+    static UnaryOperator unaryOperator(String op, boolean prefix) {
+        if (op == null) {
+            return null;
+        }
+        switch (op) {
+            case "+": return UnaryOperator.PLUS;
+            case "-": return UnaryOperator.MINUS;
+            case "!": return UnaryOperator.NOT;
+            case "~": return UnaryOperator.BITNOT;
+            case "*": return UnaryOperator.DEREF;
+            case "&": return UnaryOperator.ADDR;
+            case "++": return prefix ? UnaryOperator.PRE_INC : UnaryOperator.POST_INC;
+            case "--": return prefix ? UnaryOperator.PRE_DEC : UnaryOperator.POST_DEC;
+            default: return null;
+        }
+    }
+
+    static long parseInt(String text) {
+        if (text == null) {
+            return 0L;
+        }
+        String s = text.trim();
+        boolean negative = false;
+        if (s.startsWith("-")) {
+            negative = true;
+            s = s.substring(1);
+        } else if (s.startsWith("+")) {
+            s = s.substring(1);
+        }
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        long value;
+        try {
+            if (lower.startsWith("0x")) {
+                value = Long.parseUnsignedLong(lower.substring(2), 16);
+            } else if (lower.startsWith("0b")) {
+                value = Long.parseUnsignedLong(lower.substring(2), 2);
+            } else if (lower.length() > 1 && lower.startsWith("0")) {
+                value = Long.parseUnsignedLong(lower.substring(1), 8);
+            } else {
+                value = Long.parseLong(lower);
+            }
+        } catch (NumberFormatException ex) {
+            value = 0L;
+        }
+        return negative ? -value : value;
+    }
+
+    static double parseDouble(String text) {
+        if (text == null) {
+            return 0.0;
+        }
+        try {
+            return Double.parseDouble(text.trim());
+        } catch (NumberFormatException ex) {
+            return 0.0;
+        }
+    }
+
+    static String stripQuotes(String text) {
+        if (text == null) {
+            return "";
+        }
+        if (text.length() >= 2 && text.charAt(0) == '"'
+                && text.charAt(text.length() - 1) == '"') {
+            return text.substring(1, text.length() - 1);
+        }
+        return text;
+    }
+
+    static Character parseChar(String text) {
+        if (text == null || text.isEmpty()) {
+            return '\0';
+        }
+        String s = text;
+        if (s.length() >= 2 && s.charAt(0) == '\'' && s.charAt(s.length() - 1) == '\'') {
+            s = s.substring(1, s.length() - 1);
+        }
+        if (s.isEmpty()) {
+            return '\0';
+        }
+        if (s.charAt(0) == '\\' && s.length() >= 2) {
+            switch (s.charAt(1)) {
+                case 'n': return '\n';
+                case 't': return '\t';
+                case 'r': return '\r';
+                case '0': return '\0';
+                case '\\': return '\\';
+                case '\'': return '\'';
+                case '"': return '"';
+                default: return s.charAt(1);
+            }
+        }
+        return s.charAt(0);
+    }
+}

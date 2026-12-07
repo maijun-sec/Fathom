@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-agent</artifactId>
+    <name>fathom-agent</name>
+    <description>
+        LLM-driven triage loop over findings produced by fathom-reporter.
+        The static analyzer emits a Finding with optional context (file,
+        counterexample, SuspiciousPath); the agent loads more source /
+        TAC context (via the bundled ast-grep-style tool that reuses
+        the Eclipse CDT parser from fathom-parser) and emits a
+        CONFIRMED / FALSE_POSITIVE / NEEDS_MORE_INFO verdict.
+
+        Architecture mirrors the opencode (TypeScript) Agent runtime:
+          - sealed Message protocol (system / user / assistant / tool)
+          - Tool&lt;M&gt; interface with parameter JSON-schema + execute(ctx)
+          - ToolRegistry for name → Tool lookup
+          - AgentLoop: while-turn loop that re-feeds tool results
+          - Verdict record streamed to stdout
+
+        Default LLM adapter: OpenAI-compatible HTTP via
+        java.net.http.HttpClient + Gson. Works with OpenAI, DeepSeek,
+        Moonshot/Kimi, Zhipu, Ollama, vLLM, LM Studio.
+
+        Pure-Java ast-grep tool: walks the IASTTranslationUnit
+        produced by CdtProjectParser, no external binaries required.
+    </description>
+
+    <properties>
+        <main.class>org.fathom.agent.cli.FindingAgentMain</main.class>
+    </properties>
+
+    <dependencies>
+        <!--
+            fathom-parser pulls in the Eclipse CDT p2 bundle graph
+            (IASTTranslationUnit, IASTNode, IASTFunctionDefinition, etc.)
+            that our ast-grep tool walks. It also transitively exposes
+            the parser facade so callers can refresh an IAST view
+            on-demand.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-parser</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Finding / FindingReporter / SourceLocation. -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-dfa</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- TAC IR types referenced by the verify_finding tool. -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-tac</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Report schema (SONAR-style, with Location / DataFlow types). -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-reporter</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Gson for JSON wire format (version inherited from parent). -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec.maven.plugin.version}</version>
+                <configuration>
+                    <mainClass>${main.class}</mainClass>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <skipTests>false</skipTests>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,59 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers.juliet;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * R66: dump the IR for Cwe190 char_fscanf_add_01 to see
+ * what the narrowing assignment looks like.
+ */
+public class R66Cwe190IRTest {
+
+    @Test
+    public void dumpCwe190() throws IOException {
+        Path src = Path.of("D:/work/tools/testcase/Juliet_Test_Suite_v1.3_for_C_Cpp-master/C/testcases/CWE190_Integer_Overflow/s01/CWE190_Integer_Overflow__char_fscanf_add_01.c");
+        if (!Files.exists(src)) { System.out.println("missing"); return; }
+        String code = Files.readString(src);
+        String snippet = JulietSupport.withHeader(code, src.getFileName().toString());
+        TacProgram prog = new TacBuilder().build(TacDemo.parse(snippet));
+        for (TacFunction fn : prog.functions()) {
+            if (!fn.name().contains("bad") && !fn.name().contains("good")) continue;
+            System.out.println("=== function " + fn.name() + " ===");
+            for (var b : fn.blocks()) {
+                System.out.println("--- block " + b.label() + " pred=" + b.predecessors() + " succ=" + b.successors() + " ---");
+                for (var ins : b.instructions()) {
+                    System.out.println("  " + ins);
+                }
+            }
+        }
+    }
+}

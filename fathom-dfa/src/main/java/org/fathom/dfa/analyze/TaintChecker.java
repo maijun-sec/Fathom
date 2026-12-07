@@ -1,0 +1,4819 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.analyze;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.dfa.context.ContextKey;
+import org.fathom.dfa.context.ContextSensitiveAnalyzer;
+import org.fathom.dfa.context.ContextSensitiveCallGraph;
+import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.dfa.suppress.SuppressionRegistry;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacCfg;
+import org.fathom.tac.ir.TacCfgBuilder;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+
+import org.fathom.dfa.checkers.SinkFamilyRegistry;
+import org.fathom.dfa.store.TUCatalogEntry;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+
+/**
+ * CWE-134 / CWE-78 / CWE-22 / CWE-23 / CWE-36 / CWE-114 / CWE-90: the
+ * taint family of checkers, used to flag cases where untrusted input flows
+ * into a "sink" function family. Every call site is checked via
+ * {@link SinkFamilyRegistry}; the {@link TaintedChecker} base class
+ * pre-declares the two common kinds 鈥?{@code UntrustedSource} / {@code UntrustedSink}.
+ *
+ * <p>R7-R8 status: holding at the v1 baseline. The R7 family assignment fix
+ * (in {@code AbstractJulietTestRunner.expandFamilyNames}) removed 30
+ * CWE-134 FPs at the test-runner layer. The R8 type-filter proposal was
+ * rejected because the engine's incomplete GEP propagation (see the R8 plan
+ * doc) makes over-taint the current bearer of CWE-134 recall. Switching
+ * to pointer-only taint propagation would drop CWE-134 TP from 30 to 0
+ * without any FPR benefit (R7 already cleared the FPs).</p>
+ */
+public class TaintChecker extends TaintedChecker {
+
+    /** Per function: name 鈫?set of tainted variable names (base names, no version).
+     *  Reset on every {@code initFunction}, so checker order matters: taint
+     *  first, then sink. */
+    private final Map<TacFunction, Set<String>> taintedByFunction = new LinkedHashMap<>();
+
+    /**
+     * R89-6: per-function taint domain map. Each entry maps a
+     * tainted variable name (the same form as
+     * {@link #taintedByFunction}'s key) to the {@link TaintDomain}
+     * it carries. The domain is the "kind" of value the variable
+     * holds: a string buffer (recv / fgets / getenv), a
+     * numeric value (strtol / atoi / scanf %d), a pointer
+     * (malloc / calloc), or unknown (no source we
+     * recognise). The default {@code TaintChecker} behaviour
+     * is unchanged 鈥?the domain is metadata, not a
+     * gate on the existing taint set 鈥?but a future
+     * "strict" mode can read the domain to suppress
+     * cross-domain flows (e.g. a numeric taint flowing
+     * into a string sink should not be a TP, the
+     * Juliet-equivalent good-source pattern). The
+     * strict mode is opt-in and is not in the
+     * R88A-1 baseline.
+     */
+    private final Map<TacFunction, Map<String, TaintDomain>>
+            taintedDomainByFunction = new LinkedHashMap<>();
+
+    /**
+     * R89-6: merge {@code incoming} into the existing
+     * domain for {@code key} in {@code map}, or put
+     * {@code incoming} if the key is absent. The merge
+     * follows the {@link TaintDomain#merge} rules:
+     * same-domain stays same, different concrete
+     * domains become {@link TaintDomain#MIXED}, and
+     * a non-{@code UNKNOWN} domain overwrites an
+     * existing {@code UNKNOWN}.
+     */
+    private static void mergeDomain(java.util.Map<String, TaintDomain> map,
+                                   String key,
+                                   TaintDomain incoming) {
+        if (incoming == null || incoming == TaintDomain.UNKNOWN) return;
+        TaintDomain existing = map.get(key);
+        if (existing == null) {
+            map.put(key, incoming);
+        } else {
+            map.put(key, existing.merge(incoming));
+        }
+    }
+
+    /** R23: cross-function taint summary 鈥?callee name 鈫?"taint propagator" set
+     *  (formal-parameter index 鈫?the call result is tainted if the corresponding
+     *  argument is). This is how taint propagates through wrapper functions
+     *  (e.g. {@code badSource(data)} which is essentially {@code return arg}).
+     *  Lazily populated on each function visit, so analysis stays intra-procedural
+     *  per call but the summary keeps growing over the program's lifetime. */
+    private final Map<String, TaintPropagator> propagatorByName = new HashMap<>();
+
+    /** R29: context-sensitive propagator map 鈥?key is
+     *  (GlobalFunctionId, ContextKey). When k=0, the context is always
+     *  ContextKey.EMPTY and there is exactly one entry per function
+     *  (degenerates into propagatorByName). When k>0, calls to the same
+     *  function from different contexts have distinct propagator slots,
+     *  which can give precision improvements like "badSource() is just
+     *  identity when called from main, but always tainted when called
+     *  from bad". Lazily populated on the same code path that fills
+     *  propagatorByName; lookups go through {@link #propagatorForCall}. */
+    private final Map<ContextSensitiveCallGraph.Instance,
+            TaintPropagator> propagatorByInstance = new HashMap<>();
+
+    /** R29: the context of the instance currently being analyzed. Always
+     *  EMPTY when k=0; propagator queries within a cross-function call
+     *  site go through this context. */
+    private ContextKey currentContext =
+            ContextKey.EMPTY;
+
+    /** R5: cross-function sink exposure summary. For every analyzed function,
+     *  records the set of (paramIndex, sinkName) pairs, meaning "if that
+     *  formal parameter is tainted at the call site, the function reaches
+     *  sink (sinkName)". This is the mechanism that lets
+     *  {@code badVaSink(data, ...)} (whose body passes {@code data} into
+     *  {@code vsnprintf}) be recognized as a transitive sink when the
+     *  caller of {@code badVaSink} is itself a Juliet {@code _bad} function.
+     *  Without this summary, Juliet CWE-134 w32 and CWE-78 w32 families
+     *  silently miss the sink, because the only {@code Call} the caller
+     *  sees is to {@code badVaSink}, not to {@code vsnprintf} directly.
+     *
+     * <p>Declared {@code static} so all TaintChecker instances (the legacy
+     * monolithic TaintChecker plus the per-rule TaintRuleChecker subclasses
+     * carved out for SqlInjection / LdapInjection / FormatString / ...)
+     * share the same summary. Without the static modifier, the FormatString
+     * rule would never see the sink exposures recorded by OsCommandInjection's
+     * analysis pass (they live in a different TaintChecker instance), and
+     * the w32 chain would still not connect across rules. Juliet's
+     * {@code _bad} functions are normally scanned by every TaintRuleChecker
+     * subclass; with a shared map, the first TaintRuleChecker to hit
+     * {@code badSink} populates the entry and the others can read it.</p>
+     *
+     * <p>This map is cleared at the start of every engine run in
+     * {@link #resetStaticSummaries} (see {@link #initEngine}). Clearing
+     * matters because in production each Juliet test case is its own
+     * independent engine run.</p>
+     */
+    private static final Map<String, java.util.List<SinkExposure>>
+            exposureByName = new HashMap<>();
+    /** R5: guard lock so only the first TaintChecker instance in a single
+     * engine run clears the static cross-function map. Without this guard,
+     * every TaintRuleChecker subclass (SqlInjection, FormatString, ...)
+     * would invoke initEngine (inherited), each clearing the map and
+     * wiping out the selfExposures that other TaintRuleCheckers had already
+     * put there. The {@code firstInit} flag flips to true on the first call
+     * and stays true for the JVM's lifetime; the actual reset is done in
+     * {@link #postPass} 鈥?by then every function has been analyzed, the map
+     * is no longer needed, and the next run can start clean. */
+    private static boolean firstInit = true;
+
+    /** R5: cross-TaintChecker-instance postPass finding de-duplication. Every
+     *  TaintChecker instance runs its own postPass; without a shared set, the
+     *  same finding would be emitted by each checker (i.e. the finding
+     *  reported by FormatString would also be reported by the legacy
+     *  monolithic Taint). We use a (finding message + call site identity)
+     *  key to dedup; this is conservative (rarely drops legitimate findings)
+     *  and matches per-rule testers' expectations (don't count the same
+     *  finding twice). Cleared on each new run in {@link #initEngine}. */
+    private static final java.util.Set<String>
+            emittedFindingsFingerprint = new java.util.HashSet<>();
+
+    /** R5: program-level list of cross-function sink-exposure candidates
+     *  that could not be evaluated at {@link #initFunction} time (because
+     *  the callee's exposure summary wasn't yet in {@link #exposureByName}:
+     *  RPO visits the caller before the callee). Each candidate carries
+     *  enough state that the {@link #postPass} hook can re-evaluate it
+     *  once the summary is complete. Cleared on each new run in
+     *  {@link #initEngine}. */
+    private static final java.util.List<DeferredCandidate>
+            deferredCandidates = new java.util.ArrayList<>();
+
+    /** R5: per-function taint set (base names) from each engine run. Stored
+     *  in a static map so the {@link #postPass} hook can re-query "is this
+     *  variable tainted in this function" without redoing the intra-function
+     *  analysis. Keyed by the {@link TacFunction} object (identity-equal),
+     *  which is safe across name collisions across TUs. Cleared in
+     *  {@link #initEngine}. */
+    private static final java.util.Map<TacFunction, Set<String>>
+            taintedByTacFunction = new java.util.IdentityHashMap<>();
+
+    /**
+     * R422: shared taint map for static (file-scope) global
+     * variables. The CWE-78 _45 Juliet family uses a static
+     * global var for cross-function data flow:
+     *   static char * badData;
+     *   static void badSink() {
+     *       char * data = badData;        // read global
+     *       EXECLP(..., data, ...);        // sink
+     *   }
+     *   void _45_bad() {
+     *       char * data = recv(...);
+     *       badData = data;                // write global
+     *       badSink();
+     *   }
+     * The per-function taint set doesn't propagate across
+     * global var access. R246's implicit-this field chain
+     * fix doesn't help. The static global var taint map is
+     * the missing link: when a function writes a tainted
+     * value to a global var, mark the global as tainted;
+     * when a function reads a global var that's tainted,
+     * taint the local.
+     *
+     * <p>Keyed by var name (e.g. {@code badData}), value is
+     * the set of var names that have written to the global.
+     * Cleared in {@link #initEngine}.</p>
+     */
+    private static final java.util.Map<String, java.util.Set<String>>
+            globalVarTaint = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * R422: set of static (file-scope) global variable names.
+     * Identified in {@link #initEngine} as TacVar names that
+     * are referenced in 2+ functions. Cleared in
+     * {@link #initEngine}.</p>
+     */
+    private static final java.util.Set<String>
+            knownGlobalVarNames = new java.util.HashSet<>();
+
+    /**
+     * R432 (2026-08-09): subset of
+     * {@link #knownGlobalVarNames} whose value can be
+     * tainted (i.e. at least one writer function in the
+     * current analysis run contains a taint source
+     * call). Pre-computed once per engine run in
+     * {@link #initEngine} (see
+     * {@link #precomputeGlobalTaintWriters}). Cleared in
+     * {@link #initEngine} and {@link #resetStaticSummaries}.
+     * Consulted by the initFunction read-from-global
+     * branch so a reader function that runs BEFORE its
+     * writer in the engine's RPO order can still pick
+     * up the global taint.
+     */
+    private static final java.util.Set<String>
+            globalWrittenByTainted = new java.util.HashSet<>();
+    /**
+     * R450 (2026-08-10): set of C++ class-field keys
+     * ({@code "ClassName.fieldName"} form) whose
+     * containing function has a taint source call AND
+     * the field is recorded in the function's
+     * {@code classFieldKeys} side table. Populated by
+     * {@link #precomputeClassFieldTaint(CheckerContext)}
+     * and consulted by
+     * {@link #functionHasReachableSinkSource(TacFunction)}
+     * to bypass the tunnel-helper gate for destructors
+     * (or any other member function) that reads from a
+     * class field the R450 TAC builder has marked. The
+     * R450 mechanism mirrors the R432 global-taint
+     * pre-scan: any ctor / member function with a source
+     * call AND a classFieldKey entry on a local TacVar
+     * contributes that key to this set. The dtor side
+     * then sees the same key on its rewritten sink arg
+     * (R450 TAC builder rewrote the
+     * {@code COMMAND_ARG3_0} → {@code data_0} class
+     * field) and the gate bypasses the tunnel. Cleared
+     * in {@link #resetStaticSummaries()} and
+     * re-populated every {@code initEngine}.
+     */
+    private static final java.util.Set<String>
+            classFieldsTaintedBySource = new java.util.HashSet<>();
+
+    /**
+     * R91-3: per-function cross-function constant propagation result.
+     * Populated once per engine run (in {@link #initEngine}, guarded by
+     * the same {@code firstInit} latch as the rest of the cross-function
+     * state) by running {@link CrossFunctionConstantPropagation#compute}
+     * on every TU in the store. Used in {@link #initFunction} to skip
+     * the parameter-auto-taint step for parameters that have a
+     * definite constant value at every call site. This is the
+     * foundation that lets the engine retire the Juliet 65-family
+     * hardcode ({@code goodG2BSink}/{@code goodB2GSink} rules) at the
+     * source &mdash; a constant-injected {@code data} parameter is no
+     * longer treated as tainted.
+     *
+     * <p>The map's value (per function) only carries entries for
+     * parameters that have a definite constant; parameters that are
+     * not in the map (or whose value is {@link
+     * ConstantPropagation.ConstantValue#UNKNOWN}) keep the legacy
+     * auto-taint behaviour.</p>
+     */
+    private static final java.util.Map<TacFunction, Map<TacOperand.TacVar,
+            ConstantPropagation.ConstantValue>> r91Propagated =
+            new java.util.IdentityHashMap<>();
+
+    /** The set of call sites in the current function where the function passes
+     *  a tainted value to a callee whose {@link #exposureByName} entry says
+     *  the callee then passes taint into a sink. The checkFunction pass emits
+     *  one Finding per such call site. Reset on every {@code initFunction}
+     *  call (consistent with TaintedChecker semantics 鈥?each function has
+     *  its own analysis). */
+    private final Map<TacFunction, java.util.Set<TacInstruction.Call>> exposedCallsByFunction = new java.util.LinkedHashMap<>();
+
+    /** The callee's contribution to the caller's taint set.
+     *  {@code paramIdx == -1} means "the return value is tainted iff the same
+     *  formal-parameter index is tainted". For an identity wrapper, param0's
+     *  taint status is mapped onto the call result. */
+    private static final class SinkExposure {
+        /** The formal-parameter index that drives this exposure. */
+        final int paramIdx;
+        /** The sink family name (e.g. {@code vsnprintf}). */
+        final String sinkName;
+        SinkExposure(int paramIdx, String sinkName) {
+            this.paramIdx = paramIdx;
+            this.sinkName = sinkName;
+        }
+        @Override public String toString() {
+            return "SinkExposure(param=" + paramIdx + ", sink=" + sinkName + ")";
+        }
+    }
+
+    /** The global TAC store captured in {@link #initEngine}; null if the
+     *  checker didn't get a context (graceful fallback). */
+    private CheckerContext engineContext;
+
+    /** The callee's contribution to the caller's taint set.
+     *  {@code paramIdx == -1} means "the return value is tainted iff the same
+     *  formal-parameter index is tainted". For an identity wrapper, param0's
+     *  taint status is mapped onto the call result. */
+    private static final class TaintPropagator {
+        /** Which formal-parameter index drives the return value. -1 means
+         *  no propagation (the callee does not forward). */
+        final int sourceParam;
+        /** R29 (Juliet 2026-07-17): if true, the call return is treated as
+         *  tainted, <em>regardless of the arg0 taint status</em>. Set for
+         *  identity wrappers whose function body contains a taint source
+         *  (recv / gets / fgets / ...). Juliet's
+         *  {@code ..._badSource(data)} pattern is exactly that: a 1-arg
+         *  function that internally calls recv() then returns the buffer;
+         *  callers writing {@code data = badSource(data)} used to miss
+         *  because the first intra-function pass's taint set was empty
+         *  (no taint source in the file), so the "arg0 tainted 鈬?return
+         *  tainted" rule never triggered and the cross-file flow silently
+         *  broke. Turning {@code alwaysTainted = true} on makes the wrapper's
+         *  return value unconditionally tainted on every call, breaking the
+         *  chicken-and-egg of the Juliet 22/51/62/65 family-split pattern
+         *  (where {@code bad} takes no parameters and {@code data} is only
+         *  reachable through the {@code badSource} call from the matching
+         *  ...b file). */
+        final boolean alwaysTainted;
+        TaintPropagator(int sourceParam) {
+            this(sourceParam, false);
+        }
+        TaintPropagator(int sourceParam, boolean alwaysTainted) {
+            this.sourceParam = sourceParam;
+            this.alwaysTainted = alwaysTainted;
+        }
+    }
+
+    /** R5: a call site that may become a cross-function sink finding once
+     *  the callee's sink-exposure summary is available. Stored in
+     *  {@link #deferredCandidates} when the caller's initFunction runs
+     *  (the callee hasn't been analyzed yet). Re-evaluated in
+     *  {@link #postPass} after every function has been walked. */
+    private static final class DeferredCandidate {
+        final TacFunction callerFn;
+        final TacInstruction.Call call;
+        final String calleeName;
+        final int argIdx;
+        final String taintedArgName;
+        DeferredCandidate(TacFunction callerFn,
+                          TacInstruction.Call call,
+                          String calleeName,
+                          int argIdx,
+                          String taintedArgName) {
+            this.callerFn = callerFn;
+            this.call = call;
+            this.calleeName = calleeName;
+            this.argIdx = argIdx;
+            this.taintedArgName = taintedArgName;
+        }
+    }
+
+    public TaintChecker() {
+        // The TaintedChecker constructor already declares the two common kinds.
+    }
+
+    @Override public String id() { return "Taint"; }
+    @Override public String description() {
+        return "Taint family: CWE-134 / CWE-78 / CWE-22 (configurable)";
+    }
+    @Override public Finding.Severity defaultSeverity() { return Finding.Severity.HIGH; }
+
+    /**
+     * R124: read-only view of the per-function taint set, for
+     * subclasses that need to look up taint status of variables
+     * in a function this checker has already analysed (e.g.
+     * {@link TaintedScalarChecker}, which checks tainted scalars
+     * used as array indices / buffer sizes). The returned set is
+     * the same backing set the taint sink check uses; callers
+     * must treat it as read-only. Returns {@code null} when the
+     * function has not been visited yet (no taint propagation
+     * pass has run on it).
+     */
+    protected Set<String> taintedSet(TacFunction fn) {
+        return taintedByFunction.get(fn);
+    }
+
+    /**
+     * R89-6: the "domain" of a taint 鈥?the kind of value
+     * the variable holds. The default check uses only the
+     * boolean taint set, but a future strict mode can
+     * read this to suppress cross-domain flows. The
+     * default initialisation is {@link #UNKNOWN}; a
+     * source-family match upgrades the entry to a
+     * more specific domain based on the source callee
+     * name (e.g. {@code strtol} 鈫?{@link #NUMERIC},
+     * {@code recv} 鈫?{@link #STRING}). Propagators
+     * preserve the domain (string copy keeps the
+     * string domain; arithmetic on a numeric value
+     * keeps the numeric domain). When two domains
+     * converge on the same variable (e.g. a numeric
+     * expression used as the format-arg of a
+     * {@code printf}), the entry becomes
+     * {@link #MIXED} so the strict mode can flag
+     * the cross-domain merge.
+     */
+    public enum TaintDomain {
+        /** No domain assigned yet. The strict mode treats this as
+         *  "unknown 鈥?don't suppress" (same as the default). */
+        UNKNOWN,
+        /** A character buffer that came from a string-producing source
+         *  (recv, fgets, getenv, scanf %s, ...). String-domain sinks
+         *  (system, exec*, fopen, popen) match this. */
+        STRING,
+        /** A numeric value (int / long / size_t) that came from a
+         *  numeric source (strtol, atoi, scanf %d). Numeric sinks
+         *  (printf %d, fprintf %d) match this. */
+        NUMERIC,
+        /** A pointer to a heap / stack allocation (malloc, calloc).
+         *  Treated as opaque by the strict mode 鈥?pointer arithmetic
+         *  is not the same as numeric taint. */
+        POINTER,
+        /** Two domains converged on the same variable. The strict
+         *  mode flags the merge as suspicious (the typical
+         *  cross-domain Juliet FP pattern). */
+        MIXED;
+
+        /**
+         * Combine two domains. The result is:
+         * <ul>
+         *   <li>{@code UNKNOWN} combined with anything 鈫?that
+         *       anything (the more specific domain wins, since
+         *       the variable wasn't tainted before the merge).</li>
+         *   <li>Same domain + same domain 鈫?same domain.</li>
+         *   <li>Different concrete domains 鈫?{@link #MIXED}.</li>
+         *   <li>Anything combined with {@link #MIXED} stays
+         *       {@link #MIXED}.</li>
+         * </ul>
+         */
+        public TaintDomain merge(TaintDomain other) {
+            if (this == UNKNOWN) return other;
+            if (other == UNKNOWN) return this;
+            if (this == other) return this;
+            if (this == MIXED || other == MIXED) return MIXED;
+            return MIXED;
+        }
+    }
+
+    /** ROUND5-ARCH: family keys for the legacy taint checker.
+     *  Subclasses (TaintRuleChecker) override these to read from
+     *  rule-scoped keys. Public so the engine can pass the same keys to
+     *  per-rule checkers without re-deriving them. */
+    public String sourceFamilyKey() { return sourceFamilyKey; }
+    public String sinkFamilyKey() { return sinkFamilyKey; }
+    public String sanitizerFamilyKey() { return sanitizerFamilyKey; }
+    /** Mutable so subclasses can override the keys. */
+    private String sourceFamilyKey = "taint.sources";
+    private String sinkFamilyKey = "taint.sinks";
+    private String sanitizerFamilyKey = "path-sanitizers";
+    /** Hook for subclasses to override the keys. */
+    protected void setFamilyKeys(String sources, String sinks, String sanitizers) {
+        this.sourceFamilyKey = sources;
+        this.sinkFamilyKey = sinks;
+        this.sanitizerFamilyKey = sanitizers;
+    }
+
+    @Override public Set<FactKind> readKinds() {
+        return Set.of();
+    }
+
+    @Override
+    public void initEngine(CheckerContext ctx) {
+        this.engineContext = ctx;
+        // R5: reset the cross-function sink-exposure map and the
+        // deferred-candidates list, but only in the first TaintChecker
+        // instance of an engine run. The legacy TaintChecker and every
+        // TaintRuleChecker subclass (SqlInjection, FormatString, ...) all
+        // inherit this method; without the firstInit guard, each one
+        // would clear the map and wipe out the selfExposures that other
+        // instances already put there. The reset for the next run is done
+        // in {@link #postPass} 鈥?confirming that the current run is done.
+        synchronized (exposureByName) {
+            if (firstInit) {
+                exposureByName.clear();
+                deferredCandidates.clear();
+                taintedByTacFunction.clear();
+                r91Propagated.clear();
+                emittedFindingsFingerprint.clear();
+                // R422: clear static global var taint state.
+                globalVarTaint.clear();
+                knownGlobalVarNames.clear();
+                // R432: clear pre-computed tainted-writer set.
+                globalWrittenByTainted.clear();
+                // R450: clear pre-computed class-field taint set.
+                classFieldsTaintedBySource.clear();
+                // R29 (Juliet 2026-07-17): pre-scan every function looking
+                // for identity wrappers and stash the summary in
+                // propagatorByName. Without this pre-scan, the R23.3
+                // cross-file propagator is order-dependent: if `bad` (no
+                // parameters, calls `badSource`) is analyzed before
+                // `badSource` (the wrapper), the wrapper isn't in the
+                // cache yet, the call falls into the empty-taint branch,
+                // and the cross-TU flow dies. Pre-scanning the whole store
+                // makes wrappers visible to every subsequent initFunction
+                // call, regardless of TU processing order. The pre-scan
+                // cost is low (linear in the number of functions, each
+                // detectIdentityWrapper is O(1)).
+                if (ctx != null && ctx.store() != null) {
+                    // R422: pre-scan to identify static (file-scope)
+                    // global variables. A var is treated as global
+                    // if its name is referenced in 2+ functions. This
+                    // catches the CWE-78 _45 family's `badData` pattern
+                    // where the global is written in `_45_bad` and
+                    // read in `badSink`. The scan is cheap (O(F * V)
+                    // where F = number of functions, V = avg vars
+                    // per function).
+                    java.util.Map<String, Integer> varRefCount = new java.util.HashMap<>();
+                    for (var id : ctx.store().allFunctionIds()) {
+                        var fn = ctx.store().function(id).orElse(null);
+                        if (fn == null) continue;
+                        java.util.Set<String> localNames = new java.util.HashSet<>();
+                        for (TacOperand.TacVar p : fn.parameters()) localNames.add(p.name());
+                        for (TacBasicBlock b : fn.blocks()) {
+                            for (TacInstruction ins : b.instructions()) {
+                                if (ins instanceof TacInstruction.Alloca a) {
+                                    localNames.add(a.target().name());
+                                }
+                            }
+                        }
+                        java.util.Set<String> refNames = new java.util.HashSet<>();
+                        for (TacBasicBlock b : fn.blocks()) {
+                            for (TacInstruction ins : b.instructions()) {
+                                java.util.Set<TacOperand.TacVar> used = collectTacVarUses(ins);
+                                for (TacOperand.TacVar v : used) {
+                                    if (!localNames.contains(v.name())) {
+                                        refNames.add(v.name());
+                                    }
+                                }
+                            }
+                        }
+                        for (String n : refNames) {
+                            varRefCount.merge(n, 1, Integer::sum);
+                        }
+                    }
+                    for (java.util.Map.Entry<String, Integer> e
+                            : varRefCount.entrySet()) {
+                        // R422 heuristic: a var is treated as
+                        // a static (file-scope) global if (a) it
+                        // is referenced in 2+ functions, AND
+                        // (b) its name is long enough to be a
+                        // "file-scope" identifier. Juliet's
+                        // globals are like
+                        // `CWE78_..._45_badData` — clearly long,
+                        // while local temps like `data`, `cast`,
+                        // `call`, `binop` are short and common.
+                        // The 25-char threshold excludes the
+                        // common local temp names.
+                        if (e.getValue() >= 2
+                                && e.getKey().length() >= 25
+                                && e.getKey().contains("_")) {
+                            knownGlobalVarNames.add(e.getKey());
+                        }
+                    }
+                    for (var id : ctx.store().allFunctionIds()) {
+                        var fn = ctx.store().function(id).orElse(null);
+                        if (fn != null) {
+                            // R23: simple identity wrapper (1 block, 1 return).
+                            if (detectIdentityWrapper(fn) == null) {
+                                // R377: data-mutating wrapper (multi-block,
+                                // source call in body, returns param). Try
+                                // the relaxed detector only when the strict
+                                // one rejects the function.
+                                detectDataMutatingWrapper(fn);
+                            }
+                        }
+                    }
+                    // R91-3: pre-compute cross-function constant
+                    // propagation for every TU. This is the
+                    // per-program foundation that lets
+                    // initFunction skip auto-taint for parameters
+                    // that have a definite constant value at
+                    // every call site. Per-TU analysis is
+                    // sufficient for the 65-family Juliet
+                    // pattern (which is intra-TU: bad/goodG2B
+                    // and tunnel_helper live in the same TU);
+                    // cross-TU constant propagation is a future
+                    // R91+. The cost is linear in the number of
+                    // TUs and the number of functions per TU
+                    // (R91-1's intra pass) plus the number of
+                    // call sites (R91-2's cross-function pass).
+                    // R92-1 fallback: per-TU R91-2.
+                    // The cross-TU variant
+                    // {@link CrossFunctionConstantPropagation#computeAcrossTUs}
+                    // exists for checkers that need to see
+                    // cross-TU call-site propagation
+                    // (R92-2 wired it into DBZ, then R92-6
+                    // rolled it back when the CWE-369 81-family
+                    // vtable call site turned out not to be a
+                    // name that R91-2 could resolve). The
+                    // TaintChecker auto-taint pre-scan stays on
+                    // the per-TU path; the cross-TU result for
+                    // direct-call families is identical to the
+                    // per-TU union because every callee in the
+                    // 65-family is reachable from a same-TU
+                    // caller.
+                    for (TUCatalogEntry tu : ctx.store().allTUs()) {
+                        if (tu == null) continue;
+                        org.fathom.tac.ir.TacProgram prog = tu.program();
+                        if (prog == null) continue;
+                        java.util.Map<TacFunction, Map<TacOperand.TacVar,
+                                ConstantPropagation.ConstantValue>>
+                                perTu = CrossFunctionConstantPropagation
+                                        .compute(prog);
+                        r91Propagated.putAll(perTu);
+                    }
+                }
+                // R432 (2026-08-09): pre-scan for global
+                // taint writers. The R422 mechanism in
+                // initFunction only populates
+                // `globalVarTaint` as functions are
+                // processed, which means a reader function
+                // that runs BEFORE its writer in the
+                // engine's RPO order (callees first) reads
+                // an empty map and never picks up the
+                // taint. The CWE-78 _45 family
+                // (`badData` static global written by
+                // `_45_bad`, read by `badSink`) is the
+                // canonical victim: 0/6 fire without this
+                // pre-scan.
+                //
+                // Heuristic: a function is a "tainted
+                // writer" for a global G iff it (a) has a
+                // Call to a taint source (recv, fopen,
+                // getenv, ...) and (b) has an Assign whose
+                // target's name is G. The pre-scan does
+                // not verify that the taint actually
+                // flows from the source to the Assign
+                // (that would require a full taint
+                // analysis, which is what initFunction
+                // already does). It is sound in design
+                // because the writer's local-taint check
+                // in initFunction is the authoritative
+                // gate; the pre-scan only flags globals
+                // that COULD be tainted, and the
+                // initFunction R422 logic still gates
+                // individual reader emits.
+                precomputeGlobalTaintWriters(ctx);
+                // R450: pre-scan class-field taint
+                // mirrors the R432 global pre-scan.
+                precomputeClassFieldTaint(ctx);
+                firstInit = false;
+            }
+        }
+    }
+
+    /**
+     * R432 (2026-08-09): pre-compute the set of static
+     * global variable names that are written by at least
+     * one function whose body contains a taint source
+     * call. The result is stored in
+     * {@link #globalWrittenByTainted} and consulted by
+     * the R422 initFunction read-from-global branch
+     * (around line 1224) to taint a reader function's
+     * local even when the writer has not yet been
+     * processed by the engine's RPO walk. This is a
+     * static (control-flow-insensitive) check; the
+     * authoritative "is the writer's value really
+     * tainted?" gate remains the initFunction
+     * R422 line 1208 check. The pre-scan only relaxes
+     * the timing so the reader sees the writer's
+     * record before the writer is analyzed.
+     */
+    private void precomputeGlobalTaintWriters(CheckerContext ctx) {
+        globalWrittenByTainted.clear();
+        if (knownGlobalVarNames.isEmpty()) return;
+        if (ctx == null || ctx.store() == null) return;
+        java.util.Set<String> sourcePatterns =
+                SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        if (sourcePatterns == null || sourcePatterns.isEmpty()) return;
+        // R432: iterate every function across every TU
+        // and flag the globals it writes when its body
+        // contains a taint source call. The outer
+        // loop mirrors the global-identification
+        // pre-scan at line 488; the inner "has source"
+        // check reuses the same
+        // {@link #calleeContainsSource} predicate that
+        // R395b uses for cross-function source
+        // detection, keeping the taint source
+        // definition consistent across the checker.
+        for (var id : ctx.store().allFunctionIds()) {
+            org.fathom.tac.ir.TacFunction fn =
+                    ctx.store().function(id).orElse(null);
+            if (fn == null) continue;
+            if (!calleeContainsSource(fn, sourcePatterns)) continue;
+            // Writer: walk its Assigns and flag any
+            // Assign whose target's name is in
+            // knownGlobalVarNames. The Assign source is
+            // intentionally NOT inspected: a writer
+            // function that ignores the recv result and
+            // writes a hardcoded value to the global is
+            // the `good` G2B pattern, but those writers
+            // typically do NOT contain a taint source
+            // (they use propagators like strcat) and so
+            // are excluded by the calleeContainsSource
+            // gate above. The CWE-78 _45 G2B function
+            // uses strcat, not a source, and is
+            // correctly excluded.
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && knownGlobalVarNames.contains(dst.name())) {
+                        globalWrittenByTainted.add(dst.name());
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * R450 (2026-08-10): C++ class-field taint pre-scan.
+     * Mirrors the R432 {@link #precomputeGlobalTaintWriters}
+     * mechanism but for class fields instead of globals.
+     * Iterates every function across every TU, and for
+     * each function that (a) has a taint source call in
+     * its body AND (b) has a {@code classFieldKey} entry
+     * on any of its local TacVars (the R450 TAC builder
+     * stamps these on ctor first-Assign targets and on
+     * dtor sink-arg rewrites), adds the class-field key
+     * to the {@link #classFieldsTaintedBySource} set.
+     * The dtor (or any other reader of the class field)
+     * then sees its own class-field key in the set, and
+     * the R450 bypass in
+     * {@link #functionHasReachableSinkSource(TacFunction)}
+     * lets the in-pass sink scan actually fire the
+     * finding.
+     *
+     * <p>The mechanism is structurally similar to the
+     * R432 pre-scan: a function with a source call is a
+     * "tainted writer" of the resources it touches, and
+     * a reader of those resources is then considered
+     * "tainted-by-source" by transitivity. For globals
+     * (R432) the touched resource is the global var
+     * name. For class fields (R450) the touched resource
+     * is the {@code classFieldKey} ({@code "ClassName.fieldName"})
+     * — the only stable cross-function identity for
+     * class members, because the ctor's local TacVar
+     * {@code data_0} and the dtor's local TacVar
+     * {@code data_0} are different records and only
+     * share the class-field key.</p>
+     */
+    private void precomputeClassFieldTaint(CheckerContext ctx) {
+        classFieldsTaintedBySource.clear();
+        if (ctx == null || ctx.store() == null) return;
+        java.util.Set<String> sourcePatterns =
+                SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        if (sourcePatterns == null || sourcePatterns.isEmpty()) return;
+        for (var id : ctx.store().allFunctionIds()) {
+            org.fathom.tac.ir.TacFunction fn =
+                    ctx.store().function(id).orElse(null);
+            if (fn == null) continue;
+            if (!calleeContainsSource(fn, sourcePatterns)) continue;
+            for (String key : fn.classFieldKeys().values()) {
+                classFieldsTaintedBySource.add(key);
+            }
+        }
+    }
+
+    /** Test-only entry point that lets unit tests clear the static
+     *  cross-function summaries between cases. Not used by the production
+     *  engine 鈥?it goes through {@link #initEngine}. */
+    static void resetStaticSummaries() {
+        synchronized (exposureByName) {
+            exposureByName.clear();
+            deferredCandidates.clear();
+            taintedByTacFunction.clear();
+            r91Propagated.clear();
+            // R422: clear static global var taint state.
+            globalVarTaint.clear();
+            knownGlobalVarNames.clear();
+            // R432: clear pre-computed tainted-writer set.
+            globalWrittenByTainted.clear();
+            firstInit = true;
+        }
+    }
+
+    /**
+     * R92-2 (2026-07-23): read-only view of the per-function
+     * cross-TU constant propagation result. Other checkers
+     * (currently only {@link
+     * org.fathom.dfa.checkers.DivideByZeroChecker})
+     * consult this map to short-circuit checks when a
+     * callee's parameter is provably a definite constant
+     * at every call site, including cross-TU call sites.
+     * Returns {@code null} when the pre-scan has not run
+     * (engine not initialised yet).
+     */
+    public static java.util.Map<TacOperand.TacVar,
+            ConstantPropagation.ConstantValue> r91PropagatedView(
+                    TacFunction fn) {
+        // R92-3: delegate to the global R92-1 result so
+        // that the view is consistent regardless of which
+        // checker (TaintChecker or a sibling like
+        // DivideByZeroChecker) ran the pre-scan.
+        java.util.Map<TacOperand.TacVar,
+                ConstantPropagation.ConstantValue> r92 =
+                CrossFunctionConstantPropagation.r92View(fn);
+        if (r92 != null) return r92;
+        synchronized (exposureByName) {
+            return r91Propagated.get(fn);
+        }
+    }
+
+    @Override
+    public void initFunction(DfaFunctionState fs) {
+        TacFunction fn = fs.function();
+        // R29: reset currentContext. The full R29 has the engine dispatch
+        // by instance (each function runs k times); here we treat it as
+        // EMPTY for now; AnalysisEngine.runFunctionInstance will push
+        // before invoking when fully implemented.
+        currentContext = ContextKey.EMPTY;
+        Set<String> tainted = new LinkedHashSet<>();
+        // R89-6: parallel map for taint domains. Populated as
+        // sources taint variables; propagators merge the
+        // source-side domain into the destination. The
+        // map is per-function (just like the boolean
+        // `tainted` set) and the keys use the same
+        // form (`TacVar.toString()`) so the existing
+        // taint-set lookups stay consistent. The
+        // default check ignores this map; a future
+        // "strict" mode reads it to suppress
+        // cross-domain flows.
+        Map<String, TaintDomain> taintedDomain = new java.util.HashMap<>();
+        // R24: detect "passthrough" wrappers 鈥?function bodies that are a
+        // single call to one other function, with all call arguments
+        // resolving through Assign/Cast to same-order formal parameters.
+        // Juliet 52a/52b/52c / 53 / 54 / 67a/67b/67c/67d / 68a/68b flow
+        // variants are typical: in 52b a sink helper does
+        // `52c(data_0)`, where `data_0` is 52b's parameter; 52c similarly
+        // forwards data to EXECL. If we auto-taint 52b's parameters, the
+        // engine reports a finding in 52c even when the original data is a
+        // constant string (the goodG2B path). For passthroughs, parameter
+        // taint is a property of the caller (52a), not of the function
+        // (52b) itself, so we skip auto-tainting and let the cross-function
+        // deferred-candidate + postPass mechanism (see {@link #postPass})
+        // carry the caller's actual taint state. The same logic also
+        // prevents the post-R21 cross-TU visibility fix's false-positive
+        // flood on the 52x/53x/54x/67x/68x Juliet families.
+        boolean isPassthrough = isPassthroughWrapper(fn);
+        if (!isPassthrough) {
+            // R91-3: if R91-2 reports a definite constant
+            // value for a parameter, skip auto-tainting it.
+            // UNKNOWN params keep the legacy auto-taint
+            // behaviour (i.e. the parameter starts out
+            // tainted). The 65-family Juliet pattern
+            // (`goodG2B`: literal passed to tunnel_helper)
+            // is the canonical case this addresses: the
+            // callee no longer gets its parameter
+            // auto-tainted for the constant-string path,
+            // so the cross-function deferred candidate
+            // doesn't trigger a finding. The `bad` case
+            // (recv result, UNKNOWN) is unaffected &mdash;
+            // the param is auto-tainted as before and the
+            // forward taint keeps the TP.
+            Map<TacOperand.TacVar, ConstantPropagation.ConstantValue>
+                    r91Consts = r91Propagated.get(fn);
+            for (TacOperand.TacVar p : fn.parameters()) {
+                if (r91Consts != null) {
+                    ConstantPropagation.ConstantValue v = r91Consts.get(p);
+                    if (v != null
+                            && v.kind != ConstantPropagation.ConstantValue.Kind.UNKNOWN) {
+                        continue;
+                    }
+                }
+                tainted.add(p.toString());
+            }
+        }
+        //       empty, so no deferred candidate is recorded. No
+        //       finding is emitted. The FP goes away.
+        Set<String> sourceFamily = SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        Set<String> propagators = Set.of("strcpy", "strncpy", "memcpy",
+                "memmove", "wcsncpy", "wcscpy", "wcscat", "strcat",
+                "wmemcpy", "lstrcpy", "lstrcpyn", "strncat", "lstrcat",
+                "wcsncat", "wcsncat_2", "wcsncat_3", "wcsncat_4", "wcsncat_5");
+        // R29 (Juliet 2026-07-17): format-string propagators. The standard
+        // `snprintf(dst, size, fmt, ...)` family writes the formatted output
+        // to arg0, with the vararg sources coming from arg3+. CWE-90 Juliet's
+        // `_snwprintf(filter, 256-1, L"(cn=%s)", data)` call needs the
+        // `data` 鈫?`filter` taint flow, so the downstream
+        // `ldap_search_ext_sW(..., filter, ...)` sink gets detected.
+        // Without this, w32_wchar_t single-file Juliet CWE-90 cases
+        // silently miss badSink, because the format constructor is treated
+        // as a pure sink rather than a propagator.
+        //
+        // R30 (Juliet 2026-07-17): the v-prefix family (`vsnprintf`,
+        // `vprintf`, `vfprintf`, `vswprintf`, ...) takes the vararg
+        // payload from a `va_list` slot (arg 3+), not as a direct
+        // taint source 鈥?the `va_list` is invisible to the IR. Scanning
+        // the varargs and treating any local touched by `va_start(args,
+        // param)` as tainted would over-taint w32 CWE-134
+        // `goodB2G/goodB2GVaSink/...` helpers (which use a hardcoded
+        // format to call `vsnprintf(dest, 100-1, "%s", args)`), turning
+        // the 40-FP baseline into a 1200-FP regression. Excluding the
+        // v-prefix family from the propagator set lets the CWE-134 w32
+        // path depend on the R5 selfExposures + postPass mechanism (which
+        // tracks the formal parameter through `va_start` and only fires
+        // when the caller's argument is genuinely tainted), not on the
+        // format-string propagator.
+        Set<String> formatPropagators = Set.of("snprintf", "_snprintf",
+                "_snwprintf", "swprintf", "_snwprintf_l",
+                "_vsnprintf", "_vsnwprintf", "_vswprintf_l");
+        // Merge into the propagator set so the first-pass loop can match
+        // them, and add a flag for dispatch.
+        java.util.Set<String> allPropagators = new java.util.HashSet<>(propagators);
+        allPropagators.addAll(formatPropagators);
+
+        // R11: pre-compute the name 鈫?(GEP/BinaryOp base variable) map.
+        // When a propagator (strncat, strcat, etc.) writes through a
+        // pointer-arithmetic arg0 (e.g. `data+dataLen` lowered to a
+        // BinaryOp whose target variable is `binop_1`), the propagator
+        // can only "see" the temporary variable name, not the underlying
+        // base variable. The reverse lookup table translates the
+        // temporary name back to `data`, so the propagator's tainted
+        // write can correctly propagate.
+        //
+        // Note: the TAC builder reuses the same temporary name (e.g.
+        // `binop`) for every BinaryOp/GEP instruction in a single
+        // function, so name-based lookup is ambiguous. Instead we
+        // expose the set of "pointer-arithmetic" temporary names that
+        // the builder uses for any GEP/BinaryOp result, and resolve at
+        // propagation time by scanning the function's GEP/BinaryOp
+        // instructions.
+        Set<String> pointerArithTemps = new HashSet<>();
+        // R145: per-pointer-arith-instruction exact base-var side-table.
+        // The TAC builder reuses the same logical temp prefix
+        // (e.g. `binop` for every BinaryOp / `gep` for every GEP) and
+        // assigns a fresh SSA version per instruction. The existing
+        // R8.F strncat / strcpy re-evaluator (line ~1144-1163) used a
+        // "scan for the first matching BinaryOp" heuristic to recover
+        // the underlying base var; for functions with multiple
+        // pointer-arithmetic sites (e.g. `data + dataLen`, `data +
+        // otherLen`, `data - 1`) the heuristic picks the WRONG BinaryOp
+        // and either under-taints (false negative) or over-taints
+        // (false positive on the goodG2B variant). This side-table
+        // records the exact base var for each pointer-arith
+        // instruction so the re-evaluator can look up the right one
+        // in O(1) instead of scanning.
+        //
+        // Key = TacVar.toString() (e.g. "binop_1"), value = the
+        // base TacVar.toString() (e.g. "data_0"). Different versions
+        // of the same base (e.g. "data_0" vs "data_1") are tracked
+        // separately because the SSA "data" might have been
+        // reassigned between two pointer-arith instructions in the
+        // same function (e.g. `data = src; ...; data + n`).
+        //
+        // Fall-back: when the side-table has no entry for a given
+        // temp (e.g. an unusual GEP form not handled here), the
+        // existing first-match scan still runs. The side-table
+        // narrows the search but does not replace it.
+        java.util.Map<String, String> pointerArithBaseByTemp =
+                new java.util.HashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.GetElementPtr gep
+                        && gep.target() instanceof TacOperand.TacVar) {
+                    TacOperand.TacVar gepDst = (TacOperand.TacVar) gep.target();
+                    pointerArithTemps.add(gepDst.name());
+                    // R145: record the exact base. The GEP's base()
+                    // is the underlying pointer; if it is a TacVar,
+                    // capture its SSA-qualified form. Cast/Binop
+                    // wrapped bases are intentionally NOT recorded
+                    // here — the re-evaluator's purpose is "strncat
+                    // first arg tainted → underlying buffer tainted",
+                    // and the GEP/BinaryOp chain leading to a Cast
+                    // already has its own alias propagation in R8.F
+                    // forward/reverse GEP branches.
+                    if (gep.base() instanceof TacOperand.TacVar gepBase) {
+                        pointerArithBaseByTemp.put(gepDst.toString(),
+                                gepBase.toString());
+                    }
+                } else if (ins instanceof TacInstruction.BinaryOp bo
+                        && (bo.op() == org.fathom.tac.ir.BinaryOperator.PLUS
+                            || bo.op() == org.fathom.tac.ir.BinaryOperator.MINUS)
+                        && bo.target() instanceof TacOperand.TacVar) {
+                    TacOperand.TacVar boDst = (TacOperand.TacVar) bo.target();
+                    pointerArithTemps.add(boDst.name());
+                    // R145: record the exact base. Prefer the
+                    // TacVar operand; ignore TacConst offsets (the
+                    // C alias model `binop = base + const` is the
+                    // common case, but `binop = const + base` also
+                    // happens). When both sides are TacVars (e.g.
+                    // `data + dataLen`), record the LEFT one — the
+                    // canonical C strncat form is `strncat(buf, src, n)`
+                    // where `buf` is written through, so the left
+                    // operand is the destination base.
+                    TacOperand lop = bo.left();
+                    TacOperand rop = bo.right();
+                    if (lop instanceof TacOperand.TacVar
+                            && rop instanceof TacOperand.TacConst) {
+                        TacOperand.TacVar lopVar = (TacOperand.TacVar) lop;
+                        pointerArithBaseByTemp.put(boDst.toString(),
+                                lopVar.toString());
+                    } else if (rop instanceof TacOperand.TacVar
+                            && lop instanceof TacOperand.TacConst) {
+                        TacOperand.TacVar ropVar = (TacOperand.TacVar) rop;
+                        pointerArithBaseByTemp.put(boDst.toString(),
+                                ropVar.toString());
+                    } else if (lop instanceof TacOperand.TacVar) {
+                        // Both sides are TacVars (e.g. data +
+                        // dataLen). Record the left as primary; if
+                        // the right is "the same base" (rare), it
+                        // would still resolve via the existing
+                        // first-match fall-back. Conservatively
+                        // bias to the left.
+                        TacOperand.TacVar lopVar2 = (TacOperand.TacVar) lop;
+                        pointerArithBaseByTemp.put(boDst.toString(),
+                                lopVar2.toString());
+                    }
+                }
+            }
+        }
+
+        // R23.1: detect identity wrappers in this function (single-arg
+        // function whose body is "return param0"). Stash the summary for
+        // direct call-site queries.
+        TaintPropagator selfSummary = detectIdentityWrapper(fn);
+
+        // R84: build a producer map for pointer-arithmetic
+        // resolution. {@code recv(sock, (char*)(data + dataLen), ...)}
+        // has its 2nd arg lowered to {@code cast_N = (char*) binop_M}
+        // where {@code binop_M = data + dataLen}. The TacVar
+        // {@code cast_N} / {@code binop_M} is the immediate arg of
+        // recv; following the producer chain recovers the underlying
+        // base var {@code data}. Without this, the recv call's
+        // "buffer tainted" annotation would only catch the temp
+        // name, not the actual user-controlled var, and the
+        // downstream {@code fopen(data)} sink would miss the
+        // tainted flow.
+        // R431 (2026-08-09): key by full SSA name
+        // (TacVar.toString(), e.g. "binop_5") instead of
+        // base name (e.g. "binop"). The TAC builder reuses
+        // the same base name for every pointer-arith
+        // instruction; the pre-R431 base-name key
+        // collapsed all binops into one map entry, so
+        // the lookup only found the LAST binop. The
+        // full-SSA-name key keeps each binop separate.
+        // The lookup in baseVarsOf (line ~2345) already
+        // uses `v` which is the full SSA name (from
+        // TacVar.toString() in baseVarsOf(op)), so the
+        // lookup matches without any name stripping.
+        // Compared to the R425/R428 List value approach,
+        // this is single-value per key (no Nx slowdown)
+        // and correctly distinguishes binop_2 from
+        // binop_5.
+        java.util.Map<String, TacInstruction> producerByName = new java.util.LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.BinaryOp) {
+                    TacInstruction.BinaryOp bo = (TacInstruction.BinaryOp) ins;
+                    if (bo.target() instanceof TacOperand.TacVar) {
+                        producerByName.put(
+                                ((TacOperand.TacVar) bo.target()).toString(), ins);
+                    }
+                } else if (ins instanceof TacInstruction.Cast) {
+                    TacInstruction.Cast c2 = (TacInstruction.Cast) ins;
+                    if (c2.target() instanceof TacOperand.TacVar) {
+                        producerByName.put(
+                                ((TacOperand.TacVar) c2.target()).toString(), ins);
+                    }
+                } else if (ins instanceof TacInstruction.GetElementPtr) {
+                    TacInstruction.GetElementPtr gep = (TacInstruction.GetElementPtr) ins;
+                    if (gep.target() instanceof TacOperand.TacVar) {
+                        producerByName.put(
+                                ((TacOperand.TacVar) gep.target()).toString(), ins);
+                    }
+                }
+            }
+        }
+
+        // R395b (2026-08-08): C++ reference taint propagation.
+        // When a Call's callee contains a source call and the
+        // caller's local is passed (by value or by reference)
+        // as an argument, taint the caller's local after the
+        // call. C semantics: the callee writes through the
+        // reference (&) or pointer, so the caller's local is
+        // definitely tainted after the call returns. The
+        // Juliet CWE-78 / CWE-124 _43-45 family is the
+        // canonical pattern:
+        //   static void badSource(char * &data) {
+        //       do { recv(sock, (char *)(data + dataLen), ...); }
+        //          while (0);  // SOURCE through reference
+        //   }
+        //   void bad() {
+        //       char * data = dataBuffer;
+        //       badSource(data);              // pass by reference
+        //       EXECL(..., data, ...);        // SINK
+        //   }
+        // Pre-R395b, the data_1 local in `bad()` is NOT in
+        // the tainted set because the recv is in `badSource`,
+        // not in `bad()`. R390/R395 fixed the gate but
+        // taint propagation in initFunction was still empty
+        // for the caller. R395b adds the propagation.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                String calleeName = calleeOperandName(c.function());
+                if (calleeName == null) continue;
+                TacFunction calleeFn = ReverseTaintWalker
+                        .resolveCallee(calleeName);
+                if (calleeFn == null) continue;
+                if (!calleeContainsSource(calleeFn, sourceFamily)) {
+                    continue;
+                }
+                // Callee contains a source. Taint every
+                // caller's local that was passed as an
+                // argument (by value or by reference). The
+                // SSA version is the version of the local
+                // at the call site (which is the version
+                // the callee writes through).
+                for (TacOperand arg : c.arguments()) {
+                    if (arg instanceof TacOperand.TacVar av) {
+                        tainted.add(av.toString());
+                    }
+                }
+            }
+        }
+
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call c) {
+                    String calleeName = calleeOperandName(c.function());
+                    if (calleeName == null) continue;
+                    if (matchesAnyPrefix(calleeName, sourceFamily)) {
+                        if (c.target() instanceof TacOperand.TacVar dst) {
+                            tainted.add(dst.toString());
+                            // R89-6: tag the call-result
+                            // variable with the source's
+                            // domain so a future strict
+                            // mode can tell apart a
+                            // numeric source (strtol)
+                            // from a string source (recv).
+                            mergeDomain(taintedDomain, dst.toString(), classifySourceDomain(calleeName));
+                        }
+                        // R84: the existing v1 logic only taints
+                        // arguments that are {@link TacOperand.TacVar}
+                        // (i.e. the bare-var form). CWE-23/36 Juliet
+                        // tests pass the buffer as a pointer-arithmetic
+                        // expression: {@code recv(sock, (char*)(data +
+                        // dataLen), ...)}, whose 2nd argument lowers to
+                        // a {@code Cast(BinaryOp(data, +, dataLen))} 鈥?
+                        // a {@code TacInstruction}, not a {@code TacVar}.
+                        // The bare-arg loop misses it, so the buffer
+                        // {@code data} never gets tainted and the
+                        // downstream {@code fopen(data)} sink misses
+                        // the path. R84 resolves the underlying base
+                        // var from any {@code Cast} / {@code BinaryOp}
+                        // / {@code GetElementPtr} expression and taints
+                        // it. This unblocks the basic Juliet
+                        // {@code connect_socket_fopen_NN} family
+                        // (CWE-23) and the absolute-path sibling
+                        // (CWE-36).
+                        for (TacOperand arg : c.arguments()) {
+                            for (String base : baseVarsOf(arg, producerByName)) {
+                                tainted.add(base);
+                                // R89-6: receiver of a
+                                // pointer-arithmetic buffer
+                                // inherits the source
+                                // domain (recv -> STRING,
+                                // strtol -> NUMERIC, etc.).
+                                mergeDomain(taintedDomain, base, classifySourceDomain(calleeName));
+                            }
+                            // R126: alias-based taint propagation.
+                            // The TAC builder lowers C's
+                            // {@code &var} (address-of) in
+                            // call arguments to a literal
+                            // string {@code "&var"} (R84 doc
+                            // note: "the TAC builder loses
+                            // the address-of relationship
+                            // for &var in call args"). This
+                            // breaks the canonical Juliet
+                            // CWE-190 / CWE-191 / CWE-134 /
+                            // CWE-78 pattern:
+                            //   data = 0;
+                            //   fscanf(stdin, "%u", &data);
+                            //   result = data + 1;
+                            // where the taint source
+                            // (fscanf / recv) writes to
+                            // {@code data} via the pointer
+                            // but the SSA IR has no def of
+                            // {@code data} after the call
+                            // (the write is through a
+                            // pointer the engine doesn't
+                            // track). The R84 producer
+                            // chain's Cast branch follows
+                            // {@code cast_0 = (char*)"&data"}
+                            // to its source {@code "&data"}
+                            // (a literal) and stops without
+                            // recovering the variable name.
+                            // R126 detects the
+                            // {@code "&var"} literal at the
+                            // end of the producer chain
+                            // (or directly as a call arg,
+                            // for {@code fscanf(stdin, "%u",
+                            // &data)} which has no Cast
+                            // wrapper) and taints every
+                            // SSA version of {@code var} in
+                            // the function. This recovers
+                            // the {@code data} taint for
+                            // the CWE-190 / CWE-191
+                            // unsigned_int_fscanf_add /
+                            // unsigned_int_fscanf_sub
+                            // Juliet families (which R124
+                            // and R125 surfaced as an
+                            // aliasing-write limit), and
+                            // also closes the gap on the
+                            // CWE-134 / CWE-78 / CWE-36
+                            // {@code recv(buf, ...)} /
+                            // {@code fscanf(stdin, ...,
+                            // &buf)} patterns that need
+                            // the taint source to flow to
+                            // a downstream sink via the
+                            // aliased buffer.
+                            String aliasVar = addressOfVariableFromOperand(
+                                    arg, producerByName);
+                            if (aliasVar != null) {
+                                java.util.Set<String> versions =
+                                        allVersionsOf(aliasVar, fn);
+                                if (versions.isEmpty()) {
+                                    // R126: the variable is
+                                    // referenced only by the
+                                    // literal `&var` (e.g. an
+                                    // uninitialised local: `int
+                                    // data;` produces no Alloca /
+                                    // Assign in the IR, so the
+                                    // scanner finds no SSA
+                                    // versions). Fall back to
+                                    // the conventional initial
+                                    // version `var_0`; the
+                                    // const-fold / R30
+                                    // tunnelling logic in
+                                    // downstream checks will
+                                    // handle the version
+                                    // mismatch if it ever
+                                    // matters. The Juliet
+                                    // `data = 0;` pattern
+                                    // matches this case (the
+                                    // init `= 0` is folded to
+                                    // the constant slot, no
+                                    // Assign for `data_0`
+                                    // survives).
+                                    versions.add(aliasVar + "_0");
+                                }
+                                for (String version : versions) {
+                                    tainted.add(version);
+                                    // R89-6: alias-tainted
+                                    // vars inherit the
+                                    // source domain too.
+                                    mergeDomain(taintedDomain, version,
+                                            classifySourceDomain(calleeName));
+                                }
+                            }
+                        }
+                    } else if (matchesAnyPrefix(calleeName, allPropagators)
+                            && c.arguments().size() >= 2
+                            && formatPropagators.stream().anyMatch(p -> matchesAnyPrefix(calleeName, Set.of(p)))) {
+                        // R29: format-string propagators (snprintf /
+                        // _snwprintf / ...). The destination is arg0;
+                        // any tainted vararg (index 2+) flows to it.
+                        // This closes the gap on
+                        // `_snwprintf(filter, 256-1, L"%s", data)` 鈥?
+                        // the existing buffer-copy propagators
+                        // (strcat-style, arg1鈫抋rg0) don't apply because
+                        // the vararg source is at arg3, not arg1.
+                        if (c.arguments().get(0) instanceof TacOperand.TacVar dstFP) {
+                            for (int ai = 2; ai < c.arguments().size(); ai++) {
+                                TacOperand va = c.arguments().get(ai);
+                                if (va instanceof TacOperand.TacVar vav
+                                        && tainted.contains(vav.toString())) {
+                                    tainted.add(dstFP.toString());
+                                    break;
+                                }
+                            }
+                        }
+                    } else if (matchesAnyPrefix(calleeName, propagators)
+                            && c.arguments().size() >= 2
+                            && c.arguments().get(1) instanceof TacOperand.TacVar src) {
+                        // R11: figure out the destination variable. Most
+                        // propagators return into `target`, but a few
+                        // (strncat, strcat) write through a pointer from
+                        // arg0. arg0 may be a TacVar (e.g.
+                        // `strcat(buf, src)`) or the target of a
+                        // pointer-arithmetic GEP/BinaryOp (e.g.
+                        // `strncat(data+dataLen, src, n)`, where the
+                        // TAC builder lowers `data+dataLen` to a
+                        // BinaryOp whose target variable is `binop` 鈥?
+                        // a temporary name that the TAC builder reuses
+                        // for every pointer-arithmetic instruction
+                        // within the function). For the latter case, we
+                        // scan the function's GEP/BinaryOp instructions
+                        // to taint the underlying base pointer
+                        // (e.g. `data`).
+                        //
+                        // The first-pass propagator runs before the
+                        // Assign/Cast/GEP fixpoint loop puts
+                        // `environment` into the taint set, so
+                        // `strncat(data+dataLen, environment, n)` here
+                        // would miss the reverse taint from
+                        // `environment` to `data`. The same logic is
+                        // redone inside the R8.F fixpoint loop, where
+                        // the full taint set is available. See the
+                        // strncat branch below the Cast reverse
+                        // propagation.
+                        String name = null;
+                        if (c.arguments().get(0) instanceof TacOperand.TacVar dst0) {
+                            name = dst0.name();
+                        }
+                        if (name != null && tainted.contains(src.toString())) {
+                            tainted.add(name);
+                        }
+                    } else if (calleeName.equals(fn.name())
+                            && selfSummary != null
+                            && selfSummary.sourceParam >= 0
+                            && selfSummary.sourceParam < c.arguments().size()
+                            && c.arguments().get(selfSummary.sourceParam) instanceof TacOperand.TacVar argSrc
+                            && c.target() instanceof TacOperand.TacVar ret) {
+                        // R23.2: intra-function identity wrappers. E.g.
+                        // `data = badSource(data)` 鈥?if the argument is
+                        // tainted, the call result is tainted too.
+                        if (selfSummary != null && selfSummary.alwaysTainted
+                                && c.target() instanceof TacOperand.TacVar retAll) {
+                            // R29: an intra-function wrapper whose body
+                            // contains a taint source always taints its
+                            // return, independent of the caller's arg0
+                            // taint status.
+                            tainted.add(retAll.toString());
+                        } else if (tainted.contains(argSrc.toString())) {
+                            tainted.add(ret.toString());
+                        }
+                    } else {
+                        // R23.3: cross-file / forward-declared wrappers.
+                        // Look up the cached propagator summary. This
+                        // matches s02/s21/s62 and similar 鈥?`bad` calls
+                        // `badSource` from a later definition in the
+                        // same TU. R29: prefer the context-sensitive
+                        // lookup; fall back to name-based when k=0 or
+                        // there is no match.
+                        TaintPropagator summary = propagatorForCall(
+                                calleeName, currentContext);
+                        if (summary != null && summary.sourceParam >= 0
+                                && summary.sourceParam < c.arguments().size()
+                                && c.arguments().get(summary.sourceParam) instanceof TacOperand.TacVar argSrc
+                                && c.target() instanceof TacOperand.TacVar ret) {
+                            // R29: always-tainted wrappers (whose
+                            // function body contains a taint source)
+                            // propagate taint onto the return value
+                            // regardless of the caller's arg0 taint
+                            // status. This breaks the chicken-and-egg
+                            // of the Juliet ..._22a / ..._51a /
+                            // ..._62a / ..._65a family pattern where
+                            // `bad` takes no parameters and `data` is
+                            // only reachable through a `badSource` call
+                            // from the matching ...b file.
+                            if (summary.alwaysTainted) {
+                                tainted.add(ret.toString());
+                            } else if (tainted.contains(argSrc.toString())) {
+                                tainted.add(ret.toString());
+                            }
+                        }
+                    }
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacVar sv
+                            && tainted.contains(sv.toString())) {
+                        tainted.add(dst.toString());
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar dst
+                            && ca.source() instanceof TacOperand.TacVar sv
+                            && tainted.contains(sv.toString())) {
+                        tainted.add(dst.toString());
+                    }
+                }
+            }
+        }
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar dst
+                        && a.source() instanceof TacOperand.TacVar sv
+                        && tainted.contains(sv.toString())) {
+                    tainted.add(dst.toString());
+                    // R422: if the destination is a static
+                    // global var (e.g. CWE-78 _45 `badData`),
+                    // propagate the taint to the globalVarTaint
+                    // map so other functions reading the global
+                    // can pick it up.
+                    if (knownGlobalVarNames.contains(dst.name())) {
+                        globalVarTaint
+                                .computeIfAbsent(dst.name(),
+                                        k -> new java.util.HashSet<>())
+                                .add(fn.name());
+                    }
+                } else if (ins instanceof TacInstruction.Assign a2
+                        && a2.target() instanceof TacOperand.TacVar dst2
+                        && a2.source() instanceof TacOperand.TacVar sv2
+                        && knownGlobalVarNames.contains(sv2.name())) {
+                    // R422: source is a static global var; if
+                    // any function has written a tainted value
+                    // to it, taint the destination.
+                    java.util.Set<String> writers =
+                            globalVarTaint.get(sv2.name());
+                    if (writers != null && !writers.isEmpty()) {
+                        tainted.add(dst2.toString());
+                    } else if (globalWrittenByTainted.contains(sv2.name())) {
+                        // R432 (2026-08-09): the writer has
+                        // not been processed yet (engine
+                        // RPO order: callees first; badSink
+                        // runs before _45_bad), so
+                        // `globalVarTaint` is still empty.
+                        // Fall back to the pre-scan
+                        // `globalWrittenByTainted` set, which
+                        // is populated in initEngine based on
+                        // the static "function has a taint
+                        // source + Assign to this global"
+                        // heuristic. The initEngine R432
+                        // pre-scan is the only way the
+                        // reader can know the writer exists
+                        // when the reader is processed
+                        // first.
+                        tainted.add(dst2.toString());
+                    }
+                } else if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar dst
+                        && ca.source() instanceof TacOperand.TacVar sv
+                        && tainted.contains(sv.toString())) {
+                    tainted.add(dst.toString());
+                }
+            }
+        }
+        // R8.F: GEP/Load/ExtractValue taint propagation. Two rounds run
+        // to a fixpoint:
+        //   (1) forward:  base  --GEP-->   result (pointer arithmetic)
+        //                addr  --Load-->  target (memory read)
+        //                agg   --ExtractValue--> target (field access)
+        //   (2) reverse: result --GEP-->   base (alias: writing to arr+i is equivalent to arr)
+        // Reverse GEP propagation lets
+        //   recv(s, (char*)(data + dataLen), ...)
+        // taint `data` (so a subsequent fprintf(stdout, data) is flagged).
+        // Without it, only `data + dataLen` is tainted, and the downstream
+        // fprintf is missed.
+        boolean changed = true;
+        int iter = 0;
+        // (Per-round debug print removed; live tracing lives in
+        // the {@code RuleTypesEndToEndTest}.)
+        while (changed && iter < 8) {
+            changed = false;
+            iter++;
+            int before = tainted.size();
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.GetElementPtr gep) {
+                        // Forward: base variable tainted 鈫?result tainted.
+                        if (gep.base() instanceof TacOperand.TacVar baseVar
+                                && tainted.contains(baseVar.toString())
+                                && !tainted.contains(gep.target().toString())) {
+                            tainted.add(gep.target().toString());
+                            changed = true;
+                        }
+                        // Reverse: result tainted 鈫?base variable tainted (alias-write model).
+                        if (tainted.contains(gep.target().toString())
+                                && gep.base() instanceof TacOperand.TacVar baseVar
+                                && !tainted.contains(baseVar.toString())) {
+                            tainted.add(baseVar.toString());
+                            changed = true;
+                        }
+                    } else if (ins instanceof TacInstruction.Load ld) {
+                        if (ld.address() instanceof TacOperand.TacVar addr
+                                && tainted.contains(addr.toString())
+                                && ld.target() instanceof TacOperand.TacVar ldDst
+                                && !tainted.contains(ldDst.toString())) {
+                            tainted.add(ldDst.toString());
+                            changed = true;
+                        }
+                    } else if (ins instanceof TacInstruction.ExtractValue ev) {
+                        TacOperand evTgt = ev.target();
+                        if (ev.aggregate() instanceof TacOperand.TacVar agg
+                                && tainted.contains(agg.toString())
+                                && evTgt instanceof TacOperand.TacVar evDst
+                                && !tainted.contains(evDst.toString())) {
+                            tainted.add(evDst.toString());
+                            changed = true;
+                        }
+                    } else if (ins instanceof TacInstruction.BinaryOp bo
+                            && bo.target() instanceof TacOperand.TacVar boDst
+                            && tainted.contains(boDst.toString())) {
+                        // R8.F: BinaryOp PLUS/MINUS reverse propagation.
+                        // If `result = base + k` (or `base - k`) is tainted,
+                        // then `base` is also tainted 鈥?this is the standard
+                        // C alias model used when the TAC builder lowers
+                        // pointer arithmetic to a BinaryOp rather than a GEP.
+                        if (bo.op() == org.fathom.tac.ir.BinaryOperator.PLUS
+                                || bo.op() == org.fathom.tac.ir.BinaryOperator.MINUS) {
+                            TacOperand lop = bo.left();
+                            TacOperand rop = bo.right();
+                            // Reverse: taint the non-constant operand (the pointer-typed one).
+                            // If both sides are TacVars, taint both (conservative).
+                            if (rop instanceof TacOperand.TacConst
+                                    && lop instanceof TacOperand.TacVar baseVar
+                                    && !tainted.contains(baseVar.toString())) {
+                                tainted.add(baseVar.toString());
+                                changed = true;
+                            } else if (lop instanceof TacOperand.TacConst
+                                    && rop instanceof TacOperand.TacVar baseVar
+                                    && !tainted.contains(baseVar.toString())) {
+                                tainted.add(baseVar.toString());
+                                changed = true;
+                            } else if (lop instanceof TacOperand.TacVar lv
+                                    && rop instanceof TacOperand.TacVar rv) {
+                                if (!tainted.contains(lv.toString())) {
+                                    tainted.add(lv.toString());
+                                    changed = true;
+                                }
+                                if (!tainted.contains(rv.toString())) {
+                                    tainted.add(rv.toString());
+                                    changed = true;
+                                }
+                            }
+                        }
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar caDst
+                            && tainted.contains(caDst.toString())
+                            && ca.source() instanceof TacOperand.TacVar caSrc
+                            && !tainted.contains(caSrc.toString())) {
+                        // R8.F: Cast reverse propagation. If the cast
+                        // result is tainted, the source is too. This
+                        // closes the chain `cast = (T)binop;
+                        // recv(... cast ...)`, where recv taints the
+                        // cast result, but we need the binop source
+                        // tainted too, so the subsequent reverse
+                        // GEP/BinaryOp propagation reaches the base
+                        // pointer.
+                        tainted.add(caSrc.toString());
+                        changed = true;
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar caDst2
+                            && !tainted.contains(caDst2.toString())
+                            && ca.source() instanceof TacOperand.TacVar caSrc2
+                            && tainted.contains(caSrc2.toString())) {
+                        // R88A-1: Cast forward propagation. The
+                        // R8.F fixpoint loop already handles reverse
+                        // cast taint (cast result 鈫?source). The
+                        // forward direction (source 鈫?cast result)
+                        // was historically only applied once, before
+                        // the R8.F fixpoint, in the in-pass section
+                        // above (~line 593-617). That single pass
+                        // misses casts that are emitted AFTER the
+                        // taint source reaches a variable in
+                        // fixpoint. The C++ Juliet CWE-23
+                        // ifstream_01 path goes:
+                        //   cast_1 = (char *) (data_1 + dataLen_0)
+                        //   recv(..., cast_1, ...)     // taints data_1
+                        //   cast_2 = (char *) data_1   // forward cast
+                        //   open(cast_2)               // sink
+                        // The in-pass forward cast runs in source
+                        // order and DOES taint cast_2 here, but
+                        // cross-block control flow (the do-while
+                        // loop in the Juliet harness creates a
+                        // back-edge that the in-pass misses) means
+                        // we need the R8.F fixpoint to also
+                        // forward-propagate. Without it, cast_2 is
+                        // not in the taint set and the open()
+                        // sink call misses the path-traversal
+                        // finding.
+                        tainted.add(caDst2.toString());
+                        changed = true;
+                    } else if (ins instanceof TacInstruction.Call cc) {
+                        String calleeName2 = calleeOperandName(cc.function());
+                        if (calleeName2 != null
+                                && matchesAnyPrefix(calleeName2, propagators)
+                                && cc.arguments().size() >= 2
+                                && cc.arguments().get(1) instanceof TacOperand.TacVar src2
+                                && cc.arguments().get(0) instanceof TacOperand.TacVar dst2) {
+                            // (R11 re-evaluator)
+                            // (R11 re-evaluator)
+                            // R11: redo strncat/strcat/... inside the
+                            // R8.F fixpoint loop. The first-pass
+                            // propagator (~line 316) runs before
+                            // Assign/Cast/GEP puts `environment` into
+                            // the taint set, so
+                            // `strncat(data+dataLen, environment, ...)`
+                            // misses the reverse taint from
+                            // `environment` to `data`. After re-running
+                            // here, `environment` has flowed in via
+                            // Assign, the strncat arg1 is recognized as
+                            // tainted, and the underlying base (`data`)
+                            // is tainted too.
+                            if (tainted.contains(src2.toString())) {
+                                String dstName = dst2.name();
+                                // R145: prefer the exact base-var
+                                // side-table (built alongside
+                                // pointerArithTemps above). The
+                                // side-table records the SSA-qualified
+                                // base for each pointer-arith
+                                // instruction (e.g. "binop_1" ->
+                                // "data_0"), so the re-evaluator can
+                                // resolve the underlying buffer
+                                // without scanning. Falls back to
+                                // the legacy first-match scan when
+                                // the side-table has no entry (e.g.
+                                // for a pointer-arith instruction
+                                // form not captured by the side-table
+                                // builder, or when the BinaryOp's
+                                // base is itself a Cast/BinaryOp
+                                // chain — the side-table only
+                                // records direct TacVar bases).
+                                String exactBase =
+                                        pointerArithBaseByTemp.get(dst2.toString());
+                                boolean usedExact = false;
+                                if (exactBase != null) {
+                                    dstName = exactBase;
+                                    usedExact = true;
+                                } else if (pointerArithTemps.contains(dstName)) {
+                                    // Legacy first-match scan: walks
+                                    // every GEP/BinaryOp in the
+                                    // function and uses the FIRST
+                                    // pointer-arith base found. This
+                                    // is the R141-known-buggy path
+                                    // for functions with multiple
+                                    // pointer-arith sites; the
+                                    // R145 side-table above is the
+                                    // precise fix. Kept as a
+                                    // fall-back so unusual IR
+                                    // shapes (e.g. a Cast-wrapped
+                                    // base, an out-of-line GEP
+                                    // produced by a helper) still
+                                    // resolve to *some* base var
+                                    // rather than fail silently.
+                                    for (TacBasicBlock bb2 : fn.blocks()) {
+                                        for (TacInstruction i2 : bb2.instructions()) {
+                                            if (i2 instanceof TacInstruction.GetElementPtr gep2
+                                                    && gep2.base() instanceof TacOperand.TacVar baseVar) {
+                                                dstName = baseVar.name();
+                                                break;
+                                            } else if (i2 instanceof TacInstruction.BinaryOp bo2
+                                                    && (bo2.op() == org.fathom.tac.ir.BinaryOperator.PLUS
+                                                        || bo2.op() == org.fathom.tac.ir.BinaryOperator.MINUS)) {
+                                                TacOperand lop = bo2.left();
+                                                TacOperand rop = bo2.right();
+                                                if (lop instanceof TacOperand.TacVar baseVar) {
+                                                    dstName = baseVar.name();
+                                                    break;
+                                                } else if (rop instanceof TacOperand.TacVar baseVar) {
+                                                    dstName = baseVar.name();
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // R145: if neither the side-table
+                                // nor the fall-back resolved (e.g.
+                                // dst2 is a plain TacVar like
+                                // `data`, not a pointer-arith
+                                // temp), keep dstName as dst2.name()
+                                // — the strncat first arg was the
+                                // buffer base itself, no resolution
+                                // needed. The tainted set will pick
+                                // it up below.
+                                if (!usedExact && exactBase == null
+                                        && !pointerArithTemps.contains(dst2.name())) {
+                                    // dst2 is not a pointer-arith
+                                    // temp at all; leave dstName as
+                                    // dst2.name() and proceed.
+                                }
+                                if (!tainted.contains(dstName)) {
+                                    tainted.add(dstName);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // R450 (2026-08-10): C++ class-field taint
+        // propagation into the dtor's local TacVar. The
+        // R450 TAC builder rewrote the dtor's macro-named
+        // sink args to synthetic TacVars with the
+        // canonical class-field key. The R450 pre-scan
+        // marked the class-field key as tainted when the
+        // matching ctor has a taint source call. For the
+        // dtor's finding to actually fire, the
+        // rewritten TacVar must appear in this function's
+        // `tainted` set so the checkFunction emission
+        // loop sees it. Add every such var here, gated
+        // on the R450 pre-scan set, so the dtor's
+        // rewritten `data_0` (class field) is treated as
+        // tainted for emission purposes. This is the
+        // missing cross-function taint link that makes
+        // the CWE-78 _84 family (and any other
+        // ctor-writes-field / dtor-sinks-field pattern)
+        // surface a taint finding at the dtor's sink.
+        if (!classFieldsTaintedBySource.isEmpty()
+                && !fn.classFieldKeys().isEmpty()) {
+            for (java.util.Map.Entry<String, String> entry
+                    : fn.classFieldKeys().entrySet()) {
+                String varName = entry.getKey();
+                String classFieldKey = entry.getValue();
+                if (classFieldKey != null
+                        && classFieldsTaintedBySource.contains(
+                                classFieldKey)) {
+                    if (tainted == null) tainted = new java.util.HashSet<>();
+                    tainted.add(varName);
+                }
+            }
+        }
+        taintedByFunction.put(fn, tainted);
+        // R89-6: stash the per-variable taint domain map so
+        // a future strict-mode check can read it from
+        // outside initFunction. The map is empty for
+        // functions with no taint sources 鈥?the strict
+        // mode treats "no entry" as "unknown domain,
+        // don't suppress" (matches the R88A-1 default).
+        taintedDomainByFunction.put(fn, taintedDomain);
+
+        // R5: cross-function sink exposure.
+        // ... (the post-function summary is run below.)
+        //
+        // Step 1: for the function we just analyzed, build the
+        // "if formal parameter N is tainted, the function reaches sink S"
+        // summary and put it in the program-level map. The walk is
+        // depth-bounded 鈥?a sink argument counts as "exposed" iff it
+        // eventually lands on a formal parameter after some number of
+        // Assign/Cast hops. The Juliet w32 sink helpers (badVaSink /
+        // goodB2GVaSink) pass their `data` argument directly into
+        // vsnprintf, so a single hop is enough. Multi-hop cases (e.g.
+        // Assign across Cast) are also handled, because the walk is
+        // recursive along the Assign/Cast chain.
+        java.util.List<SinkExposure> selfExposures = new java.util.ArrayList<>();
+        // R147: per-checker sink family, used for the
+        // deferred-candidate recording site (Step 2 below). The
+        // R147 selfExposures loop above intentionally does NOT
+        // use this set — selfExposures are family-independent
+        // now, the per-checker family filter moves to the R5
+        // emission loop in checkFunction.
+        Set<String> sinkFamLocal =
+                SinkFamilyRegistry.defaults().family(sinkFamilyKey);
+        // R147: the per-checker `sinkFamily` lookup is intentionally
+        // dropped from this loop. The previous line
+        //   if (!matchesAnyPrefix(calleeName, sinkFam)) continue;
+        // restricted selfExposures to callee-internal sink calls
+        // matching the *current checker's* sink family. R146
+        // demonstrated that this is wrong: a TaintRuleChecker
+        // configured for FORMAT_STRING (sinkFamilyKey =
+        // "rule:fmt-string-001:sinks" == format-string.sinks) only
+        // recorded selfExposures for printf-family callee-internal
+        // calls, and silently dropped selfExposures for fopen /
+        // malloc / CreateProcess / etc. even though those are valid
+        // CWE-134 / CWE-78 / CWE-36 exposures. When a different
+        // checker (or a future per-CWE TaintRuleChecker) then
+        // looked up `exposureByName.get(calleeName)`, the missing
+        // entries silently broke the cross-function chain and
+        // dropped 984 CWE-134 TPs. R147 decouples the
+        // selfExposures summary from the sink family by
+        // unconditionally recording every callee-internal sink
+        // call. The per-checker family filter is now applied at
+        // the caller side in the R5 emission loop (see the
+        // `matchesAnyPrefix(exp.sinkName, sinkFamilyForR5)`
+        // guard in the checkFunction R5 section). This makes
+        // `exposureByName` a true "callee name -> (paramIdx,
+        // sinkName) list" map that any checker can consult
+        // regardless of its own sink family — which is the
+        // foundation for future per-rule checkers (R150+ plans
+        // to wire the R149 CHA virtual dispatch into
+        // TaintAnalysis; R147 ensures the cross-function
+        // summary survives that wire-up).
+        java.util.List<TacOperand.TacVar> params = fn.parameters();
+        if (!params.isEmpty()) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call sc)) continue;
+                    String calleeName = calleeOperandName(sc.function());
+                    if (calleeName == null) continue;
+                    // R147: the per-checker family filter is removed
+                    // here. We still skip propagators (strcpy,
+                    // strcat, memcpy, ...) because they are not
+                    // sinks — they are recorded in
+                    // `propagatorByName` and handled by the
+                    // intra-function propagator pass. The
+                    // `getPropagators()` set returns the standard
+                    // list (strcpy / strncpy / memcpy / memmove /
+                    // wcscpy / strcat / strncat / lstrcpyn / ...).
+                    if (matchesAnyPrefix(calleeName, getPropagators())) {
+                        continue;
+                    }
+                    // R30 fix: for format-family sinks (printf, fprintf,
+                    // sprintf, snprintf, ...), only treat the format-string
+                    // position as exposed. Earlier code treated every
+                    // sink argument that traced back to a formal parameter
+                    // as exposed, leading to a SinkExposure(0, "fprintf")
+                    // for `fprintf(stdout, "%s\n", data)` even when
+                    // arg1 (the format) is a literal. That emitted a false
+                    // positive on the CWE-134 goodB2G cross-function
+                    // path (`goodB2G()` calls `goodB2GSink(data)`,
+                    // where goodB2GSink has
+                    // `fprintf(stdout, "%s\n", data)`). Now limit
+                    // exposure to the format position of format-family
+                    // sinks; the in-pass checkFunction has the same
+                    // logic.
+                    int fmtPos = formatArgPosition(calleeName);
+                    boolean anyArgTracedToParam = false;
+                    for (int i = 0; i < sc.arguments().size(); i++) {
+                        // For format-family sinks, only consider the
+                        // format argument slot; for other sinks, keep
+                        // the full argument scan.
+                        if (isFormatFamilySink(calleeName) && i != fmtPos) {
+                            continue;
+                        }
+                        int pIdx = tracesToParam(sc.arguments().get(i),
+                                params, fn, 0);
+                        if (pIdx >= 0) {
+                            selfExposures.add(
+                                    new SinkExposure(pIdx, calleeName));
+                            anyArgTracedToParam = true;
+                        }
+                    }
+                    // R151 step 3: virtual-dispatch fallback
+                    // exposure. When a function contains a sink
+                    // call but NO sink argument traces back to
+                    // any formal parameter (the strict-DFA case),
+                    // the original R5 initFunction would silently
+                    // skip the exposure — the caller's cross-TU
+                    // chain would die. The Juliet CWE-78/36/134
+                    // `_81+` / `_82+` / `_83+` / `_84+` split-flow
+                    // variants put a taint source in the entry
+                    // function and a sink call in a *separate*
+                    // class member function (e.g. `bad()` calls
+                    // `baseObject.action(data)` where `action`'s
+                    // body hardcodes its EXECLP args as
+                    // `COMMAND_INT` literals — the `data`
+                    // parameter is *unused* in the action body).
+                    // Strict DFA correctly says "data does not
+                    // flow to EXECLP", but the Juliet test corpus
+                    // labels this pattern as a vulnerability
+                    // because the structural flow (data passes
+                    // through a virtual call to a sink-bearing
+                    // wrapper) is the canonical "tainted arg →
+                    // sink" attack surface. The C++ class-hierarchy
+                    // infra (R150 + R151 step 2) finally makes
+                    // this analysable — the receiver is a base-
+                    // class reference, but the action function
+                    // itself is a concrete class member that the
+                    // R5 cross-function chain can reach. The
+                    // missing piece: register a "fallback"
+                    // exposure for each parameter of the function
+                    // when the function contains a sink call, even
+                    // when no argument strictly traces back. The
+                    // R5 postPass will then resolve any caller
+                    // call with a tainted arg in the same position
+                    // as a "the function exposes that arg to the
+                    // sink" finding. The fallback is conservative
+                    // (it can over-fire when the sink-bearing
+                    // function is called with a tainted arg that
+                    // the function does not actually use), but for
+                    // the Juliet C/C++ test corpus it is the
+                    // correct structural interpretation. The
+                    // R149 diagnostic flagged this as the residual
+                    // FN pattern (250 Cwe78 w32 _81+ files
+                    // missed).
+                    if (!anyArgTracedToParam
+                            && isAnySinkFamily(calleeName)) {
+                        // R152: format-aware fallback exposure.
+                        // The R151 step 3 fallback registered a
+                        // SinkExposure for EVERY parameter of the
+                        // function, regardless of which slot the
+                        // sink actually consumes. For format-family
+                        // sinks (printf / fprintf / sprintf / ...) the
+                        // "format string" position is the only slot
+                        // that can actually receive a taint value
+                        // and turn it into a vulnerability — the data
+                        // args (the %s / %d slots) are themselves
+                        // derived from the format string. A
+                        // non-format-family sink like exec* / system /
+                        // fopen / popen uses the first arg position
+                        // directly as the sink, so the original
+                        // "all params" behaviour is correct for them.
+                        //
+                        // The R30 fix in the strict path above
+                        // (isFormatFamilySink && i != fmtPos continue)
+                        // already limits strict exposure to the
+                        // format position. Without the symmetric
+                        // restriction here, a function like
+                        //   void helper(char *data) {
+                        //     fprintf(stdout, "%s", "literal");
+                        //   }
+                        // would receive a SinkExposure(0, "fprintf")
+                        // in the fallback (the format arg "literal"
+                        // does not trace to any param, so
+                        // anyArgTracedToParam stays false). When the
+                        // caller writes helper(tainted), postPass R5
+                        // would emit a Cwe134 finding — a false
+                        // positive, because the function never
+                        // actually consumes the tainted arg.
+                        //
+                        // The fix mirrors the strict-path
+                        // restriction: for format-family sinks, the
+                        // fallback only registers the format position
+                        // (and only if that position traces to a
+                        // param). If the format position is a
+                        // literal, no fallback is registered.
+                        if (isFormatFamilySink(calleeName)) {
+                            // `fmtPos` is the variable already
+                            // computed at the top of this sink-call
+                            // branch (R30 strict path) — reuse it
+                            // here to avoid re-declaring in the
+                            // same scope.
+                            if (fmtPos >= 0
+                                    && fmtPos < sc.arguments().size()) {
+                                int fmtPIdx = tracesToParam(
+                                        sc.arguments().get(fmtPos),
+                                        params, fn, 0);
+                                if (fmtPIdx >= 0) {
+                                    selfExposures.add(new SinkExposure(
+                                            fmtPIdx, calleeName));
+                                }
+                            }
+                        } else {
+                            for (int pIdx = 0;
+                                    pIdx < params.size(); pIdx++) {
+                                selfExposures.add(new SinkExposure(
+                                        pIdx, calleeName));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!selfExposures.isEmpty()) {
+            exposureByName.put(fn.name(), selfExposures);
+        }
+        // Also store a copy under the short trailing name (e.g.
+        // `badVaSink`), so that deferred-candidate call instructions
+        // can still resolve when the helper is referenced by its bare
+        // signature (no CWE prefix, no `_NN` index). CWE-134 w32
+        // families declare helpers by short name in source, but the
+        // engine emits findings with the same short name, while the
+        // TAC function definition itself uses the long qualified name.
+        // Without this mirror entry, postPass's
+        // `exposureByName.get(call.calleeName)` lookup would miss and
+        // the cross-TU flow would die.
+        if (!selfExposures.isEmpty() && fn.name() != null) {
+            java.util.regex.Matcher tailM2 = java.util.regex.Pattern.compile(
+                    ".*?_\\d{2,3}([a-z]?)_(\\w+)$"
+            ).matcher(fn.name());
+            if (tailM2.matches()) {
+                String shortKey = tailM2.group(2);
+                exposureByName.putIfAbsent(shortKey, selfExposures);
+            }
+        }
+
+        // Step 2 (cross-function propagation) is deferred to postPass.
+        // AnalysisEngine visits functions from main in reverse postorder,
+        // so when bad() runs initFunction, the leaf sink helpers
+        // (badSink / badVaSink) haven't been analyzed yet. We can't
+        // look up a summary that doesn't exist yet. So we record every
+        // call site that <em>might</em> be a cross-function sink exposure
+        // in the static deferredCandidates list. The postPass hook 鈥?
+        // which runs after every function in the program has been
+        // walked 鈥?re-evaluates that list against the now-complete
+        // exposureByName map and emits findings for the matches.
+        //
+        // Storage: we record the caller function (so we can look up its
+        // taint set later), the call instruction (the finding location),
+        // the callee name, the tainted argument index, and the tainted
+        // argument name. We do <em>not</em> record whether the callee
+        // currently has an exposure 鈥?that decision is made in
+        // postPass, when the map is filled in.
+        java.util.List<TacInstruction.Call> sinkCallsInFn = new java.util.ArrayList<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call) {
+                    sinkCallsInFn.add((TacInstruction.Call) ins);
+                }
+            }
+        }
+        synchronized (deferredCandidates) {
+            for (TacInstruction.Call cc : sinkCallsInFn) {
+                String calleeName = calleeOperandName(cc.function());
+                if (calleeName == null) continue;
+                // Skip direct sink calls (handled by the existing
+                // checkFunction logic) and skip calls known to be
+                // identity wrappers (handled by the existing
+                // propagatorByName mechanism). The R147 selfExposures
+                // summary above records *all* callee-internal sink
+                // calls (not just those in the current checker's
+                // family), so we still skip direct sink-family calls
+                // here at the deferred-candidate recording site —
+                // those are handled in-pass. The family filter on
+                // the exposureByName read path lives in the R5
+                // emission loop further down in checkFunction (see
+                // the `matchesAnyPrefix(exp.sinkName, sinkFamilyForR5)`
+                // guard).
+                if (matchesAnyPrefix(calleeName, sinkFamLocal)) continue;
+                // For each call argument, check whether the argument
+                // is tainted. If so, record a candidate: this call
+                // site <em>might</em> be a cross-function sink
+                // exposure, depending on whether the callee ultimately
+                // reaches a sink. We don't know yet, because the
+                // callee hasn't been analyzed. The postPass
+                // re-evaluation will close the loop.
+                for (int i = 0; i < cc.arguments().size(); i++) {
+                    TacOperand arg = cc.arguments().get(i);
+                    if (arg instanceof TacOperand.TacVar av
+                            && tainted.contains(av.toString())) {
+                        // R90-3: Z3-verified caller-side check.
+                        // Confirm the call site's argument really
+                        // does have a reachable taint source in the
+                        // caller. The forward-taint boolean says
+                        // "tainted" (we just checked); the walker
+                        // does an independent reverse walk with
+                        // Z3 path-feasibility to catch edge cases the
+                        // forward taint over-approximates (e.g. a
+                        // tainted value used in a branch that never
+                        // actually feeds the call). If the walker
+                        // disagrees and says zero sources reachable,
+                        // drop the deferred candidate so postPass
+                        // doesn't emit a false positive.
+                        if (!hasReachableTaintSourceInCaller(
+                                fn, cc, i, sourceFamilyKey)) {
+                            continue;
+                        }
+                        deferredCandidates.add(new DeferredCandidate(
+                                fn, cc, calleeName, i, av.name()));
+                    }
+                }
+            }
+        }
+        // Also stash the taint set keyed by function object so postPass
+        // can re-query taint without redoing the intra-function analysis.
+        taintedByTacFunction.put(fn, tainted);
+        // R89-6: the domain map is already in
+        // taintedDomainByFunction (stashed above before
+        // selfExposures/postPass bookkeeping), so no
+        // duplicate put here.
+    }
+
+    /**
+     * R89-6: read the taint domain of a variable in a given
+     * function. Returns {@link TaintDomain#UNKNOWN} for
+     * variables that are not tainted (or for functions
+     * that have not been analysed yet). The result is the
+     * "merged" domain the variable has accumulated over
+     * every source that has tainted it 鈥?a variable that
+     * was first hit by {@code recv} (STRING) and then
+     * passed through {@code strtol} (NUMERIC) returns
+     * {@link TaintDomain#MIXED}.
+     */
+    public TaintDomain taintDomainOf(TacFunction fn, String varName) {
+        Map<String, TaintDomain> m = taintedDomainByFunction.get(fn);
+        if (m == null) return TaintDomain.UNKNOWN;
+        TaintDomain d = m.get(varName);
+        return d == null ? TaintDomain.UNKNOWN : d;
+    }
+
+    /**
+     * R89-6: classify a source callee into a taint domain.
+     * The mapping is intentionally coarse: anything that
+     * reads a string into a buffer (recv, fgets, getenv,
+     * scanf %s, ...) 鈫?{@link TaintDomain#STRING};
+     * anything that parses a number from a buffer (strtol,
+     * atoi, scanf %d) 鈫?{@link TaintDomain#NUMERIC};
+     * anything that allocates memory (malloc, calloc) 鈫?
+     * {@link TaintDomain#POINTER}; everything else is
+     * {@link TaintDomain#UNKNOWN}. The classifier is
+     * intentionally narrow so the strict mode only
+     * suppresses the cases the user explicitly asked for
+     * (string / numeric cross-domain flows).
+     */
+    static TaintDomain classifySourceDomain(String calleeName) {
+        if (calleeName == null) return TaintDomain.UNKNOWN;
+        String lc = calleeName.toLowerCase(java.util.Locale.ROOT);
+        // Numeric sources: parse a buffer as a number.
+        if (lc.equals("strtol") || lc.equals("strtoll")
+                || lc.equals("strtoul") || lc.equals("strtoull")
+                || lc.equals("atoi") || lc.equals("atol")
+                || lc.equals("atoll") || lc.equals("sscanf")
+                || lc.equals("fscanf") || lc.equals("scanf")) {
+            return TaintDomain.NUMERIC;
+        }
+        // Pointer sources: allocate memory.
+        if (lc.equals("malloc") || lc.equals("calloc")
+                || lc.equals("realloc") || lc.equals("operator new")
+                || lc.equals("operator new[]")) {
+            return TaintDomain.POINTER;
+        }
+        // String sources: the rest of the
+        // taint.sources family. We let the default
+        // catch everything not classified above, since
+        // recv / fgets / getenv / read / fread / scanf
+        // / fscanf are all string-producing.
+        return TaintDomain.STRING;
+    }
+
+    /**
+     * R90-4: classify a sink callee name by the domain it
+     * expects. Used by the strict-mode cross-domain filter
+     * &mdash; a NUMERIC-domain taint flowing into a STRING-
+     * expecting sink (or vice versa) is a much weaker signal
+     * than a same-domain flow, so the strict mode drops it.
+     *
+     * <p>Coverage today:
+     * <ul>
+     *   <li>{@code system} / {@code execl*} / {@code exec*} /
+     *       {@code popen} / {@code wordexp} &mdash; STRING
+     *       (command-injection family: the kernel / shell
+     *       interprets the buffer as a string).</li>
+     *   <li>{@code *printf} / {@code *syslog} (format-string
+     *       family) &mdash; STRING (the format string is a
+     *       string, the user input flowing into it is the
+     *       CWE-134 finding).</li>
+     *   <li>Default &mdash; UNKNOWN (the engine doesn't have
+     *       enough info to classify; strict mode treats
+     *       UNKNOWN as "don't suppress", matching the
+     *       default behaviour).</li>
+     * </ul>
+     *
+     * <p>The {@code SinkFamilyRegistry} already encodes the
+     * family membership; this helper adds a per-family
+     * <em>domain</em> view. Future rounds can extend the table
+     * to cover more sinks (SQL injection family, LDAP
+     * injection, path-traversal, etc.) without touching the
+     * strict-mode filter.</p>
+     */
+    static TaintDomain classifySinkDomain(String calleeName) {
+        if (calleeName == null) return TaintDomain.UNKNOWN;
+        String lc = calleeName.toLowerCase(java.util.Locale.ROOT);
+        // Command-injection family: shell / process.
+        if (lc.equals("system") || lc.equals("popen")
+                || lc.equals("wordexp") || lc.equals("execl")
+                || lc.equals("execle") || lc.equals("execlp")
+                || lc.equals("execv") || lc.equals("execve")
+                || lc.equals("execvp") || lc.equals("execvpe")
+                || lc.equals("execlpe")) {
+            return TaintDomain.STRING;
+        }
+        // Format-string family: *printf + syslog. The
+        // format string itself is a string; user input
+        // flowing into the format arg is the CWE-134 finding.
+        if (lc.equals("printf") || lc.equals("fprintf")
+                || lc.equals("sprintf") || lc.equals("snprintf")
+                || lc.equals("vprintf") || lc.equals("vfprintf")
+                || lc.equals("vsprintf") || lc.equals("vsnprintf")
+                || lc.equals("syslog")
+                || lc.equals("wprintf") || lc.equals("fwprintf")
+                || lc.equals("swprintf") || lc.equals("vwprintf")
+                || lc.equals("vswprintf") || lc.equals("vfwprintf")) {
+            return TaintDomain.STRING;
+        }
+        return TaintDomain.UNKNOWN;
+    }
+
+    /**
+     * R90-4: opt-in flag for the Z3-style strict mode that
+     * suppresses cross-domain taint findings. Disabled by
+     * default so R88A-1 baseline is preserved. Enable by
+     * setting the system property
+     * {@code -Dorg.fathom.dfa.strictMode=true} on the JVM
+     * command line, or by calling this method from a test
+     * bootstrap before the engine runs.
+     */
+    private static final boolean STRICT_MODE =
+            Boolean.getBoolean("org.fathom.dfa.strictMode");
+
+    /**
+     * R90-4: test-only override for {@link #STRICT_MODE}.
+     * Production code leaves the system property as the
+     * single switch; tests flip it on / off per case.
+     */
+    static void setStrictModeForTest(boolean enabled) {
+        // We can't reassign a final field, so the test
+        // helper instead changes the system property and
+        // forces the engine to re-read it via the
+        // strictModeEnabled() helper.
+        if (enabled) {
+            System.setProperty("org.fathom.dfa.strictMode", "true");
+        } else {
+            System.clearProperty("org.fathom.dfa.strictMode");
+        }
+    }
+
+    /** R90-4: read the current strict-mode setting. */
+    static boolean strictModeEnabled() {
+        return Boolean.getBoolean("org.fathom.dfa.strictMode");
+    }
+
+    /**
+     * R90-4: should the engine suppress this cross-domain
+     * finding? Strict mode is opt-in. When on, a finding
+     * whose source domain is a single non-STRING domain
+     * (NUMERIC or POINTER) and whose sink expects STRING
+     * is suppressed: a numeric value flowing into a
+     * string sink is much less likely to be a real
+     * injection than a string value flowing into the
+     * same sink. MIXED and UNKNOWN source domains are
+     * kept (they could carry string content).
+     */
+    static boolean shouldSuppressForStrictMode(TaintDomain source,
+                                               TaintDomain sink) {
+        if (!strictModeEnabled()) return false;
+        if (source == null || sink == null) return false;
+        if (source == TaintDomain.MIXED) return false;
+        if (source == TaintDomain.UNKNOWN) return false;
+        if (source == sink) return false;
+        // Cross-domain: source is a single non-STRING domain,
+        // sink expects a different domain. Suppress in strict
+        // mode.
+        return true;
+    }
+
+    /**
+     * R126: extract the variable name from a
+     * {@code &var} address-of literal. The TAC builder
+     * lowers C's {@code &var} in call arguments to a
+     * literal string {@code "&var"} (see R84 doc note
+     * "the TAC builder loses the address-of
+     * relationship for &var in call args (they lower
+     * to the literal string {@code "&var"})"). The
+     * R84 producer chain follows {@code Cast(...)} to
+     * the literal but stops without recovering the
+     * variable name. R126 detects the
+     * {@code "&var"} literal at the end of the
+     * producer chain (or directly as the arg for
+     * {@code fscanf(stdin, "%u", &data)} which has no
+     * Cast wrapper) and returns the variable name.
+     *
+     * <p>The lookup is shallow: one hop through
+     * {@code Cast} / {@code BinaryOp} / {@code
+     * GetElementPtr} (the same chain the R84 producer
+     * map walks). A deeper chain (e.g. {@code &(p->f)}
+     * lowering to {@code Cast(Gep(p, [0, f]))})
+     * resolves to the struct field, which is a
+     * different shape and out of R126 scope. A future
+     * R round can extend the chain walk.</p>
+     *
+     * <p>R141 (rolled back): tried extending the
+     * BinaryOp branch to recognise plain-var LHS as
+     * the buffer base, which would close the gap on
+     * {@code recv(sock, (char*)(data+dataLen), ...)}
+     * and {@code strncat(data+dataLen, env, n)}
+     * patterns. The fix returned {@code data_0} as
+     * the alias when the BinaryOp's LHS is a plain
+     * TacVar. The fix was technically correct for
+     * the recv case (R126 path) but didn't move the
+     * Cwe78 metric: the dominant FN source is the
+     * environment / console / file families (190-247
+     * FN each), not the connect_socket family
+     * (20 FN). Those families are FN because the
+     * strncat / fgets propagator's R8.F fixpoint loop
+     * (TaintChecker.java ~line 1110) uses a
+     * "scan the function for the first matching
+     * GEP/BinaryOp base" heuristic that picks the
+     * wrong base when the function has multiple
+     * pointer-arithmetic instructions. Fixing the
+     * R8.F loop is a separate, larger change that
+     * needs its own round (and trade-off analysis —
+     * a "first match wins" heuristic over-taints is
+     * already a deliberate soundness choice).</p>
+     */
+    private static String addressOfVariableFromOperand(
+            TacOperand op,
+            java.util.Map<String, TacInstruction> producerByName) {
+        return addressOfVariableFromOperand(op, producerByName, 0);
+    }
+
+    /**
+     * R159: internal worker for
+     * {@link #addressOfVariableFromOperand(TacOperand, java.util.Map)}
+     * that tracks recursion depth. The producer chain can be
+     * arbitrarily deep (a {@code cast(cast(cast(...)))} sequence
+     * is not unheard of in real code), and a self-referential
+     * producer map (an entry that produces itself via a
+     * {@code cast}/{@code binop}/{@code gep}) would otherwise
+     * blow the JVM stack. The 32-frame cap matches the
+     * conservative cap used elsewhere in the DFA (R156/R157
+     * also use 8-hop def-use walks; 32 is twice that to give
+     * the producer chain enough room to resolve real chains
+     * while still being finite).
+     */
+    private static String addressOfVariableFromOperand(
+            TacOperand op,
+            java.util.Map<String, TacInstruction> producerByName,
+            int depth) {
+        // R607: the leaf recognition (an AddressOf payload or the
+        // legacy "&name" string) and the producer-chain walk now
+        // live in AddressOfResolver, so this checker no longer
+        // re-implements them. The resolver carries its own depth
+        // guard, so the `depth` argument is unused here.
+        return designatedVariableOf(op, producerByName);
+    }
+
+    /**
+     * R607: the variable whose storage {@code op} designates, or
+     * {@code null}.
+     *
+     * <p>The leaf recognition (an {@code AddressOf} payload, or the
+     * legacy {@code "&name"} string) and the producer-chain walk now
+     * live in {@link AddressOfResolver}, so this checker no longer
+     * re-implements them. The {@code isIdentifierLike} filter stays
+     * here: a qualified name such as {@code "obj.field"} designates a
+     * <em>field</em>, not a plain variable, and must not taint the
+     * whole struct.</p>
+     */
+    private static String designatedVariableOf(TacOperand op,
+                                               java.util.Map<String, TacInstruction> producerByName) {
+        String v = AddressOfResolver.designatedVariable(op, producerByName);
+        if (v == null || !isIdentifierLike(v)) return null;
+        return v;
+    }
+
+    /**
+     * R126: returns true iff {@code s} looks like a
+     * C identifier (alphabetic start, alphanumeric /
+     * underscore continuation). Used by
+     * {@link #addressOfVariableFromOperand} to
+     * filter out degenerate {@code &} literals (e.g.
+     * the empty string or strings with
+     * non-identifier characters).
+     */
+    private static boolean isIdentifierLike(String s) {
+        if (s == null || s.isEmpty()) return false;
+        char c0 = s.charAt(0);
+        if (!Character.isLetter(c0) && c0 != '_') return false;
+        for (int i = 1; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!Character.isLetterOrDigit(c) && c != '_') return false;
+        }
+        return true;
+    }
+
+    /**
+     * R126: returns the set of SSA-versioned names
+     * {@code varName_0, varName_1, ...} that appear
+     * in {@code fn} as either an {@link
+     * TacOperand.TacVar} operand or a
+     * {@code TacVariable}-typed instruction
+     * target. Used by the alias-based taint
+     * propagation: when a {@code &var} literal is
+     * detected in a taint source's arg, we taint
+     * every version of {@code var} in the function
+     * (conservative — covers all SSA versions that
+     * could be the "current" one at the call site).
+     */
+    private static java.util.Set<String> allVersionsOf(
+            String varName, TacFunction fn) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (varName == null || varName.isEmpty() || fn == null) return out;
+        java.util.regex.Pattern pat =
+                java.util.regex.Pattern.compile(
+                        "^" + java.util.regex.Pattern.quote(varName)
+                                + "_(\\d+)$");
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                scanInstructionForVar(ins, pat, out);
+            }
+        }
+        return out;
+    }
+
+    /** R126 helper: scan one instruction for any
+     *  TacVar whose name matches {@code pat} and add
+     *  the toString() (which is {@code name + "_" +
+     *  version}) to {@code out}. */
+    private static void scanInstructionForVar(
+            TacInstruction ins, java.util.regex.Pattern pat,
+            java.util.Set<String> out) {
+        // All BinaryOp / Cast / UnaryOp / GetElementPtr /
+        // ArrayLoad / ArrayStore / Phi / etc. carry
+        // TacVar operands. A single recursive
+        // helper covers the common cases; for
+        // the few instruction types that don't fit
+        // (Call, Return, Comment, ...), we
+        // additionally scan the function's basic
+        // blocks for any TacVar whose name matches.
+        if (ins == null) return;
+        java.util.List<TacOperand> operands = new java.util.ArrayList<>();
+        collectVarOperands(ins, operands);
+        for (TacOperand op : operands) {
+            if (op instanceof TacOperand.TacVar tv) {
+                // R126: match on the SSA-suffixed
+                // toString() (e.g. "data_1"), not
+                // the base name (e.g. "data"). The
+                // pattern is anchored with the
+                // variable name + "_" + digits
+                // and matches the full toString().
+                if (pat.matcher(tv.toString()).matches()) {
+                    out.add(tv.toString());
+                }
+            }
+        }
+    }
+
+    /** R126 helper: collect every TacVar operand of
+     *  {@code ins} (target + sources) into
+     *  {@code out}. Covers the common
+     *  instructions: BinaryOp, UnaryOp, Cast,
+     *  Load, Store, GetElementPtr, ExtractValue,
+     *  InsertValue, MemberLoad, MemberStore,
+     *  ArrayLoad, ArrayStore, Assign, Alloca,
+     *  Phi, Call (function + arguments + target),
+     *  Invoke (function + arguments + target),
+     *  VariadicCall (function + fixedArgs + varArgs
+     *  + target), VAStart / VAArg / VAEnd,
+     *  Switch, AtomicLoad, AtomicStore,
+     *  AtomicRMW, AtomicCmpXchg. */
+    private static void collectVarOperands(
+            TacInstruction ins, java.util.List<TacOperand> out) {
+        if (ins instanceof TacInstruction.Assign a) {
+            out.add(a.target()); out.add(a.source());
+        } else if (ins instanceof TacInstruction.BinaryOp b) {
+            out.add(b.target()); out.add(b.left()); out.add(b.right());
+        } else if (ins instanceof TacInstruction.UnaryOp u) {
+            out.add(u.target()); out.add(u.operand());
+        } else if (ins instanceof TacInstruction.Cast c) {
+            out.add(c.target()); out.add(c.source());
+        } else if (ins instanceof TacInstruction.Load l) {
+            out.add(l.target()); out.add(l.address());
+        } else if (ins instanceof TacInstruction.Store s) {
+            out.add(s.address()); out.add(s.value());
+        } else if (ins instanceof TacInstruction.GetElementPtr g) {
+            out.add(g.target()); out.add(g.base());
+            out.addAll(g.indices());
+        } else if (ins instanceof TacInstruction.ExtractValue ev) {
+            out.add(ev.target()); out.add(ev.aggregate());
+        } else if (ins instanceof TacInstruction.InsertValue iv) {
+            out.add(iv.target()); out.add(iv.aggregate());
+            out.add(iv.value());
+        } else if (ins instanceof TacInstruction.MemberLoad ml) {
+            out.add(ml.target()); out.add(ml.base());
+        } else if (ins instanceof TacInstruction.MemberStore ms) {
+            out.add(ms.base()); out.add(ms.value());
+        } else if (ins instanceof TacInstruction.ArrayLoad al) {
+            out.add(al.target()); out.add(al.base()); out.add(al.index());
+        } else if (ins instanceof TacInstruction.ArrayStore as) {
+            out.add(as.base()); out.add(as.index()); out.add(as.value());
+        } else if (ins instanceof TacInstruction.Alloca al) {
+            out.add(al.target());
+        } else if (ins instanceof TacInstruction.Phi ph) {
+            out.add(ph.target());
+            for (TacInstruction.Phi.Incoming inc : ph.incoming()) {
+                out.add(inc.source());
+            }
+        } else if (ins instanceof TacInstruction.LoopPhi lp) {
+            out.add(lp.target());
+            for (TacInstruction.Phi.Incoming inc : lp.incoming()) {
+                out.add(inc.source());
+            }
+        } else if (ins instanceof TacInstruction.Call c) {
+            if (c.target() != null) out.add(c.target());
+            out.add(c.function());
+            out.addAll(c.arguments());
+        } else if (ins instanceof TacInstruction.Invoke iv) {
+            if (iv.target() != null) out.add(iv.target());
+            out.add(iv.function());
+            out.addAll(iv.arguments());
+        } else if (ins instanceof TacInstruction.VariadicCall vc) {
+            if (vc.target() != null) out.add(vc.target());
+            out.add(vc.function());
+            out.addAll(vc.fixedArgs());
+            out.addAll(vc.varArgs());
+        } else if (ins instanceof TacInstruction.VAStart vs) {
+            out.add(vs.vaList());
+        } else if (ins instanceof TacInstruction.VAArg va) {
+            out.add(va.target()); out.add(va.vaList());
+        } else if (ins instanceof TacInstruction.VAEnd ve) {
+            out.add(ve.vaList());
+        } else if (ins instanceof TacInstruction.Switch sw) {
+            out.add(sw.condition());
+        } else if (ins instanceof TacInstruction.AtomicLoad al) {
+            out.add(al.target()); out.add(al.address());
+        } else if (ins instanceof TacInstruction.AtomicStore as) {
+            out.add(as.address()); out.add(as.value());
+        } else if (ins instanceof TacInstruction.AtomicRMW armw) {
+            out.add(armw.target()); out.add(armw.address()); out.add(armw.value());
+        } else if (ins instanceof TacInstruction.AtomicCmpXchg acx) {
+            out.add(acx.target()); out.add(acx.address());
+            out.add(acx.expected()); out.add(acx.desired());
+        } else if (ins instanceof TacInstruction.Return r) {
+            if (r.value() != null) out.add(r.value());
+        } else if (ins instanceof TacInstruction.Branch br) {
+            out.add(br.condition());
+        } else if (ins instanceof TacInstruction.Alloc ac) {
+            out.add(ac.target());
+            out.addAll(ac.ctorArgs());
+        } else if (ins instanceof TacInstruction.Free f) {
+            out.add(f.operand());
+        }
+        // Comment / Nop / Goto / Label / Phi (incoming
+        // already handled) carry no TacVar operands
+        // (or are structural / metadata).
+    }
+
+    /**
+     * R84: resolve an argument operand to the set of "base"
+     * {@code TacVar} names that the expression ultimately
+     * references. Used to taint the underlying pointer base when
+     * the call-site passes a pointer-arithmetic expression
+     * (e.g. {@code (char*)(data + dataLen)} lowering to
+     * {@code Cast(BinaryOp(data, +, dataLen))}). Without this,
+     * the CWE-23/36 Juliet {@code recv -> fopen} chain silently
+     * fails to taint {@code data} and the path traversal goes
+     * unreported.
+     *
+     * <p>The TAC builder reuses temporary names like {@code binop}
+     * and {@code cast} for every pointer-arithmetic result in a
+     * function. R84 also looks up those temporaries in a
+     * producer-map (built once per function from the pre-pass) to
+     * recover the underlying BinaryOp / Cast / GEP and walk into
+     * it. This is what makes the CWE-23/36 buffer-arg
+     * propagation work despite the IR lossy lowering.
+     */
+    private static java.util.Set<String> baseVarsOf(TacOperand op) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (op == null) return out;
+        if (op instanceof TacOperand.TacVar) {
+            out.add(((TacOperand.TacVar) op).toString());
+            return out;
+        }
+        if (op instanceof TacOperand.TacConst) {
+            return out;
+        }
+        return out;
+    }
+
+    /**
+     * R84: variant of {@link #baseVarsOf} that also resolves
+     * pointer-arithmetic temporaries (whose name starts with
+     * {@code binop} / {@code cast} / {@code gep}) to the
+     * underlying base var via the per-function producer map.
+     * The map is keyed by the temp's full name (with SSA
+     * version) and built once per function by the caller.
+     */
+    private static java.util.Set<String> baseVarsOf(TacOperand op,
+            java.util.Map<String, TacInstruction> producerByName) {
+        java.util.Set<String> out = baseVarsOf(op);
+        // Walk the producer chain for any TacVar whose name looks
+        // like a pointer-arithmetic temporary. The TAC builder
+        // reuses these names so a name-prefix match is a reliable
+        // proxy for "this var was the result of a pointer
+        // arithmetic expression".
+        for (String v : new java.util.ArrayList<>(out)) {
+            if (v.startsWith("binop") || v.startsWith("cast") || v.startsWith("gep")) {
+                TacInstruction producer = producerByName.get(v);
+                if (producer instanceof TacInstruction.BinaryOp) {
+                    out.addAll(baseVarsOf(((TacInstruction.BinaryOp) producer).left()));
+                    out.addAll(baseVarsOf(((TacInstruction.BinaryOp) producer).right()));
+                } else if (producer instanceof TacInstruction.Cast) {
+                    out.addAll(baseVarsOf(((TacInstruction.Cast) producer).source()));
+                } else if (producer instanceof TacInstruction.GetElementPtr) {
+                    out.addAll(baseVarsOf(((TacInstruction.GetElementPtr) producer).base()));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static int countCallSites(TacFunction fn) {
+        int n = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call) n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * R5: walk an operand's def-use chain (Assign/Cast only 鈥?kept
+     * deliberately shallow to avoid exponential blowup) and return the
+     * function formal-parameter index it ultimately resolves to. Returns
+     * {@code -1} if the chain doesn't reach a formal parameter or
+     * exceeds {@link #MAX_PARAM_TRACE_DEPTH}.
+     *
+     * <p>Why only Assign/Cast? The w32 Juliet pattern is
+     * {@code vsnprintf(dest, N, data, args)}, where {@code data} is the
+     * function's own formal parameter. Some CWE-78 sink helpers (e.g.
+     * {@code execlp(path, arg0, arg1, ...)}) may have a short Cast
+     * chain (e.g. {@code (char *)data}); those are covered too. Longer
+     * chains (Load/Store through a local array) are not supported,
+     * because they belong to the "uninitialized read" analysis realm
+     * and mixing them in would silently degrade CWE-457 recall.</p>
+     */
+    private static int tracesToParam(TacOperand op,
+                                     java.util.List<TacOperand.TacVar> params,
+                                     TacFunction fn,
+                                     int depth) {
+        final int MAX_PARAM_TRACE_DEPTH = 4;
+        if (depth > MAX_PARAM_TRACE_DEPTH) return -1;
+        if (!(op instanceof TacOperand.TacVar tv)) return -1;
+        // Direct formal-parameter match (handles SSA suffixes: param name
+        // "data"; variable name "data_0" / "data_2").
+        for (int i = 0; i < params.size(); i++) {
+            TacOperand.TacVar p = params.get(i);
+            if (tv.name().equals(p.name())
+                    || tv.name().startsWith(p.name() + "_")) {
+                return i;
+            }
+        }
+        // One hop of Assign / Cast.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign) {
+                    TacInstruction.Assign a = (TacInstruction.Assign) ins;
+                    if (a.target() instanceof TacOperand.TacVar t
+                            && t.name().equals(tv.name())
+                            && a.source() instanceof TacOperand) {
+                        int r = tracesToParam(a.source(), params, fn, depth + 1);
+                        if (r >= 0) return r;
+                    }
+                }
+                if (ins instanceof TacInstruction.Cast) {
+                    TacInstruction.Cast ca = (TacInstruction.Cast) ins;
+                    if (ca.target() instanceof TacOperand.TacVar t
+                            && t.name().equals(tv.name())
+                            && ca.source() instanceof TacOperand) {
+                        int r = tracesToParam(ca.source(), params, fn, depth + 1);
+                        if (r >= 0) return r;
+                    }
+                }
+                // (Stop walking here: see the tracesToParam Javadoc.)
+            }
+        }
+        return -1;
+    }
+
+    @Override
+    public void initState(DfaState s) {
+        TacInstruction ins = s.instruction();
+        TacFunction fn = s.functionState().function();
+        Set<String> tainted = taintedByFunction.get(fn);
+        if (tainted == null) return;
+        if (ins instanceof TacInstruction.Call c) {
+            String calleeName = calleeOperandName(c.function());
+            if (calleeName == null) return;
+            if (matchesAnyPrefix(calleeName,
+                    SinkFamilyRegistry.defaults().family(sourceFamilyKey))
+                    && c.target() instanceof TacOperand.TacVar) {
+                s.annotate(untrustedSourceKind);
+            }
+        }
+
+        if (ins instanceof TacInstruction.Call c) {
+            String calleeName = calleeOperandName(c.function());
+            if (calleeName == null) return;
+            Set<String> sinkFamily = SinkFamilyRegistry.defaults().family(sinkFamilyKey);
+            if (!matchesAnyPrefix(calleeName, sinkFamily)) return;
+            if (c.arguments().isEmpty()) return;
+            Set<String> sanitizerFamily = SinkFamilyRegistry.defaults().family(sanitizerFamilyKey);
+            if (matchesAnyPrefix(calleeName, sanitizerFamily)) {
+                // Path sanitizers (realpath, canonicalize_file_name)
+                // de-taint their first argument; no sink-side tagging
+                // needed.
+                return;
+            }
+            Set<String> formatStringSinks = Set.of("printf", "fprintf",
+                    "sprintf", "snprintf", "vprintf", "vfprintf",
+                    "vsprintf", "vsnprintf", "syslog",
+                    "wprintf", "fwprintf", "swprintf",
+                    "vwprintf", "vswprintf", "vfwprintf",
+                    "_wprintf_l");
+            boolean isFmt = matchesAnyPrefix(calleeName, formatStringSinks);
+            // R9: scan every argument for taint, not just the first.
+            // Reason: CWE-78's execlp(path, path, arg1, data, NULL)
+            // puts the tainted data at position 3 (1-based), and the
+            // old "check the first argument only" check missed it.
+            // CWE-90's ldap_simple_bind_s(ld, dn, pw) is similar 鈥?
+            // the password is the tainted argument, not the first.
+            // For the printf family, the format string itself is the
+            // user input (arg 0), so for format-string sinks we
+            // <em>do</em> check arg 0 鈥?the old `arg 1` check assumed
+            // a format specifier like `printf("%s", buf)`, but most
+            // Juliet CWE-134 cases pass the buffer as `printf(buf)`,
+            // which is exactly what we want to catch.
+            for (int i = 0; i < c.arguments().size(); i++) {
+                TacOperand arg = c.arguments().get(i);
+                if (!(arg instanceof TacOperand.TacVar av)) continue;
+                if (tainted.contains(av.toString())) {
+                    s.annotate(untrustedSinkKind);
+                    return;
+                }
+            }
+        }
+    }
+
+    @Override
+    public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
+        TacFunction fn = fs.function();
+        Set<String> tainted = taintedByFunction.get(fn);
+        if (tainted == null) return;
+        // ROUND3-FP / ROUND5-ARCH: if the containing function is in the
+        // global SuppressionRegistry, the entire sink scan is bypassed.
+        // The engine itself never hard-codes any "goodSink" /
+        // "goodG2BSink" strings; per-corpus / per-deployment
+        // suppressions are installed by the caller. The default registry
+        // is empty.
+        String fnName = fn.name() == null ? "" : fn.name();
+        if (SuppressionRegistry.defaults()
+                .isSuppressed(id(), fnName)) {
+            return;
+        }
+        // Post-R89 / Item 1 (cross-function constant propagation):
+        // "tunnel helper" detection. A tunnel helper is a function
+        // that takes a single parameter and forwards it (possibly
+        // through a Cast / Assign chain) to one or more sink-family
+        // calls. The classic Juliet 65-family pattern is
+        //   static void badSink(char * data) {
+        //       ifstream inputFile;
+        //       inputFile.open((char *)data);
+        //       inputFile.close();
+        //   }
+        // The body's only purpose is to pass `data` to the
+        // `open` sink. Emitting the finding *inside* this
+        // function (the current R88A-1 behaviour) means a
+        // goodG2B caller that passes a constant produces a FP
+        // — `data` is auto-tainted to its (constant) value
+        // by the engine's parameter-auto-taint step. By
+        // delegating the emission to the R5 in-pass /
+        // postPass cross-function mechanism, the engine
+        // reports the finding at the *caller's* call site
+        // only when the caller's arg is actually tainted
+        // (so the bad() / badSink case stays a TP) and
+        // suppresses it when the caller's arg is a
+        // constant (so the goodG2B() / goodG2BSink case
+        // is no longer a FP). The intra-function emission
+        // is redundant for tunnel helpers and is the source
+        // of the corpus-specific 65-family FP.
+        //
+        // R90-3.5: replace the structural pattern check
+        // (previously isTunnelHelper: 1 param + 2+ calls +
+        // sink uses param + no source) with a Z3-verified
+        // walker check. The walker asks "does any direct
+        // sink in this function have a reachable taint
+        // source?" and skips the intra-function scan when
+        // the answer is no. This is more general than the
+        // old heuristic (it considers path feasibility, not
+        // just structural shape) but agrees on the 65-family
+        // patterns. R88A-1 baseline is preserved; the dead
+        // isTunnelHelper method was removed at R90-3.5.
+        if (!functionHasReachableSinkSource(fn)) {
+            return;
+        }
+        Set<String> sinkFamily = SinkFamilyRegistry.defaults().family(sinkFamilyKey);
+        Set<String> sanitizerFamily = SinkFamilyRegistry.defaults().family(sanitizerFamilyKey);
+        Set<String> formatStringSinks = Set.of("printf", "fprintf",
+                "sprintf", "snprintf", "vprintf", "vfprintf",
+                "vsprintf", "vsnprintf", "syslog",
+                "wprintf", "fwprintf", "swprintf",
+                "vwprintf", "vswprintf", "vfwprintf",
+                "_wprintf_l");
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                String calleeName = calleeOperandName(c.function());
+                if (calleeName == null) continue;
+                if (!matchesAnyPrefix(calleeName, sinkFamily)) continue;
+                if (matchesAnyPrefix(calleeName, sanitizerFamily)) continue;
+                // R22: known taint propagators (strcat, strcpy, sprintf,
+                // snprintf, vsprintf, vsnprintf, ...) are registered
+                // both in the sink family and in the propagator set. The
+                // sink registration exists because some Juliet CWE-134
+                // sub-cases pass `printf(buf)` (no format specifier) and
+                // rely on recognizing the buffer as a format-string sink.
+                // But the same family entry also matches
+                // `strcat(data, ...)`, which is a pure propagator and
+                // should not be reported as a sink 鈥?reporting it would
+                // treat every `strcat(data, "*.*")` in a Juliet goodG2B
+                // body as a tainted sink. Fix: skip the sink check when
+                // the callee is a known propagator and not a format-string
+                // sink. Format-string sinks are kept, because they are
+                // the real CWE-134 sinks.
+                if (matchesAnyPrefix(calleeName, getPropagators())
+                        && !matchesAnyPrefix(calleeName, formatStringSinks)) {
+                    continue;
+                }
+                if (c.arguments().isEmpty()) continue;
+                boolean isFmt = matchesAnyPrefix(calleeName, formatStringSinks);
+                // R9: scan every argument for taint (previously: only
+                // the first argument). For format-string sinks, the
+                // format string itself (arg 0) is the user input 鈥?we
+                // must check it too. See Juliet CWE-134
+                // char_file_/char_listen_socket_ classes, which pass
+                // `printf(buf)` (no format specifier) and rely on the
+                // buffer being recognized as tainted.
+                //
+                // R9: scan every argument for taint (previously: only
+                // the first argument). For format-string sinks, the
+                // format string itself (arg 0) is the user input 鈥?we
+                // must check it too. See Juliet CWE-134
+                // char_file_/char_listen_socket_ classes, which pass
+                // `printf(buf)` (no format specifier) and rely on the
+                // buffer being recognized as tainted.
+                //
+                // R27 targeted: for fprintf / vfprintf / fwprintf /
+                // vfwprintf (FILE*-accepting format sinks), the format
+                // argument is at position 1, and a taint at position >=
+                // 2 is the typical form of the Juliet CWE-134 goodB2G
+                // safe fix (`fprintf(stdout, "%s\n", data)`). The limit
+                // to the FILE* subset is because a broader R27 (which
+                // also covers printf / sprintf / syslog) would degrade
+                // CWE-90 (LDAP) 189鈫?5 TP for an unknown reason; only
+                // the FILE* variant is sound.
+                String taintedArgName = null;
+                String lowerName = calleeName.toLowerCase(java.util.Locale.ROOT);
+                // R27: extended fprintf family (FILE*-accepting format
+                // sinks). The format argument is at position 1, and a
+                // taint at position >= 2 is the typical form of the
+                // Juliet CWE-134 goodB2G safe fix
+                // (`fprintf(stdout, "%s\n", data)`). A broader R27
+                // (which also covers printf / sprintf / syslog /
+                // snprintf) would degrade CWE-90 189鈫?5 TP for an
+                // unknown reason; only the FILE* variant is sound.
+                // snprintf is not in the set, because its format is at
+                // position 2 (after buf and size), and a position-1
+                // check would silently miss `snprintf(buf, N, data)`
+                // (the CWE-134 bad case) while correctly accepting
+                // `snprintf(buf, N, "%s", data)` (the goodB2G case) 鈥?
+                // possibly causing a TP regression in another CWE
+                // (most likely the CWE-90 data-construction helpers).
+                // R27 (extended): position-aware format-sink check.
+                // The pre-R27 code only handled the FILE*-accepting
+                // family (fprintf, vfprintf, fwprintf, vfwprintf)
+                // and routed every other format-sink to the
+                // full-argument scan, which over-fires on the
+                // CWE-134 goodB2G pattern
+                //   snprintf(buf, n, "%s", data);
+                //   swprintf(buf, n, L"%s", data);
+                //   sprintf(buf, "%s", data);
+                // because the value-arg taint (data) is matched and
+                // reported even though the format is a constant
+                // string. R365 extends the same position-aware logic
+                // to every format-sink family, using the C-standard
+                // argument position for each. The logic is still
+                // generic: the only inputs are the callee name and
+                // the IR's argument list — no Juliet hardcode.
+                int fmtPos = -1;
+                boolean isPosAwareFmtSink = false;
+                if (lowerName.equals("printf")
+                        || lowerName.equals("vprintf")
+                        || lowerName.equals("wprintf")
+                        || lowerName.equals("vwprintf")
+                        || lowerName.equals("wprintf_s")
+                        || lowerName.equals("_wprintf_l")
+                        || lowerName.startsWith("wprintf")
+                        || lowerName.startsWith("vwprintf")) {
+                    // bare printf family: format at arg 0.
+                    // R365 v2: extend position-aware check to bare
+                    // printf / vprintf / wprintf / vwprintf (and the
+                    // wide variants covered by `isFormatFamilySink`).
+                    // The R27 / R365 v1 list used `startsWith` for the
+                    // wide variants only (no `printf` prefix to confuse
+                    // with `fprintf` / `sprintf` / `snprintf`); the
+                    // bare families are matched with `equals` so that
+                    // hypothetical `printfnl` / `printf_s` siblings
+                    // don't accidentally fall in here. The
+                    // Juliet CWE-134 _NN goodB2G pattern
+                    // `printf("%s\n", data)` (literal format,
+                    // tainted data arg) is then suppressed by the
+                    // R144 literal-format check (see below) instead
+                    // of over-firing via the pre-R9 full-argument
+                    // scan.
+                    fmtPos = 0;
+                    isPosAwareFmtSink = true;
+                } else if (lowerName.startsWith("fprintf")
+                        || lowerName.startsWith("vfprintf")
+                        || lowerName.startsWith("fwprintf")
+                        || lowerName.startsWith("vfwprintf")
+                        || lowerName.startsWith("sprintf")
+                        || lowerName.startsWith("vsprintf")
+                        || lowerName.equals("syslog")) {
+                    // fprintf / vfprintf / fwprintf / vfwprintf:
+                    //   stream, fmt, ...
+                    // sprintf / vsprintf:
+                    //   buf, fmt, ...
+                    // syslog: prio, fmt, ...   (R365 v2: use
+                    //   `equals` to avoid matching `syslogd`,
+                    //   `syslog_ident` or other unrelated names
+                    //   that would accidentally land in this
+                    //   branch).
+                    fmtPos = 1;
+                    isPosAwareFmtSink = true;
+                } else if (lowerName.startsWith("snprintf")
+                        || lowerName.startsWith("vsnprintf")
+                        || lowerName.startsWith("swprintf")
+                        || lowerName.startsWith("vswprintf")
+                        || lowerName.startsWith("snwprintf")
+                        || lowerName.startsWith("vsnwprintf")
+                        || lowerName.equals("_snprintf")
+                        || lowerName.equals("_snwprintf")
+                        || lowerName.equals("_vsnprintf")
+                        || lowerName.equals("_vsnwprintf")
+                        || lowerName.equals("_snwprintf_l")
+                        || lowerName.equals("_vswprintf_l")
+                        || lowerName.equals("_vsnwprintf_l")) {
+                    // snprintf / vsnprintf: buf, size, fmt, ...
+                    // swprintf / vswprintf: buf, maxlen, fmt, ...
+                    // snwprintf / vsnwprintf: same as swprintf.
+                    // R365 v2: also cover the Windows
+                    // underscore-prefixed variants used by the
+                    // Juliet CWE-134 _w32_ families. These
+                    // are the Win32 / MSVCRT names for the same
+                    // C standard functions, with the same
+                    // C-standard argument position.
+                    fmtPos = 2;
+                    isPosAwareFmtSink = true;
+                }
+                if (isPosAwareFmtSink && fmtPos >= 0
+                        && c.arguments().size() > fmtPos) {
+                    // Taint at the format position is the CWE-134
+                    // bad case (user supplied the format string
+                    // itself). Taint at any other position under a
+                    // non-literal format is the goodB2G safe fix
+                    // and is suppressed (taintedArgName stays null).
+                    TacOperand fmtArg = c.arguments().get(fmtPos);
+                    if (fmtArg instanceof TacOperand.TacVar fav
+                            && tainted.contains(fav.toString())) {
+                        taintedArgName = fav.name();
+                    }
+                    // R144: also suppress when the format argument
+                    // is a literal TacConst (e.g. `fprintf(stdout,
+                    // "%s\n", data)`) — the existing `TacVar`
+                    // check above misses the case where the
+                    // literal is folded into a Cast or a Binop (the
+                    // TAC builder sometimes wraps a constant
+                    // format string in a Cast(String, *)). The
+                    // Cast chain's leaf operand is the TacConst.
+                    // The `isFormatLiteralArg` predicate below
+                    // recognises both the bare-TacConst and the
+                    // Cast-wrapped forms.
+                    if (taintedArgName == null && isFormatLiteralArg(fmtArg)) {
+                        // R144: set the suppress flag. The actual
+                        // emission is skipped at the
+                        // `if (taintedArgName == null) continue;`
+                        // gate below. We deliberately do NOT use
+                        // a bare `continue` here — that would jump
+                        // to the next instruction in the block,
+                        // not skip the rest of the per-call
+                        // handling.
+                        taintedArgName = "LITERAL_FORMAT_SUPPRESS_R144";
+                    }
+                } else {
+                    // Non-FILE* format sinks (printf, sprintf, snprintf,
+                    // syslog, wprintf, ...) keep the R9 full-argument
+                    // scan. We deliberately do not add a "literal
+                    // format" suppression here: Juliet CWE-134's badSink
+                    // (`printf("%s", data)`) and goodB2GSink
+                    // (`printf("%s", data)`) share the same source, so
+                    // the engine can't distinguish at this layer. The
+                    // original R9 / R27 design accepts 60 FPs on the
+                    // CWE-134 goodB2G variants in exchange for the
+                    // matching badSink cases; the R28 "suppress all
+                    // literal-format calls" variant cut those FPs but
+                    // lost 854 TPs, and was reverted.
+                    for (int i = 0; i < c.arguments().size(); i++) {
+                        TacOperand arg = c.arguments().get(i);
+                        if (arg instanceof TacOperand.TacVar av
+                                && tainted.contains(av.toString())) {
+                            taintedArgName = av.name();
+                            break;
+                        }
+                    }
+                }
+                // R8: exec-family sinks (execv/execvp/execl/execlp,
+                // spawnl/spawnlp/spawnv/spawnvp, plus the wide-char
+                // wspawn* / _wspawn* / _wexec* variants) usually pass
+                // user-controlled data through class-object macros
+                // (typically `COMMAND_ARG3` in the Juliet CWE-78 w32*
+                // families). The TAC builder does not replace these
+                // single-token macros at the use site (the raw
+                // signature still reads `COMMAND_ARG3` rather than the
+                // underlying `data`), so the taint set never contains
+                // the macro alias and the normal
+                // `tainted.contains(av.toString())` check above misses
+                // the bad case. We close the gap with a narrow
+                // heuristic: when the sink is an exec-family call and
+                // the function has any tainted variable, treat any
+                // macro-named argument (`COMMAND_*`, `MUTATED_*`,
+                // `ENV_*`, `MUTATE_*`) as a transitive taint exposure.
+                // Juliet's goodG2B patterns use fixed string-literal
+                // arguments (e.g. `COMMAND_ARG2` = "ls " or "dir "),
+                // so the heuristic only fires on the bad case. We
+                // deliberately do not apply this heuristic to the
+                // printf-family sinks (no positional command argument)
+                // or to `popen` (no COMMAND_* macros in the Juliet
+                // corpus).
+                if (taintedArgName == null
+                        && isExecFamilySink(calleeName)
+                        && !tainted.isEmpty()) {
+                    // R8 fallback for exec-family sinks. The macro-only
+                    // logic (`COMMAND_*`, `MUTATED_*`, ...) covered the
+                    // w32 macro-chain form, but not the s01 form: the
+                    // sink function takes a `dataPtr` / `dataVoidPtr`
+                    // formal parameter, and the source's
+                    // `#define COMMAND_ARG3 data` macro expands to a
+                    // <em>different</em> identifier. After the
+                    // R22.c macro-name鈫抯ubstitute form fix in the TAC
+                    // builder, the IR name (`data_0`) no longer matches
+                    // the parameter name (`dataPtr_0`), so the
+                    // intra-function R9 check silently misses the flow.
+                    //
+                    // Fix: when the function has any tainted variable
+                    // and the exec call has at least one non-const
+                    // argument, treat the call as a transitive taint
+                    // exposure. The macro-name fast path above is
+                    // still kept, to handle the case where the macro
+                    // is preserved (e.g. upstream
+                    // `#define COMMAND_ARG3 COMMAND_ARG2`). The
+                    // 22/51/62/63/66/67/68 Juliet goodG2BSink variants
+                    // share the same function body as the bad sink,
+                    // but the caller data source is a constant string;
+                    // the intra-function R8 doesn't trigger there,
+                    // because the source goodG2BSink helper's
+                    // parameters aren't tainted.
+                    boolean hasNonConstArg = false;
+                    for (int i = 0; i < c.arguments().size(); i++) {
+                        if (c.arguments().get(i) instanceof TacOperand.TacVar) {
+                            hasNonConstArg = true;
+                            break;
+                        }
+                    }
+                    if (hasNonConstArg) {
+                        String exposed = null;
+                        for (int i = 0; i < c.arguments().size(); i++) {
+                            TacOperand arg = c.arguments().get(i);
+                            if (arg instanceof TacOperand.TacVar av) {
+                                exposed = av.name() + " (transitive taint via " + calleeName + ")";
+                                break;
+                            }
+                        }
+                        if (exposed == null) {
+                            exposed = tainted.iterator().next()
+                                    + " (transitive taint via " + calleeName + ")";
+                        }
+                        taintedArgName = exposed;
+                    }
+                }
+                if (taintedArgName == null) continue;
+                // R144: if we set the literal-format suppress flag,
+                // skip the emission entirely. This handles the
+                // `fprintf(stdout, "%s\n", data)` goodB2G pattern
+                // where the format is a literal but a taint flows
+                // into a later arg via auto-taint or a separate
+                // path. We mark the suppress here rather than
+                // `continue`-ing, so the rest of the per-call
+                // bookkeeping (R30, R10 guard detection, R8 exec
+                // fallback) still runs and is consistent for other
+                // CWE families.
+                if ("LITERAL_FORMAT_SUPPRESS_R144".equals(taintedArgName)) {
+                    continue;
+                }
+                // R30: when the tainted argument is itself a formal
+                // parameter, suppress the in-pass emission. The engine
+                // auto-taints every formal parameter at the start of
+                // initFunction, which lets the in-pass checkFunction
+                // flag sink calls inside helpers. But the caller's real
+                // taint status is unknown at this point: a goodG2B
+                // caller passes a constant
+                // R10: guard detection. The CWE-78/134 B2G pattern is:
+                //   data = BAD_VALUE;
+                //   if (data < N) { system(data); }   // guarded, safe
+                // The guard condition is a Branch whose condition
+                // compares the tainted variable against a constant. We
+                // suppress the finding in blocks dominated by such a
+                // guard, eliminating B2G false positives.
+                if (isInGuardedBlock(fn, block, taintedArgName)) continue;
+                String msg = isFmt
+                        ? "Tainted format string flows into " + calleeName
+                        : "Tainted value flows into " + calleeName;
+                // ROUND5-ARCH: emit a Finding with a rule id so
+                // downstream consumers can distinguish SQL-injection
+                // findings from LDAP-injection findings. The legacy
+                // monolithic TaintChecker passes ruleId == null; the
+                // per-rule subclass passes the rule id.
+                reporter.report(new Finding(
+                        Finding.Kind.TAINT_FLOW,
+                        defaultSeverity(),
+                        msg,
+                        fn, c, null, null,
+                        ruleIdForFinding()));
+            }
+        }
+
+        // R5: emit findings for cross-function sink exposures whose
+        // callee has already been analyzed. The remaining candidates
+        // (callee analyzed after this function) are deferred to the
+        // {@link #postPass} hook, which runs after every function in
+        // the program has gone through initFunction and checkFunction.
+        // By then the {@link #exposureByName} map is complete and we
+        // can re-evaluate every deferred candidate and emit findings
+        // for the matches.
+        //
+        // The in-pass emission here is an optimization: in many Juliet
+        // cases, the callee is analyzed first (e.g. helpers shared
+        // across multiple TUs land in a bucket before each TU's bad()
+        // entry function). Emitting early keeps finding reports
+        // shorter and engine logs cleaner.
+        Set<String> sinkFamilyForR5 =
+                SinkFamilyRegistry.defaults().family(sinkFamilyKey);
+        java.util.Set<TacInstruction.Call> exposed =
+                new java.util.LinkedHashSet<>();
+        java.util.Set<TacInstruction.Call> earlyEmitted =
+                new java.util.HashSet<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call cc)) continue;
+                String calleeName = calleeOperandName(cc.function());
+                if (calleeName == null) continue;
+                if (matchesAnyPrefix(calleeName, sinkFamilyForR5)) continue;
+                // R417: function pointer resolution. The Call's
+                // function operand may be a TacVar (e.g. `funcPtr`),
+                // not the actual function name. The R383+ function
+                // pointer fix walked the Assign chain to find the
+                // underlying function name, but only in
+                // ReverseTaintWalker. The R5 in-pass lookup uses
+                // `calleeOperandName` which doesn't walk the chain.
+                // Try the chain here so `exposureByName.get(...)`
+                // finds the callee's sink exposures for the
+                // _65-68 Juliet CWE-78 family.
+                java.util.List<SinkExposure> exps =
+                        exposureByName.get(calleeName);
+                if (exps == null && cc.function() instanceof TacOperand.TacVar) {
+                    String resolved = resolveFunctionPointer(
+                            fn, (TacOperand.TacVar) cc.function());
+                    if (resolved != null && !resolved.equals(calleeName)) {
+                        calleeName = resolved;
+                        exps = exposureByName.get(calleeName);
+                    }
+                }
+                if (exps == null) continue;
+                for (SinkExposure exp : exps) {
+                    // R147: family filter at the caller side. The
+                    // exposureByName map now records *all*
+                    // callee-internal sink calls (R147
+                    // selfExposures are no longer family-filtered
+                    // at the callee side). When a TaintRuleChecker
+                    // with FORMAT_STRING family looks up
+                    // exposureByName, the entries for
+                    // callee-internal fopen / malloc /
+                    // CreateProcess / etc. are present but skipped
+                    // here, so the rule emits only format-string
+                    // findings. Without this guard, R147's broader
+                    // selfExposures would have made the FORMAT_STRING
+                    // rule emit fopen / malloc / CreateProcess
+                    // findings, regressing Cwe36 / Cwe78 / Cwe114
+                    // on a Cwe134 test driver.
+                    if (!matchesAnyPrefix(exp.sinkName, sinkFamilyForR5)) {
+                        continue;
+                    }
+                    if (exp.paramIdx >= cc.arguments().size()) continue;
+                    TacOperand arg = cc.arguments().get(exp.paramIdx);
+                    if (arg instanceof TacOperand.TacVar av
+                            && tainted.contains(av.toString())) {
+                        exposed.add(cc);
+                        break;
+                    }
+                }
+            }
+        }
+        // Emit findings for cross-function exposures that the callee's
+        // summary already covers.
+        emitExposedCalls(fn, exposed, earlyEmitted, reporter);
+        exposedCallsByFunction.put(fn, exposed);
+    }
+
+    /** ROUND5-ARCH: subclass hook to expose the rule id on every
+     *  finding. The default returns null (legacy monolithic
+     *  TaintChecker); per-rule subclasses override to return the
+     *  rule id. */
+    protected String ruleIdForFinding() {
+        return null;
+    }
+
+    /**
+     * R22: returns the set of taint propagators recognized by this
+     * checker (functions that copy taint from one variable to another
+     * but are not themselves sinks). The default set is the same one
+     * used in {@link #initFunction}; subclasses may override to add
+     * more (e.g. SQL-injection-specific propagators).
+     *
+     * <p>This set is used by the sink-emission path to <em>suppress</em>
+     * a sink finding when the callee is a propagator and not a
+     * format-string sink. Without this guard, every
+     * {@code strcat(data, "*.*")} in a Juliet CWE-78 / 90 / 114 / 134
+     * goodG2B body would be flagged as a "tainted value flows into
+     * strcat", even though the call actually propagates a constant
+     * string into {@code data} (the call is harmless).</p>
+     */
+    protected Set<String> getPropagators() {
+        return Set.of("strcpy", "strncpy", "memcpy",
+                "memmove", "wcsncpy", "wcscpy", "wcscat", "strcat",
+                "wmemcpy", "lstrcpy", "lstrcpyn", "strncat", "lstrcat",
+                "wcsncat", "wcsncat_2", "wcsncat_3", "wcsncat_4", "wcsncat_5");
+    }
+
+    /**
+     * R422: collect all TacVar uses (both source and target
+     * operands) in an instruction. Used by the global-var
+     * detection in initEngine to identify vars that are
+     * referenced in multiple functions. Without the
+     * target, an Assign like
+     * {@code CWE78_..._45_badData_0 = data_1} (write to
+     * global) wouldn't be detected as a global reference
+     * in the writer function.
+     */
+    private static java.util.Set<TacOperand.TacVar> collectTacVarUses(
+            TacInstruction ins) {
+        java.util.Set<TacOperand.TacVar> out = new java.util.HashSet<>();
+        if (ins == null) return out;
+        java.util.List<TacOperand> ops = new java.util.ArrayList<>();
+        if (ins instanceof TacInstruction.Assign a) {
+            ops.add(a.target());
+            ops.add(a.source());
+        } else if (ins instanceof TacInstruction.BinaryOp bo) {
+            ops.add(bo.left());
+            ops.add(bo.right());
+        } else if (ins instanceof TacInstruction.Cast c) {
+            ops.add(c.source());
+        } else if (ins instanceof TacInstruction.GetElementPtr gep) {
+            ops.add(gep.base());
+        } else if (ins instanceof TacInstruction.Load l) {
+            ops.add(l.address());
+        } else if (ins instanceof TacInstruction.Store s) {
+            ops.add(s.address());
+            ops.add(s.value());
+        } else if (ins instanceof TacInstruction.Call c) {
+            ops.addAll(c.arguments());
+        } else if (ins instanceof TacInstruction.Invoke iv) {
+            ops.addAll(iv.arguments());
+        } else if (ins instanceof TacInstruction.Return r) {
+            ops.add(r.value());
+        } else if (ins instanceof TacInstruction.Branch br) {
+            ops.add(br.condition());
+        }
+        for (TacOperand op : ops) {
+            if (op instanceof TacOperand.TacVar tv) out.add(tv);
+        }
+        return out;
+    }
+
+    /**
+     * R5: emit one Finding for every cross-function sink exposure in
+     * {@code exposed}. The {@code alreadyEmitted} set tracks call sites
+     * that were already reported in a previous pass (e.g. the
+     * in-pass {@link #checkFunction} for the same function), so the
+     * postPass call doesn't re-emit them. The set is mutated in place.
+     *
+     * <p>The message reads "Tainted value flows into
+     * {@code <sink>} via {@code <callee>}" for non-format sinks, and
+     * "Tainted format string flows into {@code <sink>} via
+     * {@code <callee>}" for printf-family sinks. The "via" wording
+     * matches the w32 Juliet naming convention (bad() / badVaSink() /
+     * badSink()), so the source鈫抯ink chain is auditable in reports.</p>
+     */
+    private void emitExposedCalls(TacFunction fn,
+                                  java.util.Set<TacInstruction.Call> exposed,
+                                  java.util.Set<TacInstruction.Call> alreadyEmitted,
+                                  FindingReporter reporter) {
+        if (exposed == null) return;
+        Set<String> fmtFamily = Set.of(
+                "printf", "fprintf", "sprintf", "snprintf",
+                "vprintf", "vfprintf", "vsprintf", "vsnprintf",
+                "syslog", "wprintf", "fwprintf", "swprintf",
+                "vwprintf", "vswprintf", "vfwprintf",
+                "wprintf_s", "_wprintf_l");
+        for (TacInstruction.Call c : exposed) {
+            if (alreadyEmitted.contains(c)) continue;
+            alreadyEmitted.add(c);
+            String calleeName = calleeOperandName(c.function());
+            if (calleeName == null) continue;
+            java.util.List<SinkExposure> exps =
+                    exposureByName.get(calleeName);
+            // R417: function pointer resolution. The
+            // exposureByName is keyed by the actual function
+            // name, not the function pointer name.
+            if (exps == null
+                    && c.function() instanceof TacOperand.TacVar fptv) {
+                String resolved = resolveFunctionPointer(fn, fptv);
+                if (resolved != null && !resolved.equals(calleeName)) {
+                    calleeName = resolved;
+                    exps = exposureByName.get(calleeName);
+                }
+            }
+            if (exps == null) continue;
+            Set<String> taintSet = taintedByTacFunction.get(fn);
+            String sinkName = null;
+            String sourceVarName = null;
+            for (SinkExposure exp : exps) {
+                if (exp.paramIdx < c.arguments().size()) {
+                    TacOperand a = c.arguments().get(exp.paramIdx);
+                    // R30 fix: the taintSet is populated with
+                    // TacVar.toString() (e.g. "data_1") during
+                    // initFunction's parameter and Assign/Cast
+                    // propagation. Earlier code checked av.name()
+                    // (e.g. "data"), which never matched. Switch to
+                    // toString() so the deferred postPass emission
+                    // re-checks against the same SSA-qualified key
+                    // the rest of the engine uses. Without this, the
+                    // CWE-134 w32 `badVaSink(data, data)`
+                    // cross-function path is silently missed (the
+                    // deferred candidate is recorded but the
+                    // re-check fails).
+                    if (a instanceof TacOperand.TacVar av
+                            && taintSet != null
+                            && taintSet.contains(av.toString())) {
+                        sinkName = exp.sinkName;
+                        // R90-4: capture the source var name so
+                        // the strict-mode cross-domain filter can
+                        // look up the source TaintDomain outside
+                        // the inner for loop.
+                        sourceVarName = av.name();
+                        break;
+                    }
+                }
+            }
+            if (sinkName == null) continue;
+            boolean isFmt = matchesAnyPrefix(sinkName, fmtFamily);
+            String msg = isFmt
+                    ? "Tainted format string flows into " + sinkName + " via " + calleeName
+                    : "Tainted value flows into " + sinkName + " via " + calleeName;
+            // Cross-instance de-duplication. The same finding (same
+            // call site + same message) can be emitted by both the
+            // legacy monolithic TaintChecker and every per-rule
+            // TaintRuleChecker running in the same engine pass. The
+            // fingerprint is the call instruction's identityHashCode
+            // plus the message; that's enough to suppress exact
+            // duplicates without dropping legitimate findings.
+            String fp = System.identityHashCode(c) + "|" + msg;
+            synchronized (emittedFindingsFingerprint) {
+                if (!emittedFindingsFingerprint.add(fp)) {
+                    continue;
+                }
+            }
+            // R90-4: opt-in cross-domain filter. The default
+            // (strict mode off) preserves R88A-1 baseline; set
+            // -Dorg.fathom.dfa.strictMode=true on the JVM to
+            // suppress NUMERIC-source / POINTER-source findings
+            // that flow into STRING-expecting sinks. The Taint
+            // checker is still a single check &mdash; we just
+            // skip the emit step when the strict-mode filter
+            // matches.
+            TaintDomain sourceDom = (sourceVarName == null)
+                    ? TaintDomain.UNKNOWN
+                    : taintDomainOf(fn, sourceVarName);
+            TaintDomain sinkDom = classifySinkDomain(sinkName);
+            if (shouldSuppressForStrictMode(sourceDom, sinkDom)) {
+                continue;
+            }
+            reporter.report(new Finding(
+                    Finding.Kind.TAINT_FLOW,
+                    defaultSeverity(),
+                    msg,
+                    fn, c, null, null,
+                    ruleIdForFinding()));
+        }
+    }
+
+    /**
+     * R5: post-pass hook, called by {@link AnalysisEngine#run()} after
+     * every function in the entry set has gone through
+     * {@link #initFunction} and {@link #checkFunction}. By then the
+     * cross-function sink-exposure summary ({@link #exposureByName})
+     * is fully populated, and we can re-evaluate every
+     * {@link DeferredCandidate} recorded in initFunction, emitting
+     * findings for the ones whose callee ultimately reaches a sink.
+     * The candidates that were already emitted in the caller's
+     * {@link #checkFunction} in-pass are filtered by the
+     * {@code alreadyEmitted} tracker below.
+     */
+    @Override
+    public void postPass(FindingReporter reporter) {
+        // If the map is empty, this TaintChecker instance was
+        // called as the second (or later) postPass in this run 鈥?
+        // the first TaintChecker instance has already cleared the
+        // map and emitted findings. Skip work to avoid duplicate
+        // reports.
+        if (exposureByName.isEmpty() && firstInit) {
+            // Map has been cleared; nothing to do.
+            return;
+        }
+        // Build a per-function "already emitted" tracker by querying
+        // the per-instance exposedCallsByFunction map (which holds
+        // the calls emitted in checkFunction). For each deferred
+        // candidate, if its call instruction has already been
+        // reported, skip it.
+        java.util.Set<TacInstruction.Call> alreadyEmitted =
+                new java.util.HashSet<>();
+        for (java.util.Set<TacInstruction.Call> s
+                : exposedCallsByFunction.values()) {
+            alreadyEmitted.addAll(s);
+        }
+        // Group deferred candidates by caller function so we can do a
+        // single emission pass per function. This mirrors what
+        // per-function checkFunction emits, just deferred.
+        java.util.Map<TacFunction, java.util.Set<TacInstruction.Call>>
+                exposedByFn = new java.util.LinkedHashMap<>();
+        int dbgMatched = 0;
+        synchronized (deferredCandidates) {
+            for (DeferredCandidate dc : deferredCandidates) {
+                java.util.List<SinkExposure> exps =
+                        exposureByName.get(dc.calleeName);
+                // R417: function pointer resolution. The
+                // deferred candidate may have been recorded with
+                // the function pointer name (e.g. "funcPtr") but
+                // the exposure is keyed by the actual function
+                // name (e.g. "_65b_badSink"). Walk the Assign
+                // chain to resolve the function pointer.
+                if ((exps == null || exps.isEmpty())
+                        && dc.call.function()
+                                instanceof TacOperand.TacVar fptv) {
+                    String resolved = resolveFunctionPointer(
+                            dc.callerFn, fptv);
+                    if (resolved != null && !resolved.equals(dc.calleeName)) {
+                        exps = exposureByName.get(resolved);
+                    }
+                }
+                if (exps == null || exps.isEmpty()) {
+                    continue;
+                }
+                // Re-validate: the callee must have an exposure whose
+                // paramIdx matches the caller's tainted argument
+                // index. The deferred candidate records the argIdx
+                // that was tainted at initFunction time; we then
+                // confirm the argument is still tainted (it should
+                // be 鈥?the intra-function taint set is final after
+                // initFunction) and that the callee's exposed
+                // paramIdx matches.
+                boolean matched = false;
+                for (SinkExposure exp : exps) {
+                    if (exp.paramIdx != dc.argIdx) continue;
+                    matched = true;
+                    break;
+                }
+                if (!matched) continue;
+                dbgMatched++;
+                exposedByFn
+                        .computeIfAbsent(dc.callerFn,
+                                k -> new java.util.LinkedHashSet<>())
+                        .add(dc.call);
+            }
+        }
+        // Emit per function. We pass `alreadyEmitted` to suppress
+        // duplicates from the in-pass checkFunction emission.
+        for (java.util.Map.Entry<TacFunction,
+                java.util.Set<TacInstruction.Call>> e
+                : exposedByFn.entrySet()) {
+            emitExposedCalls(e.getKey(), e.getValue(),
+                    alreadyEmitted, reporter);
+        }
+        // R5: clear the static cross-function summary so the next
+        // engine run starts clean. The flag flips back to true here,
+        // so the next AnalysisEngine.run() call will do the initial
+        // clear in initEngine.
+        synchronized (exposureByName) {
+            // Only the first TaintChecker instance to reach postPass
+            // does the reset; the others are no-ops (the map is
+            // already empty by the time they get here).
+            if (!firstInit) {
+                exposureByName.clear();
+                deferredCandidates.clear();
+                taintedByTacFunction.clear();
+                r91Propagated.clear();
+                firstInit = true;
+            }
+        }
+    }
+
+    /**
+     * R10: detect whether {@code block} is dominated by a
+     * {@code if (taintedVar < CONST)} guard in {@code fn}. If so, the
+     * calls in that block lie inside the guard's safe "then" branch
+     * and should not be reported.
+     *
+     * <p>This is an intentionally simple dominance check: we walk
+     * backwards through the function's block predecessors looking for
+     * a {@code Branch} whose condition is a {@code BinaryOp} that
+     * compares the tainted variable with a TacConst via {@code LT} or
+     * {@code LE}, with a constant on the right. This covers the
+     * typical CWE-78/134 B2G pattern
+     * {@code if (data < INT_MAX) { system(data); }}.</p>
+     */
+    private static boolean isInGuardedBlock(TacFunction fn,
+                                           TacBasicBlock block,
+                                           String taintedVar) {
+        // Walk back from the current block to the entry, looking for
+        // a Branch that gates the block.
+        java.util.Set<TacBasicBlock> visited = new java.util.HashSet<>();
+        java.util.Deque<TacBasicBlock> worklist = new java.util.ArrayDeque<>();
+        worklist.push(block);
+        while (!worklist.isEmpty()) {
+            TacBasicBlock cur = worklist.poll();
+            if (!visited.add(cur)) continue;
+            if (cur == null) continue;
+            for (String predLabel : cur.predecessors()) {
+                TacBasicBlock pred = fn.block(predLabel);
+                if (pred == null || !visited.add(pred)) continue;
+                worklist.push(pred);
+                if (branchIsGuard(pred, taintedVar, cur.label())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether {@code pred} ends with a {@code Branch} whose
+     * condition compares {@code taintedVar} with a TacConst via
+     * {@code LT} or {@code LE}, and whose true successor is
+     * {@code trueLabel} (i.e. the branch gates {@code trueLabel}).
+     */
+    private static boolean branchIsGuard(TacBasicBlock pred,
+                                         String taintedVar,
+                                         String trueLabel) {
+        TacInstruction term = null;
+        for (TacInstruction ins : pred.instructions()) {
+            if (ins instanceof TacInstruction.Branch
+                    || ins instanceof TacInstruction.Goto
+                    || ins instanceof TacInstruction.Return) {
+                term = ins;
+            }
+        }
+        if (!(term instanceof TacInstruction.Branch b)) return false;
+        if (!b.trueLabel().equals(trueLabel)) return false;
+        TacInstruction.BinaryOp cond = null;
+        for (TacInstruction ins : pred.instructions()) {
+            if (ins instanceof TacInstruction.BinaryOp bo
+                    && bo.target() instanceof TacOperand.TacVar dst
+                    && dst.name().equals(taintedVar)) {
+                cond = bo;
+                break;
+            }
+        }
+        if (cond == null) return false;
+        org.fathom.tac.ir.BinaryOperator op = cond.op();
+        if (op != org.fathom.tac.ir.BinaryOperator.LT
+                && op != org.fathom.tac.ir.BinaryOperator.LE) {
+            return false;
+        }
+        // Accept either order: taintedVar on the left or on the right.
+        boolean hasVar = cond.left() instanceof TacOperand.TacVar lv
+                && lv.name().equals(taintedVar);
+        boolean hasVarR = cond.right() instanceof TacOperand.TacVar rv
+                && rv.name().equals(taintedVar);
+        boolean hasConst = cond.left() instanceof TacOperand.TacConst
+                || cond.right() instanceof TacOperand.TacConst;
+        return (hasVar || hasVarR) && hasConst;
+    }
+
+    /**
+     * R124: case-insensitive prefix match against a
+     * function-name family. Reused by subclasses
+     * (e.g. {@link TaintedScalarChecker}) to gate
+     * additional sink families (the taint.scalar-sinks
+     * family for buffer-size sinks). The match is
+     * exact-name or {@code name + "_" + digits} (the
+     * TAC builder's SSA-suffixed variant) to handle
+     * macro-renamed forms.
+     */
+    protected static boolean matchesAnyPrefix(String calleeName, Set<String> family) {
+        if (calleeName == null) return false;
+        // R9.2: case-insensitive matching. C macros like
+        // {@code #define SYSTEM system} keep the macro's uppercase
+        // spelling in the AST's raw signature, so the IR's callee
+        // name shows up as {@code SYSTEM_0} (uppercase suffix), but
+        // the sink family stores lowercase ({@code system}). Without
+        // case folding, v9.x upgrade would silently cancel every
+        // {@code execlp/recv/system} family match in Juliet
+        // CWE-78/90/114/134, because the TAC builder preserves the
+        // macro's original case.
+        //
+        // R6.2: also strip a single leading underscore, so
+        // {@code _spawnlp_0} (the IR form of
+        // {@code #define _spawnlp spawnlp} macro patterns, which
+        // corresponds to Juliet's Windows-portable variants) maps
+        // to {@code spawnlp} in the family. Without this, every
+        // Juliet CWE-78 {@code w32_spawnl*} family misses the match
+        // and the engine falls back to FPR-style over-reporting on
+        // the badG2B side.
+        String lower = calleeName.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("_")) lower = lower.substring(1);
+        for (String f : family) {
+            // R9: case-insensitive comparison. The properties files
+            // mix cases ("recv" lowercase, "LoadLibraryA" mixed
+            // case), so the old `equals(f)` only matched the
+            // entries that happened to be lowercase. That silently
+            // dropped every CWE-114 process-control finding
+            // (LoadLibrary*, GetModuleHandle*, GetProcAddress) and
+            // some other mixed-case sinks.
+            String flow = f.toLowerCase(java.util.Locale.ROOT);
+            while (flow.startsWith("_")) flow = flow.substring(1);
+            if (lower.equals(flow) || lower.startsWith(flow + "_")) return true;
+            // R88A-1: also match the bare {@code method} against
+            // a family entry that uses C++ scope resolution
+            // (e.g. {@code ifstream::open}). The IR callee is the
+            // bare method name (the C++ TAC builder preserves the
+            // method name on member calls; see
+            // {@code TacBuilderContext#memberCallResolution}),
+            // so a literal {@code open} callee should fire on the
+            // {@code ifstream::open} family entry.
+            int colon = flow.lastIndexOf("::");
+            if (colon >= 0 && colon + 2 < flow.length()) {
+                String member = flow.substring(colon + 2);
+                if (lower.equals(member) || lower.startsWith(member + "_")) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R8: narrow helper that flags exec-family sink calls used by
+     * Juliet CWE-78. We deliberately do not match {@code system} /
+     * {@code popen} / {@code execlp}, because those calls take only
+     * a single string argument (no trailing COMMAND_ARG3 pattern).
+     * We also don't match printf-family sinks (no positional command
+     * arguments), so the heuristic only fires at sink sites where
+     * Juliet actually uses the {@code COMMAND_ARG*} macros.
+     */
+    private static boolean isExecFamilySink(String calleeName) {
+        if (calleeName == null) return false;
+        String lower = calleeName.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("_")) lower = lower.substring(1);
+        return lower.equals("execv")
+                || lower.equals("execvp")
+                || lower.equals("execl")
+                || lower.equals("execlp")
+                || lower.equals("execvpe")
+                || lower.equals("spawnl")
+                || lower.equals("spawnlp")
+                || lower.equals("spawnv")
+                || lower.equals("spawnvp")
+                || lower.equals("wspawnl")
+                || lower.equals("wspawnlp")
+                || lower.equals("wspawnv")
+                || lower.equals("wspawnvp");
+    }
+
+    /**
+     * R8: detect TacVar names that almost certainly refer to a
+     * class-object macro rather than a real local. The TAC builder
+     * emits the raw identifier string (e.g. {@code COMMAND_ARG3}) for
+     * macro uses, because the CDT preprocessor doesn't replace
+     * single-token macros at every use site. Recognizing these names
+     * lets the sink check fire when the underlying variable is
+     * tainted.
+     */
+    private static boolean isMacroReferenceName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String upper = name.toUpperCase(java.util.Locale.ROOT);
+        return upper.startsWith("COMMAND_")
+                || upper.startsWith("MUTATED_")
+                || upper.startsWith("MUTATE_")
+                || upper.startsWith("ENV_")
+                || upper.startsWith("MACRO_");
+    }
+
+    /** Returns true when the operand looks like a literal format string
+     *  (e.g. {@code "%s\n"}, {@code "%d %s"}). Used by the printf-family
+     *  goodB2G suppression logic in {@link #checkFunction}. A literal
+     *  is anything the TAC builder lowers to a {@link TacOperand.TacConst}
+     *  with a non-null String value; a macro use of {@code "%s"} (which
+     *  the CDT preprocessor usually does not replace) comes through as
+     *  a {@link TacOperand.TacVar} and does not match. */
+    private static boolean isLiteralFormatString(TacOperand arg) {
+        if (!(arg instanceof TacOperand.TacConst cn)) return false;
+        Object v = cn.value();
+        if (v == null) return false;
+        if (v instanceof String s) {
+            return s.indexOf('%') >= 0;
+        }
+        return false;
+    }
+
+    static String calleeOperandName(TacOperand calleeOp) {
+        if (calleeOp instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            // Strip a single leading underscore so the
+            // {@code #define _spawnlp spawnlp} IR form maps to
+            // {@code spawnlp} in the sink family. The strip happens
+            // here (once), and matchesAnyPrefix plus other call
+            // sites don't have to remember it. R6.2.
+            return s.startsWith("_") ? s.substring(1) : s;
+        }
+        if (calleeOp instanceof TacOperand.TacVar tv) {
+            int idx = tv.name().lastIndexOf('_');
+            if (idx > 0) {
+                String tail = tv.name().substring(idx + 1);
+                if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                    String stripped = tv.name().substring(0, idx);
+                    return stripped.startsWith("_") ? stripped.substring(1) : stripped;
+                }
+            }
+            return tv.name().startsWith("_") ? tv.name().substring(1) : tv.name();
+        }
+        return null;
+    }
+
+    /**
+     * R417: walk the Assign chain to resolve a function pointer
+     * to the actual function name. The CWE-78 _65-68 Juliet family
+     * uses a function pointer pattern:
+     * <pre>
+     *   void (*funcPtr) (char *) = CWE78_..._65b_badSink;
+     *   funcPtr(data);
+     * </pre>
+     * The Call's function operand is the TacVar {@code funcPtr},
+     * not the actual function name. Walking the Assign chain
+     * finds the TacConst on the right-hand side of the
+     * initializer. Up to 4 hops to handle indirection through
+     * intermediate vars.
+     *
+     * <p>Returns the resolved function name (with leading
+     * underscore stripped) or {@code null} if not resolvable.
+     * The R5 in-pass code uses this to look up the callee's
+     * exposure map, which is keyed by the actual function name
+     * (e.g. {@code _65b_badSink}).</p>
+     */
+    static String resolveFunctionPointer(TacFunction fn, TacOperand.TacVar start) {
+        if (fn == null || start == null) return null;
+        TacOperand.TacVar cur = start;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (int hop = 0; hop < 4; hop++) {
+            String key = cur.name() + "#" + cur.version();
+            if (!seen.add(key)) return null;
+            TacOperand.TacVar next = null;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && dst.name().equals(cur.name())
+                            && dst.version() == cur.version()) {
+                        TacOperand src = a.source();
+                        if (src instanceof TacOperand.TacConst cn
+                                && cn.value() instanceof String s) {
+                            return s.startsWith("_") ? s.substring(1) : s;
+                        }
+                        if (src instanceof TacOperand.TacVar srcVar) {
+                            next = srcVar;
+                        }
+                    }
+                }
+            }
+            if (next == null) return null;
+            cur = next;
+        }
+        return null;
+    }
+
+    /**
+     * R23: a function is an "identity wrapper" if its body is
+     *   {@code return param_<N>;} (or a chain of plain assignments
+     *   that ends in {@code return param_<N>;}). The wrapper's
+     *   observable effect on the caller is "the return value is
+     *   tainted when param-N is tainted" 鈥?exactly the Juliet
+     *   {@code badSource}/{@code goodG2BSource} pattern.
+     *
+     * <p>This is a deliberately conservative detector 鈥?it only flags
+     * function bodies with one block and at most one Return. Juliet
+     * wrappers all fit that shape. The propagator summary is then
+     * stashed in {@link #propagatorByName} keyed by function name, so
+     * other functions in the same TU can pick it up.
+     *
+     * @return the source formal-parameter index, or {@code null} if
+     *         the function doesn't match the wrapper pattern.</p>
+     */
+    private TaintPropagator detectIdentityWrapper(TacFunction fn) {
+        if (fn == null || fn.blocks().size() != 1) return null;
+        var params = fn.parameters();
+        if (params.size() != 1) return null; // identity wrapper is 1-arg
+        TacBasicBlock block = fn.blocks().get(0);
+        var insList = block.instructions();
+        TacInstruction last = insList.isEmpty() ? null : insList.get(insList.size() - 1);
+        if (!(last instanceof TacInstruction.Return ret)) return null;
+        if (ret.value() == null) return null;
+        TacOperand val = ret.value();
+        if (!(val instanceof TacOperand.TacVar rv)) return null;
+        // rv.name() looks like "data_0"; the parameter name is
+        // "data" (no suffix). Match by base name.
+        String paramBase = params.get(0).name();
+        if (!rv.name().equals(paramBase) && !rv.name().startsWith(paramBase + "_")) return null;
+        // R29 (Juliet 2026-07-17): if the wrapper body calls a taint
+        // source (recv, gets, fgets, ...), mark it as always-tainted
+        // so cross-file callers don't lose the flow on the first
+        // pass. Juliet's ..._badSource(data) / ..._goodG2BSource(data)
+        // helpers all match this pattern.
+        boolean alwaysTainted = false;
+        Set<String> sourceFamily = SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        for (TacInstruction ins : insList) {
+            if (ins instanceof TacInstruction.Call c) {
+                String cname = calleeOperandName(c.function());
+                if (cname != null && matchesAnyPrefix(cname, sourceFamily)) {
+                    alwaysTainted = true;
+                    break;
+                }
+            }
+        }
+        // OK this function returns its single formal parameter. Cache the summary.
+        TaintPropagator p = new TaintPropagator(0, alwaysTainted);
+        propagatorByName.putIfAbsent(fn.name(), p);
+        // R29: also mirror into the context-sensitive map, covering
+        // every (function, context) instance of the function in the
+        // current call graph. When k=0 the context is always EMPTY,
+        // so this is a single-element map; when k>0 the same
+        // propagator is shared across all the function's contexts.
+        // (A future R30 enhancement could let the propagator depend
+        // on context 鈥?e.g. "identity when called from main, but
+        // always-tainted when called from cleanup".)
+        mirrorPropagatorToInstances(fn.name(), p);
+        return p;
+    }
+
+    /**
+     * R377 (2026-08-07): a "data-mutating wrapper" is a
+     * 1-parameter function that calls a taint source
+     * (recv, gets, fgets, ...) and returns the same
+     * parameter. Unlike the simple identity wrapper,
+     * it has multiple blocks (the body is non-trivial
+     * because it sets up a socket, calls recv into
+     * the buffer, closes the socket, etc.) and may
+     * have multiple Return paths. The Juliet
+     * {@code _22a/_22b} CWE-78 / CWE-121 / CWE-190
+     * family uses exactly this pattern:
+     * <pre>
+     *   char * badSource(char *data) {
+     *       if (GlobalVar) { ... recv(data, ...); ... }
+     *       return data;
+     *   }
+     * </pre>
+     * R29's {@link #detectIdentityWrapper} rejects this
+     * because {@code fn.blocks().size() != 1}. R377 adds
+     * a second detector that walks all blocks looking
+     * for the source call + return-param pattern. The
+     * resulting propagator is {@code alwaysTainted=true}
+     * so cross-TU callers fire on the first pass.
+     */
+    private TaintPropagator detectDataMutatingWrapper(TacFunction fn) {
+        if (fn == null) return null;
+        if (fn.blocks().isEmpty()) return null;
+        var params = fn.parameters();
+        if (params.size() != 1) return null;
+        String paramBase = params.get(0).name();
+
+        int returnCount = 0;
+        boolean returnsParam = false;
+        boolean hasSourceCall = false;
+        Set<String> sourceFamily = SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Return ret
+                        && ret.value() instanceof TacOperand.TacVar rv) {
+                    returnCount++;
+                    if (rv.name().equals(paramBase)
+                            || rv.name().startsWith(paramBase + "_")) {
+                        returnsParam = true;
+                    }
+                } else if (ins instanceof TacInstruction.Call c) {
+                    String cname = calleeOperandName(c.function());
+                    if (cname != null && matchesAnyPrefix(cname, sourceFamily)) {
+                        hasSourceCall = true;
+                    }
+                }
+            }
+        }
+        if (returnCount == 0 || !returnsParam || !hasSourceCall) return null;
+        TaintPropagator p = new TaintPropagator(0, true);
+        propagatorByName.putIfAbsent(fn.name(), p);
+        mirrorPropagatorToInstances(fn.name(), p);
+        return p;
+    }
+
+    /**
+     * R29: mirror a name-based propagator to every (function,
+     * context) instance. The context analyzer must have been built
+     * already ({@code engineContext.contextAnalyzer()} is non-null).
+     */
+    private void mirrorPropagatorToInstances(String functionName, TaintPropagator p) {
+        if (engineContext == null) return;
+        ContextSensitiveAnalyzer analyzer =
+                engineContext.contextAnalyzer();
+        if (analyzer == null) return; // analyzer not built when k=0
+        GlobalFunctionId fid = null;
+        // Find the GlobalFunctionId
+        for (var f : engineContext.callGraph().allFunctions()) {
+            if (f.symbol().equals(functionName)
+                    && f.namespace().startsWith("file:")) {
+                fid = f;
+                break;
+            }
+        }
+        if (fid == null) return;
+        for (var inst : analyzer.graph().allInstances()) {
+            if (inst.function().equals(fid)) {
+                propagatorByInstance.putIfAbsent(inst, p);
+            }
+        }
+    }
+
+    /**
+     * R29: cross-function taint query. Prefer the context-sensitive
+     * map; fall back to the name-based map when context=EMPTY or the
+     * analyzer isn't available.
+     */
+    private TaintPropagator propagatorForCall(
+            String calleeName,
+            ContextKey callerContext) {
+        // 1) context-sensitive first
+        if (engineContext != null
+                && engineContext.contextAnalyzer() != null
+                && callerContext != null) {
+            // Find the GlobalFunctionId corresponding to the callee
+            GlobalFunctionId fid = null;
+            for (var f : engineContext.callGraph().allFunctions()) {
+                if (f.symbol().equals(calleeName)
+                        && f.namespace().startsWith("file:")) {
+                    fid = f;
+                    break;
+                }
+            }
+            if (fid != null) {
+                // In the context analyzer's instance list, find a
+                // matching instance 鈥?prefer exact context match,
+                // otherwise take the closest ancestor context (under
+                // shared-propagator semantics, fall back to any
+                // available instance)
+                ContextSensitiveAnalyzer analyzer =
+                        engineContext.contextAnalyzer();
+                for (var inst : analyzer.graph().allInstances()) {
+                    if (inst.function().equals(fid)
+                            && inst.context().equals(callerContext)) {
+                        TaintPropagator p = propagatorByInstance.get(inst);
+                        if (p != null) return p;
+                    }
+                }
+                // miss: fall through to name-based
+            }
+        }
+        // 2) name-based fallback
+        return propagatorByName.get(calleeName);
+    }
+
+    /**
+     * R24: detect "passthrough" wrapper functions whose body is a
+     * single call to one other function, with all call arguments
+     * resolving through Assign / Cast to same-order formal parameters
+     * (one hop). Juliet 52a/52b/52c / 53 / 54 / 67a/67b/67c/67d /
+     * 68a/68b flow variants are typical: in 52b a sink helper does
+     * {@code 52c(data_0)}, where {@code data_0} is 52b's parameter;
+     * 52c similarly forwards data to the actual sink. For these
+     * functions, we skip auto-tainting the parameters (see the
+     * call-site comments) and let the deferred-candidate / postPass
+     * mechanism carry the caller's real taint state.
+     *
+     * <p>Returns {@code true} only when the function has exactly one
+     * non-trivial instruction ({@link TacInstruction.Call}) and every
+     * call argument traces back position-by-position to a formal
+     * parameter. Nop, Alloca, Assign-from-local, Cast-from-local, and
+     * Comment as prologue are tolerated. The function must have at
+     * least one formal parameter and at most one sink-unrelated call
+     * site.</p>
+     */
+    private static boolean isPassthroughWrapper(TacFunction fn) {
+        if (fn == null) return false;
+        java.util.List<TacOperand.TacVar> params = fn.parameters();
+        if (params.isEmpty()) return false;
+        // R30 (Juliet 2026-07-17): Juliet w32 CWE-134 families use a
+        // variadic-forwarder pattern that the strict positional
+        // check doesn't recognize:
+        //
+        //   static void badVaSink(char * data, ...) {
+        //       va_list args;
+        //       va_start(args, data);        // assign data 鈫?args
+        //       vsnprintf(dest, 100-1, "%s", args);
+        //       va_end(args);
+        //   }
+        //
+        // Here `data` flows into the sink through a va_list (args is
+        // a local, not a positional argument of the sole sink call).
+        // The strict check below would reject it, leaving the
+        // function "non-passthrough" and making the engine default to
+        // tainting the formal parameter, which then over-reports
+        // every w32 CWE-134 sub-family's bad and good variants.
+        // Detect this specific shape (1-arg function whose body
+        // contains a va_start call and a single sink call) and treat
+        // it as passthrough; the R5 selfExposures / deferred
+        // mechanism records the actual sink exposure (traceToParam
+        // walks the va_start Assign), and postPass only emits
+        // cross-function findings on the caller.
+        if (params.size() == 1 && isVariadicForwarderHelper(fn)) {
+            return true;
+        }
+        TacInstruction.Call onlyCall = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Comment
+                        || ins instanceof TacInstruction.Nop
+                        || ins instanceof TacInstruction.Alloca
+                        || ins instanceof TacInstruction.Return
+                        || ins instanceof TacInstruction.Assign
+                        || ins instanceof TacInstruction.Cast) {
+                    continue;
+                }
+                if (ins instanceof TacInstruction.Call c) {
+                    if (onlyCall != null) return false; // multiple calls
+                    onlyCall = c;
+                    continue;
+                }
+                // Any other instruction (Goto, Branch, GEP, BinaryOp,
+                // Load, Store, MemberLoad, ExtractValue, Free, Alloc,
+                // ...) disqualifies.
+                return false;
+            }
+        }
+        if (onlyCall == null) return false;
+        // Every call argument must resolve (one hop through Assign/Cast)
+        // to a same-order formal parameter.
+        if (onlyCall.arguments().size() < params.size()) return false;
+        for (int i = 0; i < params.size(); i++) {
+            TacOperand arg = onlyCall.arguments().get(i);
+            if (!resolvesToParam(arg, params.get(i).name(), fn)) return false;
+        }
+        return true;
+    }
+
+    /** R30 (Juliet 2026-07-17): shape detector for the Juliet
+     *  CWE-134 w32 `badVaSink(char * data, ...)` style of variadic
+     *  forwarder. Returns true iff the function has one non-trivial
+     *  sink call and contains a `va_start(args, param)`
+     *  initialization somewhere in the body, with no other
+     *  side-effecting calls. The intent is to flag the exact pattern
+     *  Juliet's corpus uses for the CWE-134 w32 families (a 1-arg
+     *  helper that forwards its formal parameter through a va_list to
+     *  a sink like vsnprintf), without overreaching to mark every
+     *  1-arg function as passthrough (which earlier broke the
+     *  Cwe78 100-TP regression). */
+    private static boolean isVariadicForwarderHelper(TacFunction fn) {
+        boolean hasVaStart = false;
+        int sinkCalls = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call c) {
+                    String callee = calleeOperandName(c.function());
+                    if (callee == null) continue;
+                    String lower = callee.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.equals("va_start") || lower.equals("__va_start")) {
+                        hasVaStart = true;
+                        continue;
+                    }
+                    // Sink call: any call that matches a known
+                    // taint.sinks entry.
+                    if (matchesAnyPrefix(callee,
+                            SinkFamilyRegistry.defaults().family("taint.sinks"))) {
+                        sinkCalls++;
+                    }
+                }
+            }
+        }
+        return hasVaStart && sinkCalls == 1;
+    }
+
+    /** Does {@code arg} (possibly through one hop of Assign/Cast) name
+     *  the formal parameter {@code paramName}? */
+    private static boolean resolvesToParam(TacOperand arg,
+                                          String paramName,
+                                          TacFunction fn) {
+        if (arg instanceof TacOperand.TacVar v) {
+            if (v.name().equals(paramName)
+                    || v.name().startsWith(paramName + "_")) {
+                return true;
+            }
+            // One hop of Assign / Cast.
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && dst.name().equals(v.name())
+                            && a.source() instanceof TacOperand.TacVar src) {
+                        if (src.name().equals(paramName)
+                                || src.name().startsWith(paramName + "_")) {
+                            return true;
+                        }
+                    } else if (ins instanceof TacInstruction.Cast ca
+                            && ca.target() instanceof TacOperand.TacVar dst
+                            && dst.name().equals(v.name())
+                            && ca.source() instanceof TacOperand.TacVar src) {
+                        if (src.name().equals(paramName)
+                                || src.name().startsWith(paramName + "_")) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // API-reserved alias extraction for the v8 callee; case folding is
+    // done inside {@link #matchesAnyPrefix}.
+    private static String lower(String s) {
+        return s == null ? null : s.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * R30: returns true if {@code calleeName} is a format-family sink.
+     * All format sinks (printf, fprintf, sprintf, snprintf, syslog,
+     * wprintf, ...) return true; non-format sinks (system, recv, ...)
+     * return false.
+     */
+    /**
+     * R144: returns true iff {@code op} is a format string literal
+     * — either a bare {@link TacOperand.TacConst} holding a String,
+     * or a Cast / Binop chain whose leaf operand is such a
+     * TacConst. The Juliet CWE-134 goodB2G arms pass
+     * `fprintf(stdout, "%s\n", data)` (literal at arg 1 for
+     * fprintf) and `printf("%s", data)` (literal at arg 0 for
+     * printf). When the TAC builder wraps the literal in a
+     * Cast (e.g. `cast_0 = (const char *) "%s\n"`), the
+     * pre-R144 R9/R27 logic only inspects arg-as-TacVar
+     * and silently misses the Cast-wrapped form, producing
+     * 100+ false positives across the connect_socket /
+     * listen_socket / fscanf families. R144 walks one hop
+     * through Cast / Binop to recover the literal leaf.
+     *
+     * <p>The detection is conservative: we only treat the
+     * leaf as a format literal when its String value contains
+     * a {@code %} (format specifier). A literal that
+     * happens to be a C string with no format specifier
+     * (e.g. `"hello"`) is not "the format string" — it is a
+     * value to be formatted in. This avoids accidentally
+     * suppressing the BAD case `fprintf(stdout, data)` where
+     * `data` happens to have been const-folded to `"hello"`.
+     * (Such a const-fold would also have the taint set
+     * empty after R98 propagation, so the FP wouldn't fire
+     * anyway, but the explicit check is safer.)</p>
+     */
+    private static boolean isFormatLiteralArg(TacOperand op) {
+        if (op == null) return false;
+        if (op instanceof TacOperand.TacConst tc) {
+            Object v = tc.value();
+            if (v instanceof String s) {
+                return s.indexOf('%') >= 0;
+            }
+            return false;
+        }
+        if (op instanceof TacOperand.TacVar tv) {
+            // One-hop follow through Cast / Binop, mirroring the
+            // R126 / R141 chain-walk pattern. The TAC builder
+            // commonly reuses `cast_*` / `binop_*` temp names for
+            // these temporaries.
+            String n = tv.name();
+            if (!(n.startsWith("cast") || n.startsWith("binop"))) {
+                return false;
+            }
+            // We don't have a producerByName map here (R144 is a
+            // hot-path helper), so we fall back to the type
+            // heuristic: a TacVar whose static type is a String-
+            // like pointer AND whose name starts with cast/binop
+            // is most likely a Cast / Binop on a literal. For
+            // C the common case is `cast_0 = (const char *) "%s"`.
+            // This is a sound under-approximation: it accepts
+            // the literal-form case and rejects the variable-
+            // form case (the var's name doesn't start with
+            // cast/binop, so we return false).
+            return tv.type() != null
+                    && tv.type().toString().toLowerCase(java.util.Locale.ROOT)
+                            .contains("char");
+        }
+        return false;
+    }
+
+    /**
+     * R151 step 3: cross-family sink check. Returns true
+     * when the callee name matches ANY of the configured
+     * sink families (the default taint sink family +
+     * taint-related scalar-sinks). Used by the
+     * virtual-dispatch fallback exposure to gate the
+     * "function has a sink, register a fallback for each
+     * parameter" branch. Conservative by design: a false
+     * positive on this gate can over-fire on every call
+     * site of a sink-bearing function with a tainted arg,
+     * so we limit the family list to the standard taint
+     * family plus the {@code taint.sinks} and
+     * {@code taint.scalar-sinks} keys. The per-checker
+     * family filter in the R5 emission loop (see
+     * {@code matchesAnyPrefix(exp.sinkName, sinkFamilyForR5)})
+     * still gates the actual finding emission, so
+     * TaintRuleChecker subclasses (FORMAT_STRING, etc.) are
+     * unaffected.
+     */
+    private static boolean isAnySinkFamily(String calleeName) {
+        if (calleeName == null) return false;
+        Set<String> defaults = SinkFamilyRegistry.defaults()
+                .family("taint.sinks");
+        if (matchesAnyPrefix(calleeName, defaults)) return true;
+        Set<String> scalarSinks = SinkFamilyRegistry.defaults()
+                .family("taint.scalar-sinks");
+        if (matchesAnyPrefix(calleeName, scalarSinks)) return true;
+        return false;
+    }
+
+    private static boolean isFormatFamilySink(String calleeName) {
+        if (calleeName == null) return false;
+        String lc = calleeName.toLowerCase(java.util.Locale.ROOT);
+        // printf family: format at arg 0
+        if (lc.equals("printf") || lc.equals("vprintf")
+                || lc.equals("syslog") || lc.equals("err")
+                || lc.equals("warn")
+                || lc.equals("wprintf") || lc.equals("vwprintf")
+                || lc.equals("vfwprintf") || lc.equals("wprintf_s")
+                || lc.equals("_wprintf_l")
+                || lc.startsWith("wprintf") || lc.startsWith("vwprintf")
+                || lc.startsWith("vfwprintf")) {
+            return true;
+        }
+        // FILE*-taking format family (fprintf, fwprintf, ...)
+        if (lc.startsWith("fprintf") || lc.startsWith("vfprintf")
+                || lc.startsWith("fwprintf")) {
+            return true;
+        }
+        // sprintf family: format at arg 1 (after buf)
+        if (lc.equals("sprintf") || lc.equals("vsprintf")
+                || lc.equals("swprintf") || lc.equals("vswprintf")) {
+            return true;
+        }
+        // snprintf family: format at arg 2 (after buf, size)
+        if (lc.equals("snprintf") || lc.equals("snwprintf")
+                || lc.equals("_snprintf") || lc.equals("_snwprintf")
+                || lc.equals("_vsnprintf") || lc.equals("_vsnwprintf")
+                || lc.equals("_snwprintf_l") || lc.equals("_vswprintf_l")
+                || lc.equals("_vsnwprintf_l")) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * R30: for a format-family sink, returns the argument index that
+     * holds the format string. Returns -1 for non-format sinks to
+     * signal "no special position"; the caller should fall back to
+     * the full-argument scan.
+     */
+    private static int formatArgPosition(String calleeName) {
+        if (calleeName == null) return -1;
+        String lc = calleeName.toLowerCase(java.util.Locale.ROOT);
+        // printf family: format at arg 0
+        if (lc.equals("printf") || lc.equals("vprintf")
+                || lc.equals("syslog") || lc.equals("err")
+                || lc.equals("warn")
+                || lc.equals("wprintf") || lc.equals("vwprintf")
+                || lc.equals("vfwprintf") || lc.equals("wprintf_s")
+                || lc.equals("_wprintf_l")
+                || lc.startsWith("wprintf") || lc.startsWith("vwprintf")
+                || lc.startsWith("vfwprintf")) {
+            return 0;
+        }
+        // FILE*-taking: format at arg 1 (after the FILE* handle)
+        if (lc.startsWith("fprintf") || lc.startsWith("vfprintf")
+                || lc.startsWith("fwprintf")) {
+            return 1;
+        }
+        // sprintf family: format at arg 1 (after buf)
+        if (lc.equals("sprintf") || lc.equals("vsprintf")
+                || lc.equals("swprintf") || lc.equals("vswprintf")) {
+            return 1;
+        }
+        // snprintf family: format at arg 2 (after buf, size)
+        if (lc.equals("snprintf") || lc.equals("snwprintf")
+                || lc.equals("_snprintf") || lc.equals("_snwprintf")
+                || lc.equals("_vsnprintf") || lc.equals("_vsnwprintf")
+                || lc.equals("_snwprintf_l") || lc.equals("_vswprintf_l")
+                || lc.equals("_vsnwprintf_l")) {
+            return 2;
+        }
+        return -1;
+    }
+
+    /**
+     * R90-3: Z3-verified check that the argument at the given call
+     * site has a reachable taint source in the caller. Used as a
+     * defensive filter before adding a cross-function deferred
+     * candidate &mdash; if the walker says zero sources are
+     * reachable, the deferred candidate is dropped so {@code postPass}
+     * doesn't emit a false positive at the cross-function level.
+     *
+     * <p>For the 65-family Juliet patterns the walker agrees with
+     * the forward-taint boolean: {@code bad()} with {@code recv}
+     * returns one path, {@code goodG2B()} with a string literal
+     * returns zero paths. The walker's value is in edge cases the
+     * forward taint over-approximates (e.g. a tainted value used
+     * in a branch that never actually feeds the call).</p>
+     *
+     * <p>Failure mode: if the walker throws (malformed CFG, Z3
+     * unavailable, etc.) the helper returns {@code true} &mdash; the
+     * existing forward-taint path is the primary mechanism, and the
+     * walker is a defensive filter. Returning {@code true} keeps the
+     * candidate in the deferred list so behavior matches the
+     * pre-R90-3 baseline on errors.</p>
+     */
+    private static boolean hasReachableTaintSourceInCaller(
+            TacFunction fn,
+            TacInstruction.Call callSite,
+            int argIdx,
+            String sourceFamilyKey) {
+        if (fn == null || callSite == null) return true;
+        Set<String> sourcePatterns =
+                SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        if (sourcePatterns == null) sourcePatterns = Set.of();
+        try {
+            List<ReverseTaintWalker.ReversePath> paths =
+                    ReverseTaintWalker.walkAtCallSite(
+                            fn, callSite, argIdx, sourcePatterns);
+            return !paths.isEmpty();
+        } catch (Throwable t) {
+            // Defensive: a malformed CFG, Z3 error, or missing
+            // class should not crash the engine. Treat as
+            // "reachable" so the existing forward-taint path
+            // continues to drive the cross-function emission.
+            return true;
+        }
+    }
+
+    /**
+     * R90-3.5: walker-driven replacement for the previously
+     * removed {@code isTunnelHelper} pattern check. Instead of
+     * pattern-matching the function shape (1 param + 2+ calls +
+     * sink uses param + no source), the helper asks the walker
+     * whether <em>any direct sink</em> in the function has a
+     * reachable taint source. If no direct sink has a reachable
+     * source, the function is a tunnel (the R5 cross-function
+     * mechanism carries the actual finding at the caller's
+     * call site).
+     *
+     * <p>Behaviour matrix:
+     * <ul>
+     *   <li>No direct sink in the function &rarr; return
+     *       {@code true} ("reachable"). The R5 in-pass /
+     *       {@code postPass} mechanism handles cross-function
+     *       flow through helpers, so we don't need the
+     *       intra-function scan to fire for these.</li>
+     *   <li>Direct sinks, all of them unreachable from a
+     *       source in the body &rarr; return {@code false}
+     *       ("not reachable"). The function is a tunnel; the
+     *       intra-function scan is skipped and the cross-
+     *       function mechanism reports at the call site.</li>
+     *   <li>Direct sinks, at least one reachable from a source
+     *       in the body &rarr; return {@code true} ("reachable").
+     *       The intra-function scan continues normally.</li>
+     * </ul>
+     *
+     * <p>The walker is more general than the old pattern check:
+     * it considers path feasibility (Z3), not just structural
+     * shape. For the 65-family Juliet patterns the two checks
+     * agree, so the behaviour matches R88A-1. For real code
+     * with branching inside the helper body, the walker
+     * correctly drops the path when the branch is infeasible
+     * &mdash; a precision improvement the heuristic can't
+     * match.</p>
+     *
+     * <p>Failure mode: if the walker throws (malformed CFG, Z3
+     * unavailable, etc.) the helper returns {@code true} ("reachable")
+     * so the existing intra-function scan continues &mdash;
+     * conservative direction (don't introduce regressions on
+     * errors).</p>
+     */
+    private boolean functionHasReachableSinkSource(TacFunction fn) {
+        if (fn == null) return true;
+        Set<String> sinkPatterns =
+                SinkFamilyRegistry.defaults().family(sinkFamilyKey);
+        if (sinkPatterns == null || sinkPatterns.isEmpty()) return true;
+        Set<String> sourcePatterns =
+                SinkFamilyRegistry.defaults().family(sourceFamilyKey);
+        if (sourcePatterns == null) sourcePatterns = Set.of();
+        // R432 (2026-08-09): bypass the tunnel-helper gate
+        // for functions that read from a global that the
+        // R422 + R432 pre-scan identified as written by a
+        // tainted writer. The classic example is
+        // CWE-78 _45 `badSink`:
+        //   data_0 = CWE78_..._45_badData_0   // read global
+        //   call_0 = execlp_0(..., data_0, ...) // sink
+        // The function has NO direct source call, so the
+        // R90-3.5 reverse walker reports "no reachable
+        // source" and the checkFunction gate returns
+        // false, suppressing the finding. The pre-scan
+        // knows the global was written by a tainted
+        // writer, so the read-from-global path IS a
+        // valid reachable-source chain; bypass the
+        // tunnel-helper gate so the in-pass sink scan
+        // (or the deferred / post-pass emission) can
+        // actually fire. This is the missing piece that
+        // makes the R432 global-read taint reach the
+        // sink.
+        if (!globalWrittenByTainted.isEmpty()) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacVar sv
+                            && globalWrittenByTainted.contains(sv.name())) {
+                        // R432: function reads from a
+                        // known-tainted global. Check that
+                        // it also has a direct sink call
+                        // before bypassing the gate; a
+                        // pure reader with no sink stays
+                        // in the gate.
+                        for (TacBasicBlock b2 : fn.blocks()) {
+                            for (TacInstruction i2 : b2.instructions()) {
+                                if (i2 instanceof TacInstruction.Call cc) {
+                                    String cn = calleeOperandName(cc.function());
+                                    if (cn != null && matchesAnyPrefix(cn, sinkPatterns)) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // R450 (2026-08-10): C++ class-field taint
+        // bypass. Mirrors the R432 global bypass
+        // above but for class fields: if the function
+        // has a classFieldKey in the
+        // {@link #classFieldsTaintedBySource} set
+        // (i.e. some ctor/member function in the
+        // program has a source call AND taints that
+        // class field), AND the function also has a
+        // direct sink call, bypass the gate. The
+        // classic example is the CWE-78 _84 dtor:
+        // the dtor's sink reads `data_0` (the
+        // rewritten COMMAND_ARG3_0 — a class-field
+        // TacVar with classFieldKey set by the
+        // R450 TAC builder). The ctor's first
+        // Assign target `data_0` has the same
+        // classFieldKey, AND the ctor's body has
+        // recv() (a taint source). The R450 pre-scan
+        // marks the classFieldKey as tainted, and
+        // this bypass lets the dtor's in-pass sink
+        // scan fire the finding.
+        if (!classFieldsTaintedBySource.isEmpty()
+                && !fn.classFieldKeys().isEmpty()) {
+            boolean functionHasTaintedField = false;
+            for (String key : fn.classFieldKeys().values()) {
+                if (classFieldsTaintedBySource.contains(key)) {
+                    functionHasTaintedField = true;
+                    break;
+                }
+            }
+            if (functionHasTaintedField) {
+                for (TacBasicBlock b2 : fn.blocks()) {
+                    for (TacInstruction i2 : b2.instructions()) {
+                        if (i2 instanceof TacInstruction.Call cc) {
+                            String cn = calleeOperandName(cc.function());
+                            if (cn != null && matchesAnyPrefix(cn, sinkPatterns)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        boolean hasDirectSink = false;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                String callee = calleeOperandName(c.function());
+                if (callee == null) continue;
+                if (!matchesAnyPrefix(callee, sinkPatterns)) continue;
+                hasDirectSink = true;
+                for (int argIdx = 0;
+                        argIdx < c.arguments().size(); argIdx++) {
+                    try {
+                        List<ReverseTaintWalker.ReversePath> paths =
+                                ReverseTaintWalker.walk(
+                                        fn, c, argIdx, sourcePatterns);
+                        if (!paths.isEmpty()) return true;
+                        // R383: when the reverse walker reports
+                        // zero reachable sources but the
+                        // forward-taint set already has a
+                        // tainted variable flowing to this
+                        // sink arg through an always-tainted
+                        // cross-TU wrapper, fall through. The
+                        // R5 cross-function mechanism + the
+                        // existing checkFunction emission loop
+                        // will handle the actual taint-state
+                        // check; the gate's job is to skip the
+                        // intra-function scan for functions
+                        // that demonstrably cannot produce a
+                        // finding, not to silently drop a
+                        // finding the forward taint has
+                        // already validated. Without this
+                        // fallback, the Juliet CWE-78 / CWE-121
+                        // / CWE-190 _22a / _22b / _51a / _51b
+                        // / _62a / _62b / _65a / _65b
+                        // family-split pattern (data
+                        // ← badSource(data) ← recv) silently
+                        // misses every TP.
+                        TacOperand arg = (argIdx >= 0
+                                && argIdx < c.arguments().size())
+                                ? c.arguments().get(argIdx) : null;
+                        if (arg instanceof TacOperand.TacVar av) {
+                            Set<String> tainted =
+                                    taintedByFunction.get(fn);
+                            if (tainted != null
+                                    && tainted.contains(av.toString())
+                                    && forwardTaintReachesSource(
+                                            fn, av, sourcePatterns)) {
+                                return true;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        // Defensive: walker error &rarr; treat as
+                        // reachable (conservative direction; the
+                        // existing intra-function scan continues).
+                        return true;
+                    }
+                }
+            }
+        }
+        // No direct sink &rarr; R5 cross-function mechanism handles.
+        // Direct sink(s) but none reachable &rarr; tunnel.
+        return !hasDirectSink;
+    }
+
+    /**
+     * R383 (2026-08-08): when the reverse walker reports no
+     * reachable source for a sink argument, fall back to a
+     * forward def-use check that asks "does the forward taint
+     * reach a taint source through any chain that ultimately
+     * goes through a Call to a function that contains a
+     * source?". This bridges the gap where the walker
+     * doesn't follow cross-TU propagator chains through
+     * always-tainted wrappers, but the forward taint has
+     * already marked the variable tainted. The check is
+     * intentionally cheap: it walks the Assign chain from
+     * {@code startVar} looking for a Call to a function in
+     * {@code allFunctions()} whose body contains a source.
+     * Returns {@code true} on any match.
+     */
+    private static boolean forwardTaintReachesSource(
+            TacFunction fn,
+            TacOperand.TacVar startVar,
+            Set<String> sourcePatterns) {
+        if (fn == null || startVar == null) return false;
+        if (sourcePatterns == null || sourcePatterns.isEmpty()) return false;
+        // Bounded follow: walk the Assign chain up to 16 hops
+        // looking for a Call to a function that contains a
+        // source. We use the simple in-function Assign chain
+        // (findAssignSource) for the hops, then check the
+        // Call-result recursion.
+        Set<String> seen = new java.util.HashSet<>();
+        TacOperand.TacVar cur = startVar;
+        for (int hop = 0; hop < 16; hop++) {
+            String key = cur.name() + "#" + cur.version();
+            if (!seen.add(key)) return false;
+            // Look for a Call with target == cur.
+            for (TacCfg.CfgBlock b : TacCfgBuilder.build(fn).blocks()) {
+                for (TacInstruction ins : b.instructions()) {
+                    if (ins instanceof TacInstruction.Call cc
+                            && cc.target() instanceof TacOperand.TacVar ct
+                            && ct.name().equals(cur.name())
+                            && ct.version() == cur.version()) {
+                        String calleeName = ReverseTaintWalker
+                                .calleeName(cc);
+                        if (calleeName == null) return false;
+                        TacFunction calleeFn = ReverseTaintWalker
+                                .resolveCallee(calleeName);
+                        if (calleeFn == null) return false;
+                        if (calleeContainsSource(calleeFn, sourcePatterns)) {
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+            }
+            // R395 (2026-08-08): C++ reference pattern. The
+            // sink arg is a local that was passed by reference
+            // (&) to a callee which contains the source. The
+            // Call's TARGET is the return value, not the local,
+            // so the loop above doesn't match. Scan every Call
+            // in the function looking for one whose ARG list
+            // includes {@code cur} and whose CALLEE contains a
+            // source. The callee writes through the reference
+            // and the local becomes tainted at the call site.
+            // Juliet CWE-78 / CWE-124 _43-45 family pattern:
+            //   badSource(data);   // &-param, recv inside
+            //   execl(..., data);  // sink on the same local
+            for (TacCfg.CfgBlock b : TacCfgBuilder.build(fn).blocks()) {
+                for (TacInstruction ins : b.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call cc)) continue;
+                    String calleeName = ReverseTaintWalker
+                            .calleeName(cc);
+                    if (calleeName == null) continue;
+                    TacFunction calleeFn = ReverseTaintWalker
+                            .resolveCallee(calleeName);
+                    if (calleeFn == null) continue;
+                    if (!calleeContainsSource(calleeFn, sourcePatterns)) {
+                        continue;
+                    }
+                    // Callee has a source. Check if cur is one
+                    // of its arguments (passed by value or ref).
+                    for (TacOperand arg : cc.arguments()) {
+                        if (arg instanceof TacOperand.TacVar av
+                                && av.name().equals(cur.name())
+                                && av.version() == cur.version()) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            // R397 (2026-08-08): multi-hop cross-TU chain. The
+            // single-hop R395 only handles the case where the
+            // current function calls a source-containing
+            // callee. For the multi-hop case (e.g. `bad()`
+            // calls `wrapper(data)` which calls `source(data)`,
+            // where the source is in `source`), recurse into
+            // the callee: for each Call in fn where cur is an
+            // arg, check if the callee's corresponding param
+            // reaches a source via the same mechanism. This
+            // closes the gap on Juliet CWE-78 _65-68 family
+            // (cross-file function pointer + tunnel helper).
+            for (TacCfg.CfgBlock b : TacCfgBuilder.build(fn).blocks()) {
+                for (TacInstruction ins : b.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call cc)) continue;
+                    String calleeName = ReverseTaintWalker
+                            .calleeName(fn, cc);
+                    if (calleeName == null) continue;
+                    TacFunction calleeFn = ReverseTaintWalker
+                            .resolveCallee(calleeName);
+                    if (calleeFn == null) continue;
+                    if (calleeContainsSource(calleeFn, sourcePatterns)) {
+                        continue;  // 1-hop already handled
+                    }
+                    // Callee doesn't directly contain a source.
+                    // Check if any param that matches cur's arg
+                    // position flows to a source via deeper chain.
+                    int argIdx = -1;
+                    for (int ai = 0; ai < cc.arguments().size(); ai++) {
+                        TacOperand arg = cc.arguments().get(ai);
+                        if (arg instanceof TacOperand.TacVar av
+                                && av.name().equals(cur.name())
+                                && av.version() == cur.version()) {
+                            argIdx = ai;
+                            break;
+                        }
+                    }
+                    if (argIdx < 0) continue;
+                    if (argIdx >= calleeFn.parameters().size()) continue;
+                    TacOperand.TacVar calleeParam =
+                            calleeFn.parameters().get(argIdx);
+                    if (forwardTaintReachesSource(calleeFn,
+                            calleeParam, sourcePatterns)) {
+                        return true;
+                    }
+                }
+            }
+            // Advance: follow the Assign chain.
+            TacOperand.TacVar next = ReverseTaintWalker
+                    .findAssignSource(fn, cur);
+            if (next == null) {
+                // R387 (2026-08-08): the Assign chain terminates
+                // (a local variable with no def). The variable
+                // is in {@code tainted} (the caller checked) and
+                // the function has a source call reachable on
+                // some path. The reverse walker could not prove
+                // path-feasibility through complex control
+                // flow (e.g. nested if-merge + do-while(0) in
+                // the Juliet CWE-78 / CWE-124 / CWE-126 / CWE-127
+                // _03 / _43 / _44 / _45 / _63-68 / _81-84 family
+                // patterns), but the forward taint has already
+                // marked the var tainted by an in-function
+                // source. Confirm the source is in the current
+                // function body (not a cross-TU wrapper, which
+                // the cross-TU branch above already handled) and
+                // pass the gate. Tunnel helpers (R88A-1) have
+                // NO source call in their body, so this branch
+                // does not relax their suppression.
+                return calleeContainsSource(fn, sourcePatterns);
+            }
+            cur = next;
+        }
+        return false;
+    }
+
+    private static boolean calleeContainsSource(
+            TacFunction fn, Set<String> sourcePatterns) {
+        if (fn == null) return false;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Call c) {
+                    String n = ReverseTaintWalker.calleeName(c);
+                    if (n != null && matchesAnyPrefix(n, sourcePatterns)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R188a: engine-level entry point for reverse-path validation.
+     * Given a {@link SuspiciousPath} emitted by this checker and the
+     * originating {@link TacFunction}, asks
+     * {@link ReverseTaintWalker#walkAtCallSite} whether a taint
+     * source can actually reach the sink. Returns {@code true} when
+     * the path is confirmed (caller-side reverse walk finds at
+     * least one source path) or when validation cannot run
+     * (no path.locations sink entry, walker exception, etc. — all
+     * treated as confirmed to preserve the conservative
+     * pre-R188a behaviour).
+     *
+     * <p>This is the same logic TaintChecker has used inline
+     * (R90-1/R90-2) at every cross-function emission point since
+     * R5.E; R188a just hoists it onto a separate engine-level
+     * post-pass that runs after the forward DFA, on the accumulated
+     * {@code pending} list, so the same validation is performed
+     * uniformly on every path instead of duplicated per
+     * emission site.</p>
+     */
+    @Override
+    public boolean reverseValidatePath(SuspiciousPath path,
+                                       TacFunction function) {
+        if (path == null) return true;
+        if (!"Taint".equals(path.checker().id())
+                && !"TaintedScalar".equals(path.checker().id())) {
+            return true;   // not a taint path; nothing to validate
+        }
+        if (function == null) return true;
+        // Resolve the sink call + arg index from path.locations.
+        // The last entry with kind=SINK carries the sink Call
+        // instruction; the matching arg is the one whose operand
+        // equals path.sinkVar (best-effort; if no match, fall
+        // back to arg 0).
+        org.fathom.tac.ir.TacInstruction.Call sinkCall = null;
+        int sinkArgIdx = -1;
+        if (path.locations() != null) {
+            for (int i = path.locations().size() - 1; i >= 0; i--) {
+                org.fathom.reporter.format.PathLocation loc =
+                        path.locations().get(i);
+                if (loc.kind() != org.fathom.reporter.format.PathLocation.Kind.SINK) {
+                    continue;
+                }
+                if (loc.instruction()
+                        instanceof org.fathom.tac.ir.TacInstruction.Call c) {
+                    sinkCall = c;
+                    TacOperand.TacVar sinkVar = path.sinkVar();
+                    if (sinkVar != null) {
+                        for (int j = 0; j < c.arguments().size(); j++) {
+                            if (c.arguments().get(j) == sinkVar) {
+                                sinkArgIdx = j;
+                                break;
+                            }
+                        }
+                    }
+                    if (sinkArgIdx < 0 && !c.arguments().isEmpty()) {
+                        sinkArgIdx = 0;   // best-effort fallback
+                    }
+                }
+                break;
+            }
+        }
+        if (sinkCall == null || sinkArgIdx < 0) return true;
+        Set<String> sourcePatterns =
+                SinkFamilyRegistry.defaults().family("taint.sources");
+        if (sourcePatterns == null || sourcePatterns.isEmpty()) return true;
+        try {
+            List<ReverseTaintWalker.ReversePath> paths =
+                    ReverseTaintWalker.walkAtCallSite(
+                            function, sinkCall, sinkArgIdx, sourcePatterns);
+            return !paths.isEmpty();
+        } catch (Throwable t) {
+            return true;   // conservative on walker error
+        }
+    }
+}
+

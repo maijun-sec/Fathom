@@ -1,0 +1,1674 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.tac.translate;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.fathom.tac.ir.SourceLocation;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.ir.TacType;
+import org.fathom.tac.ir.TypeMapper;
+
+/**
+ * Mutable shared state that every translator reads/writes while walking the
+ * AST.
+ *
+ * <p>Each translator class accepts a {@code TacBuilderContext} in its
+ * constructor; the context gives them access to the IR they are building
+ * and the bookkeeping (SSA versions, label generator, control-flow stacks)
+ * they need to emit instructions correctly.</p>
+ *
+ * <h2>Invariants</h2>
+ * <ul>
+ *   <li>While inside a function, {@link #currentBlock()} is non-null and
+ *       points at the block the translator should append to. Methods that
+ *       terminate a block (return, goto) update {@code currentBlock} to
+ *       {@code null} and let the caller decide what to do next.</li>
+ *   <li>{@link #emit(TacInstruction)} on a {@code null} current block is a
+ *       bug — translators must check {@link #hasCurrentBlock()} first when
+ *       a statement might have already terminated the block.</li>
+ *   <li>{@link #exitFunction()} validates that the break/continue stacks are
+ *       balanced.</li>
+ *   <li>SSA versions monotonically increase per source name within a
+ *       function; {@link TacFunction#parameters()} start at version 0.</li>
+ * </ul>
+ */
+public final class TacBuilderContext {
+
+    // ---------------------------------------------------------------------
+    //  IR being built
+    // ---------------------------------------------------------------------
+
+    private final org.fathom.tac.ir.TypeMapper typeMapper;
+    private final TacProgram program = new TacProgram();
+    private TacFunction currentFunction;
+    private TacBasicBlock currentBlock;
+    private int labelCounter;
+
+    /** Map: source-level name -> current SSA version (>= 0). */
+    private final Map<String, Integer> versions = new HashMap<>();
+
+    /**
+     * R178 — Stack of AST nodes the translator is currently inside.
+     * Push when entering a statement / expression; pop on exit. The
+     * {@link #emit(TacInstruction)} no-arg overload auto-records the
+     * source location of {@link #currentAstNode()} for every emitted
+     * instruction, so synthesized instructions inside control-flow
+     * translations (e.g. the {@link TacInstruction.Branch} emitted by
+     * {@code translateIf} before the {@code sealCurrentBlock} call) get
+     * the enclosing statement's source location without each emit
+     * site having to thread an AST node through. The pre-R178
+     * {@code stamp(stmt)} mechanism was broken for control-flow
+     * statements because by the time the dispatch called {@code stamp}
+     * the block had already been sealed and {@code hasCurrentBlock()}
+     * returned false; the new auto-record inside {@code emit} runs
+     * while the block is still open.
+     *
+     * <p>Cleared on {@link #enterFunction} so a stale AST from a
+     * previous function never leaks into the next one.</p>
+     */
+    private final Deque<IASTNode> astStack = new ArrayDeque<>();
+
+    /**
+     * R609: backend-neutral source-location stack.
+     *
+     * <p>The {@link #astStack} above only works for a backend that has a
+     * CDT AST at hand.  A backend that lowers from its own IR (the Clang
+     * sidecar) has no {@code IASTNode} to push, so every instruction
+     * emitted through the shared helpers — {@link #gep}, {@link #load},
+     * {@link #store}, {@link #alloca} — came out without a location.
+     * The findings that anchor on those instructions (the out-of-bounds
+     * family, the loop-bound rule) then had nothing to point at and were
+     * either dropped or reported without a file and a line.</p>
+     *
+     * <p>This stack is the backend-neutral equivalent: a backend pushes
+     * the location of the construct it is lowering, and {@link #emit}
+     * records it for every instruction emitted in that scope.  The CDT
+     * path keeps using the AST stack, so its behaviour is unchanged;
+     * this stack is only consulted when no AST node is in scope.</p>
+     *
+     * <p>The elements are {@link Optional} so that a location-less
+     * construct can be pushed (keeping push and pop balanced) while
+     * still inheriting the enclosing location.</p>
+     */
+    private final Deque<Optional<SourceLocation>> locationStack = new ArrayDeque<>();
+
+    /** Map: source-level name -> declared type. Populated by the
+     *  DeclarationTranslator so {@code translateId} can recover
+     *  array bounds when the ID appears in an array-subscript
+     *  expression (where the type mapper loses the array length). */
+    private final Map<String, org.fathom.tac.ir.TacType> declaredTypes = new HashMap<>();
+
+    /** R134: enum declarations encountered by {@link DeclarationTranslator}
+     *  (key: enum name; value: the structured {@link org.fathom.tac.ir.EnumDeclInfo}
+     *  record carrying enumerator names + constant values + C++
+     *  scoped-class flag). Pre-R134, enum declarations were
+     *  silently demoted to {@code TacType.UNKNOWN} by
+     *  {@code DeclSpecTranslator.translate}'s
+     *  {@code IASTEnumerationSpecifier} arm; R134 records the
+     *  structured info so {@code MixedEnumsChecker} (R134) can
+     *  detect a {@code TacVar} that is treated as two different
+     *  enum types in the same function. Side-table pattern
+     *  mirrors {@link #declaredTypes} (R107) — no IR change. */
+    private final Map<String, org.fathom.tac.ir.EnumDeclInfo> enumDecls = new LinkedHashMap<>();
+
+    /** R134: per-TacVar enum-name tag. Maps the
+     *  {@link TacOperand.TacVar#toString()} form
+     *  ({@code name_version}) to the name of the enum
+     *  it has been tagged with, populated by:
+     *
+     *  <ul>
+     *  <li>{@link DeclarationTranslator#translateEnum} — every
+     *      enumerator placeholder {@code TacVar} is tagged with
+     *      its enum's name (e.g. {@code RED_0 → "Color"}).</li>
+     *  <li>{@link DeclarationTranslator#translateSimpleDecl} —
+     *      when the variable's declaration specifier is an
+     *      {@code IASTEnumerationSpecifier} or
+     *      {@code IASTElaboratedTypeSpecifier} (k_enum), the
+     *      new var is tagged with the enum name (e.g.
+     *      {@code enum Color c;} → {@code c_0 → "Color"}).</li>
+     *  </ul>
+     *
+     *  <p>The map is read by {@code MixedEnumsChecker}
+     *  (R134) and {@code BadEqChecker} (R135) to find a
+     *  {@code TacVar} whose tag set spans more than one
+     *  enum name. Use a {@link HashMap} keyed by
+     *  {@code toString()} (rather than an
+     *  {@link IdentityHashMap} keyed by the record
+     *  reference) because the TAC builder creates
+     *  multiple {@code TacVar} record instances for the
+     *  same SSA version (one per fresh {@code currentVersion}
+     *  call site), and the structural record equality
+     *  on the toString key gives us the right "same
+     *  SSA name+version" semantics without requiring
+     *  identity preservation across the builder's
+     *  internal rewriting.</p>
+     */
+    private final Map<String, String> enumVarTags = new HashMap<>();
+
+    /** Lexical scopes — push/pop as we enter/leave compound statements. */
+    private final Deque<Scope> scopes = new ArrayDeque<>();
+
+    /** Active loop stacks. */
+    private final Deque<String> breakLabels = new ArrayDeque<>();
+    private final Deque<String> continueLabels = new ArrayDeque<>();
+
+    /**
+     * R150: C++ class stack. Every {@code ICPPASTClassSpecifier}
+     * that {@link DeclarationTranslator} walks pushes its short
+     * (unqualified) name here; the corresponding closing brace
+     * pops it. The {@link #currentEnclosingClass()} accessor
+     * returns the innermost class name (or {@code null} for C
+     * sources / top-level C++ outside any class). The
+     * {@link org.fathom.tac.ir.TacFunction#enclosingClass()} side
+     * table is populated from this stack at the moment the
+     * translator finishes a function body, and the
+     * {@link org.fathom.tac.ir.TacProgram#classToParent()} map
+     * records the {@code : Base} inheritance edge of every
+     * class specifier so future R-round
+     * cross-class implementor walks (R150 implementor wire)
+     * can BFS up the parent chain.
+     *
+     * <p>For C sources (no C++ class blocks) the stack stays
+     * empty and {@code currentEnclosingClass()} returns
+     * {@code null}. The stack is reset at the start of every
+     * {@code build(tu)} call. Mirrors the R89
+     * {@link #namespaceStack} pattern exactly; the two stacks
+     * are independent (a C++ class can be nested inside a C++
+     * namespace and a C++ namespace can be nested inside a C++
+     * class).</p>
+     */
+    private final Deque<String> classStack = new ArrayDeque<>();
+
+    /**
+     * R89: C++ namespace stack. Every {@code ICPPASTNamespaceDefinition}
+     * that {@link DeclarationTranslator} walks pushes its name
+     * here; the corresponding closing brace pops it. The
+     * {@link #currentNamespace()} accessor joins the stack with
+     * {@code "::"} to produce a fully-qualified C++ namespace
+     * prefix (e.g. {@code CWE23_..._ifstream_01::}) that the
+     * translator applies to the function's
+     * {@link org.fathom.tac.ir.TacFunction#qualifiedName() qualifiedName}
+     * and to the implicit namespace of any unqualified callee name
+     * in the function body.
+     *
+     * <p>For C sources (no C++ namespace blocks) the stack stays
+     * empty and the join returns {@code ""}, so the qualified
+     * name is just the bare leaf name. The stack is reset at the
+     * start of every {@code build(tu)} call so re-entering the
+     * same {@link TacBuilder} from multiple threads is safe in
+     * the sense that each thread sees its own stack; the
+     * builder itself is not thread-safe across concurrent builds
+     * for other reasons (the IR being built is shared state).</p>
+     */
+    private final Deque<String> namespaceStack = new ArrayDeque<>();
+    /**
+     * R450 (2026-08-10): per-build map from C++ class name
+     * to the leaf name of the ctor's first field-like
+     * Assign target. Populated by
+     * {@code DeclarationTranslator.translateFunction} when
+     * a ctor's first Assign {@code X = ctor_param} is
+     * detected (this is the {@code this->field = param}
+     * pattern that the ctor body lowers to a plain Assign
+     * because the parser does not see the field
+     * declaration — the .h file is not loaded). Consulted
+     * by the R450 destructor-arg rewrite in the same TU
+     * to map a {@code COMMAND_ARG3_0} (or similar
+     * macro-named) TacConst in the dtor's sink call to
+     * the same {@code fieldName} as the ctor's first
+     * Assign target — the two are then recognised as the
+     * "same logical class field" for taint purposes.
+     * Class names are the {@link
+     * org.fathom.tac.ir.TacFunction#enclosingClass()} short
+     * form (e.g. {@code "CWE78_..._84_bad"}); field names
+     * are the leaf of the ctor's first Assign target
+     * (e.g. {@code "data"}). Cleared at the start of every
+     * {@code build(tu)} call via
+     * {@link #resetClassFieldAssignments()}, mirroring
+     * the R89 {@link #namespaceStack} reset.
+     */
+    private final Map<String, String> ctorFirstAssignFieldByClass = new HashMap<>();
+    /**
+     * R450 (2026-08-10): JVM-wide cache of
+     * className → ctor-first-assign-fieldName.
+     * The ctor and the matching dtor are typically
+     * defined in different translation units
+     * (Juliet CWE-78 _84: 84a.cpp calls
+     * {@code new ClassName(data)}; 84_bad.cpp
+     * defines the ctor and dtor). The
+     * per-build {@link #ctorFirstAssignFieldByClass}
+     * map is reset at the start of every
+     * {@link TacBuilder#build}, so a ctor in TU A
+     * and a dtor in TU B would lose the cross-TU
+     * link when the dtor's build resets the
+     * per-build state. The static cache
+     * {@link #ctorFieldAssignmentsStatic} persists
+     * the ctor's first Assign field name across
+     * builds, so the dtor's build (in a different
+     * TU) can find it via
+     * {@link #getCtorFirstAssignFieldStatic(String)}.
+     * Cleared via
+     * {@link #resetCtorFieldAssignmentsStatic()} for
+     * unit tests; in production, the cache lives
+     * for the JVM lifetime, which is correct
+     * because the className → fieldName mapping
+     * is a class-level constant that doesn't change
+     * at runtime.
+     */
+    private static final Map<String, String>
+            ctorFieldAssignmentsStatic = new HashMap<>();
+
+    /** Phi sites queued for the next merge block. */
+    private final Map<String, List<PhiEntry>> pendingPhis = new LinkedHashMap<>();
+
+    /** R37: per-block snapshot of every var's last def
+     *  TacVar at the moment the block is sealed (i.e. its
+     *  exit defs). Keyed by the block's label. The map is
+     *  used by {@link #insertPhiNodes} to build Phi
+     *  instructions at merge blocks: a var that's defined on
+     *  multiple incoming paths gets a Phi whose incoming
+     *  edges carry the predecessors' exit defs. */
+    private final Map<String, Map<String, TacOperand.TacVar>> blockExitDefs = new HashMap<>();
+
+    /** R37: cumulative def state across the function — every
+     *  time {@link #freshVersion} bumps a var's SSA version
+     *  the new TacVar lands here. At seal time this map is
+     *  snapshotted into {@link #blockExitDefs} for the
+     *  current block. */
+    private final Map<String, TacOperand.TacVar> currentDefs = new LinkedHashMap<>();
+
+    /**
+     * R140: public accessor for {@link #currentDefs} — returns
+     * the current SSA-versioned {@link TacOperand.TacVar} bound
+     * to {@code name} in the function-scoped cumulative def
+     * map, or {@code null} if no such var is in scope. Used by
+     * {@code StatementTranslator.translateFor / translateWhile /
+     * translateDo} to look up the induction variable for the
+     * LoopPhi target when the AST shape is non-canonical (no
+     * detectable induction triple). Mirrors what
+     * {@link ExpressionTranslator} does internally during
+     * {@code translate(IASTIdExpression)} — exposed here so
+     * statement-level code can resolve a var name without
+     * having to re-walk the builder's SSA bookkeeping.
+     */
+    public TacOperand.TacVar currentDef(String name) {
+        if (name == null) return null;
+        return currentDefs.get(name);
+    }
+
+    /** R37: edges the translator recorded in emit() but
+     *  could not apply immediately because the target block
+     *  did not exist yet. Drained by
+     *  {@link #sealCurrentBlock} when the target block is
+     *  created. */
+    private final List<PendingWire> pendingWires = new ArrayList<>();
+
+    public record PendingWire(String fromLabel, String toLabel) {
+        public PendingWire {
+            Objects.requireNonNull(fromLabel, "fromLabel");
+            Objects.requireNonNull(toLabel, "toLabel");
+        }
+    }
+
+    /** Warnings / diagnostics the builder wants to surface. */
+    private final List<String> diagnostics = new ArrayList<>();
+
+    /** No-arg constructor: keep the default (X86-64) type sizes. */
+    public TacBuilderContext() { this(null); }
+
+    /**
+     * Pass an explicit {@link org.fathom.tac.ir.TypeMapper} when the
+     * configured target uses non-default primitive sizes (e.g. i2-int DSP).
+     */
+    public TacBuilderContext(org.fathom.tac.ir.TypeMapper typeMapper) {
+        this.typeMapper = typeMapper;
+    }
+
+    /** Type mapper used for primitive-size resolution, or null. */
+    public org.fathom.tac.ir.TypeMapper typeMapper() { return typeMapper; }
+
+    public TacProgram program() { return program; }
+
+    // --------------------------------------------------------------- function
+
+    public void addFunction(TacFunction fn) { program.addFunction(fn); }
+
+    public void addGlobal(TacOperand.TacVar global) { program.addGlobal(global); }
+
+    public void addDiagnostic(String note) { diagnostics.add(note); }
+
+    public List<String> diagnostics() { return List.copyOf(diagnostics); }
+
+    /**
+     * Record a structured per-function problem against the
+     * {@link TacProgram}.  The function name is rewritten to
+     * the currently-entered function unless the caller
+     * supplied one; problems emitted before
+     * {@link #enterFunction} fall into the
+     * {@code <global>} bucket.  Every problem is also appended
+     * to the legacy {@link #diagnostics()} string list so the
+     * existing preprocessor-notes pre-processing still sees it.
+     */
+    public void addFunctionProblem(
+            org.fathom.tac.ir.TacProgram.FunctionProblem p) {
+        if (p == null) return;
+        String name = p.functionName();
+        if (name == null || name.isEmpty()) {
+            name = currentFunction != null
+                    ? currentFunction.name()
+                    : "<global>";
+            p = new org.fathom.tac.ir.TacProgram.FunctionProblem(
+                    name, p.kind(), p.message(), p.nodeClass(),
+                    p.line(), p.column());
+        }
+        program.addFunctionProblem(p);
+        diagnostics.add("[" + p.kind() + "] " + p);
+    }
+
+    /**
+     * Record a top-level program problem (not associated with
+     * any specific function — e.g. a non-function declaration
+     * that failed to translate, or a parser-level problem
+     * before any function has been entered).
+     */
+    public void addProgramProblem(
+            org.fathom.tac.ir.TacProgram.FunctionProblem p) {
+        if (p == null) return;
+        program.addProgramProblem(p);
+        diagnostics.add("[" + p.kind() + "] " + p);
+    }
+
+    public void enterFunction(TacFunction fn) {
+        Objects.requireNonNull(fn, "fn");
+        currentFunction = fn;
+        versions.clear();
+        scopes.clear();
+        breakLabels.clear();
+        continueLabels.clear();
+        pendingPhis.clear();
+        blockExitDefs.clear();
+        currentDefs.clear();
+        pendingWires.clear();
+        astStack.clear();  // R178: clear stale AST nodes from a previous function
+        locationStack.clear();  // R609: same for the backend-neutral location stack
+        labelCounter = 0;
+        for (TacOperand.TacVar param : fn.parameters()) {
+            versions.put(param.name(), 0);
+            // Parameters are considered "def'd" at function
+            // entry, so a Phi that picks up a value from the
+            // entry predecessor can refer to the param.
+            currentDefs.put(param.name(), param);
+        }
+        TacBasicBlock entry = new TacBasicBlock(TacFunction.ENTRY_LABEL);
+        fn.addBlock(entry);
+        currentBlock = entry;
+        // The entry block has no predecessors, so no Phi
+        // will be inserted at it; the exit-def snapshot is
+        // left empty (overwritten on the first real def).
+        blockExitDefs.put(entry.label(), new LinkedHashMap<>());
+    }
+
+    /** End the current function. */
+    public void exitFunction() {
+        if (currentFunction == null) {
+            throw new IllegalStateException("exitFunction called with no active function");
+        }
+        if (currentBlock != null && !currentBlock.isTerminated()) {
+            emit(new TacInstruction.Return(null));
+            sealCurrentBlock(TacFunction.EXIT_LABEL);
+        }
+        if (!breakLabels.isEmpty() || !continueLabels.isEmpty()) {
+            diagnostics.add(
+                    "Function '" + currentFunction.name() + "' ended with unbalanced loop stacks");
+        }
+        currentFunction = null;
+        currentBlock = null;
+        versions.clear();
+        scopes.clear();
+        breakLabels.clear();
+        continueLabels.clear();
+        pendingPhis.clear();
+        blockExitDefs.clear();
+        currentDefs.clear();
+        pendingWires.clear();
+    }
+
+    public TacFunction currentFunction() { return currentFunction; }
+
+    // ----------------------------------------------------------- namespace
+
+    /**
+     * R89: push a C++ namespace onto the active stack. The
+     * {@link DeclarationTranslator#translateNamespace} entry calls
+     * this when it enters an {@code ICPPASTNamespaceDefinition}.
+     * An empty or null name is treated as an anonymous namespace
+     * (pushed as {@code ""} so the join produces a leading
+     * {@code "::"} which round-trips correctly with
+     * {@link #currentNamespace()}).
+     */
+    public void pushNamespace(String name) {
+        namespaceStack.push(name == null ? "" : name);
+    }
+
+    /**
+     * R89: pop the most recent {@link #pushNamespace(String)}.
+     * Must be called in LIFO order; a mismatch throws because a
+     * popped-at-wrong-time namespace would silently corrupt the
+     * qualified name of every subsequent function in the TU.
+     */
+    public void popNamespace(String expected) {
+        String top = namespaceStack.pollFirst();
+        if (top == null) {
+            throw new IllegalStateException(
+                "popNamespace(" + expected + ") with empty stack");
+        }
+        if (expected != null && !top.equals(expected)) {
+            throw new IllegalStateException(
+                "popNamespace(" + expected + ") but top of stack is "
+                    + top + " (LIFO mismatch — namespace translator bug)");
+        }
+    }
+
+    /**
+     * R89: read-only view of the current namespace stack. Returns
+     * a snapshot so callers can't accidentally mutate the live
+     * deque. Empty stack means "no C++ namespace context" (C, or
+     * top-level C++ outside any namespace block).
+     */
+    public List<String> namespaceStackSnapshot() {
+        return new ArrayList<>(namespaceStack);
+    }
+
+    /**
+     * R89: current C++ namespace joined with {@code "::"}, with a
+     * trailing {@code "::"} so it can be concatenated with a bare
+     * leaf name to produce a fully qualified function name
+     * (e.g. {@code CWE23_..._ifstream_01::bad}). Returns the empty
+     * string when no namespace is in scope; the caller is then
+     * responsible for leaving the leaf name unqualified.
+     */
+    public String currentNamespace() {
+        if (namespaceStack.isEmpty()) return "";
+        // Iterate in push order (deepest-first) to build the prefix
+        // from outer to inner, matching C++ lookup order.
+        StringBuilder sb = new StringBuilder();
+        // ArrayDeque is a deque; collect via descendingIterator to get
+        // bottom-up (outer first) without allocating a new list.
+        java.util.Iterator<String> it = namespaceStack.descendingIterator();
+        while (it.hasNext()) {
+            String seg = it.next();
+            if (seg == null || seg.isEmpty()) continue;
+            if (sb.length() > 0) sb.append("::");
+            sb.append(seg);
+        }
+        sb.append("::");
+        return sb.toString();
+    }
+
+    /**
+     * R89: clear the namespace stack. Called by
+     * {@link TacBuilder#build(org.eclipse.cdt.core.dom.ast.IASTTranslationUnit)}
+     * at the start of every build so a stale stack from a prior
+     * build (e.g. a test that runs {@code build(tu)} twice) cannot
+     * leak into the new TU's qualified names.
+     */
+    public void resetNamespaceStack() {
+        namespaceStack.clear();
+    }
+
+    /**
+     * R150: push a C++ class onto the active class stack. The
+     * {@link DeclarationTranslator#translateClassSpecifier}
+     * entry calls this when it enters an
+     * {@code ICPPASTClassSpecifier}. An empty or null name
+     * is treated as an anonymous class — that's an edge
+     * case CDT parser may produce; the enclosing class
+     * accessor returns {@code "<anonymous>"} so consumers
+     * can still distinguish "inside a class block" from
+     * "outside any class".
+     */
+    public void pushClass(String name) {
+        classStack.push(name == null ? "" : name);
+    }
+
+    /**
+     * R150: pop the most recent {@link #pushClass(String)}.
+     * Throws {@link IllegalStateException} if the top of the
+     * stack doesn't match {@code expected}, mirroring the
+     * R89 {@link #popNamespace(String)} LIFO-mismatch check
+     * so a stale class push never silently corrupts a
+     * downstream function's enclosing class.
+     */
+    public void popClass(String expected) {
+        String top = classStack.pollFirst();
+        if (top == null) {
+            throw new IllegalStateException(
+                "popClass(" + expected + ") with empty stack");
+        }
+        if (!top.equals(expected == null ? "" : expected)) {
+            throw new IllegalStateException(
+                "popClass(" + expected + ") but top of stack is "
+                    + top + " (LIFO mismatch — class translator bug)");
+        }
+    }
+
+    /**
+     * R150: current C++ enclosing class (innermost). Returns
+     * {@code null} when no class is in scope (C, or top-level
+     * C++ outside any class block). Used by
+     * {@code translateFunctionDefinition} to populate the
+     * function's
+     * {@link org.fathom.tac.ir.TacFunction#enclosingClass()}
+     * side table at the moment the body finishes.
+     */
+    public String currentEnclosingClass() {
+        return classStack.isEmpty() ? null : classStack.peekFirst();
+    }
+
+    /**
+     * R150: read-only view of the current class stack. Empty
+     * list means "no C++ class context" (C, or top-level C++
+     * outside any class block). The list is in push order
+     * (innermost at index 0, outermost at the tail).
+     */
+    public List<String> classStackSnapshot() {
+        return new ArrayList<>(classStack);
+    }
+
+    /**
+     * R150: clear the class stack. Called by the
+     * {@link TacBuilder} reset path so that a stale stack
+     * never bleeds into a fresh build.
+     */
+    public void resetClassStack() {
+        classStack.clear();
+    }
+
+    /**
+     * R450 (2026-08-10): record the leaf name of a ctor's
+     * first field-like Assign target for the given C++
+     * class. Called by {@code DeclarationTranslator} right
+     * after a ctor body finishes translating, when the
+     * first statement is a plain Assign {@code X = ctor_param}
+     * (the lowered form of {@code this->field = param}).
+     * Subsequent calls with the same className overwrite
+     * (idempotent; matches the R132 recordLoop contract).
+     * The dtor translator reads this map via
+     * {@link #getCtorFirstAssignField(String)} to choose the
+     * field name for the synthetic class-field TacVar that
+     * replaces {@code COMMAND_ARG3_0} (or similar) macro
+     * constants in the dtor's sink call.
+     */
+    public void recordCtorFirstAssignField(String className, String fieldName) {
+        if (className == null || className.isEmpty()) return;
+        if (fieldName == null || fieldName.isEmpty()) {
+            ctorFirstAssignFieldByClass.remove(className);
+        } else {
+            ctorFirstAssignFieldByClass.put(className, fieldName);
+            ctorFieldAssignmentsStatic.put(className, fieldName);
+        }
+    }
+
+    /**
+     * R450 (2026-08-10): read the leaf name of the ctor's
+     * first field-like Assign target for the given C++
+     * class, or {@code null} when no ctor has been seen
+     * yet, when the className does not match, or when the
+     * ctor's first statement was not a field-like Assign.
+     * Used by the R450 destructor-arg rewrite in
+     * {@code DeclarationTranslator} to map a
+     * {@code COMMAND_ARG3_0} (or similar macro-named)
+     * TacConst in the dtor's sink call to the same
+     * {@code fieldName} as the ctor's first Assign target.
+     *
+     * <p>This checks the per-build map first (fast
+     * path when the ctor and dtor live in the same TU
+     * — the typical R5.D cross-TU FuncPtr test shape),
+     * then falls through to the static
+     * {@link #ctorFieldAssignmentsStatic} cache (which
+     * persists across {@link TacBuilder#build} calls)
+     * when the ctor and dtor live in different TUs
+     * (the typical R450 CWE-78 _84 shape: 84a.cpp +
+     * 84_bad.cpp). The per-build map is reset at the
+     * start of every build, so without the static
+     * fallback the cross-TU link would be lost.</p>
+     */
+    public String getCtorFirstAssignField(String className) {
+        if (className == null || className.isEmpty()) return null;
+        String v = ctorFirstAssignFieldByClass.get(className);
+        if (v != null) return v;
+        return ctorFieldAssignmentsStatic.get(className);
+    }
+
+    /**
+     * R450 (2026-08-10): test-only entry point that
+     * clears the JVM-wide ctor-field-assignments
+     * cache. The cache lives for the JVM lifetime in
+     * production (correct because the className →
+     * fieldName mapping is a class-level constant),
+     * but unit tests that load multiple TUs in
+     * sequence need a fresh start. Mirrors the R89
+     * {@link #resetClassStack()} and
+     * {@link #resetClassFieldAssignments()} pattern.
+     */
+    public static void resetCtorFieldAssignmentsStatic() {
+        ctorFieldAssignmentsStatic.clear();
+    }
+
+    /**
+     * R450 (2026-08-10): clear the
+     * {@link #ctorFirstAssignFieldByClass} map. Called by
+     * the {@link TacBuilder} reset path so that a stale
+     * entry from a prior build (e.g. a test that calls
+     * {@code build(tu)} twice on the same
+     * {@link TacBuilder} instance) does not corrupt the
+     * new TU's class-field map. Mirrors the R89
+     * {@link #resetClassStack()} and R150 {@code resetClassStack}
+     * contract.
+     */
+    public void resetClassFieldAssignments() {
+        ctorFirstAssignFieldByClass.clear();
+    }
+
+    // ---------------------------------------------------------------- blocks
+
+    public boolean hasCurrentBlock() { return currentBlock != null; }
+    public TacBasicBlock currentBlock() { return currentBlock; }
+
+    /** Generate a fresh unique label inside the current function. */
+    public String newLabel(String hint) {
+        Objects.requireNonNull(hint, "hint");
+        if (currentFunction == null) {
+            throw new IllegalStateException("newLabel outside a function");
+        }
+        String safe = hint.replaceAll("[^A-Za-z0-9_]", "_");
+        if (safe.isEmpty()) safe = "L";
+        String candidate;
+        do {
+            candidate = safe + "_" + (++labelCounter);
+        } while (currentFunction.hasBlock(candidate));
+        return candidate;
+    }
+
+    public void emit(TacInstruction ins) {
+        Objects.requireNonNull(ins, "ins");
+        if (currentBlock == null) {
+            addDiagnostic("orphaned TAC instruction (no current block): " + ins);
+            return;
+        }
+        currentBlock.appendInstruction(ins);
+        // R178 — auto-derive the source location from the
+        // currently-entered AST node (the enclosing
+        // statement / expression). Pre-R178 this
+        // delegation didn't exist: only the explicit
+        // {@code ctx.emit(ins, loc)} and
+        // {@code ctx.emitFromAst(ins, astNode)} overloads
+        // recorded a location, and the dispatch's
+        // {@code stamp(stmt)} post-pass was broken for
+        // control-flow statements because by then the
+        // block had been sealed. With R178, synthesized
+        // instructions inside {@code translateIf} /
+        // {@code translateWhile} / {@code translateFor}
+        // (Branch + Goto) and inside expression
+        // translators pick up the enclosing AST node's
+        // location automatically.
+        //
+        // R178 — auto-derive the source location from the
+        // currently-entered AST node (the enclosing
+        // statement / expression). Pre-R178 this
+        // delegation didn't exist: only the explicit
+        // {@code ctx.emit(ins, loc)} and
+        // {@code ctx.emitFromAst(ins, astNode)} overloads
+        // recorded a location, and the dispatch's
+        // {@code stamp(stmt)} post-pass was broken for
+        // control-flow statements because by then the
+        // block had been sealed. With R178, synthesized
+        // instructions inside {@code translateIf} /
+        // {@code translateWhile} / {@code translateFor}
+        // (Branch + Goto) and inside expression
+        // translators pick up the enclosing AST node's
+        // location automatically.
+        //
+        // R178.x perf: avoid {@code sourceMap().instructions()}
+        // because that returns a fresh
+        // {@code Collections.unmodifiableMap(instLocs)}
+        // wrapper on every call — allocating per emit
+        // in tight loops added ~18% on the R172
+        // corpus. We only do the more expensive
+        // {@code fromAst} work when the AST has a
+        // real file location; the rare dup-record
+        // case (an instruction already has a loc
+        // because some 2-arg emit path got there
+        // first) is harmless because
+        // {@code recordInstruction} just overwrites
+        // and the explicit loc wins anyway.
+        if (!astStack.isEmpty()) {
+            IASTNode ast = astStack.peek();
+            if (ast != null && ast.getFileLocation() != null) {
+                SourceLocation loc = org.fathom.tac.ir.SourceMap.fromAst(ast);
+                if (loc != null) {
+                    program.sourceMap().recordInstruction(ins, loc);
+                }
+            }
+        } else {
+            // R609: a backend without a CDT AST pushes the location of
+            // the construct it is lowering onto the backend-neutral
+            // stack.  This is what gives the shared helpers (gep /
+            // load / store / alloca) a location on that backend — they
+            // all funnel through this single-argument emit.
+            SourceLocation loc = currentLocation();
+            if (loc != null) {
+                program.sourceMap().recordInstruction(ins, loc);
+            }
+        }
+        // R37: terminator instructions carry their target
+        // labels in the instruction text, but the
+        // CFG predecessor/successor lists live in
+        // TacBasicBlock/TacFunction and need to be kept in
+        // sync. Without this hook, the only place that
+        // would call wire() is sealCurrentBlock(), which
+        // always wires the *current* block to the new
+        // block — wrong for Branch (whose second target
+        // belongs to a sibling) and wrong for the second
+        // sealCurrentBlock after a Branch (which would
+        // wire the first branch's then-block to the else
+        // block). The target block may not exist yet
+        // (translators emit Branch/Goto before opening
+        // the target block), so we enqueue the wire and
+        // drain it inside sealCurrentBlock when the
+        // target block is actually created.
+        if (ins instanceof TacInstruction.Branch br) {
+            pendingWire(br.trueLabel());
+            pendingWire(br.falseLabel());
+        } else if (ins instanceof TacInstruction.Goto gt) {
+            pendingWire(gt.target());
+        } else if (ins instanceof TacInstruction.Switch sw) {
+            // R454 (2026-08-10): wire the Switch's
+            // defaultLabel and every case label so the
+            // target blocks' predecessor lists include the
+            // dispatch block. Without this, the
+            // CWE-190/191 fscanf 15/31 family
+            // (switch(6) / switch(7) wrapping a fscanf
+            // and a binary op) silently drops the cross-
+            // block fscanf-in-case-body / binop-in-other-
+            // case-body link: the binop's block has no
+            // predecessors in its predecessor list, the
+            // R441 BFS noCallBetweenDefAndUse returns true
+            // (no call seen), the R33 operandsConstAndSafe
+            // short-circuit suppresses the BAD finding
+            // (the const-fold trusts data_1=0 from the
+            // entry block, missing the fscanf over-write
+            // in the case_body_2 block), and the BAD case
+            // is silently dropped to FN.
+            pendingWire(sw.defaultLabel());
+            for (TacInstruction.Case c : sw.cases()) {
+                pendingWire(c.label());
+            }
+        }
+    }
+
+    /**
+     * R178 — push an AST node onto the source-location
+     * stack so the next {@link #emit(TacInstruction)} call
+     * records the AST node's location for the emitted
+     * instruction. The caller is expected to pair each
+     * {@code pushAstNode} with a matching
+     * {@link #popAstNode}, e.g. via
+     * {@link #withAstNode(IASTNode, Runnable)}.
+     */
+    public void pushAstNode(IASTNode node) {
+        if (node != null) astStack.push(node);
+    }
+
+    // ------------------------------------------------------------------
+    // R609: backend-neutral source locations
+    // ------------------------------------------------------------------
+
+    /**
+     * R609: push the location of the construct that is about to be
+     * lowered.  Every instruction emitted until the matching
+     * {@link #popLocation()} is recorded with this location.
+     *
+     * <p>A {@code null} location inherits the enclosing one, which
+     * mirrors the CDT behaviour where {@link #pushAstNode(null)} is a
+     * no-op and the enclosing statement stays the fall-back.  The push
+     * is always balanced by a pop, so the stack depth stays in sync
+     * even for constructs that carry no location of their own.</p>
+     */
+    public void pushLocation(SourceLocation loc) {
+        SourceLocation effective = loc != null ? loc : currentLocation();
+        locationStack.push(Optional.ofNullable(effective));
+    }
+
+    /**
+     * R609: pop the location pushed by {@link #pushLocation}.  Safe to
+     * call when the stack is empty (no-op).
+     */
+    public void popLocation() {
+        if (!locationStack.isEmpty()) locationStack.pop();
+    }
+
+    /**
+     * R609: the location in scope, or {@code null} when there is none.
+     */
+    public SourceLocation currentLocation() {
+        Optional<SourceLocation> top = locationStack.peek();
+        return top == null ? null : top.orElse(null);
+    }
+
+    /**
+     * R178 — pop the most recently pushed AST node. Safe
+     * to call when the stack is empty (no-op).
+     */
+    public void popAstNode() {
+        if (!astStack.isEmpty()) astStack.pop();
+    }
+
+    /**
+     * R178 — current AST node (top of the stack) or
+     * {@code null} if none. Used by
+     * {@link #emit(TacInstruction)} to derive source
+     * locations.
+     */
+    public IASTNode currentAstNode() {
+        return astStack.peek();
+    }
+
+    /**
+     * R178 — convenience scope: push {@code node},
+     * run {@code body}, pop. Use this when a translator
+     * wants every instruction emitted inside {@code body}
+     * tagged with {@code node}'s source location.
+     */
+    public void withAstNode(IASTNode node, Runnable body) {
+        pushAstNode(node);
+        try {
+            body.run();
+        } finally {
+            popAstNode();
+        }
+    }
+
+    /**
+     * R607: labels of blocks whose def state has already been seeded
+     * (see {@link #seedBlockDefs}). A block that gains a NEW
+     * predecessor after it was seeded is a loop header: its back-edge
+     * was not known when its state was computed, so the state is stale
+     * for the loop-carried variables.
+     */
+    private final Set<String> seededBlockLabels = new HashSet<>();
+
+    /**
+     * R607: labels of blocks that gained a predecessor after they were
+     * seeded — i.e. loop headers. A successor of such a block cannot
+     * inherit the loop-carried values from the header's exit snapshot
+     * (the snapshot predates the loop body), so it keeps the
+     * function-level "latest definition" state instead.
+     */
+    private final Set<String> loopHeaderLabels = new HashSet<>();
+
+    /** R607: record a CFG edge and notice back-edges into already-seeded blocks. */
+    private void wireEdge(String fromLabel, String toLabel) {
+        currentFunction.wire(fromLabel, toLabel);
+        if (seededBlockLabels.contains(toLabel)) {
+            // A new predecessor appeared in a block whose state was
+            // already computed — this is a loop back-edge.
+            loopHeaderLabels.add(toLabel);
+        }
+    }
+    /** R37: add currentBlock→target to the CFG. If the
+     *  target block doesn't exist yet (it's a forward
+     *  reference to a block the translator will open
+     *  later), enqueue the wire and let
+     *  {@link #sealCurrentBlock} drain it when the
+     *  target is created. */
+    private void pendingWire(String target) {
+        if (currentFunction == null || currentBlock == null) return;
+        String from = currentBlock.label();
+        if (currentFunction.hasBlock(target)) {
+            wireEdge(from, target);
+        } else {
+            pendingWires.add(new PendingWire(from, target));
+        }
+    }
+
+    /**
+     * Emit an instruction and record its source location in the program's
+     * source map. The {@code loc} may be {@code null} in which case this
+     * behaves like {@link #emit(TacInstruction)}.
+     */
+    public void emit(TacInstruction ins, SourceLocation loc) {
+        emit(ins);
+        if (loc != null && ins != null) {
+            program.sourceMap().recordInstruction(ins, loc);
+        }
+    }
+
+    /**
+     * Convenience: emit {@code ins} and record the source location of
+     * {@code astNode} (may be {@code null} if the AST node has no file
+     * location).
+     */
+    public void emitFromAst(TacInstruction ins, org.eclipse.cdt.core.dom.ast.IASTNode astNode) {
+        emit(ins, org.fathom.tac.ir.SourceMap.fromAst(astNode));
+    }
+
+    /**
+     * Record the source location of an SSA variable (typically the
+     * definition site). Callers should invoke this right after creating
+     * the variable so the location survives function-exit.
+     */
+    public void recordVariableLocation(TacOperand.TacVar v, SourceLocation loc) {
+        if (v != null && loc != null) program.sourceMap().recordVariable(v, loc);
+    }
+
+    public void recordVariableLocation(TacOperand.TacVar v, org.eclipse.cdt.core.dom.ast.IASTNode astNode) {
+        recordVariableLocation(v, org.fathom.tac.ir.SourceMap.fromAst(astNode));
+    }
+
+    /** Record the source location of a function declaration. */
+    public void recordFunctionLocation(String name, org.eclipse.cdt.core.dom.ast.IASTNode astNode) {
+        if (name != null) program.sourceMap().recordFunction(name, org.fathom.tac.ir.SourceMap.fromAst(astNode));
+    }
+
+    /**
+     * R608: record the source location of a function declaration from a
+     * backend-neutral location. The Clang frontend has no CDT AST node
+     * to hand over, so it passes the location it recovered from the
+     * sidecar's AST instead.
+     */
+    public void recordFunctionLocation(String name, SourceLocation loc) {
+        if (name != null && loc != null) program.sourceMap().recordFunction(name, loc);
+    }
+
+    /** Record the source location of a global-variable declaration. */
+    public void recordGlobalLocation(String name, org.eclipse.cdt.core.dom.ast.IASTNode astNode) {
+        if (name != null) program.sourceMap().recordGlobal(name, org.fathom.tac.ir.SourceMap.fromAst(astNode));
+    }
+
+    /**
+     * R608: backend-neutral overload of
+     * {@link #recordGlobalLocation(String, org.eclipse.cdt.core.dom.ast.IASTNode)}.
+     */
+    public void recordGlobalLocation(String name, SourceLocation loc) {
+        if (name != null && loc != null) program.sourceMap().recordGlobal(name, loc);
+    }
+
+    public void emitLabel(String label) { emit(new TacInstruction.Label(label)); }
+
+    public TacBasicBlock openNewBlock(String label) {
+        if (currentFunction == null) {
+            throw new IllegalStateException("openNewBlock outside a function");
+        }
+        TacBasicBlock block = new TacBasicBlock(label);
+        currentFunction.addBlock(block);
+        return block;
+    }
+
+    public void setCurrentBlock(TacBasicBlock block) {
+        Objects.requireNonNull(block, "block");
+        if (currentFunction == null || !currentFunction.hasBlock(block.label())) {
+            throw new IllegalArgumentException(
+                    "Block " + block.label() + " is not part of the current function");
+        }
+        currentBlock = block;
+    }
+
+    public void wire(String fromLabel, String toLabel) {
+        if (currentFunction == null) {
+            throw new IllegalStateException("wire outside a function");
+        }
+        currentFunction.wire(fromLabel, toLabel);
+    }
+
+    /**
+     * Mark the current block as terminated and open a new block with the
+     * given label. The new block becomes current.
+     *
+     * <p>R37: this method no longer auto-wires current→newLabel.
+     * {@link #emit} wires terminator instructions (Branch,
+     * Goto) so the CFG already reflects the real control
+     * flow. Auto-wiring here would add spurious edges (e.g.
+     * thenLabel→elseLabel for an if/else). The Phi-insertion
+     * pass here still runs because the merge block may have
+     * predecessors whose exit-defs differ.</p>
+     */
+    public TacBasicBlock sealCurrentBlock(String newLabel) {
+        TacBasicBlock exit = openNewBlock(newLabel);
+        // R37: drain pendingWires that target the new
+        // block (the emit() that produced them ran before
+        // the target block existed). The CFG must reflect
+        // those forward edges before the merge can use
+        // them. R37.x: insertPhiNodes is disabled — the
+        // first pass introduced a leak where if-then
+        // block-local defs of vars (e.g. `data_2 = "hello"`)
+        // surfaced in if-else's lookup of the same name
+        // (e.g. `printLine(data)` resolved to data_2
+        // instead of entry's data_1) because the per-block
+        // currentDefs map was function-level-monotonic.
+        // The merge Phi's two incoming edges both pointed
+        // at the same data_2, and downstream checkers
+        // either suppressed bad findings or lost the sink.
+        // We keep the wire fix and the blockExitDefs /
+        // currentDefs bookkeeping (used by future R38+ work
+        // on per-block SSA) but do not emit Phi nodes yet.
+        //
+        // R607: the leak is fixed at the source — currentDefs
+        // is now the CURRENT BLOCK's visible def state, seeded
+        // from the block's CFG predecessors (see seedBlockDefs).
+        // A branch's predecessor is the block that branched, not
+        // the sibling branch that was translated just before it,
+        // so a block-local def can no longer leak sideways. With
+        // the leak gone the merge Phi is well-defined and is
+        // emitted again.
+        if (currentFunction != null) {
+            pendingWires.removeIf(pw -> {
+                if (pw.toLabel().equals(newLabel)) {
+                    wireEdge(pw.fromLabel(), newLabel);
+                    return true;
+                }
+                return false;
+            });
+        }
+        // Snapshot the block we are leaving: this is the def state
+        // visible at its exit, and it is what its successors inherit.
+        if (currentBlock != null) {
+            blockExitDefs.put(currentBlock.label(),
+                    new LinkedHashMap<>(currentDefs));
+        }
+        currentBlock = exit;
+        // R607: seed the new block's def state from its predecessors
+        // and emit a Phi for every variable whose incoming
+        // definitions disagree.
+        seedBlockDefs(exit);
+        return exit;
+    }
+
+    /**
+     * R607: seed a freshly-opened block's visible def state from its
+     * CFG predecessors, emitting a {@link TacInstruction.Phi} for every
+     * variable whose incoming definitions disagree.
+     *
+     * <p>This is what makes an {@code if}/{@code else} merge carry the
+     * right value. Before R607 the merge block simply inherited the
+     * function-level version map, so the value of a variable assigned
+     * in <em>both</em> arms was whichever arm happened to be lowered
+     * last — the other arm's value was silently dropped.</p>
+     *
+     * <p>A variable whose predecessors all agree needs no Phi; one
+     * whose predecessors disagree gets a Phi with one incoming per
+     * predecessor that defined it. A variable defined on only some of
+     * the paths keeps the definition it has (the pre-R607 behaviour)
+     * rather than growing a one-armed Phi.</p>
+     */
+    private void seedBlockDefs(TacBasicBlock block) {
+        if (block == null || currentFunction == null) return;
+        List<String> preds = block.predecessors();
+        if (preds.isEmpty()) {
+            // The entry block: keep the parameter state.
+            seededBlockLabels.add(block.label());
+            return;
+        }
+        // R607: a predecessor that is a loop header has a stale exit
+        // snapshot — it was taken before the loop body ran, so it does
+        // not carry the loop-carried values. A successor of a loop
+        // header therefore keeps the function-level "latest
+        // definition" state (the pre-R607 behaviour) instead of
+        // inheriting a stale snapshot.
+        for (String p : preds) {
+            if (loopHeaderLabels.contains(p)) {
+                seededBlockLabels.add(block.label());
+                return;
+            }
+        }
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (String p : preds) {
+            Map<String, TacOperand.TacVar> d = blockExitDefs.get(p);
+            if (d != null) names.addAll(d.keySet());
+        }
+        if (names.isEmpty()) {
+            seededBlockLabels.add(block.label());
+            return;
+        }
+
+        Map<String, TacOperand.TacVar> seeded = new LinkedHashMap<>();
+        List<TacInstruction> phis = new ArrayList<>();
+        for (String name : names) {
+            List<TacInstruction.Phi.Incoming> incoming = new ArrayList<>();
+            TacOperand.TacVar first = null;
+            boolean differ = false;
+            for (String p : preds) {
+                Map<String, TacOperand.TacVar> d = blockExitDefs.get(p);
+                TacOperand.TacVar src = (d == null) ? null : d.get(name);
+                if (src == null) continue;
+                incoming.add(new TacInstruction.Phi.Incoming(p, src));
+                if (first == null) {
+                    first = src;
+                } else if (!first.equals(src)) {
+                    differ = true;
+                }
+            }
+            if (incoming.isEmpty()) continue;
+            if (!differ) {
+                // Every predecessor agrees — no merge needed.
+                seeded.put(name, first);
+                continue;
+            }
+            TacType type = (first.type() != null) ? first.type() : TacType.UNKNOWN;
+            TacOperand.TacVar phiVar = freshVersion(name, type);
+            phis.add(new TacInstruction.Phi(phiVar, incoming));
+            seeded.put(name, phiVar);
+        }
+        if (!phis.isEmpty()) {
+            // The Phis belong at the very top of the block.
+            List<TacInstruction> existing = block.instructions();
+            List<TacInstruction> merged = new ArrayList<>(phis.size() + existing.size());
+            merged.addAll(phis);
+            merged.addAll(existing);
+            block.replaceInstructions(merged);
+        }
+        currentDefs.clear();
+        currentDefs.putAll(seeded);
+        seededBlockLabels.add(block.label());
+    }
+
+    // ---------------------------------------------------------------- scopes
+
+    public void enterScope() { scopes.push(new Scope()); }
+
+    /**
+     * R607: declare a NEW variable (or a declaration that SHADOWS an
+     * outer variable of the same name).
+     *
+     * <p>A declaration always mints a fresh SSA version. It used to
+     * reuse the currently visible version of the name, which was
+     * wrong the moment the name was already defined:</p>
+     *
+     * <pre>{@code
+     * int data;          // data_1
+     * ...
+     * int data = dataCopy;   // SHADOWS the outer `data`
+     * }</pre>
+     *
+     * <p>Reusing the visible version gave the inner declaration the
+     * SAME (name, version) pair as the outer one, so the function had
+     * TWO definitions of {@code data_3}: the merge {@link
+     * TacInstruction.Phi} and the shadowing {@link
+     * TacInstruction.Assign}. A def-chain walker that matches
+     * definitions by (name, version) then sees a cycle —
+     * {@code data_3 -> dataCopy_0 -> data_3} — and recurses until the
+     * stack overflows.</p>
+     *
+     * <p>When the name is already visible, the outer binding is
+     * recorded in the current scope so {@link #exitScope()} can
+     * restore it: after the block ends, the outer variable is visible
+     * again.</p>
+     */
+    public TacOperand.TacVar declareVariable(String name, TacType type) {
+        Scope s = scopes.peek();
+        if (s != null) {
+            TacOperand.TacVar visible = currentDefs.get(name);
+            if (visible != null) {
+                // Save the OUTER binding only once per name: a second
+                // shadowing declaration inside the same scope must
+                // still restore the original outer binding.
+                s.shadowedBindings.putIfAbsent(name, visible);
+            }
+        }
+        return freshVersion(name, type);
+    }
+
+    public void exitScope() {
+        if (scopes.isEmpty()) {
+            throw new IllegalStateException("exitScope called with no open scope");
+        }
+        Scope closed = scopes.pop();
+        // R607: restore the bindings this scope shadowed, so the
+        // outer variable becomes visible again after the block. Only
+        // SHADOWED names are restored — every other name keeps the
+        // definition it had at the end of the block.
+        for (var e : closed.shadowedBindings.entrySet()) {
+            currentDefs.put(e.getKey(), e.getValue());
+        }
+        // R37: the lexical scope bookkeeping (s.bindings /
+        // s.outerVersions) is still popped here, but we no
+        // longer roll back the function-level {@code versions}
+        // map. SSA versions are a function-level concept —
+        // they should monotonically increase across the
+        // whole function. Rolling back here caused the
+        // R37 Phi pass to see {@code prev=0} for a var that
+        // was bumped to {@code 1} inside a then-block,
+        // which then generated a duplicate-versioned Phi
+        // target. The old behaviour only worked because
+        // no merge block cared about the post-scope
+        // version; with Phi insertion, the merge block
+        // does, and the rollback is a real bug.
+        //
+        // If a future pass needs the lexical-shadow
+        // semantics (e.g. a goto into a nested block
+        // redeclaring a name), the per-scope data is
+        // still available via {@code closed.outerVersions}
+        // / {@code closed.bindings}; we just no longer
+        // touch the function-level {@code versions} map.
+        // (No current call site reads those structures
+        // after pop, so this is safe for now.)
+    }
+
+    // ---------------------------------------------------------------- SSA
+
+    public TacOperand.TacVar currentVersion(String name, TacType type) {
+        // R607: the visible definition of a name comes from the CURRENT
+        // block's def state — which is seeded from the block's CFG
+        // predecessors (see seedBlockDefs) — and not from the
+        // function-level version map.
+        //
+        // The function-level map is what made a block-local definition
+        // leak into a sibling branch: after `if (c) { data = "x"; }`,
+        // the else-branch's lookup of `data` returned the then-branch's
+        // `data_2` instead of the entry block's `data_1`. That leak is
+        // exactly what made the merge Phi's two incoming edges point at
+        // the same value (and the R37 Phi pass was therefore disabled).
+        TacOperand.TacVar known = currentDefs.get(name);
+        if (known != null) {
+            return new TacOperand.TacVar(name, known.version(), type);
+        }
+        Integer v = versions.get(name);
+        boolean isNew = (v == null);
+        if (isNew) { v = 0; versions.put(name, v); }
+        TacOperand.TacVar tv = new TacOperand.TacVar(name, v, type);
+        // R37: when currentVersion establishes a fresh
+        // version (i.e. the caller is the first to mention
+        // this name in the function — e.g. a local scalar
+        // declaration like `int data = -1;` which uses
+        // currentVersion rather than freshVersion), record
+        // the def in currentDefs. Without this hook the
+        // exit-defs snapshot in sealCurrentBlock would miss
+        // those vars, and the merge Phi would not see
+        // the path's def.
+        if (isNew) currentDefs.put(name, tv);
+        return tv;
+    }
+
+    public TacOperand.TacVar currentVersion(String name, org.eclipse.cdt.core.dom.ast.IType legacyIType) {
+        return currentVersion(name, typeMapper.fromCDTType(legacyIType));
+    }
+
+    /**
+     * Record the declared type for a source-level name. Called by
+     * the DeclarationTranslator after it has resolved the
+     * full declarator type (which may include array sizes that
+     * the plain type mapper cannot recover).
+     */
+    public void recordDeclaredType(String name, org.fathom.tac.ir.TacType type) {
+        if (name != null && type != null) {
+            declaredTypes.put(name, type);
+        }
+    }
+
+    /**
+     * Look up the declared type for a source-level name, or null
+     * if not recorded.
+     */
+    public org.fathom.tac.ir.TacType declaredType(String name) {
+        return name == null ? null : declaredTypes.get(name);
+    }
+
+    // --------------------------------------------------------------- R134 enums
+
+    /**
+     * R134: record an {@link org.fathom.tac.ir.EnumDeclInfo} in the
+     * side table. Called by {@link DeclarationTranslator#translateEnum}
+     * once per enum declaration. If a decl with the same name was
+     * already recorded (e.g. a forward decl followed by a full decl
+     * in the same TU), the later call overwrites the earlier one
+     * — the same precedence rule as {@code declaredTypes} for
+     * ordinary var decls.
+     */
+    public void recordEnumDecl(org.fathom.tac.ir.EnumDeclInfo info) {
+        if (info == null) return;
+        enumDecls.put(info.name(), info);
+    }
+
+    /**
+     * R134: look up an enum declaration by enum name, or null if
+     * not recorded.
+     */
+    public org.fathom.tac.ir.EnumDeclInfo enumDecl(String name) {
+        return name == null ? null : enumDecls.get(name);
+    }
+
+    /**
+     * R134: a read-only view of every enum decl in this TU, in
+     * declaration order. Used by {@code MixedEnumsChecker} (R134)
+     * to cross-check a tagged var's enum name against the
+     * registered decls.
+     */
+    public java.util.Collection<org.fathom.tac.ir.EnumDeclInfo> enumDecls() {
+        return java.util.Collections.unmodifiableCollection(enumDecls.values());
+    }
+
+    /**
+     * R134: tag a {@link TacOperand.TacVar} with the name of the
+     * enum it is being treated as. Subsequent calls with the same
+     * {@code enumName} for the same var are idempotent; calls with
+     * a different {@code enumName} are recorded too (a single
+     * var can in principle be tagged with multiple enum names —
+     * that is exactly the MIXED_ENUMS condition the new checker
+     * looks for). Also records the tag on the current
+     * {@link TacFunction} so it survives past the per-build
+     * lifetime and is reachable from the
+     * {@link org.fathom.dfa.analyze.DfaChecker}-side consumer.
+     *
+     * <p>Uses {@link TacOperand.TacVar#toString()} as the
+     * side-table key (see {@link #enumVarTags} for the
+     * rationale). The function-level mirror
+     * ({@link TacFunction#recordEnumTag}) uses the same
+     * toString-based key.</p>
+     */
+    public void tagEnumRef(TacOperand.TacVar var, String enumName) {
+        if (var == null || enumName == null || enumName.isEmpty()) return;
+        String key = var.toString();
+        String existing = enumVarTags.get(key);
+        if (existing == null) {
+            enumVarTags.put(key, enumName);
+        } else if (!existing.equals(enumName)) {
+            enumVarTags.put(key, mixedKey(existing, enumName));
+        }
+        // Mirror onto the current function so the per-TacFunction
+        // accessor is authoritative for the checker.
+        TacFunction fn = currentFunction;
+        if (fn != null) {
+            fn.recordEnumTag(var, enumName);
+        }
+    }
+
+    /**
+     * R134: read the enum-name tag for a {@link TacOperand.TacVar}.
+     * Returns {@code null} if the var has no enum tag. The returned
+     * value is either a plain enum name, or a {@code "MIXED:a+b"}
+     * sentinel when the var has been tagged with two different
+     * enum names (the MIXED_ENUMS case). Use {@link #enumTagSet}
+     * for the full set.
+     */
+    public String enumTag(TacOperand.TacVar var) {
+        return var == null ? null : enumVarTags.get(var.toString());
+    }
+
+    /**
+     * R134: read the full set of enum names a var has been tagged
+     * with (deduplicated, no {@code MIXED:} sentinel). Returns an
+     * empty set if the var has no enum tag.
+     */
+    public java.util.Set<String> enumTagSet(TacOperand.TacVar var) {
+        if (var == null) return java.util.Collections.emptySet();
+        String tag = enumVarTags.get(var.toString());
+        if (tag == null) return java.util.Collections.emptySet();
+        if (tag.startsWith("MIXED:")) {
+            String rest = tag.substring("MIXED:".length());
+            return new java.util.LinkedHashSet<>(java.util.Arrays.asList(rest.split("\\+")));
+        }
+        return java.util.Collections.singleton(tag);
+    }
+
+    /** R134: deterministic "MIXED:a+b" key (a, b sorted alphabetically). */
+    private static String mixedKey(String a, String b) {
+        if (a.compareTo(b) <= 0) return "MIXED:" + a + "+" + b;
+        return "MIXED:" + b + "+" + a;
+    }
+
+    /**
+     * R134: program-level enum tag registration for tags that
+     * were created before any function was entered (i.e. for
+     * file-scope enum declarations whose TacVars never make
+     * it into a function block — {@code ctx.emit} is a no-op
+     * when there is no current block). Mirrors the
+     * function-level side table to the {@link TacProgram} so
+     * the {@code MixedEnumsChecker} can see them as part of
+     * the "global" tag set. Idempotent; same MIXED-key
+     * sentinel as {@link TacFunction#recordEnumTag}.
+     */
+    public void recordProgramEnumTag(TacOperand.TacVar var, String enumName) {
+        if (var == null || enumName == null || enumName.isEmpty()) return;
+        if (program == null) return;
+        program.recordEnumTag(var, enumName);
+    }
+
+    /**
+     * R132: record a {@link org.fathom.tac.ir.LoopInfo} for
+     * the loop currently being lowered. Routes to the
+     * active function's per-loop side-table
+     * ({@link TacFunction#recordLoop}) so downstream
+     * loop-bound analysers can read the structural
+     * information without re-walking the CFG. The
+     * translator should call this AFTER the loop's exit
+     * block has been sealed so the labels in the entry
+     * are stable.
+     */
+    public void recordLoop(org.fathom.tac.ir.LoopInfo info) {
+        if (info == null) return;
+        if (currentFunction != null) {
+            currentFunction.recordLoop(info);
+        }
+    }
+
+    public TacOperand.TacVar freshVersion(String name, TacType type) {
+        Integer prev = versions.get(name);
+        int next = (prev == null ? -1 : prev) + 1;
+        versions.put(name, next);
+        TacOperand.TacVar tv = new TacOperand.TacVar(name, next, type);
+        // R37: every freshVersion is a new def; record it
+        // so insertPhiNodes can build a Phi at the next
+        // merge block.
+        currentDefs.put(name, tv);
+        if (Boolean.getBoolean("fathom.dumpPhi")) {
+            System.err.println("[freshVersion] " + name + " prev=" + prev
+                    + " next=" + next + " tv=" + tv
+                    + " after versions=" + versions.get(name));
+        }
+        Scope s = scopes.peek();
+        if (s != null && !s.bindings.containsKey(name)) {
+            s.outerVersions.put(name, next - 1);
+            s.bindings.put(name, next);
+        }
+        return tv;
+    }
+
+    public TacOperand.TacVar freshVersion(String name, org.eclipse.cdt.core.dom.ast.IType legacyIType) {
+        return freshVersion(name, typeMapper.fromCDTType(legacyIType));
+    }
+
+    public int currentVersionNumber(String name) {
+        return versions.getOrDefault(name, -1);
+    }
+
+    // ---------------------------------------------------------------- memory
+
+    public TacOperand.TacVar alloca(TacType type, String name, int alignment) {
+        if (type == null) throw new IllegalArgumentException("type");
+        TacOperand.TacVar ptr = freshVersion(name, new TacType.Pointer(type));
+        emit(new TacInstruction.Alloca(ptr, type, name, alignment, false));
+        return ptr;
+    }
+
+    public TacOperand.TacVar alloca(TacType type, String name) {
+        return alloca(type, name, 0);
+    }
+
+    public TacOperand load(TacOperand address, TacType loadedType) {
+        if (address == null) throw new IllegalArgumentException("address");
+        TacOperand.TacVar dst = freshVersion("load", loadedType);
+        emit(new TacInstruction.Load(dst, address));
+        return dst;
+    }
+
+    public void store(TacOperand address, TacOperand value) {
+        if (address == null) throw new IllegalArgumentException("address");
+        if (value == null) {
+            addDiagnostic("store: skipped (null value operand)");
+            return;
+        }
+        emit(new TacInstruction.Store(address, value));
+    }
+
+    public TacOperand.TacVar gep(TacOperand base, List<TacOperand> indices, TacType resultType) {
+        if (base == null) throw new IllegalArgumentException("base");
+        if (indices == null || indices.isEmpty()) {
+            throw new IllegalArgumentException("indices must be non-empty");
+        }
+        TacOperand.TacVar dst = freshVersion("gep", resultType);
+        emit(new TacInstruction.GetElementPtr(dst, base, indices, resultType));
+        return dst;
+    }
+
+    public TacOperand.TacVar extractValue(TacOperand aggregate, List<Integer> indices, TacType elementType) {
+        if (aggregate == null) throw new IllegalArgumentException("aggregate");
+        if (indices == null || indices.isEmpty()) {
+            throw new IllegalArgumentException("indices must be non-empty");
+        }
+        TacOperand.TacVar dst = freshVersion("extract", elementType);
+        emit(new TacInstruction.ExtractValue(dst, aggregate, indices));
+        return dst;
+    }
+
+    public TacOperand.TacVar insertValue(TacOperand aggregate, TacOperand value,
+                                        List<Integer> indices, TacType aggregateType) {
+        if (aggregate == null) throw new IllegalArgumentException("aggregate");
+        if (value == null) throw new IllegalArgumentException("value");
+        if (indices == null || indices.isEmpty()) {
+            throw new IllegalArgumentException("indices must be non-empty");
+        }
+        TacOperand.TacVar dst = freshVersion("insert", aggregateType);
+        emit(new TacInstruction.InsertValue(dst, aggregate, value, indices));
+        return dst;
+    }
+
+    /**
+     * R607: resolve a field's ordinal position inside its owning struct.
+     * Falls back to {@code 0} when the aggregate's layout is unknown
+     * (anonymous unions, unresolved struct types, C++ inherited fields).
+     */
+    private int resolveFieldOrdinal(TacOperand aggregate, TacType aggregateType,
+                                    String field) {
+        TacType t = (aggregate != null && aggregate.type() != null) ? aggregate.type() : aggregateType;
+        int idx = typeMapper.fieldOrdinalOf(t, field);
+        return idx < 0 ? 0 : idx;
+    }
+
+    public TacOperand.TacVar insertField(TacOperand aggregate, String field,
+                                        TacOperand value, TacType aggregateType) {
+        int ordinal = resolveFieldOrdinal(aggregate, aggregateType, field);
+        emitComment("insertField " + field + " ordinal " + ordinal);
+        return insertValue(aggregate, value, List.of(ordinal), aggregateType);
+    }
+
+    public TacOperand.TacVar loadField(TacOperand aggregate, String field, TacType fieldType) {
+        int ordinal = resolveFieldOrdinal(aggregate, null, field);
+        emitComment("loadField " + field + " ordinal " + ordinal);
+        return extractValue(aggregate, List.of(ordinal), fieldType);
+    }
+
+    public TacOperand storeField(TacOperand aggregate, String field, TacOperand value) {
+        insertField(aggregate, field, value,
+                aggregate.type() == null ? TacType.UNKNOWN : aggregate.type());
+        store(aggregate, value);
+        return value;
+    }
+
+    // ---------------------------------------------------------------- loops
+
+    public void pushLoop(String breakLabel, String continueLabel) {
+        breakLabels.push(breakLabel);
+        continueLabels.push(continueLabel);
+    }
+
+    public void popLoop() {
+        if (breakLabels.isEmpty() || continueLabels.isEmpty()) {
+            throw new IllegalStateException("popLoop with empty stacks");
+        }
+        breakLabels.pop();
+        continueLabels.pop();
+    }
+
+    public String currentBreakLabel() { return breakLabels.peek(); }
+    public String currentContinueLabel() { return continueLabels.peek(); }
+
+    // ---------------------------------------------------------------- phi
+
+    public void recordPhiSource(String mergeLabel, String name, TacOperand source) {
+        pendingPhis.computeIfAbsent(mergeLabel + "::" + name,
+                k -> new ArrayList<>()).add(new PhiEntry(name, source));
+    }
+
+    public Map<String, List<PhiEntry>> consumePhisFor(String mergeLabel) {
+        Map<String, List<PhiEntry>> result = new LinkedHashMap<>();
+        for (var it = pendingPhis.entrySet().iterator(); it.hasNext(); ) {
+            var e = it.next();
+            String key = e.getKey();
+            if (key.startsWith(mergeLabel + "::")) {
+                result.put(key.substring((mergeLabel + "::").length()), e.getValue());
+                it.remove();
+            }
+        }
+        return result;
+    }
+
+    public record PhiEntry(String name, TacOperand source) {
+        public PhiEntry {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(source, "source");
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    public void emitNop() { emit(new TacInstruction.Nop()); }
+
+    public void emitComment(String text) { emit(new TacInstruction.Comment(text)); }
+
+    private static final class Scope {
+        final Map<String, Integer> bindings = new HashMap<>();
+        final Map<String, Integer> outerVersions = new HashMap<>();
+        /**
+         * R607: names that this scope SHADOWED — i.e. names for which
+         * a declaration inside this scope minted a new SSA version
+         * while an outer binding was already visible. The saved
+         * outer binding is restored when the scope is exited, so the
+         * outer variable becomes visible again after the block.
+         */
+        final Map<String, TacOperand.TacVar> shadowedBindings = new LinkedHashMap<>();
+    }
+}

@@ -1,0 +1,320 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.store;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.SourceMap;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+
+/**
+ * Disk-backed implementation of {@link GlobalTACStore}.
+ *
+ * <h2>Layout</h2>
+ * <pre>
+ *   storeRoot/
+ *     index.idx                # text: one line per function
+ *     tu-0001.tacb             # binary: serialized TacProgram
+ *     tu-0002.tacb
+ * </pre>
+ */
+public final class DiskBackedGlobalTACStore implements GlobalTACStore {
+
+    private static final int DEFAULT_TU_CACHE_SIZE = 16;
+    private static final String INDEX_FILENAME = "index.idx";
+    private static final String TU_PREFIX = "tu-";
+    private static final String TU_SUFFIX = ".tacb";
+
+    private final Path storeRoot;
+    private final int tuCacheSize;
+
+    private final Map<String, IndexRow> index = new LinkedHashMap<>();
+    private final Map<Path, TUCatalogEntry> tuCache;
+    private long totalDiskBytes;
+    private TUCatalog catalog;
+
+    public DiskBackedGlobalTACStore(Path storeRoot) throws IOException {
+        this(storeRoot, DEFAULT_TU_CACHE_SIZE);
+    }
+
+    public DiskBackedGlobalTACStore(Path storeRoot, int tuCacheSize) throws IOException {
+        this.storeRoot = Objects.requireNonNull(storeRoot, "storeRoot");
+        this.tuCacheSize = Math.max(1, tuCacheSize);
+        this.tuCache = new LinkedHashMap<>(this.tuCacheSize, 0.75f, true);
+        Files.createDirectories(storeRoot);
+        loadIndex();
+    }
+
+    private void loadIndex() throws IOException {
+        Path idx = storeRoot.resolve(INDEX_FILENAME);
+        if (!Files.exists(idx)) {
+            totalDiskBytes = 0;
+            return;
+        }
+        try (BufferedReader r = Files.newBufferedReader(idx, StandardCharsets.UTF_8)) {
+            String line;
+            long total = 0;
+            while ((line = r.readLine()) != null) {
+                if (line.isBlank() || line.startsWith("#")) continue;
+                IndexRow row = IndexRow.parse(line);
+                if (row != null) {
+                    index.put(row.contentHash, row);
+                    total += row.sizeBytes;
+                }
+            }
+            totalDiskBytes = total;
+        }
+    }
+
+    private synchronized void appendIndexRow(IndexRow row) throws IOException {
+        Path idx = storeRoot.resolve(INDEX_FILENAME);
+        try (BufferedWriter w = Files.newBufferedWriter(idx, StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.APPEND)) {
+            w.write(row.serialize());
+            w.newLine();
+        }
+        index.put(row.contentHash, row);
+        totalDiskBytes += row.sizeBytes;
+    }
+
+    @Override
+    public TUCatalogEntry register(TacProgram program, String sourceFile) {
+        Objects.requireNonNull(program, "program");
+        Objects.requireNonNull(sourceFile, "sourceFile");
+        try {
+            return doRegister(program, sourceFile);
+        } catch (IOException ex) {
+            throw new RuntimeException("disk-backed register failed: " + ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public TUCatalogEntry register(IASTTranslationUnit tu, String sourceFile) {
+        TacBuilder b = new TacBuilder();
+        return register(b.build(tu), sourceFile);
+    }
+
+    private TUCatalogEntry doRegister(TacProgram program, String sourceFile) throws IOException {
+        int tuIndex = nextTUIndex();
+        Path tuFile = storeRoot.resolve(TU_PREFIX + String.format("%04d", tuIndex) + TU_SUFFIX);
+
+        byte[] data = InMemoryGlobalTACStore.serialize(
+                new TUCatalogEntry(sourceFile, program, null, 0));
+        try (var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tuFile)))) {
+            out.writeInt(data.length);
+            out.write(data);
+        }
+
+        TUCatalogEntry entry = new TUCatalogEntry(sourceFile, program, tuFile, data.length);
+
+        for (TacFunction fn : program.functions()) {
+            String hash = InMemoryGlobalTACStore.contentHash(fn);
+            // R89: symbol still keyed on bare fn.name() (see
+            // the InMemoryGlobalTACStore comment for the R89-2
+            // plan to switch to fn.qualifiedName()).
+            GlobalFunctionId id = new GlobalFunctionId("file:" + sourceFile, fn.name());
+            IndexRow row = new IndexRow(hash, id.namespace(), id.symbol(),
+                    tuFile.getFileName().toString(), data.length);
+            appendIndexRow(row);
+        }
+        cachePut(tuFile, entry);
+        catalog = null;
+        return entry;
+    }
+
+    private synchronized int nextTUIndex() {
+        int n = 0;
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(storeRoot, TU_PREFIX + "*")) {
+            for (Path p : ds) {
+                String name = p.getFileName().toString();
+                String idx = name.substring(TU_PREFIX.length(), name.length() - TU_SUFFIX.length());
+                try { n = Math.max(n, Integer.parseInt(idx) + 1); }
+                catch (NumberFormatException ignored) { }
+            }
+        } catch (IOException ex) {
+            throw new RuntimeException(ex);
+        }
+        return n;
+    }
+
+    @Override
+    public Optional<TacFunction> function(GlobalFunctionId id) {
+        IndexRow row = null;
+        for (IndexRow r : index.values()) {
+            if (r.namespace.equals(id.namespace()) && r.symbol.equals(id.symbol())) {
+                row = r;
+                break;
+            }
+        }
+        if (row == null) return Optional.empty();
+        TUCatalogEntry entry = cacheGet(row.resolveTuFile(storeRoot));
+        if (entry == null) return Optional.empty();
+        for (TacFunction fn : entry.program().functions()) {
+            if (fn.name().equals(id.symbol())) return Optional.of(fn);
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    public Optional<SourceMap> sourceMapOf(GlobalFunctionId id) {
+        IndexRow row = null;
+        for (IndexRow r : index.values()) {
+            if (r.namespace.equals(id.namespace()) && r.symbol.equals(id.symbol())) {
+                row = r;
+                break;
+            }
+        }
+        if (row == null) return Optional.empty();
+        TUCatalogEntry entry = cacheGet(row.resolveTuFile(storeRoot));
+        if (entry == null) return Optional.empty();
+        return Optional.ofNullable(entry.program()).map(TacProgram::sourceMap);
+    }
+
+    @Override
+    public Set<GlobalFunctionId> allFunctionIds() {
+        // R614: a sorted set, not a HashSet. The iteration order of
+        // this set decides the order the functions are analysed in and
+        // therefore the order the findings come out in; a HashSet
+        // makes every run produce a differently ordered report.
+        java.util.Set<GlobalFunctionId> out = new java.util.TreeSet<>(
+                java.util.Comparator.comparing(GlobalFunctionId::toString));
+        for (IndexRow r : index.values()) {
+            out.add(new GlobalFunctionId(r.namespace, r.symbol));
+        }
+        return Collections.unmodifiableSet(out);
+    }
+
+    @Override
+    public List<TUCatalogEntry> allTUs() {
+        java.util.Set<Path> seen = new java.util.HashSet<>();
+        List<TUCatalogEntry> out = new ArrayList<>();
+        for (IndexRow r : index.values()) {
+            Path tuFile = r.resolveTuFile(storeRoot);
+            if (seen.add(tuFile)) out.add(cacheGet(tuFile));
+        }
+        out.removeIf(Objects::isNull);
+        return out;
+    }
+
+    @Override
+    public Map<GlobalFunctionId, Set<GlobalFunctionId>> callGraph() {
+        GlobalTACStore inMemory = new InMemoryGlobalTACStore();
+        for (TUCatalogEntry e : allTUs()) inMemory.register(e.program(), e.sourceFile());
+        return inMemory.callGraph();
+    }
+
+    @Override
+    public TUCatalog catalog() {
+        if (catalog == null) {
+            catalog = new TUCatalog();
+            for (TUCatalogEntry e : allTUs()) {
+                for (TacFunction fn : e.program().functions()) {
+                    GlobalFunctionId id = new GlobalFunctionId("file:" + e.sourceFile(), fn.name());
+                    catalog.register(e, id);
+                }
+            }
+        }
+        return catalog;
+    }
+
+    @Override
+    public long diskBytes() { return totalDiskBytes; }
+
+    @Override
+    public void close() { tuCache.clear(); }
+
+    private TUCatalogEntry cacheGet(Path file) {
+        TUCatalogEntry cached = tuCache.get(file);
+        if (cached != null) return cached;
+        if (!Files.exists(file)) return null;
+        try {
+            byte[] data;
+            try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
+                int len = in.readInt();
+                data = new byte[len];
+                in.readFully(data);
+            }
+            TacProgram program = InMemoryGlobalTACStore.deserialize(data);
+            TUCatalogEntry entry = new TUCatalogEntry(
+                    file.getFileName().toString(), program, file, data.length);
+            cachePut(file, entry);
+            return entry;
+        } catch (IOException | ClassNotFoundException ex) {
+            throw new RuntimeException("failed to load " + file + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    private void cachePut(Path file, TUCatalogEntry entry) {
+        if (tuCache.size() >= tuCacheSize) {
+            Path oldest = tuCache.keySet().iterator().next();
+            tuCache.remove(oldest);
+        }
+        tuCache.put(file, entry);
+    }
+
+    private record IndexRow(String contentHash, String namespace, String symbol,
+                           String tuFileName, long sizeBytes) {
+        String serialize() {
+            return contentHash + "|" + escape(namespace) + "|" + escape(symbol) + "|"
+                    + tuFileName + "|" + sizeBytes;
+        }
+        Path resolveTuFile(Path root) { return root.resolve(tuFileName); }
+        static IndexRow parse(String line) {
+            try {
+                String[] parts = line.split("\\|", -1);
+                if (parts.length < 5) return null;
+                return new IndexRow(parts[0], unescape(parts[1]), unescape(parts[2]),
+                        parts[3], Long.parseLong(parts[4]));
+            } catch (Exception e) { return null; }
+        }
+    }
+
+    private static String escape(String s) {
+        return s.replace("\\", "\\\\").replace("|", "\\|");
+    }
+    private static String unescape(String s) {
+        return s.replace("\\|", "|").replace("\\\\", "\\");
+    }
+}

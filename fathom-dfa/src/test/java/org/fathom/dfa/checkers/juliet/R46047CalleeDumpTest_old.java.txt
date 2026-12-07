@@ -1,0 +1,49 @@
+/*
+ * R460-47 (2026-08-17) — diagnostic: dump the
+ * TAC for the CWE-121 s01 file 42 goodG2BSource
+ * callee to see why the Return isn't found.
+ */
+package org.fathom.dfa.checkers.juliet;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+import org.junit.jupiter.api.Test;
+
+public class R46047CalleeDumpTest {
+
+    private static final Path F42 = Paths.get(
+            "D:\\work\\tools\\testcase",
+            "Juliet_Test_Suite_v1.3_for_C_Cpp-master",
+            "C", "testcases",
+            "CWE121_Stack_Based_Buffer_Overflow", "s01",
+            "CWE121_Stack_Based_Buffer_Overflow__CWE129_connect_socket_42.c");
+
+    @Test
+    void dumpCallee() throws IOException {
+        if (!Files.isDirectory(F42.getParent())) {
+            return;
+        }
+        String rawSrc = new String(Files.readAllBytes(F42));
+        TacProgram prog = new TacBuilder()
+                .build(TacDemo.parse(rawSrc));
+        for (TacFunction fn : prog.functions()) {
+            if (fn.name() == null) continue;
+            if (fn.name().contains("goodG2BSource")
+                    || fn.name().endsWith("goodG2BSource")) {
+                System.err.println("==== " + fn.name() + " ====");
+                for (var block : fn.blocks()) {
+                    for (var ins : block.instructions()) {
+                        System.err.println("  " + ins);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,139 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.rule;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.fathom.dfa.analyze.Checker;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.format.IssueType;
+
+/**
+ * External, language-neutral metadata for a single
+ * rule. Pairs an on-disk {@link RuleId} (UUID + name) with
+ * the human-facing documentation (description, CWE,
+ * severity, tags) and a <b>Java class mapping</b> so
+ * external config files can name a rule without referencing
+ * the Java classpath.
+ *
+ * <h2>Why a separate {@code RuleDef}?</h2>
+ * <p>The {@link Checker} interface already exposes
+ * {@code id()}, {@code description()}, and {@code
+ * defaultSeverity()}. But those values are hard-coded in
+ * Java source — there's no way for a user-supplied
+ * {@code fathom.yaml} to override them, suppress a rule
+ * without code changes, or wire a custom Java class to
+ * an existing UUID. {@code RuleDef} is the bridge between
+ * the static Java world and the dynamic config world.</p>
+ *
+ * <p>Each {@code RuleDef} maps a {@link RuleId} to a Java
+ * class via {@link #javaClass()}. The {@link RuleRegistry}
+ * uses that mapping to instantiate the rule at startup.
+ * Multiple {@code RuleDef}s may share a Java class (e.g.
+ * the same {@code TaintChecker} backs both
+ * {@code TAINT_SQL_INJECTION} and
+ * {@code TAINT_PATH_TRAVERSAL}); each then uses a
+ * distinct {@code description}, {@code tags}, and
+ * {@code severity} to differentiate the finding output.</p>
+ *
+ * <p>Threading: instances are immutable; the registry
+ * shares one across all engine runs.</p>
+ */
+public final class RuleDef {
+
+    private final RuleId id;
+    private final String javaClass;
+    private final String description;
+    private final Finding.Severity severity;
+    private final IssueType type;
+    private final List<String> cwe;
+    private final List<String> tags;
+    private final boolean enabled;
+    /** Optional override for the rule's checker-id
+     *  (when multiple rules share one Java class, each can
+     *  report findings under its own name). */
+    private final String checkerIdOverride;
+
+    private RuleDef(Builder b) {
+        this.id = Objects.requireNonNull(b.id, "id");
+        this.javaClass = Objects.requireNonNull(b.javaClass, "javaClass");
+        this.description = Objects.requireNonNullElse(b.description, "");
+        this.severity = Objects.requireNonNullElse(b.severity,
+                Finding.Severity.MEDIUM);
+        this.type = Objects.requireNonNullElse(b.type,
+                IssueType.VULNERABILITY);
+        this.cwe = b.cwe == null ? List.of() : List.copyOf(b.cwe);
+        this.tags = b.tags == null ? List.of() : List.copyOf(b.tags);
+        this.enabled = b.enabled;
+        this.checkerIdOverride = b.checkerIdOverride;
+    }
+
+    public RuleId id()                 { return id; }
+    public String javaClass()           { return javaClass; }
+    public String description()         { return description; }
+    public Finding.Severity severity() { return severity; }
+    public IssueType type()             { return type; }
+    public List<String> cwe()           { return cwe; }
+    public List<String> tags()          { return tags; }
+    public boolean enabled()            { return enabled; }
+
+    /** If non-null, override the checker's
+     *  {@link Checker#id()} with this string. Useful when
+     *  one Java class backs multiple rule definitions
+     *  (e.g. several TAINT-* rules share the TaintChecker
+     *  but each reports under its own id). */
+    public Optional<String> checkerIdOverride() {
+        return Optional.ofNullable(checkerIdOverride);
+    }
+
+    /** Builder. */
+    public static Builder builder() { return new Builder(); }
+
+    public static final class Builder {
+        private RuleId id;
+        private String javaClass;
+        private String description;
+        private Finding.Severity severity;
+        private IssueType type;
+        private List<String> cwe;
+        private List<String> tags;
+        private boolean enabled = true;
+        private String checkerIdOverride;
+
+        public Builder id(RuleId id)                         { this.id = id; return this; }
+        public Builder javaClass(String fqcn)                { this.javaClass = fqcn; return this; }
+        public Builder description(String d)                 { this.description = d; return this; }
+        public Builder severity(Finding.Severity s)         { this.severity = s; return this; }
+        public Builder type(IssueType t)                     { this.type = t; return this; }
+        public Builder cwe(List<String> c)                  { this.cwe = c; return this; }
+        public Builder cwe(String... c)                     { this.cwe = List.of(c); return this; }
+        public Builder tags(List<String> t)                  { this.tags = t; return this; }
+        public Builder tags(String... t)                     { this.tags = List.of(t); return this; }
+        public Builder enabled(boolean e)                    { this.enabled = e; return this; }
+        public Builder checkerIdOverride(String s)          { this.checkerIdOverride = s; return this; }
+
+        public RuleDef build() { return new RuleDef(this); }
+    }
+}

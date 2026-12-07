@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-main</artifactId>
+    <name>fathom-main</name>
+    <description>
+        End-to-end pipeline entry point: parses a C/C++ project with
+        {@code fathom-parser}, lowers the AST to TAC IR with {@code fathom-tac},
+        and writes the resulting IR to disk. Also retains the legacy
+        AST-catalog demo under {@code org.fathom.cdtast}.
+    </description>
+
+    <properties>
+        <!-- R113: the unified CLI entry is fathom-scan; the
+             legacy cdtmain.Main is still available for
+             TAC-only runs. -->
+        <main.class>org.fathom.scan.ScanMain</main.class>
+    </properties>
+
+    <dependencies>
+        <!--
+            Pipeline libraries: fathom-main wires them together. The
+            p2.eclipse.plugin:* Eclipse runtime jars propagate
+            transitively from fathom-parser (which owns the p2
+            dependency graph). The legacy cdtast.AstNodeDumper demo
+            in this module only uses the {@code IASTTranslationUnit}
+            surface — no extra p2 deps are needed here.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-parser</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-tac</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!--
+            R608: the Clang TAC generation backend. It is an optional
+            runtime dependency in the sense that the CDT backend stays
+            available, but the module itself must be on the classpath
+            for the (default) Clang frontend to work.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-clang</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!--
+            End-to-end pipeline entry point: the main Main class
+            drives the dfa engine (compile-scope: a real pipeline
+            must bind to the engine) and produces findings that
+            the reporter turns into JSON. The style engine is
+            included so the end-to-end tests can also exercise
+            AST-driven style rules on the same C/C++ source.
+        -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-dfa</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-reporter</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-style</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+        </dependency>
+
+        <!--
+            Optional config: fathom.yaml. The engine can run with
+            the hard-coded defaults (RuleRegistry.withBuiltinDefaults)
+            when no SnakeYAML is on the classpath, but a normal user
+            run ships a YAML file, so we add it as a hard dep.
+        -->
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+            <version>1.33</version>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <skipTests>false</skipTests>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec.maven.plugin.version}</version>
+                <configuration>
+                    <mainClass>${main.class}</mainClass>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>standalone</shadedClassifierName>
+                            <transformers>
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>${main.class}</mainClass>
+                                </transformer>
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/MANIFEST.MF</exclude>
+                                        <exclude>OSGI-OPT/**</exclude>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>META-INF/ECLIPSEF.*</exclude>
+                                        <exclude>plugin.xml</exclude>
+                                        <exclude>plugin.properties</exclude>
+                                        <exclude>.api_description</exclude>
+                                        <exclude>about.html</exclude>
+                                        <exclude>about_files/**</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

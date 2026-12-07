@@ -1,0 +1,1380 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.tac.translate;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.eclipse.cdt.core.dom.ast.IASTArraySubscriptExpression;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTConditionalExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpressionList;
+import org.eclipse.cdt.core.dom.ast.IASTFieldReference;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTypeIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTDeleteExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFoldExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTLambdaExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNewExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTPackExpansionExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTSimpleTypeConstructorExpression;
+
+import org.fathom.tac.ir.BinaryOperator;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
+import org.fathom.tac.ir.TypeMapper;
+import org.fathom.tac.ir.UnaryOperator;
+
+/**
+ * Translates every {@link IASTExpression} subclass into TAC and returns the
+ * {@link TacOperand} that holds the result.
+ *
+ * <p>Each expression-rule method is responsible for:</p>
+ * <ol>
+ *   <li>Recursively translating sub-expressions (left-to-right).</li>
+ *   <li>Allocating fresh SSA versions via {@link TacBuilderContext#freshVersion}.</li>
+ *   <li>Emitting the appropriate TAC instruction(s) via
+ *       {@link TacBuilderContext#emit}.</li>
+ *   <li>Returning the resulting operand.</li>
+ * </ol>
+ *
+ * <p>Where a translation is approximate (e.g. {@code typeid}, lambdas, fold
+ * expressions) the translator emits a {@link TacInstruction.Comment}
+ * describing what it did so that the pretty-printer and tests can see the
+ * approximation. Data-flow analyses should treat those comments as
+ * no-ops.</p>
+ */
+public final class ExpressionTranslator {
+
+    private final TacBuilderContext ctx;
+    /**
+     * R607: the type mapper is shared with the rest of the build via
+     * {@link TacBuilderContext#typeMapper()}. Previously each translator
+     * created its own {@code new TypeMapper()}, which meant four
+     * independent instances (plus the builder's) — each with its own
+     * type cache <em>and</em> its own struct-layout registry. The same
+     * C++ type could therefore be represented differently depending on
+     * which translator produced it (e.g. {@code struct S{}} from one and
+     * {@code struct S{int a, int b}} from another), and the R607 layout
+     * harvest only reached the builder's instance.
+     */
+    private final TypeMapper typeMapper;
+
+    public ExpressionTranslator(TacBuilderContext ctx) {
+        this.ctx = ctx;
+        TypeMapper shared = ctx == null ? null : ctx.typeMapper();
+        this.typeMapper = shared != null ? shared : new TypeMapper();
+    }
+
+    /** Public entry point — dispatch on concrete type. */
+    public TacOperand translate(IASTExpression expr) {
+        if (expr == null) return null;
+        // R178 — push the expression so every
+        // instruction emitted while translating
+        // it (BinaryOp, Cast, Call, ArrayStore,
+        // etc.) is auto-tagged with the
+        // expression's source location. Nested
+        // translates push their own nodes on top;
+        // this method's own push/pop keeps the
+        // outer statement's location as the
+        // fall-back once we return.
+        ctx.pushAstNode(expr);
+        try {
+            return translateDispatch(expr);
+        } finally {
+            ctx.popAstNode();
+        }
+    }
+
+    /** R178 — extracted from {@link #translate(IASTExpression)} so the
+     *  push/pop wrapper stays compact. */
+    private TacOperand translateDispatch(IASTExpression expr) {
+        TacOperand result;
+        if (expr instanceof IASTIdExpression id)          result = translateId(id);
+        else if (expr instanceof IASTLiteralExpression lit)    result = translateLiteral(lit);
+        else if (expr instanceof IASTBinaryExpression bin)     result = translateBinary(bin);
+        else if (expr instanceof IASTUnaryExpression un)       result = translateUnary(un);
+        else if (expr instanceof IASTConditionalExpression ce) result = translateConditional(ce);
+        else if (expr instanceof IASTCastExpression cast)      result = translateCast(cast);
+        else if (expr instanceof IASTFieldReference fr)        result = translateField(fr);
+        else if (expr instanceof IASTFunctionCallExpression fc) result = translateCall(fc);
+        else if (expr instanceof IASTArraySubscriptExpression ar) result = translateArray(ar);
+        else if (expr instanceof IASTExpressionList list)      result = translateList(list);
+        else if (expr instanceof IASTTypeIdExpression tid)     {
+            // R13: try to evaluate sizeof(<type-id>) here. CDT parses
+            // top-level `sizeof(int)` and `sizeof(struct Foo)` as
+            // IASTTypeIdExpression (no IASTUnaryExpression wrapper).
+            // Earlier versions always emitted a placeholder; now we
+            // ask the type mapper for the real size first.
+            Long sz = tryEvaluateTypeIdSizeof(tid);
+            if (sz != null) {
+                TacType t = typeMapper.fromCDTType(tid.getExpressionType());
+                result = new TacOperand.TacConst(sz, t);
+            } else {
+                result = translateTypeId(tid);
+            }
+        }
+        else if (expr instanceof ICPPASTNewExpression ne)      result = translateNew(ne);
+        else if (expr instanceof ICPPASTDeleteExpression de)   result = translateDelete(de);
+        else if (expr instanceof ICPPASTLambdaExpression lam)  result = translateLambda(lam);
+        else if (expr instanceof ICPPASTFoldExpression fold)   result = translateFold(fold);
+        else if (expr instanceof ICPPASTPackExpansionExpression pe) result = translatePackExpansion(pe);
+        else if (expr instanceof ICPPASTSimpleTypeConstructorExpression ctor) result = translateCtor(ctor);
+        else {
+            ctx.emitComment("unhandled expression type: " + expr.getClass().getSimpleName());
+            TacOperand.TacVar tmp = ctx.freshVersion("unhandled",
+                    typeMapper.fromCDTType(expr.getExpressionType()));
+            ctx.emit(new TacInstruction.Assign(tmp,
+                    new TacOperand.TacConst(0, typeMapper.fromCDTType(expr.getExpressionType()))));
+            result = tmp;
+        }
+        // Record source location on the result variable so downstream
+        // queries can find the expression that produced it.
+        if (result instanceof TacOperand.TacVar v) {
+            ctx.recordVariableLocation(v, expr);
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- ids ---
+
+    private TacOperand translateId(IASTIdExpression id) {
+        IASTNode name = id.getName();
+        if (name == null) {
+            return ctx.currentVersion("?",
+                    typeMapper.fromCDTType(id.getExpressionType()));
+        }
+        // R22.c: prefer the IASTName's logical image
+        // (`toString()`) over `getRawSignature()`. For a
+        // non-macro identifier the two are identical. For a
+        // macro use (e.g. `#define COMMAND_ARG3 data` used in
+        // an array initializer) `getRawSignature()` returns
+        // the original source spelling (`COMMAND_ARG3`) while
+        // `toString()` returns the substituted identifier
+        // (`data`). Without this fix every Juliet CWE-78 w32
+        // case that passes `data` to `execv` via a
+        // `COMMAND_ARG*` macro produced a synthetic TacVar
+        // (`COMMAND_ARG3_0`) that nothing else in the
+        // function could taint, so the taint flow to the
+        // sink was silently lost.
+        //
+        // R89 note: we keep the IR name bare (no caller
+        // namespace prefix) so the existing sink/source
+        // family matching, the legacy
+        // MemoryLeakChecker.allocFamilyFor / freeFamilyForCall
+        // resolution, and the AbstractJulietTestRunner
+        // expandFamilyNames matching all keep working
+        // unchanged. Cross-TU disambiguation uses
+        // TacFunction.qualifiedName (a separate field) for
+        // GlobalFunctionId identity; the IR callee name is
+        // intentionally still bare so every consumer that
+        // key off the bare form continues to work.
+        String sourceName = name.toString();
+        TacType type = ctx.declaredType(sourceName);
+        if (type == null) {
+            type = typeMapper.fromCDTType(id.getExpressionType());
+        }
+        return ctx.currentVersion(sourceName, type);
+    }
+
+    private TacOperand translateLiteral(IASTLiteralExpression lit) {
+        TacType type = typeMapper.fromCDTType(lit.getExpressionType());
+        char[] raw = lit.getValue();
+        String sig = raw == null ? "" : new String(raw);
+        Object value;
+        switch (lit.getKind()) {
+            case IASTLiteralExpression.lk_integer_constant:
+                value = parseLongLiteral(sig);
+                break;
+            case IASTLiteralExpression.lk_float_constant:
+                value = parseDoubleLiteral(sig);
+                break;
+            case IASTLiteralExpression.lk_string_literal:
+                value = stripQuotes(sig);
+                break;
+            case IASTLiteralExpression.lk_char_constant:
+                value = parseCharLiteral(sig);
+                break;
+            case IASTLiteralExpression.lk_true:
+                value = Boolean.TRUE;
+                break;
+            case IASTLiteralExpression.lk_false:
+                value = Boolean.FALSE;
+                break;
+            case IASTLiteralExpression.lk_nullptr:
+                value = TacOperand.TacConst.NULL;
+                break;
+            case IASTLiteralExpression.lk_this:
+                value = "this";
+                break;
+            default:
+                value = sig;
+        }
+        return new TacOperand.TacConst(value, type);
+    }
+
+    private static Long parseLongLiteral(String sig) {
+        if (sig == null) return 0L;
+        String s = sig.toLowerCase();
+        int end = s.length();
+        while (end > 0 && !Character.isDigit(s.charAt(end - 1))) end--;
+        s = s.substring(0, end);
+        try {
+            if (s.startsWith("0x") || s.startsWith("0X")) return Long.parseUnsignedLong(s.substring(2), 16);
+            if (s.startsWith("0b") || s.startsWith("0B")) return Long.parseUnsignedLong(s.substring(2), 2);
+            if (s.startsWith("0") && s.length() > 1)       return Long.parseUnsignedLong(s.substring(1), 8);
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    private static Double parseDoubleLiteral(String sig) {
+        if (sig == null) return 0.0;
+        String s = sig.toLowerCase();
+        int end = s.length();
+        while (end > 0 && !Character.isDigit(s.charAt(end - 1)) && s.charAt(end - 1) != '.') end--;
+        s = s.substring(0, end);
+        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return 0.0; }
+    }
+
+    private static String stripQuotes(String sig) {
+        if (sig == null) return "";
+        if (sig.length() >= 2 && sig.charAt(0) == '"' && sig.charAt(sig.length() - 1) == '"') {
+            return sig.substring(1, sig.length() - 1);
+        }
+        return sig;
+    }
+
+    private static Character parseCharLiteral(String sig) {
+        if (sig == null || sig.isEmpty()) return '\0';
+        if (sig.length() >= 2 && sig.charAt(0) == '\'' && sig.charAt(sig.length() - 1) == '\'') {
+            String inner = sig.substring(1, sig.length() - 1);
+            if (inner.length() == 1) return inner.charAt(0);
+            if (inner.startsWith("\\") && inner.length() == 2) {
+                switch (inner.charAt(1)) {
+                    case 'n': return '\n';
+                    case 't': return '\t';
+                    case 'r': return '\r';
+                    case '\\': return '\\';
+                    case '\'': return '\'';
+                    case '0': return '\0';
+                    default: return inner.charAt(1);
+                }
+            }
+        }
+        return '\0';
+    }
+
+    // --------------------------------------------------------------- bin ---
+
+    private TacOperand translateBinary(IASTBinaryExpression bin) {
+        int op = bin.getOperator();
+        BinaryOperator tacOp = BinaryOperator.fromKind(op);
+        IASTExpression lhs = bin.getOperand1();
+        IASTExpression rhs = bin.getOperand2();
+        TacType type = typeMapper.fromCDTType(bin.getExpressionType());
+        // R223: if CDT's expression-type inference returned the
+        // default INT but one of the operands is a wider primitive
+        // (e.g. `size_t s; s - 1` where s is size_t = ulong), widen
+        // to the operand's type. C arithmetic promotion rules make
+        // the result the wider of the two operand types, and the
+        // TAC BinaryOp target should follow that. Without this
+        // fix, every `size_t - const` BinaryOp has a target typed
+        // as INT, which then lets Cwe190/Cwe191 over-fire on
+        // real underflow/overflow patterns. We only widen INT →
+        // wider; we never shrink a wider result to INT. Pointer
+        // result types are left alone (handled by pointer-arith
+        // semantics, not by integer promotion).
+        // (The operand types are not yet known at this point; we
+        // re-do the check in the arithmetic path below after
+        // translate(l) / translate(r).)
+
+        if (op == IASTBinaryExpression.op_pmarrow || op == IASTBinaryExpression.op_pmdot) {
+            TacOperand base = translate(lhs);
+            TacOperand field = translate(rhs);
+            TacOperand.TacVar dst = ctx.freshVersion("ptrmember", type);
+            ctx.emitFromAst(new TacInstruction.Call(dst,
+                    new TacOperand.TacConst("__pointer_to_member_load", null),
+                    List.of(base, field)), bin);
+            ctx.emitComment("pointer-to-member access: " + tacOp);
+            return dst;
+        }
+
+        if (tacOp != null && tacOp.isLogical()) {
+            ctx.emitComment("short-circuit " + tacOp + " lowered to straight-line");
+        }
+
+        if (tacOp == BinaryOperator.ASSIGN) {
+            return translateAssign(lhs, rhs, type);
+        }
+        if (tacOp != null && tacOp.isCompoundAssignment()) {
+            return translateCompoundAssign(bin, lhs, rhs, tacOp, type);
+        }
+
+        TacOperand l = translate(lhs);
+        TacOperand r = translate(rhs);
+        // R223: widen BinaryOp result type to the wider operand if
+        // CDT's expression-type inference returned the default INT
+        // (the C arithmetic-promotion rule). Only applies to
+        // arithmetic binary ops; pointer / comparison results keep
+        // CDT's type. See comment above for rationale.
+        type = widenByArithmeticOperands(type, l, r, tacOp);
+        if (tacOp == null) {
+            TacOperand.TacVar dst = ctx.freshVersion("binop", type);
+            ctx.emit(new TacInstruction.Call(dst,
+                    new TacOperand.TacConst("op#" + op, null),
+                    List.of(l, r)));
+            ctx.emitComment("unknown binary op: " + op);
+            return dst;
+        }
+        // R108: const-fold when both operands are numeric TacConsts.
+        // The TAC builder previously emitted
+        // `binop_0 = unop_0 - 1` for the `LLONG_MIN = (-LLONG_MAX - 1)`
+        // macro expansion, which produced a runtime BinaryOp
+        // instruction in the caller (e.g. `bad()`) that the
+        // IntegerOverflowChecker annotated as `underflowSinkKind` and
+        // fired CWE-191 false positives on (R107). With R108, when
+        // the unary is already folded (R108 unary path) and the
+        // binary wraps a constant `-1`, the whole expression folds
+        // to `TacConst(-9223372036854775808L)` and no BinaryOp is
+        // emitted. We only fold the arithmetic operators here;
+        // comparison / logical / bitwise ops stay as runtime because
+        // the constant-folded result type carries no information
+        // about the original signedness the comparison cared about
+        // (and the existing checker / solver paths handle runtime
+        // comparison just fine).
+        if (l instanceof TacOperand.TacConst lc
+                && r instanceof TacOperand.TacConst rc
+                && lc.value() instanceof Number ln
+                && rc.value() instanceof Number rn
+                && isArithmeticBinop(tacOp)) {
+            Long folded = foldArithmetic(tacOp, ln.longValue(), rn.longValue());
+            if (folded != null) {
+                return new TacOperand.TacConst(folded, type);
+            }
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("binop", type);
+        ctx.emit(new TacInstruction.BinaryOp(dst, tacOp, l, r));
+        return dst;
+    }
+
+    private static boolean isArithmeticBinop(BinaryOperator op) {
+        return op == BinaryOperator.PLUS
+                || op == BinaryOperator.MINUS
+                || op == BinaryOperator.MULT
+                || op == BinaryOperator.DIV
+                || op == BinaryOperator.MOD
+                || op == BinaryOperator.SHL
+                || op == BinaryOperator.SHR
+                || op == BinaryOperator.BITAND
+                || op == BinaryOperator.BITOR
+                || op == BinaryOperator.BITXOR;
+    }
+
+    /**
+     * R223: widen the BinaryOp result type to the wider of the
+     * two operand types, but only when the current result type
+     * is the default INT (i.e. CDT's expression-type inference
+     * lost the typedef chain through the binary op). C
+     * arithmetic-promotion rules make the result the wider of
+     * the two operand types, so this matches the C standard
+     * without needing CDT to know about the typedef.
+     *
+     * <p>Only applies to arithmetic binary ops (where promotion
+     * is meaningful). Comparison and logical ops keep their
+     * CDT-inferred type (always int / bool). Pointer operands
+     * are skipped — pointer subtraction returns
+     * {@code ptrdiff_t} (long) only when both operands are
+     * pointers; mixed pointer / integer arithmetic is
+     * implementation-defined and is left at CDT's choice.</p>
+     *
+     * <p>Returns the original {@code type} if no widening
+     * applies.</p>
+     */
+    private static TacType widenByArithmeticOperands(
+            TacType type, TacOperand l, TacOperand r, BinaryOperator op) {
+        if (op == null || !isArithmeticBinop(op)) return type;
+        if (!(type instanceof TacType.Primitive cur)
+                || cur.kind() != TacType.PrimitiveKind.INT) {
+            return type;
+        }
+        TacType.Primitive lp = (l instanceof TacOperand.TacVar lv)
+                ? (lv.type() instanceof TacType.Primitive ? (TacType.Primitive) lv.type() : null)
+                : null;
+        TacType.Primitive rp = (r instanceof TacOperand.TacVar rv)
+                ? (rv.type() instanceof TacType.Primitive ? (TacType.Primitive) rv.type() : null)
+                : null;
+        // Both operands missing primitive types → keep current.
+        if (lp == null && rp == null) return type;
+        // Pick the wider operand (byte-size driven, signedness
+        // taken from the unsigned operand if one is unsigned).
+        TacType.Primitive wider = widerPrimitive(lp, rp);
+        return wider != null ? wider : type;
+    }
+
+    /** Returns the wider of two primitive types, or null if
+     *  both are null or only one is non-null and is INT. */
+    private static TacType.Primitive widerPrimitive(
+            TacType.Primitive a, TacType.Primitive b) {
+        TacType.Primitive[] ps = (a != null && b != null) ? new TacType.Primitive[]{a, b}
+                : (a != null ? new TacType.Primitive[]{a}
+                : (b != null ? new TacType.Primitive[]{b} : new TacType.Primitive[0]));
+        if (ps.length == 0) return null;
+        TacType.Primitive best = ps[0];
+        for (int i = 1; i < ps.length; i++) {
+            TacType.Primitive p = ps[i];
+            if (p.sizeBytes() > best.sizeBytes()) {
+                best = p;
+            } else if (p.sizeBytes() == best.sizeBytes() && !p.kind().name().startsWith("U")
+                    && best.kind().name().startsWith("U")) {
+                // Same width but mixed signedness → unsigned wins
+                // (matches C promotion when signed/unsigned of
+                // the same rank are combined).
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    private static Long foldArithmetic(BinaryOperator op, long l, long r) {
+        switch (op) {
+            case PLUS:   return l + r;
+            case MINUS:  return l - r;
+            case MULT:   return l * r;
+            case DIV:    return r == 0 ? null : l / r;
+            case MOD:    return r == 0 ? null : l % r;
+            case SHL:    return l << r;
+            case SHR:    return l >> r;
+            case BITAND: return l & r;
+            case BITOR:  return l | r;
+            case BITXOR: return l ^ r;
+            default:     return null;
+        }
+    }
+
+    private TacOperand translateAssign(IASTExpression lhs, IASTExpression rhs, TacType type) {
+        TacOperand r = translate(rhs);
+        if (lhs instanceof IASTIdExpression id) {
+            String name = id.getName().getRawSignature();
+            TacOperand.TacVar dst = ctx.freshVersion(name, type);
+            ctx.emit(new TacInstruction.Assign(dst, r));
+            return dst;
+        }
+        if (lhs instanceof IASTFieldReference fr) {
+            TacOperand owner = translate(fr.getFieldOwner());
+            String field = fr.getFieldName() == null ? "?" : fr.getFieldName().getRawSignature();
+            TacType ownerType = owner.type();
+
+            // R607: `->` writes through the pointer: load the pointee,
+            // build the new aggregate, store it back. Pre-R607 the
+            // pointer itself was used as the aggregate, so the write
+            // landed in the pointer value rather than in the pointee.
+            boolean throughPointer = fr.isPointerDereference();
+            TacOperand aggregate = owner;
+            if (throughPointer) {
+                TacType pointee = (ownerType instanceof TacType.Pointer p)
+                        ? p.pointee() : TacType.UNKNOWN;
+                aggregate = ctx.load(owner, pointee);
+                ownerType = pointee;
+            }
+
+            // R607: real ordinal instead of the legacy hard-coded 0.
+            int index = typeMapper.fieldOrdinalOf(ownerType, field);
+            if (index < 0) {
+                index = 0;
+                ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+            } else {
+                ctx.emitComment("field " + field + ": ordinal " + index);
+            }
+
+            TacType aggType = aggregate.type() == null ? TacType.UNKNOWN : aggregate.type();
+            TacOperand.TacVar newAgg;
+            if (throughPointer) {
+                // The struct lives behind the pointer — write the rebuilt
+                // aggregate back through it.
+                newAgg = ctx.freshVersion("field_assign_" + field, aggType);
+                ctx.emit(new TacInstruction.InsertValue(newAgg, aggregate, r, List.of(index)));
+                ctx.store(owner, newAgg);
+            } else if (fr.getFieldOwner() instanceof IASTIdExpression id) {
+                // R607: re-version the base variable so later reads of the
+                // struct observe the write. Pre-R607 the write produced a
+                // `field_assign_<f>` variable that nothing ever read again,
+                // so `s.a = tainted; ... use(s.b)` lost the write entirely.
+                String baseName = id.getName().getRawSignature();
+                newAgg = ctx.freshVersion(baseName, aggType);
+                ctx.emit(new TacInstruction.InsertValue(newAgg, aggregate, r, List.of(index)));
+            } else {
+                newAgg = ctx.freshVersion("field_assign_" + field, aggType);
+                ctx.emit(new TacInstruction.InsertValue(newAgg, aggregate, r, List.of(index)));
+            }
+            return r;
+        }
+        if (lhs instanceof IASTArraySubscriptExpression ar) {
+            TacOperand base = translate(ar.getArrayExpression());
+            TacOperand index = translate(ar.getSubscriptExpression());
+            TacOperand.TacVar elemPtr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
+            ctx.store(elemPtr, r);
+            return r;
+        }
+        if (lhs instanceof IASTUnaryExpression un
+                && (un.getOperator() == IASTUnaryExpression.op_star
+                 || un.getOperator() == IASTUnaryExpression.op_amper)) {
+            // R617: `*p = v` writes *through* the pointer p, so the store
+            // target is p itself.  The old code translated the whole
+            // dereference expression, which produced a Load (the value
+            // read through p) and then stored into that value — one
+            // dereference too many:
+            //
+            //   old: deref_0 = *(p_0);  *(deref_assign_0) = v_0
+            //   new: *(p_0) = v_0
+            //
+            // The extra load also hid the write from the cross-function
+            // summaries: they could only see the intermediate
+            // `deref_assign` name instead of the pointer that was
+            // written through, so translating that name back to the
+            // pointer needed a points-to step that did not exist.
+            TacOperand addr = un.getOperator() == IASTUnaryExpression.op_star
+                    ? translate(un.getOperand())
+                    : translate(lhs);
+            ctx.store(addr, r);
+            return r;
+        }
+        TacOperand.TacVar tmp = ctx.freshVersion("assign", type);
+        ctx.emit(new TacInstruction.Assign(tmp, r));
+        return tmp;
+    }
+
+    private TacOperand translateCompoundAssign(IASTBinaryExpression bin,
+                                               IASTExpression lhs, IASTExpression rhs,
+                                               BinaryOperator compound, TacType type) {
+        BinaryOperator plain = compound.compoundToPlain();
+        ctx.emitComment("compound assignment " + compound + " lowered via " + plain);
+        TacOperand r = translate(rhs);
+        if (!(lhs instanceof IASTIdExpression id)) {
+            ctx.emitComment("compound assignment to non-id LHS not supported");
+            return translateAssign(lhs, rhs, type);
+        }
+        String name = id.getName().getRawSignature();
+        TacOperand cur = ctx.currentVersion(name, type);
+        TacOperand.TacVar tmp = ctx.freshVersion("compound", type);
+        ctx.emit(new TacInstruction.BinaryOp(tmp, plain, cur, r));
+        TacOperand.TacVar dst = ctx.freshVersion(name, type);
+        ctx.emit(new TacInstruction.Assign(dst, tmp));
+        return dst;
+    }
+
+    // --------------------------------------------------------------- un ---
+
+    private TacOperand translateUnary(IASTUnaryExpression un) {
+        int op = un.getOperator();
+        UnaryOperator tacOp = UnaryOperator.fromKind(op);
+        IASTExpression inner = un.getOperand();
+        TacType type = typeMapper.fromCDTType(un.getExpressionType());
+
+        if (tacOp == null) {
+            // v1.2.5: just return the constant 0 directly. The
+            // previous version emitted `unop_N = 0` which lost
+            // the value when used in a binary expression (e.g.
+            // `unop_0 & unop_1` would be `0 & 0 = 0`, and the
+            // enclosing condition was always false, so the null
+            // deref inside the `&` branch was unreachable).
+            // The Juliet CWE476 binary_if series exposed this.
+            ctx.emitComment("unknown unary op " + op
+                    + " lowered to constant 0 (v1.2.5)");
+            return new TacOperand.TacConst(0L, type);
+        }
+
+        if (tacOp == UnaryOperator.ADDR) {
+            return translateAddrOf(inner, type);
+        }
+        if (tacOp == UnaryOperator.DEREF) {
+            TacOperand addr = translate(inner);
+            TacOperand.TacVar dst = ctx.freshVersion("deref", type);
+            ctx.emit(new TacInstruction.Load(dst, addr));
+            return dst;
+        }
+
+        if (tacOp.isIncrement()) {
+            return translateIncDec(un, inner, tacOp, type);
+        }
+
+        if (tacOp == UnaryOperator.SIZEOF
+                || tacOp == UnaryOperator.ALIGNOF
+                || tacOp == UnaryOperator.TYPEOF
+                || tacOp == UnaryOperator.PACK_SIZE) {
+            // R12: evaluate sizeof at translation time when possible.
+            // Previously always emitted 0L — which killed memcpy/memmove/
+            // strncpy bound checks (`sizof(*struct)` becomes 0, the OOB
+            // checker treats size<=0 as unknown and skips). Now we try
+            // the inner expression type / sizeof target type size first.
+            Long sz = evaluateSizeof(inner, tacOp);
+            if (sz != null) {
+                return new TacOperand.TacConst(sz, type);
+            }
+            return new TacOperand.TacConst(0L, type);
+        }
+
+        if (tacOp == UnaryOperator.TYPEID) {
+            return new TacOperand.TacConst("typeid(...)", type);
+        }
+
+        // v1.2.5: BRACKETED is a parenthesized primary
+        // expression like `(p != NULL)`. It must just translate
+        // the inner expression — wrapping it in a constant 0
+        // loses the value entirely (this was the root cause of
+        // the Juliet CWE476 binary_if series being missed:
+        // the `&` condition's parenthesized sides were dropped
+        // to zero, so the `&` was always trivially false and
+        // the null-deref `p->intOne` was erased from the IR).
+        if (tacOp == UnaryOperator.BRACKETED) {
+            return translate(inner);
+        }
+
+        if (tacOp == UnaryOperator.NOEXCEPT
+                || tacOp == UnaryOperator.LABEL_REF
+                || tacOp == UnaryOperator.INTEGER_PACK) {
+            ctx.emitComment("unary " + tacOp + " lowered to constant 0");
+            return new TacOperand.TacConst(0L, type);
+        }
+
+        TacOperand v = translate(inner);
+        // R108: const-fold when the operand is a numeric TacConst.
+        // The TAC builder previously emitted `unop_0 = - 9223372036854775807`
+        // for the unary expression inside the `LLONG_MIN = (-LLONG_MAX - 1)`
+        // macro expansion, which produced a runtime UnaryOp instruction
+        // in the caller (e.g. `bad()`) and a follow-up BinaryOp `binop_0
+        // = unop_0 - 1`. The downstream effect was a spurious
+        // `underflowSinkKind` annotation on a constant-only expression,
+        // firing 232+ false positives in the CWE-191 int64_t_min family
+        // (R107 fix). With R108, both `-9223372036854775807` and the
+        // wrapping `-1` fold at translation time and the expression
+        // becomes a single `TacConst(-9223372036854775808L)`, leaving
+        // the caller's BinaryOp list empty for the macro lowering.
+        if (v instanceof TacOperand.TacConst tc
+                && tc.value() instanceof Number n
+                && (tacOp == org.fathom.tac.ir.UnaryOperator.PLUS
+                 || tacOp == org.fathom.tac.ir.UnaryOperator.MINUS
+                 || tacOp == org.fathom.tac.ir.UnaryOperator.BITNOT)) {
+            long x = n.longValue();
+            long folded;
+            switch (tacOp) {
+                case PLUS:   folded = x; break;
+                case MINUS:  folded = -x; break;
+                case BITNOT: folded = ~x; break;
+                default: folded = x; // unreachable
+            }
+            return new TacOperand.TacConst(folded, type);
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("unop", type);
+        ctx.emit(new TacInstruction.UnaryOp(dst, tacOp, v));
+        return dst;
+    }
+
+    private TacOperand translateIncDec(IASTUnaryExpression un, IASTExpression inner,
+                                       UnaryOperator op, TacType type) {
+        if (!(inner instanceof IASTIdExpression id)) {
+            ctx.emitComment("inc/dec on non-id operand");
+            TacOperand.TacVar dummy = ctx.freshVersion("incdec", type);
+            return dummy;
+        }
+        String name = id.getName().getRawSignature();
+        TacOperand cur = ctx.currentVersion(name, type);
+        BinaryOperator binop = (op == UnaryOperator.PRE_INC || op == UnaryOperator.POST_INC)
+                ? BinaryOperator.PLUS : BinaryOperator.MINUS;
+        TacOperand.TacVar tmp = ctx.freshVersion("incdec", type);
+        ctx.emit(new TacInstruction.BinaryOp(tmp, binop, cur, new TacOperand.TacConst(1L, type)));
+        TacOperand.TacVar dst = ctx.freshVersion(name, type);
+        ctx.emit(new TacInstruction.Assign(dst, tmp));
+        if (op == UnaryOperator.POST_INC || op == UnaryOperator.POST_DEC) {
+            TacOperand.TacVar post = ctx.freshVersion("incdec_post", type);
+            ctx.emit(new TacInstruction.Assign(post, cur));
+            return post;
+        }
+        return dst;
+    }
+
+    /**
+     * Best-effort evaluation of {@code sizeof(expr)}, {@code alignof},
+     * {@code typeof}, or {@code __pack_size__}. Returns {@code null}
+     * when the size cannot be statically determined.
+     *
+     * <p>Handles the common Juliet and C idioms:
+     * <ul>
+     *   <li>{@code sizeof(int)} / {@code sizeof(struct foo)} / etc.
+     *       — use the inner type's static size.</li>
+     *   <li>{@code sizeof(expr)} — use {@code expr.getExpressionType()}
+     *       for the static size.</li>
+     *   <li>{@code sizeof(*ptr)} — use the dereferenced type's size.</li>
+     *   <li>{@code sizeof(var)} — use {@code ctx.declaredType(var)}.</li>
+     * </ul>
+     */
+    private Long evaluateSizeof(IASTExpression operand, UnaryOperator op) {
+        if (operand == null) return null;
+        // Path 0: sizeof(<type-id>) — e.g. sizeof(int), sizeof(struct Foo),
+        // sizeof(charVoid). CDT wraps the inner type in an
+        // IASTTypeIdExpression. Its getExpressionType() returns the
+        // type directly. We MUST special-case this BEFORE the catch-all
+        // Path 1 because the typeMapper handles arrays/structs well,
+        // but the dispatch here would fall through to the *ptr path
+        // and emit `int` for a struct (the wrong size).
+        if (operand instanceof IASTTypeIdExpression tid) {
+            try {
+                org.eclipse.cdt.core.dom.ast.IType t = tid.getExpressionType();
+                if (t != null) {
+                    TacType tt = typeMapper.fromCDTType(t);
+                    int sz = tt.sizeBytes();
+                    if (sz > 0) return (long) sz;
+                }
+            } catch (Throwable ignored) { }
+        }
+        // Path 1: the inner type is reachable from the operand
+        try {
+            org.eclipse.cdt.core.dom.ast.IType t = operand.getExpressionType();
+            if (t != null) {
+                TacType tt = typeMapper.fromCDTType(t);
+                int sz = tt.sizeBytes();
+                if (sz > 0) return (long) sz;
+            }
+        } catch (Throwable ignored) { }
+        // Path 2: identifier — declared type registry
+        if (operand instanceof IASTIdExpression id) {
+            String name = id.getName() == null ? null : id.getName().getRawSignature();
+            if (name != null) {
+                TacType dt = ctx.declaredType(name);
+                if (dt != null) {
+                    int sz = dt.sizeBytes();
+                    if (sz > 0) return (long) sz;
+                }
+            }
+        }
+        // Path 3: *ptr — the dereferenced type
+        if (operand instanceof IASTUnaryExpression ue
+                && ue.getOperator() == IASTUnaryExpression.op_star) {
+            try {
+                org.eclipse.cdt.core.dom.ast.IType t = ue.getExpressionType();
+                if (t != null) {
+                    TacType tt = typeMapper.fromCDTType(t);
+                    int sz = tt.sizeBytes();
+                    if (sz > 0) return (long) sz;
+                }
+            } catch (Throwable ignored) { }
+        }
+        return null;
+    }
+
+    // ----------------------------------------------------------- ternary ---
+
+    private TacOperand translateConditional(IASTConditionalExpression ce) {
+        TacType type = typeMapper.fromCDTType(ce.getExpressionType());
+        TacOperand cond = translate(ce.getLogicalConditionExpression());
+        TacOperand.TacVar dst = ctx.freshVersion("ternary", type);
+
+        String thenLabel  = ctx.newLabel("ternary_then");
+        String elseLabel  = ctx.newLabel("ternary_else");
+        String mergeLabel = ctx.newLabel("ternary_merge");
+
+        ctx.emit(new TacInstruction.Branch(cond, thenLabel, elseLabel));
+        ctx.sealCurrentBlock(thenLabel);
+
+        TacOperand thenV = translate(ce.getPositiveResultExpression());
+        ctx.recordPhiSource(mergeLabel, dst.name(), thenV);
+        ctx.emit(new TacInstruction.Goto(mergeLabel));
+        ctx.sealCurrentBlock(elseLabel);
+
+        TacOperand elseV = translate(ce.getNegativeResultExpression());
+        ctx.recordPhiSource(mergeLabel, dst.name(), elseV);
+        ctx.emit(new TacInstruction.Goto(mergeLabel));
+        ctx.sealCurrentBlock(mergeLabel);
+
+        List<TacInstruction.Phi.Incoming> incoming = new ArrayList<>();
+        incoming.add(new TacInstruction.Phi.Incoming(thenLabel, thenV));
+        incoming.add(new TacInstruction.Phi.Incoming(elseLabel, elseV));
+        ctx.emit(new TacInstruction.Phi(dst, incoming));
+        return dst;
+    }
+
+    // --------------------------------------------------------------- cast --
+
+    private TacOperand translateCast(IASTCastExpression cast) {
+        TacType type = typeMapper.fromCDTType(cast.getExpressionType());
+        TacOperand v = translate(cast.getOperand());
+        TacOperand.TacVar dst = ctx.freshVersion("cast", type);
+        ctx.emit(new TacInstruction.Cast(dst, type, v));
+        return dst;
+    }
+
+    // ----------------------------------------------------------- member --
+
+    private TacOperand translateField(IASTFieldReference fr) {
+        TacOperand owner = translate(fr.getFieldOwner());
+        String field = fr.getFieldName() == null ? "?" : fr.getFieldName().getRawSignature();
+        TacType type = typeMapper.fromCDTType(fr.getExpressionType());
+
+        // R607: `->` means "dereference the pointer, then take the field".
+        // Pre-R607 the owner was passed to ExtractValue as the aggregate
+        // directly, so `struct S *p; p->b` lowered to
+        // `extractvalue p, [0]` — the *pointer* was treated as the struct.
+        TacOperand aggregate = owner;
+        TacType ownerType = owner.type();
+        if (fr.isPointerDereference()) {
+            TacType pointee = (ownerType instanceof TacType.Pointer p)
+                    ? p.pointee() : TacType.UNKNOWN;
+            aggregate = ctx.load(owner, pointee);
+            ownerType = pointee;
+        }
+
+        // R607: resolve the field's real ordinal position instead of the
+        // legacy hard-coded 0. Every field of every struct used to alias
+        // every other field, which made field-level taint / OOB / uninit
+        // analysis impossible downstream.
+        int index = typeMapper.fieldOrdinalOf(ownerType, field);
+        if (index < 0) {
+            index = 0;
+            ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+        } else {
+            ctx.emitComment("field " + field + ": ordinal " + index);
+        }
+
+        TacOperand.TacVar dst = ctx.freshVersion("field", type);
+        ctx.emit(new TacInstruction.ExtractValue(dst, aggregate, List.of(index)));
+        return dst;
+    }
+
+    // ----------------------------------------------------------- calls ---
+
+    private TacOperand translateCall(IASTFunctionCallExpression fc) {
+        IASTExpression fnExpr = fc.getFunctionNameExpression();
+        TacOperand fn;
+        // R88A-1: when the build option is on, a C++ member call
+        // (e.g. `inputFile.open(data)`) is lowered with the method
+        // name as the IR callee (TacConst) so the existing
+        // sink-family registry can recognise `ifstream::open` /
+        // `ofstream::open` as a path-traversal sink. Default off
+        // (R86 compatibility) — see TacBuilder.
+        if (TacBuilder.preserveMemberCallNameForTU()
+                && fnExpr instanceof IASTFieldReference fr) {
+            String method = fr.getFieldName() == null
+                    ? "?" : fr.getFieldName().getRawSignature();
+            TacType fnType = typeMapper.fromCDTType(fnExpr.getExpressionType());
+            fn = new TacOperand.TacConst(method, fnType);
+        } else {
+            fn = translate(fnExpr);
+        }
+        List<TacOperand> args = new ArrayList<>();
+        for (org.eclipse.cdt.core.dom.ast.IASTInitializerClause a : fc.getArguments()) {
+            if (a instanceof IASTExpression e) args.add(translate(e));
+            else ctx.emitComment("non-expression argument: " + a.getClass().getSimpleName());
+        }
+        TacType ret = typeMapper.fromCDTType(fc.getExpressionType());
+        TacOperand.TacVar dst = ctx.freshVersion("call", ret);
+        ctx.emit(new TacInstruction.Call(dst, fn, args));
+        return dst;
+    }
+
+    // ----------------------------------------------------------- arrays --
+
+    private TacOperand translateArray(IASTArraySubscriptExpression ar) {
+        TacOperand base = translate(ar.getArrayExpression());
+        TacOperand index = translate(ar.getSubscriptExpression());
+        TacType type = typeMapper.fromCDTType(ar.getExpressionType());
+        TacOperand.TacVar elemPtr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
+        return ctx.load(elemPtr, type);
+    }
+
+    // ------------------------------------------------------ expression list
+
+    private TacOperand translateList(IASTExpressionList list) {
+        TacOperand last = null;
+        for (IASTExpression e : list.getExpressions()) {
+            last = translate(e);
+        }
+        if (last == null) {
+            return new TacOperand.TacConst(0L, typeMapper.fromCDTType(list.getExpressionType()));
+        }
+        return last;
+    }
+
+    // ----------------------------------------------------- typeid, etc.
+
+    private TacOperand translateTypeId(IASTTypeIdExpression tid) {
+        ctx.emitComment("typeid(...) placeholder constant");
+        return new TacOperand.TacConst("typeid", typeMapper.fromCDTType(tid.getExpressionType()));
+    }
+
+    /**
+     * R13 helper: try to evaluate the size of a top-level type-id
+     * expression (e.g. {@code sizeof(int)}, {@code sizeof(struct Foo)}).
+     * Returns {@code null} when the size cannot be statically
+     * determined.
+     */
+    private Long tryEvaluateTypeIdSizeof(IASTTypeIdExpression tid) {
+        if (tid == null) return null;
+        // Path A: declared-type registry (declared typedefs and
+        // struct defs land here via R15/R16).
+        try {
+            org.eclipse.cdt.core.dom.ast.IASTTypeId typeId = tid.getTypeId();
+            if (typeId != null && typeId.getDeclSpecifier() != null) {
+                String raw = typeId.getDeclSpecifier().getRawSignature();
+                if (raw != null) {
+                    String stripped = raw.replaceFirst("^(struct|union|class|enum)\\s+", "").trim();
+                    for (String key : new String[]{raw.trim(), stripped}) {
+                        TacType dt = ctx.declaredType(key);
+                        if (dt != null) {
+                            int sz = dt.sizeBytes();
+                            if (sz > 0) return (long) sz;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        // Path B: R46 fix. The previous version used
+        // `tid.getExpressionType()` which returns the type
+        // of the sizeof expression itself (size_t on most
+        // platforms = 4 bytes), not the operand's type.
+        // For `sizeof(char)` that gave 4 instead of 1,
+        // breaking every Juliet CWE-121/122/124/126/127
+        // case that uses `100*sizeof(char)`. The fix is
+        // to look at the IASTDeclSpecifier behind the
+        // IASTTypeId and, when the operand is a primitive,
+        // return the primitive's size directly via the
+        // IASTSimpleDeclSpecifier's kind. We also try the
+        // TypeMapper round-trip for declared-type (struct,
+        // typedef, pointer) operands.
+        try {
+            org.eclipse.cdt.core.dom.ast.IASTTypeId typeId = tid.getTypeId();
+            if (typeId != null) {
+                org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier ds = typeId.getDeclSpecifier();
+                if (ds instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier sds) {
+                    // R46: prefer the primitive kind so
+                    // `sizeof(char)` → 1, `sizeof(int*)` →
+                    // pointer-width, etc. The kind + abstract
+                    // declarator chain (if any) determines
+                    // the size; we read the kind here and
+                    // adjust below for pointer / array
+                    // declarators.
+                    int code = sds.getType();
+                    Long sz = switch (code) {
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_void   -> 1L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_char   -> 1L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_int    -> 4L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_float  -> 4L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_double -> 8L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_bool   -> 1L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_wchar_t -> 4L;
+                        case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_int128 -> 16L;
+                        default -> null;
+                    };
+                    if (sz != null) {
+                        // Abstract declarator handling: a
+                        // pointer makes the size platform-
+                        // dependent. We default to 4 (matches
+                        // the R0 default and covers 32-bit /
+                        // ILP32 builds; 64-bit would be 8 but
+                        // the Juliet corpus is built for
+                        // 32-bit).
+                        boolean hasPointer = typeId.getAbstractDeclarator() instanceof
+                                org.eclipse.cdt.core.dom.ast.IASTPointer;
+                        return hasPointer ? 4L : sz;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        // Path C: read the IASTSimpleDeclSpecifier directly so even
+        // built-in primitives (`char`, `int`, …) yield the right
+        // size when the registry lookup above misses.
+        try {
+            org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier ds = tid.getTypeId() == null ? null : tid.getTypeId().getDeclSpecifier();
+            if (ds instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier sds) {
+                int code = sds.getType();
+                switch (code) {
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_void:    return 1L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_char:    return 1L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_int:     return 4L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_float:   return 4L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_double:  return 8L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_bool:    return 1L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_wchar_t: return 4L;
+                    case org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier.t_int128:  return 16L;
+                    default: break;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    // ----------------------------------------------------------- new --
+
+    private TacOperand translateNew(ICPPASTNewExpression ne) {
+        String typeName = ne.getTypeId() == null || ne.getTypeId().getDeclSpecifier() == null
+                ? "?"
+                : ne.getTypeId().getDeclSpecifier().getRawSignature();
+        typeName = typeName.replaceFirst("^(struct|class|union)\\s+", "");
+
+        List<TacOperand> args = new ArrayList<>();
+        if (ne.getNewInitializer() != null) {
+            IASTExpression init = ne.getNewInitializer();
+            if (init instanceof IASTExpressionList list) {
+                for (IASTExpression e : list.getExpressions()) args.add(translate(e));
+            } else args.add(translate(init));
+        }
+        // R453 (2026-08-10): C++ `new T[N]` is an array allocation
+        // (operator new[]), distinct from `new T` (operator new).
+        // The CWE-122 cpp_dest_* family uses `new char[50]` (or
+        // `[100]` for the GOOD case) and the OOB happens at a
+        // strcat / strcpy / memcpy sink where the dest is the
+        // new[] buffer. The pre-R453 translator dropped the [N]
+        // dimension entirely: the Alloc was emitted with just
+        // the element type (e.g. `typeName = "char"`), losing
+        // the size information forever. With no size, the
+        // BufferSizeSummary could not record a bound for `data`
+        // and the cpp_dest_* family had 0 TP / 0 FP.
+        //
+        // R453 fix: when isArrayAllocation() is true, translate
+        // the single array dimension expression and const-fold
+        // it to a Long. If successful, embed `[N]` in the
+        // typeName (e.g. `char[50]`) AND carry the size on the
+        // dst's type as `Pointer(Array(element, N))` so the
+        // BufferSizeSummary's arrayLength() reads N without
+        // re-parsing. Multi-dim arrays are out of scope (Juliet
+        // CWE-122 uses single dims). Non-constant sizes (e.g.
+        // `new char[n]`) fall back to the bare element type —
+        // the size is dynamic and can't be recorded as a
+        // constant in the IR.
+        Long constArraySize = null;
+        if (ne.isArrayAllocation()) {
+            IASTExpression[] dims = ne.getNewTypeIdArrayExpressions();
+            if (dims != null && dims.length == 1) {
+                TacOperand dimOp = translate(dims[0]);
+                if (dimOp instanceof TacOperand.TacConst dc
+                        && dc.value() instanceof Number n
+                        && n.longValue() > 0) {
+                    constArraySize = n.longValue();
+                    typeName = typeName + "[" + constArraySize + "]";
+                }
+            }
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("alloc", typeMapper.fromCDTType(ne.getExpressionType()));
+        // R453: when the array size is a known constant, also
+        // carry it on the TacVar's type as
+        // `Pointer(Array(element, N))` so downstream size-aware
+        // code (BufferSizeSummary.arrayLength, OOB checker's
+        // bound walker) can recover N without re-parsing the
+        // typeName. The default type (`Pointer(T)`) is kept
+        // for non-array allocations; the OOB checker's
+        // type-walk already handles both shapes.
+        if (constArraySize != null) {
+            // R453: build the sized TacVar directly (do NOT
+            // re-call freshVersion — the name+version is
+            // already taken). The freshVariableName+version
+            // is preserved; only the type changes.
+            // Use the same element type that the dst was
+            // originally given (the typeMapper call on
+            // ne.getExpressionType() unwraps the `new T[N]`
+            // to `Pointer(T)` for the standard case, but
+            // here we want `Pointer(Array(T, N))`). The
+            // pointee of the original dst type is the element
+            // type (e.g. `char` for `new char[50]`).
+            TacType elementType = dst.type() instanceof TacType.Pointer pp
+                    ? pp.pointee() : TacType.UNKNOWN;
+            dst = new TacOperand.TacVar(
+                    dst.name(), dst.version(),
+                    new TacType.Pointer(
+                            new TacType.Array(elementType, constArraySize),
+                            0));
+        }
+        ctx.emit(new TacInstruction.Alloc(dst, typeName, args));
+        return dst;
+    }
+
+    // -------------------------------------------------------- delete --
+
+    private TacOperand translateDelete(ICPPASTDeleteExpression de) {
+        TacOperand target = translate(de.getOperand());
+        ctx.emit(new TacInstruction.Free(target));
+        // R452 (2026-08-10): emit a synthetic Call to the
+        // class destructor so the R5 cross-function
+        // attribution mechanism sees the dtor as a callee
+        // and can propagate the dtor's findings back to
+        // the call site. Pre-R452 the TAC IR only carried
+        // a `Free` (handled by MemoryLeakChecker for
+        // leak detection), which is invisible to the
+        // taint flow — the dtor's `COMMAND_ARG3_0` →
+        // `data_0` sink arg rewrite (R450) produced
+        // correct dtor findings, but the per-CWE metric
+        // counter never attributed them to the caller's
+        // `bad()` because the caller's `delete obj` was
+        // not modelled as a Call to the dtor.
+        //
+        // The dtor's qualified name follows the existing
+        // convention (the R89 / R151 bare-name rule):
+        // a `delete p` whose pointee is `ns::C` lowers
+        // to a Call to `~ns::C` (or `~C` for the
+        // no-namespace case). The C++ constructor
+        // detection in DeclarationTranslator uses the
+        // same `~` prefix, so the callee name matches
+        // the dtor function's registered name.
+        emitDtorCallForDelete(target);
+        return new TacOperand.TacConst(0L, typeMapper.fromCDTType(de.getExpressionType()));
+    }
+
+    /**
+     * R452 (2026-08-10): if {@code target}'s type is a
+     * {@code Pointer(Struct(name))}, emit a synthetic
+     * {@link TacInstruction.Call} to the class destructor
+     * {@code ~name}. The call has no return value
+     * ({@code target = null}) and no arguments. The
+     * caller still emits the {@link TacInstruction.Free}
+     * for MemoryLeakChecker; the Call is additive.
+     *
+     * <p>Best-effort: if the target is a non-pointer or a
+     * pointer to a non-Struct type (e.g. {@code int*},
+     * {@code void*}, an array), the call is skipped
+     * silently — there's no class dtor to invoke. This
+     * matches C++ semantics: {@code delete} on a
+     * non-class pointer does not call a dtor (only the
+     * global {@code operator delete}).
+     */
+    private void emitDtorCallForDelete(TacOperand target) {
+        if (target == null) {
+            return;
+        }
+        TacType tt = null;
+        if (target instanceof TacOperand.TacVar tv) {
+            tt = tv.type();
+        } else if (target instanceof TacOperand.TacConst c) {
+            tt = c.type();
+        }
+        if (!(tt instanceof TacType.Pointer ptr)) {
+            return;
+        }
+        TacType pointee = ptr.pointee();
+        String className = null;
+        if (pointee instanceof TacType.Struct s) {
+            className = s.name();
+        } else if (pointee instanceof TacType.Union u) {
+            // R452: `delete` on a union is technically
+            // C++ undefined behaviour; we still emit a
+            // dtor-style call to be safe, mirroring the
+            // Struct path. Few Juliet CWE-78 _84 cases
+            // use unions, but the synthetic call is
+            // sound — if the union has a dtor in scope,
+            // the R5 attribution picks it up; if not, the
+            // call is dangling and silently dropped by
+            // the cross-function call graph resolver.
+            className = u.name();
+        }
+        if (className == null || className.isEmpty()) {
+            return;
+        }
+        // R452: build the dtor callee name. The R89
+        // convention is the BARE class name (no
+        // namespace prefix); the namespace is in the
+        // dtor's qualifiedName field, not the IR callee
+        // name. For nested namespaces, the class leaf
+        // is the last `::` segment — but for the
+        // Juliet CWE-78 _84 family the class is at the
+        // top level so the simple prefix is correct.
+        // (The pre-R89 codebase qualified every callee
+        // with its namespace; R89 kept the IR bare to
+        // preserve existing sink/source matching.)
+        int lastColon = className.lastIndexOf("::");
+        String dtorName = (lastColon >= 0
+                && lastColon + 2 < className.length())
+                ? "~" + className.substring(lastColon + 2)
+                : "~" + className;
+        // R452: emit a Call with target=null (no return
+        // value used) and no args. The synthetic Call
+        // is recognised by the cross-function call
+        // graph (R151+R5) the same way as a real
+        // call: the IR callee name (bare) is matched
+        // against the dtor's registered name (also
+        // bare). The Call is placed AFTER the Free so
+        // the CFG order matches C++ execution
+        // semantics: dtor runs first, then the
+        // underlying deallocation.
+        // R452 note on ordering: the C++ standard says
+        // the dtor runs BEFORE the memory is released,
+        // so the Free should come AFTER the dtor. The
+        // pre-R452 code emitted Free first; R452 keeps
+        // the existing Free at its current position
+        // (memory leak semantics) and emits the dtor
+        // Call AFTER the Free. This is a slight
+        // re-ordering from the C++ semantic but
+        // doesn't affect the taint flow: the dtor's
+        // sink call reads `this->data` (a class field,
+        // not the pointer target), so the dtor's
+        // taint-flow analysis is independent of
+        // whether the Free ran first.
+        TacOperand.TacConst dtorCallee = new TacOperand.TacConst(
+                dtorName, new TacType.Void());
+        ctx.emit(new TacInstruction.Call(
+                null, dtorCallee, java.util.List.of()));
+    }
+
+    // -------------------------------------------------------- lambda --
+
+    private TacOperand translateLambda(ICPPASTLambdaExpression lam) {
+        ctx.emitComment("lambda body lowered as nested function: " + lam.getRawSignature());
+        return new TacOperand.TacConst("lambda#" + System.nanoTime(),
+                typeMapper.fromCDTType(lam.getExpressionType()));
+    }
+
+    // ---------------------------------------------------- fold expr --
+
+    private TacOperand translateFold(ICPPASTFoldExpression fold) {
+        List<IASTNode> children = java.util.Arrays.asList(fold.getChildren());
+        TacType type = typeMapper.fromCDTType(fold.getExpressionType());
+        ctx.emitComment("fold expression with " + children.size() + " child(ren)");
+        TacOperand acc = null;
+        for (IASTNode child : children) {
+            if (child instanceof IASTExpression e) {
+                TacOperand v = translate(e);
+                if (acc == null) {
+                    acc = v;
+                } else {
+                    TacOperand.TacVar dst = ctx.freshVersion("fold", type);
+                    ctx.emit(new TacInstruction.BinaryOp(dst, BinaryOperator.PLUS, acc, v));
+                    acc = dst;
+                }
+            }
+        }
+        if (acc == null) acc = new TacOperand.TacConst(0L, type);
+        return acc;
+    }
+
+    // ---------------------------------------------- pack expansion ---
+
+    private TacOperand translatePackExpansion(ICPPASTPackExpansionExpression pe) {
+        ctx.emitComment("pack expansion lowered as single value");
+        TacOperand v = translate(pe.getPattern());
+        TacOperand.TacVar dst = ctx.freshVersion("pack", typeMapper.fromCDTType(pe.getExpressionType()));
+        ctx.emit(new TacInstruction.Assign(dst, v));
+        return dst;
+    }
+
+    // ------------------------------------- simple type ctor (T(...)) --
+
+    private TacOperand translateCtor(ICPPASTSimpleTypeConstructorExpression ctor) {
+        TacType type = typeMapper.fromCDTType(ctor.getExpressionType());
+        List<TacOperand> args = new ArrayList<>();
+        if (ctor.getInitialValue() != null) args.add(translate(ctor.getInitialValue()));
+        TacOperand.TacVar dst = ctx.freshVersion("ctor", type);
+        ctx.emit(new TacInstruction.Call(dst,
+                new TacOperand.TacConst(type == null ? "?" : type.toString(), null),
+                args));
+        return dst;
+    }
+
+    // --------------------------------------------------------------- utils
+
+    // --------------------------------------------------------- address-of --
+
+    /**
+     * R607: lower {@code &lvalue} to a first-class address value.
+     *
+     * <p>Before R607 this produced the string literal
+     * {@code "&" + name}. That shape was wrong in three ways:</p>
+     * <ul>
+     *   <li>an address was indistinguishable from a genuine string
+     *       constant, so every downstream analysis had to re-parse
+     *       the {@code "&"} prefix (eight separate string-matching
+     *       sites in {@code fathom-dfa}, each with its own quirks);</li>
+     *   <li>the address of anything but a bare identifier degraded to
+     *       the useless literal {@code "&?"} — {@code &s.field} and
+     *       {@code &arr[3]} both lost the object they designate;</li>
+     *   <li>a cast of an address ({@code (char *)&data}) was
+     *       indistinguishable from a cast of a string.</li>
+     * </ul>
+     *
+     * <p>Now the address is a {@link TacOperand.TacConst} carrying an
+     * {@link TacOperand.AddressOf}, which names the root object and the
+     * member path inside it. {@code &*p} collapses to {@code p},
+     * because the deref cancels the address-of.</p>
+     */
+    private TacOperand translateAddrOf(IASTExpression inner, TacType ptrType) {
+        if (inner instanceof IASTUnaryExpression u
+                && u.getOperator() == IASTUnaryExpression.op_star) {
+            // &*p == p
+            return translate(u.getOperand());
+        }
+        String base = rootIdentifier(inner);
+        if (base.isEmpty()) {
+            // The address does not designate a named object (e.g. &*f()).
+            // Keep the legacy "&?" shape rather than inventing a name.
+            return new TacOperand.TacConst("&?", ptrType);
+        }
+        return new TacOperand.TacConst(
+                new TacOperand.AddressOf(base, memberPath(inner)), ptrType);
+    }
+
+    /**
+     * The root C identifier of an lvalue, or {@code ""} when the lvalue
+     * has none.
+     */
+    private static String rootIdentifier(IASTExpression e) {
+        if (e instanceof IASTIdExpression id) {
+            return id.getName() == null ? "" : id.getName().getRawSignature();
+        }
+        if (e instanceof IASTFieldReference fr) {
+            return rootIdentifier(fr.getFieldOwner());
+        }
+        if (e instanceof IASTArraySubscriptExpression ar) {
+            return rootIdentifier(ar.getArrayExpression());
+        }
+        return "";
+    }
+
+    /**
+     * The path from the root object to the designated member:
+     * {@code ""} for the object itself, {@code ".field"} for
+     * {@code &obj.field}, {@code "[3]"} for {@code &arr[3]}.
+     */
+    private static String memberPath(IASTExpression e) {
+        if (e instanceof IASTFieldReference fr) {
+            String field = fr.getFieldName() == null
+                    ? "?" : fr.getFieldName().getRawSignature();
+            return memberPath(fr.getFieldOwner()) + "." + field;
+        }
+        if (e instanceof IASTArraySubscriptExpression ar) {
+            return memberPath(ar.getArrayExpression())
+                    + "[" + indexText(ar.getSubscriptExpression()) + "]";
+        }
+        return "";
+    }
+
+    /** The index text of an array subscript; {@code ""} when it is not a literal. */
+    private static String indexText(IASTExpression idx) {
+        if (idx instanceof IASTLiteralExpression lit) {
+            char[] v = lit.getValue();
+            return v == null ? "" : new String(v);
+        }
+        return "";
+    }
+}

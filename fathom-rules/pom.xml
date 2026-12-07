@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.org/POM/4.0.0
+                              http://maven.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-rules</artifactId>
+    <name>fathom-rules</name>
+    <description>
+        User-configurable rule definitions for the Fathom SAST engine.
+
+        Provides four rule families, all loadable from plain UTF-8
+        text files (no IDE tooling required):
+
+        (1) TaintRule — the canonical data-flow rule of the form
+            "taint &lt;id&gt; { sources = [...], sinks = [...], ... }".
+            Spawns a per-rule TaintRuleChecker whose id() is the
+            rule id, so a SQL-injection finding can be told apart
+            from an LDAP-injection finding in the report.
+            Backed by RuleType for type-driven defaults.
+
+        (2) FlowRule — the structured superset of TaintRule.
+            Adds through / without / guard / maxPathLength knobs
+            on top of the simpler sources → sinks model.
+            Spawns a per-rule FlowRuleChecker.
+
+        (3) StyleRule — declarative AST-pattern rules that walk
+            the CDT IASTTranslationUnit directly. Each rule is
+            {id, nodeType, matcher, severity, message} where the
+            matcher is either a small mini-DSL parser
+            (the default) or a Kotlin-script snippet compiled by
+            the JSR-223 KotlinScriptEngine at evaluation time.
+
+        (4) SuppressionRule — see fathom-dfa's SuppressionRegistry.
+            The fathom-rules module re-exports the same data class
+            so that one rule file can hold both the rule set and
+            the per-corpus suppression list.
+
+        (5) RuleFamily — a named, reusable function-name set that
+            multiple rules can share via the @name reference
+            syntax. Lets projects centralise "untrusted input"
+            and "sensitive sink" lists in one place.
+
+        The default rule set is loaded from
+        fathom-rules/src/main/resources/default-rules.properties,
+        so even without any user configuration the engine ships a
+        reasonable baseline (SQL / LDAP / OS-command / format-string
+        / path-traversal / process-control / generic-taint).
+    </description>
+
+    <dependencies>
+        <!--
+            fathom-rules is a pure leaf module: it depends on
+            no other fathom module. It defines the rule data
+            model, the DSL parser, and the shared enums
+            (Finding.Severity, Finding.Kind). The checkers
+            that actually run the rules live in the engine
+            modules that consume this data:
+              - StyleRule checkers live in fathom-parser
+                (CDT IASTVisitor walks the AST, evaluates
+                 the match expression).
+              - TaintRule / FlowRule checkers live in
+                fathom-dfa (DFA analysis over TAC IR,
+                configured by the rule's source / sink /
+                sanitizer families).
+            This keeps the Maven project graph acyclic: no
+            engine module depends on a higher module, and
+            fathom-rules is reachable from both engines but
+            sits at the bottom of the dependency tree.
+        -->
+
+        <!--
+            Kotlin scripting engine. The Kotlin DSL backend for
+            style rules is a thin reflective wrapper around
+            javax.script.ScriptEngineManager; declaring the
+            dependency as <optional>true</optional> means the
+            fathom-rules JAR ships without the heavy
+            kotlin-scripting-jsr223 + kotlin-compiler-embeddable
+            graph by default, but a project that wants to use
+            the Kotlin backend can pull it in via
+            `mvn dependency:copy` or a profile. See
+            docs/DSL.md#the-kotlin-dsl-for-style-rules for the
+            required classpath.
+        -->
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-scripting-jsr223</artifactId>
+            <version>1.9.22</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <skipTests>false</skipTests>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

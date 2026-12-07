@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                              http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>org.fathom</groupId>
+    <artifactId>fathom</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>fathom</name>
+    <description>
+        A multi-module Maven playground for the Fathom C/C++ static
+        analysis project. The Eclipse CDT p2 bundle download / install /
+        dependency graph lives entirely inside the {@code fathom-parser}
+        module; this parent POM only owns the reactor layout, plugin
+        version pins, and the gson + module-list configuration.
+    </description>
+
+    <properties>
+        <gson.version>2.11.0</gson.version>
+        <z3.turnkey.version>4.14.0</z3.turnkey.version>
+
+        <!-- Maven plugin versions -->
+        <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
+        <maven.antrun.plugin.version>3.1.0</maven.antrun.plugin.version>
+        <maven.install.plugin.version>3.1.2</maven.install.plugin.version>
+        <maven.jar.plugin.version>3.4.1</maven.jar.plugin.version>
+        <exec.maven.plugin.version>3.4.1</exec.maven.plugin.version>
+
+<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.release>17</maven.compiler.release>
+    </properties>
+
+    <modules>
+        <module>fathom-parser</module>
+        <module>fathom-tac</module>
+        <module>fathom-clang</module>
+        <module>fathom-dfa</module>
+        <module>fathom-main</module>
+        <module>fathom-reporter</module>
+        <module>fathom-style</module>
+        <module>fathom-rules</module>
+        <module>fathom-agent</module>
+    </modules>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.fathom</groupId>
+                <artifactId>fathom-tac</artifactId>
+                <version>1.0.0-SNAPSHOT</version>
+            </dependency>
+            <!--
+                gson is a Maven Central copy. The p2.eclipse.plugin:*
+                artifacts are owned by fathom-parser and propagate to
+                fathom-tac / fathom-main transitively.
+            -->
+            <dependency>
+                <groupId>com.google.code.gson</groupId>
+                <artifactId>gson</artifactId>
+                <version>${gson.version}</version>
+            </dependency>
+            <!--
+                z3-turnkey is a single-jar distribution of the Z3
+                SMT solver (com.microsoft.z3.*) with all native
+                libraries bundled inside. Used by the dfa solver
+                (see fathom-dfa/src/main/java/org/fathom/dfa/solver/
+                Z3Solver.java). Default build links it so the Z3 path
+                is actually exercised; if the runtime probe in
+                Z3Solver.probeAvailable() returns false (e.g. native
+                library extraction fails on the target platform), the
+                engine transparently falls back to LocalSolver.
+            -->
+            <dependency>
+                <groupId>tools.aqua</groupId>
+                <artifactId>z3-turnkey</artifactId>
+                <version>${z3.turnkey.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>

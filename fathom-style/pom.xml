@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.fathom</groupId>
+        <artifactId>fathom</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>fathom-style</artifactId>
+    <name>fathom-style</name>
+    <description>
+        Static, AST-only CWE style / structural rule checks for C / C++.
+        Walks a CDT IASTTranslationUnit directly (no TAC required) and
+        emits Finding objects through the standard
+        fathom-dfa FindingReporter pipeline. The rule set covers
+        CWE-676, CWE-477, CWE-478, CWE-484, CWE-690, CWE-835.
+
+        By design this module does NOT run any data-flow analysis
+        — every check is a single- or two-pass AST walk. Checks
+        that need symbolic execution (CWE-190, CWE-369, …) stay
+        in fathom-dfa.
+    </description>
+
+    <dependencies>
+        <!-- CDT IAST nodes + the parser entry point (TacDemo). -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-parser</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Finding / FindingReporter / SourceLocation emission. -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-dfa</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven.compiler.plugin.version}</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <skipTests>false</skipTests>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
