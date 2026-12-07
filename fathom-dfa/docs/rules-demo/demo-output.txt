@@ -1,6 +1,6 @@
 ﻿
 ========================================================
- fathom-rules �� fathom-dfa end-to-end demo
+ fathom-rules → fathom-dfa end-to-end demo
 ========================================================
 
 loaded rule set:
