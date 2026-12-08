@@ -83,4 +83,41 @@ public class DiskBackedGlobalTACStoreTest {
             assertEquals(2, s.catalog().allFunctions().size());
         }
     }
+
+    /**
+     * A cache artifact this build cannot read must be a miss, not a
+     * fatal error: a scan that trips over a stale artifact from an
+     * earlier build has to keep going and rebuild it.
+     */
+    @Test
+    void unreadableArtifactIsAMissAndIsDropped() throws Exception {
+        Path root = tempDir.resolve("store4");
+        try (DiskBackedGlobalTACStore s = new DiskBackedGlobalTACStore(root)) {
+            s.register(parse("int f(int x) { return x + 1; }" + System.lineSeparator()), "test.c");
+        }
+        // Corrupt every TU artifact: the bytes are no longer a
+        // serialized TacProgram.
+        Path[] artifacts;
+        try (var stream = Files.list(root)) {
+            artifacts = stream.filter(p -> p.getFileName().toString().endsWith(".tacb"))
+                    .toArray(Path[]::new);
+        }
+        assertTrue(artifacts.length > 0, "expected at least one TU artifact");
+        for (Path artifact : artifacts) {
+            Files.write(artifact, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+        }
+
+        try (DiskBackedGlobalTACStore s = new DiskBackedGlobalTACStore(root)) {
+            // No exception, and the store does not advertise the
+            // functions it cannot load: the load attempt is what
+            // drops the unreadable artifact and its index rows.
+            assertTrue(s.allTUs().isEmpty());
+            assertEquals(0, s.allFunctionIds().size());
+            assertTrue(s.function(new GlobalFunctionId("file:test.c", "f")).isEmpty());
+        }
+        // The unusable artifacts are gone, so the next run starts clean.
+        try (var stream = Files.list(root)) {
+            assertEquals(0, stream.filter(p -> p.getFileName().toString().endsWith(".tacb")).count());
+        }
+    }
 }

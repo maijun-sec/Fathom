@@ -70,6 +70,11 @@ class ScanMainDiffEndToEndTest {
                         "-i", a.toString(),
                         "-o", out.toString(),
                         "--format", "sarif",
+                        // Own cache directory: the default one lives in the
+                        // working directory and is shared between runs, so
+                        // a stale artifact from an earlier build would
+                        // decide what this test sees.
+                        "--cache", tmp.resolve("cache").toString(),
                         "--quiet",
                         "--changed-since", "HEAD~1",
                         "--rule", "NULL_POINTER_DEREFERENCE"
@@ -106,6 +111,11 @@ class ScanMainDiffEndToEndTest {
                         "-i", src.toString(),
                         "-o", out.toString(),
                         "--format", "sarif",
+                        // Own cache directory: the default one lives in the
+                        // working directory and is shared between runs, so
+                        // a stale artifact from an earlier build would
+                        // decide what this test sees.
+                        "--cache", tmp.resolve("cache").toString(),
                         "--quiet",
                         "--changed-since", "HEAD~1"
                 },
@@ -156,6 +166,11 @@ class ScanMainDiffEndToEndTest {
                         "-i", src.toString(),
                         "-o", out.toString(),
                         "--format", "sarif",
+                        // Own cache directory: the default one lives in the
+                        // working directory and is shared between runs, so
+                        // a stale artifact from an earlier build would
+                        // decide what this test sees.
+                        "--cache", tmp.resolve("cache").toString(),
                         "--quiet",
                         "--baseline", baseline.toString(),
                         "--rule", "NULL_POINTER_DEREFERENCE"

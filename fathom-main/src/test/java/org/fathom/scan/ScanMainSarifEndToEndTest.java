@@ -69,6 +69,11 @@ class ScanMainSarifEndToEndTest {
                         "-o", out.toString(),
                         "--format", "sarif",
                         "--rule", "DOUBLE_FREE",
+                        // Own cache directory: the default one lives in the
+                        // working directory and is shared between runs, so
+                        // a stale artifact from an earlier build would
+                        // decide what this test sees.
+                        "--cache", tmp.resolve("cache").toString(),
                         "--quiet"
                 },
                 new PrintStream(new ByteArrayOutputStream()),
@@ -109,6 +114,11 @@ class ScanMainSarifEndToEndTest {
                 new String[] {
                         "-i", src.toString(),
                         "-o", out.toString(),
+                        // Own cache directory: the default one lives in the
+                        // working directory and is shared between runs, so
+                        // a stale artifact from an earlier build would
+                        // decide what this test sees.
+                        "--cache", tmp.resolve("cache").toString(),
                         "--quiet"
                 },
                 new PrintStream(new ByteArrayOutputStream()),

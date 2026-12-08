@@ -230,7 +230,10 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
     public List<TUCatalogEntry> allTUs() {
         java.util.Set<Path> seen = new java.util.HashSet<>();
         List<TUCatalogEntry> out = new ArrayList<>();
-        for (IndexRow r : index.values()) {
+        // Iterate over a snapshot: loading a TU that turns out to be
+        // unreadable purges it from the index, and that must not
+        // disturb the iteration in progress.
+        for (IndexRow r : new ArrayList<>(index.values())) {
             Path tuFile = r.resolveTuFile(storeRoot);
             if (seen.add(tuFile)) out.add(cacheGet(tuFile));
         }
@@ -282,7 +285,74 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
             cachePut(file, entry);
             return entry;
         } catch (IOException | ClassNotFoundException ex) {
-            throw new RuntimeException("failed to load " + file + ": " + ex.getMessage(), ex);
+            // A cache artifact this build cannot read is a miss, never a
+            // fatal error: the artifact was written by an incompatible
+            // build, or it was truncated by a crash.  Either way the
+            // current run re-registers the translation unit, so the
+            // scan must not die here.
+            purgeUnreadable(file);
+            return null;
+        }
+    }
+
+    /**
+     * Drop a cache artifact this build cannot read.
+     *
+     * <p>The artifact file and every index row that points at it are
+     * removed, so the next run does not stumble over them again and the
+     * store does not advertise functions it cannot load.  Nothing is
+     * printed: the scan may run with {@code --quiet}, and a cache that
+     * is rebuilt silently is the normal case after an upgrade.</p>
+     */
+    private synchronized void purgeUnreadable(Path file) {
+        String name = file.getFileName().toString();
+        long freed = 0;
+        var it = index.entrySet().iterator();
+        while (it.hasNext()) {
+            IndexRow row = it.next().getValue();
+            if (name.equals(row.tuFileName)) {
+                freed += row.sizeBytes;
+                it.remove();
+            }
+        }
+        totalDiskBytes = Math.max(0, totalDiskBytes - freed);
+        catalog = null;
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ignored) {
+            // Best effort: the rows are gone, so the artifact is no
+            // longer reachable through the index.
+        }
+        rewriteIndex();
+    }
+
+    /**
+     * Rewrite the on-disk index from the in-memory view.
+     *
+     * <p>Written to a temporary file and moved into place, so a crash
+     * halfway through cannot leave a half-written index behind.</p>
+     */
+    private synchronized void rewriteIndex() {
+        Path idx = storeRoot.resolve(INDEX_FILENAME);
+        Path tmp = storeRoot.resolve(INDEX_FILENAME + ".tmp");
+        try (BufferedWriter w = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)) {
+            for (IndexRow row : index.values()) {
+                w.write(row.serialize());
+                w.newLine();
+            }
+            try {
+                Files.move(tmp, idx,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException am) {
+                Files.move(tmp, idx,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {
+            // The index is a cache too: if it cannot be rewritten the run
+            // continues with the in-memory view.
         }
     }
 
