@@ -121,6 +121,21 @@ public final class ClangTranslator {
      */
     private final Map<String, TacOperand.TacVar> objectAddrs =
             new LinkedHashMap<>();
+    /**
+     * R244: the objects each open scope owns, the innermost scope last.
+     *
+     * <p>C++ destroys an automatic object when its scope ends.  The
+     * scopes are the blocks of a function body, so the stack is pushed
+     * and popped with them.</p>
+     */
+    private final List<List<TacOperand>> objectScopes = new ArrayList<>();
+    /**
+     * R244: the copies of the by-value object parameters a function
+     * owns.  They are destroyed at the end of the function - after the
+     * body's locals, because C++ destroys in the reverse order of
+     * construction.
+     */
+    private final List<TacOperand> parameterObjects = new ArrayList<>();
     /** A counter that keeps the closure ids unique across the file. */
     private int lambdaCounter;
 
@@ -185,6 +200,111 @@ public final class ClangTranslator {
             return r.referent();
         }
         return null;
+    }
+
+    /**
+     * R244: record an object as owned by the innermost open scope.
+     */
+    private void recordLocalObject(TacOperand object) {
+        if (objectScopes.isEmpty()) {
+            objectScopes.add(new ArrayList<>());
+        }
+        objectScopes.get(objectScopes.size() - 1).add(object);
+    }
+
+    /**
+     * R244: run the destructors of the objects this scope owns.
+     *
+     * <p>C++ destroys an automatic object when its scope ends, in the
+     * reverse order of construction.</p>
+     */
+    private void destroyScopeObjects() {
+        if (objectScopes.isEmpty() || !canDestroy()) {
+            return;
+        }
+        List<TacOperand> scope = objectScopes.get(objectScopes.size() - 1);
+        for (int i = scope.size() - 1; i >= 0; i--) {
+            destroyObject(scope.get(i));
+        }
+        scope.clear();
+    }
+
+    /**
+     * R244: run the destructors of every object that is still alive.
+     *
+     * <p>A {@code return} leaves every scope of the function, so every
+     * object that is still alive is destroyed.</p>
+     *
+     * <p>The scopes keep their objects: the path that leaves through
+     * the return has destroyed them, but the path that falls through
+     * the scope has not - and that path destroys them when the scope
+     * ends.  Clearing the scopes here would leave that path with
+     * nothing to destroy.</p>
+     */
+    private void destroyAllObjects() {
+        if (!canDestroy()) {
+            return;
+        }
+        for (int s = objectScopes.size() - 1; s >= 0; s--) {
+            List<TacOperand> scope = objectScopes.get(s);
+            for (int i = scope.size() - 1; i >= 0; i--) {
+                destroyObject(scope.get(i));
+            }
+        }
+        for (int i = parameterObjects.size() - 1; i >= 0; i--) {
+            destroyObject(parameterObjects.get(i));
+        }
+    }
+
+    /**
+     * R244: destroy the copies of the by-value object parameters.
+     *
+     * <p>They are destroyed last, because C++ destroys in the reverse
+     * order of construction and the parameters were constructed first.</p>
+     */
+    private void destroyParameterObjects() {
+        if (!canDestroy()) {
+            return;
+        }
+        for (int i = parameterObjects.size() - 1; i >= 0; i--) {
+            destroyObject(parameterObjects.get(i));
+        }
+        parameterObjects.clear();
+    }
+
+    /**
+     * R244: can the destructors run here?
+     *
+     * <p>The block that follows a {@code return} is the code after the
+     * return - C++ never gets there, so nothing is destroyed in it.
+     * Without this check the destructors would run twice on the path
+     * that leaves the function.</p>
+     */
+    private boolean canDestroy() {
+        if (!objectsInMemory()) {
+            return false;
+        }
+        if (!ctx.hasCurrentBlock() || ctx.currentBlock().isTerminated()) {
+            return false;
+        }
+        return !ctx.currentBlock().label().startsWith("after_return");
+    }
+
+    /**
+     * R244: run the destructor of one object.
+     *
+     * @param object the object to destroy
+     */
+    private void destroyObject(TacOperand object) {
+        String dtor = destructorNameOf(object.type());
+        if (dtor == null) {
+            return;
+        }
+        TacOperand.TacVar dst = ctx.freshVersion("call", new TacType.Void());
+        ctx.emitComment("destructor " + dtor + " runs on the object");
+        emit(new TacInstruction.Call(dst,
+                new TacOperand.TacConst(dtor, new TacType.Void()),
+                List.of(), object));
     }
 
     /**
@@ -469,6 +589,10 @@ public final class ClangTranslator {
         // R238: the objects of this function start empty; the ones it
         // declares are registered as it declares them.
         objectAddrs.clear();
+        // R244: the objects this function owns start empty too - the
+        // scopes of the body are pushed as the body is lowered.
+        objectScopes.clear();
+        parameterObjects.clear();
         // R238: a by-value object parameter is the callee's own copy: the
         // caller passes an address, and the copy is made here, on entry.
         for (ObjectParam op : objectParams) {
@@ -479,6 +603,9 @@ public final class ClangTranslator {
             TacOperand.TacVar copy = ctx.alloca(op.type, op.name, 0);
             ctx.store(copy, ctx.load(op.parameter, op.type));
             objectAddrs.put(op.name, copy);
+            // R244: the copy is the callee's own object, so the
+            // callee destroys it.
+            parameterObjects.add(copy);
         }
         // R237: a member function's `this` is the receiver the caller
         // passes.  It is a parameter of the function, so it is defined
@@ -528,6 +655,9 @@ public final class ClangTranslator {
             if (body != null) {
                 statement(body);
             }
+            // R244: the copies of the by-value object parameters are
+            // the callee's own objects; they are destroyed last.
+            destroyParameterObjects();
         } catch (Throwable ex) {
             ctx.addFunctionProblem(new TacProgram.FunctionProblem(
                     bare,
@@ -731,6 +861,10 @@ public final class ClangTranslator {
         ctx.addFunction(f);
         ctx.recordFunctionLocation(id, locationOf(lambda));
         ctx.enterFunction(f);
+        // R244: a closure owns none of the objects of the function it
+        // was written in - it only captures them.
+        objectScopes.clear();
+        parameterObjects.clear();
         try {
             AstNode body = lambda.node("body");
             if (body != null) {
@@ -876,13 +1010,21 @@ public final class ClangTranslator {
         switch (s.kind()) {
             case "Compound": {
                 ctx.enterScope();
-                for (AstNode child : s.nodes("children")) {
-                    statement(child);
-                    if (!ctx.hasCurrentBlock()) {
-                        break;
+                // R244: the objects this block declares are destroyed
+                // when the block ends.
+                objectScopes.add(new ArrayList<>());
+                try {
+                    for (AstNode child : s.nodes("children")) {
+                        statement(child);
+                        if (!ctx.hasCurrentBlock()) {
+                            break;
+                        }
                     }
+                    destroyScopeObjects();
+                } finally {
+                    objectScopes.remove(objectScopes.size() - 1);
+                    ctx.exitScope();
                 }
-                ctx.exitScope();
                 return;
             }
             case "DeclStmt": {
@@ -932,6 +1074,9 @@ public final class ClangTranslator {
             case "Return": {
                 AstNode e = s.node("expr");
                 TacOperand v = e == null ? null : expression(e);
+                // R244: a return leaves every scope, so every object
+                // that is still alive is destroyed.
+                destroyAllObjects();
                 emit(new TacInstruction.Return(v));
                 // R610: seal the block behind the return, exactly like
                 // the CDT backend's `StatementTranslator.translateReturn`
@@ -1022,6 +1167,9 @@ public final class ClangTranslator {
             // object mean the same thing.
             TacOperand.TacVar slot = ctx.alloca(type, name, 0);
             objectAddrs.put(name, slot);
+            // R244: the object belongs to the scope it is declared in,
+            // and is destroyed when that scope ends.
+            recordLocalObject(slot);
             ctx.recordVariableLocation(slot, locationOf(d));
             AstNode init = d.node("init");
             if (init != null) {
