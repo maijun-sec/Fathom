@@ -254,6 +254,12 @@ public class DataFlowEngine<V> {
             out.add(as.base()); out.add(as.index()); out.add(as.value());
         } else if (ins instanceof TacInstruction.Call cl) {
             out.add(cl.function()); out.addAll(cl.arguments());
+            // R239: the receiver is an operand of the call too - it
+            // names the object the call is made on.  Without it the
+            // receiver's variable may not be in the fact map at all,
+            // and the write-back of what the callee did to the object
+            // would have nowhere to land.
+            out.add(cl.receiver());
         } else if (ins instanceof TacInstruction.Invoke iv) {
             out.add(iv.function()); out.addAll(iv.arguments());
         } else if (ins instanceof TacInstruction.Branch br) {
@@ -300,6 +306,11 @@ public class DataFlowEngine<V> {
         if (ins instanceof TacInstruction.UnaryOp u) return u.target();
         if (ins instanceof TacInstruction.Cast c) return c.target();
         if (ins instanceof TacInstruction.Load ld) return ld.target();
+        // R239: a GEP produces the address of a member.  It was
+        // missing from this list, so the result of a GEP never got a
+        // fact - and a read through it (a member of an object, an
+        // element of a buffer) had nothing to inherit.
+        if (ins instanceof TacInstruction.GetElementPtr g) return g.target();
         if (ins instanceof TacInstruction.Call cl) return cl.target();
         if (ins instanceof TacInstruction.Invoke iv) return iv.target();
         if (ins instanceof TacInstruction.Alloca alc) return alc.target();
@@ -430,6 +441,11 @@ public class DataFlowEngine<V> {
         for (TacFunction fn : fnByName.values()) {
             cross.put(fn, new LinkedHashMap<>());
         }
+        // R239: what a callee did to the object the caller passed it.
+        // The effect is seeded into the caller's next intra pass, so
+        // that a write through the receiver is visible to the caller.
+        Map<TacFunction, Map<TacOperand.TacVar, V>> receiverEffects =
+                new LinkedHashMap<>();
         boolean changed = true;
         int iter = 0;
         while (changed && iter < 16) {
@@ -567,13 +583,71 @@ public class DataFlowEngine<V> {
             // propagates them through the function
             // body.
             for (TacFunction fn : fnByName.values()) {
-                Map<TacOperand.TacVar, V> paramInit = cross.get(fn);
+                Map<TacOperand.TacVar, V> seeds = new LinkedHashMap<>();
+                Map<TacOperand.TacVar, V> crossMap = cross.get(fn);
+                if (crossMap != null) {
+                    seeds.putAll(crossMap);
+                }
+                // R239: the effect a callee had on the object the
+                // caller passed it seeds the caller's pass too.
+                Map<TacOperand.TacVar, V> effects =
+                        receiverEffects.get(fn);
+                if (effects != null) {
+                    for (Map.Entry<TacOperand.TacVar, V> e :
+                            effects.entrySet()) {
+                        joinFact(seeds, e.getKey(), e.getValue(),
+                                transfer);
+                    }
+                }
                 Map<TacOperand.TacVar, V> newIntra =
-                        analyzeIntra(fn, paramInit);
+                        analyzeIntra(fn, seeds);
                 Map<TacOperand.TacVar, V> oldIntra = intra.get(fn);
                 if (!newIntra.equals(oldIntra)) {
                     intra.put(fn, newIntra);
                     changed = true;
+                }
+            }
+            // (c) R239: the write-back direction.  The callee may
+            // have written through the receiver, so the object the
+            // caller passed it may have changed.  The effect is
+            // recorded here and seeded into the caller's next intra
+            // pass (step b).
+            for (TacProgram prog : programs) {
+                if (prog == null) continue;
+                for (TacFunction caller : prog.functions()) {
+                    if (caller == null) continue;
+                    Map<TacOperand.TacVar, V> callerIntra =
+                            intra.get(caller);
+                    if (callerIntra == null) continue;
+                    for (TacInstruction.Call call :
+                            collectCalls(caller)) {
+                        String calleeName = calleeName(call);
+                        if (calleeName == null) continue;
+                        TacFunction callee = fnByName.get(calleeName);
+                        if (callee == null) continue;
+                        TacOperand.TacVar recvParam =
+                                callee.receiverParameter();
+                        TacOperand recv = call.receiver();
+                        if (recvParam == null
+                                || !(recv instanceof TacOperand.TacVar rv)) {
+                            continue;
+                        }
+                        Map<TacOperand.TacVar, V> calleeIntra =
+                                intra.get(callee);
+                        if (calleeIntra == null) continue;
+                        V calleeFact = lookupFact(calleeIntra, recvParam);
+                        if (calleeFact == null) continue;
+                        V callerFact = lookupFact(callerIntra, rv);
+                        V next = transfer.propagateReceiverEffect(
+                                calleeFact, callerFact);
+                        if (next == null) next = callerFact;
+                        if (next.equals(callerFact)) continue;
+                        Map<TacOperand.TacVar, V> effects =
+                                receiverEffects.computeIfAbsent(
+                                        caller, k -> new LinkedHashMap<>());
+                        joinFact(effects, rv, next, transfer);
+                        changed = true;
+                    }
                 }
             }
         }
@@ -653,6 +727,27 @@ public class DataFlowEngine<V> {
             if (e.getKey().name().equals(key.name())
                     && e.getKey().version() == key.version()) {
                 map.put(e.getKey(), value);
+                return;
+            }
+        }
+        map.put(key, value);
+    }
+
+    /**
+     * R239: join a fact into a map, matching the key by name and
+     * version.  The value is joined with what the map already holds,
+     * so a fact that arrives twice does not overwrite the stronger
+     * one - a write-back must never weaken what the caller knew.
+     */
+    private static <V> void joinFact(
+            Map<TacOperand.TacVar, V> map,
+            TacOperand.TacVar key, V value,
+            TransferFunction<V> transfer) {
+        for (Map.Entry<TacOperand.TacVar, V> e : map.entrySet()) {
+            if (e.getKey().name().equals(key.name())
+                    && e.getKey().version() == key.version()) {
+                V joined = transfer.join(e.getValue(), value);
+                map.put(e.getKey(), joined);
                 return;
             }
         }

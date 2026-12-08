@@ -93,6 +93,26 @@ public interface TransferFunction<V> {
         return join(returnFact, callerTargetFact);
     }
 
+    /**
+     * Hook for the L2 engine: the callee may have <em>written</em>
+     * through the receiver, so the object the caller passed may have
+     * changed - that is the write-back direction, the opposite of
+     * {@link #propagateArgument}.
+     *
+     * <p>The engine calls this after the callee has been analysed and
+     * joins the result into the caller's fact for the receiver
+     * operand, so that what the callee wrote is visible to the
+     * caller.</p>
+     *
+     * <p>Default: the callee's effect wins where the two disagree,
+     * which is the safe direction for a taint domain (a write can
+     * only add taint).</p>
+     */
+    default V propagateReceiverEffect(V calleeReceiverFact,
+                                      V callerReceiverFact) {
+        return join(calleeReceiverFact, callerReceiverFact);
+    }
+
     /** Default join — used by propagateArgument /
      *  propagateReturn defaults. Concrete domains should
      *  override with proper lattice meet/join (e.g. taint

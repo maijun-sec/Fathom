@@ -425,7 +425,7 @@ gap 清单（`fathom-clang/src/test/resources/org/fathom/clang/features2/gaps.ts
 
 | 缺口 | 现状 | 打算 |
 |---|---|---|
-| **跨函数的写回语义** | 被调方写成员，调用方**看不见**——`this_0` 与调用方的 `c_0` 还是两个 SSA 变量，别名没建立 | **R239**：给 `TransferFunction` 加 `recordReceiverAlias(calleeReceiver, callerReceiver)` 钩子，由 `DataFlowEngine` 在 L1 之前预登记；`TaintFlowTransfer.transferGepWithFacts` 目前**不**把 GEP 的基址记进 `baseMap`，`walkToBase` 因此走不到基址，要一起改 |
+| **跨函数的写回语义** | 被调方写成员，调用方**看不见**——`this_0` 与调用方的 `c_0` 还是两个 SSA 变量，别名没建立 | **R239**（已完成，见 `docs/R239-RECEIVER-WRITE-BACK-2026-12-09.md`）：给 `TransferFunction` 加 `propagateReceiverEffect` 钩子，由 `DataFlowEngine` 在 L2 的第三步落地；`TaintFlowTransfer.transferGepWithFacts` 也要把 GEP 的基址记进 `baseMap`，`walkToBase` 才走得到基址 |
 | **全局对象** | 文件作用域的 C++ 对象仍然按值建模，成员写会落到临时副本上 | 需要 TAC 层面「全局存储」的概念；`TacProgram.GlobalVariable` 现在只有值 |
 | **虚分派** | `virtual` 方法调用按名字解析到基类版本 | 需要 vtable 或至少「虚方法集合」 |
 | **继承的字段布局** | 派生类的字段序号按派生类的表算，基类字段找不到 → 偏移 0 | 需要真正的布局（基类在前） |

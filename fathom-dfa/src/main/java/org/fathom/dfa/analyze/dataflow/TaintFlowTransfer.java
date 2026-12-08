@@ -587,6 +587,14 @@ public class TaintFlowTransfer implements RefinedTransfer<TaintValue> {
 
     private TaintValue transferGepWithFacts(TacInstruction.GetElementPtr gep,
                                             Map<TacOperand.TacVar, TaintValue> facts) {
+        // R239: the result of a GEP is at an offset of its base, so it
+        // points into the same buffer as the base.  Recording that lets
+        // the walk to the base (walkToBase) find the object the member
+        // lives in - which is what makes a write through a member reach
+        // the object, and the object reach the caller.
+        if (gep.base() instanceof TacOperand.TacVar base) {
+            baseMap.record(gep.target(), baseMap.baseOf(base));
+        }
         return lookupFact(gep.base(), facts, TaintValue.CLEAN);
     }
 
@@ -659,6 +667,24 @@ public class TaintFlowTransfer implements RefinedTransfer<TaintValue> {
         return callerTargetFact;
     }
 
+    /**
+     * R239: the write-back direction.  The callee worked on the object
+     * the caller passed, so whatever it wrote into that object is the
+     * caller's object too.  A write can only add taint, so the callee's
+     * fact wins where the two disagree.
+     */
+    @Override
+    public TaintValue propagateReceiverEffect(TaintValue calleeReceiverFact,
+                                              TaintValue callerReceiverFact) {
+        if (calleeReceiverFact == null || calleeReceiverFact.isTop()) {
+            return callerReceiverFact;
+        }
+        if (calleeReceiverFact.isTainted()) {
+            return calleeReceiverFact;
+        }
+        return callerReceiverFact;
+    }
+
     // ────────── Join ──────────
 
     @Override
@@ -700,6 +726,15 @@ public class TaintFlowTransfer implements RefinedTransfer<TaintValue> {
 
     /** Get the bare callee name (strips _N SSA suffix). */
     private static String calleeNameOf(TacInstruction.Call call) {
+        // R239: the Clang backend names a call to a function of the
+        // translation unit with a string constant, not with an SSA
+        // variable.  Without this the propagators never matched a call
+        // of that shape, and a call the backend made was a call the
+        // taint engine did not see.
+        if (call.function() instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            return s;
+        }
         if (call.function() instanceof TacOperand.TacVar tv) {
             String n = tv.name();
             int i = n.length() - 1;
