@@ -469,6 +469,30 @@ public final class TacBuilderContext {
 
     public TacFunction currentFunction() { return currentFunction; }
 
+    /**
+     * R237: register the receiver parameter of the function being lowered.
+     *
+     * <p>The receiver is the {@code this} the caller passes to a member
+     * function.  It is defined at function entry, exactly like the
+     * ordinary parameters are, so it is registered in the version map and
+     * in the block's def state.  It is <em>not</em> one of
+     * {@link TacFunction#parameters()}: the arguments are bound to the
+     * parameters by position, and the sink families recognise their
+     * arguments by position, so the receiver cannot take a slot of its
+     * own there.</p>
+     *
+     * <p>It does what {@link #enterFunction} does for the ordinary
+     * parameters: the name goes into the version map at version 0 and
+     * the variable goes into the block's def state.  The receiver is
+     * not reached by that loop, because it is not one of
+     * {@link TacFunction#parameters()}.</p>
+     */
+    public void declareReceiverParameter(TacOperand.TacVar v) {
+        if (v == null) return;
+        versions.put(v.name(), 0);
+        currentDefs.put(v.name(), v);
+    }
+
     // ----------------------------------------------------------- namespace
 
     /**

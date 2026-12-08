@@ -112,6 +112,17 @@ public final class TacFunction implements Serializable {
     private final String mangledName;
     private final TacType returnType;
     private final List<TacOperand.TacVar> parameters;
+    /**
+     * R237: the parameter that carries the receiver of a C++ member
+     * function - the {@code this} of the object the method is called on.
+     *
+     * <p>It is deliberately <em>not</em> one of {@link #parameters()}: the
+     * arguments are bound to the parameters by position, and the sink
+     * families recognise their arguments by position, so the receiver
+     * cannot take a slot of its own there.  It is a channel of its own,
+     * and {@code null} for an ordinary function.</p>
+     */
+    private TacOperand.TacVar receiverParameter;
     private final Map<String, TacBasicBlock> blocks;
     /**
      * R134: per-TacVar enum-name tag for this function. Populated
@@ -318,6 +329,19 @@ public final class TacFunction implements Serializable {
     public TacType returnType() { return returnType; }
     public List<TacOperand.TacVar> parameters() {
         return Collections.unmodifiableList(parameters);
+    }
+
+    /**
+     * R237: the parameter that carries the receiver of a member function,
+     * or {@code null} for an ordinary function.
+     */
+    public TacOperand.TacVar receiverParameter() {
+        return receiverParameter;
+    }
+
+    /** R237: record the parameter that carries the receiver. */
+    public void setReceiverParameter(TacOperand.TacVar v) {
+        this.receiverParameter = v;
     }
 
     public void addBlock(TacBasicBlock block) { blocks.put(block.label(), block); }

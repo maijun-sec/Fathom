@@ -535,6 +535,29 @@ public class DataFlowEngine<V> {
                                 changed = true;
                             }
                         }
+                        // R237: the receiver of a member call is bound
+                        // to the callee's receiver parameter.  It is a
+                        // channel of its own, so the argument positions
+                        // stay the ones the sink families expect.
+                        TacOperand recv = call.receiver();
+                        TacOperand.TacVar recvParam = callee.receiverParameter();
+                        if (recv != null && recvParam != null) {
+                            V recvFact;
+                            if (recv instanceof TacOperand.TacConst rc) {
+                                recvFact = transfer.literalToValue(rc);
+                            } else {
+                                recvFact = lookupFact(callerIntra, recv);
+                            }
+                            V prevRecv = lookupFact(calleeCross, recvParam);
+                            if (prevRecv == null) prevRecv = top;
+                            V nextRecv = transfer.propagateArgument(
+                                    recv, recvFact, prevRecv);
+                            if (nextRecv == null) nextRecv = prevRecv;
+                            if (!nextRecv.equals(prevRecv)) {
+                                putFact(calleeCross, recvParam, nextRecv);
+                                changed = true;
+                            }
+                        }
                     }
                 }
             }

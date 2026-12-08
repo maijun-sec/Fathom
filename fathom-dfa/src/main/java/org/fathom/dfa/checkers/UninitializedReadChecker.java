@@ -239,6 +239,17 @@ public class UninitializedReadChecker extends DfaChecker {
         Set<String> uninitSentinels = new HashSet<>();
         List<TacInstruction.InsertValue> inserts = new ArrayList<>();
 
+        // R237: the receiver of a member function is initialised by the
+        // caller, exactly like a parameter.  It is not one of the
+        // declared parameters - the arguments are bound to those by
+        // position - so the rule that skips the parameters has to be
+        // extended to it, or every read of a member of `this` would be
+        // reported as a read of an uninitialised object.
+        TacOperand.TacVar receiver = fn.receiverParameter();
+        if (receiver != null) {
+            baseCases.add(receiver.name());
+        }
+
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 // Definition map: the first instruction that targets a

@@ -202,11 +202,26 @@ public sealed interface TacInstruction extends java.io.Serializable
         @Override public String toString() { return base + "[" + index + "] = " + value; }
     }
 
-    record Call(TacOperand target, TacOperand function, List<TacOperand> arguments) implements TacInstruction {
+    /**
+     * A call.
+     *
+     * <p>R237: {@code receiver} carries the object a C++ member call is
+     * made on.  It is deliberately <em>not</em> one of the arguments:
+     * the sink families recognise their arguments by position, and a
+     * member call and a free function of the same name do not agree on
+     * those positions.  The receiver is a channel of its own, and
+     * {@code null} for an ordinary call.</p>
+     */
+    record Call(TacOperand target, TacOperand function, List<TacOperand> arguments,
+                TacOperand receiver) implements TacInstruction {
         public Call {
             if (target != null) requireVar("Call.target", target);
             Objects.requireNonNull(function, "Call.function");
             arguments = List.copyOf(arguments);
+        }
+        /** A call without a receiver - the ordinary shape. */
+        public Call(TacOperand target, TacOperand function, List<TacOperand> arguments) {
+            this(target, function, arguments, null);
         }
         @Override public String toString() {
             StringBuilder sb = new StringBuilder();
@@ -216,7 +231,11 @@ public sealed interface TacInstruction extends java.io.Serializable
                 if (i > 0) sb.append(", ");
                 sb.append(arguments.get(i));
             }
-            return sb.append(')').toString();
+            sb.append(')');
+            if (receiver != null) {
+                sb.append(" [this=").append(receiver).append(']');
+            }
+            return sb.toString();
         }
     }
 

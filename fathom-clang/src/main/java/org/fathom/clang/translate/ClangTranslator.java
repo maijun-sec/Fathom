@@ -99,6 +99,12 @@ public final class ClangTranslator {
      * than as a constant.
      */
     private TacOperand.TacVar thisObject;
+    /**
+     * R237: the receiver parameter of the member function being lowered -
+     * the {@code this} the caller passes.  {@code null} for a function
+     * that is not a method.
+     */
+    private TacOperand.TacVar thisReceiver;
     /** A counter that keeps the closure ids unique across the file. */
     private int lambdaCounter;
 
@@ -288,6 +294,21 @@ public final class ClangTranslator {
         ctx.addFunction(f);
         ctx.recordFunctionLocation(bare, locationOf(fn));
         ctx.enterFunction(f);
+        // R237: a member function's `this` is the receiver the caller
+        // passes.  It is a parameter of the function, so it is defined
+        // here, at function entry - not created when the body first
+        // mentions it, which would give the body an object of its own
+        // instead of the caller's.
+        TacOperand.TacVar receiver = null;
+        if (hasReceiver(fn, parent)) {
+            TacType objectType = types.recordTypeOf(parent);
+            if (objectType == null) {
+                objectType = TacType.UNKNOWN;
+            }
+            receiver = new TacOperand.TacVar("this", 0, objectType);
+            f.setReceiverParameter(receiver);
+            ctx.declareReceiverParameter(receiver);
+        }
         // R609: the function's own location is the fall-back for
         // everything the body does not narrow down itself.
         ctx.pushLocation(locationOf(fn));
@@ -297,6 +318,10 @@ public final class ClangTranslator {
         // method being lowered is created when the body mentions it.
         TacOperand.TacVar previousThis = thisObject;
         thisObject = null;
+        // R237: a member function's `this` is its receiver parameter, so
+        // the body reads the object the caller passed.
+        TacOperand.TacVar previousReceiver = thisReceiver;
+        thisReceiver = receiver;
         try {
             // R610: the same self-documenting entry comment the CDT
             // backend emits (DeclarationTranslator.translateFunction), so
@@ -327,6 +352,7 @@ public final class ClangTranslator {
         } finally {
             currentClass = previousClass;
             thisObject = previousThis;
+            thisReceiver = previousReceiver;
             ctx.popLocation();
             ctx.exitFunction();
         }
@@ -334,6 +360,35 @@ public final class ClangTranslator {
         // functions of their own: inlining them would let the closure's
         // `return` terminate the enclosing function.
         translatePendingLambdas();
+    }
+
+    /**
+     * R237: does the function have a receiver - the {@code this} the
+     * caller passes?
+     *
+     * <p>An instance member function has one; a free function does not.
+     * A static member function does not either: it is called on the
+     * class, not on an object, so it has no {@code this}.</p>
+     *
+     * <p>A constructor is left out on purpose.  Its {@code this} is the
+     * object the {@code new} expression allocates, and the allocation is
+     * not a call site that could pass a receiver - giving the
+     * constructor a receiver parameter would be a value nobody supplies.
+     * The constructor's {@code this} stays the object of R236: a value
+     * whose contents are not modelled.</p>
+     *
+     * @param fn     the function being lowered
+     * @param parent the class the function belongs to, empty when it
+     *               belongs to none
+     */
+    private boolean hasReceiver(AstNode fn, String parent) {
+        if (parent == null || parent.isEmpty()) {
+            return false;
+        }
+        if ("static".equals(fn.str("storage", ""))) {
+            return false;
+        }
+        return fn.flag("isMethod");
     }
 
     /**
@@ -1758,10 +1813,21 @@ public final class ClangTranslator {
      * object, but the object is a real object, so its members are
      * distinct from each other and a write to one of them is
      * recorded.</p>
+     *
+     * <p>R237: a member function's object is its <em>receiver</em> - the
+     * one the caller passes - so the body reads the caller's object and
+     * not a fresh one.</p>
      */
     private TacOperand thisObject() {
+        // R237: the rebuilt object wins over the receiver: a write to a
+        // field produces a new version of the object, and the reads
+        // that follow it have to see that version, not the receiver the
+        // caller passed.
         if (thisObject != null) {
             return thisObject;
+        }
+        if (thisReceiver != null) {
+            return thisReceiver;
         }
         TacType objectType = types.recordTypeOf(currentClass);
         if (objectType == null) {
@@ -1851,6 +1917,8 @@ public final class ClangTranslator {
     private TacOperand call(AstNode e) {
         AstNode calleeNode = e.node("callee");
         TacOperand fn;
+        // R237: the object a member call is made on.
+        TacOperand receiver = null;
         List<TacOperand> args = new ArrayList<>();
         for (AstNode a : e.nodes("args")) {
             TacOperand v = expression(a);
@@ -1885,13 +1953,12 @@ public final class ClangTranslator {
         } else if (calleeNode != null && "Member".equals(calleeNode.kind())) {
             // A C++ member call: the method name is the IR callee so the
             // sink-family registry can recognise `ifstream::open`.  The
-            // receiver is evaluated so the object read is visible, but it
-            // is not passed as an argument — the argument positions have
-            // to stay the ones the sink families expect.
+            // receiver is not one of the arguments — the argument
+            // positions have to stay the ones the sink families expect —
+            // so it travels in the call's own receiver channel (R237).
             AstNode baseNode = calleeNode.node("base");
-            if (baseNode != null) {
-                expression(baseNode);
-            }
+            TacOperand base = baseNode == null ? null : expression(baseNode);
+            receiver = receiverOf(base, calleeNode.flag("arrow"));
             String method = calleeNode.str("name", "?");
             String owner = calleeNode.str("owner", "");
             if (calleeNode.flag("isVirtual")) {
@@ -1907,13 +1974,39 @@ public final class ClangTranslator {
             }
             fn = new TacOperand.TacConst(method, types.toTac(calleeNode.type()));
         } else {
+            if (calleeNode != null && "Ref".equals(calleeNode.kind())
+                    && "method".equals(calleeNode.str("refKind", "var"))) {
+                // R237: a method of the enclosing class, or of a base
+                // class it inherits, called on the object the method
+                // itself belongs to.
+                receiver = thisObject();
+            }
             fn = calleeNode == null
                     ? new TacOperand.TacConst("?", TacType.UNKNOWN)
                     : expression(calleeNode);
         }
         TacOperand.TacVar dst = ctx.freshVersion("call", ret);
-        emit(new TacInstruction.Call(dst, fn, args));
+        emit(new TacInstruction.Call(dst, fn, args, receiver));
         return dst;
+    }
+
+    /**
+     * R237: the object a member call is made on.
+     *
+     * <p>For {@code obj.m()} it is the value of {@code obj}; for
+     * {@code p->m()} it is the object the pointer points at.</p>
+     */
+    private TacOperand receiverOf(TacOperand base, boolean arrow) {
+        if (base == null) {
+            return null;
+        }
+        if (!arrow) {
+            return base;
+        }
+        TacType baseType = base.type();
+        TacType pointee = baseType instanceof TacType.Pointer p
+                ? p.pointee() : TacType.UNKNOWN;
+        return ctx.load(base, pointee);
     }
 
     /**
