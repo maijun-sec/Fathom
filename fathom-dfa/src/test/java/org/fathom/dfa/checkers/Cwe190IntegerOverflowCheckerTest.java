@@ -53,7 +53,7 @@ import org.junit.jupiter.api.Test;
  *
  * <p>Tests use real-world code shapes (kernel / sqlite / windows
  * patterns) rather than trivial synthetic snippets, per the user's
- * "完整真实代码" requirement.</p>
+ * "complete and realistic code" requirement.</p>
  */
 class Cwe190IntegerOverflowCheckerTest {
 

@@ -146,7 +146,7 @@ class R90ReverseTaintTest {
         return null;
     }
 
-    // 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ Test cases 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+    // ───────────────────── Test cases ─────────────────────
 
     /**
      * Direct source-to-sink: the function calls {@code recv(buf)}

@@ -46,7 +46,7 @@ import org.junit.jupiter.api.Test;
  * </ul>
  *
  * <p>Tests use real-world code shapes (interactive server / syslog
- * / error reporting patterns) per the user's "完整真实代码"
+ * / error reporting patterns) per the user's "complete and realistic code"
  * requirement.</p>
  */
 class Cwe134FormatStringCheckerTest {

@@ -47,7 +47,7 @@ import org.junit.jupiter.api.Test;
  * </ul>
  *
  * <p>Tests use real-world code shapes (kernel drm / Android
- * parcel patterns) per the user's "完整真实代码" requirement.</p>
+ * parcel patterns) per the user's "complete and realistic code" requirement.</p>
  */
 class Cwe131IncorrectCalculationCheckerTest {
 

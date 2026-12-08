@@ -32,10 +32,9 @@ import java.util.Map;
  * <p>The Juliet corpus covers a fixed set of source / sink
  * combinations the CWE authors picked, but the user's
  * feedback explicitly asked for additional coverage:
- * "如果当前的用例不够，可以主动生成一部分域敏感+跨TU的用例
- * 进行补充支持" (if the current cases are not enough,
- * actively generate some domain-sensitive + cross-TU
- * cases for supplementary support).</p>
+ * "if the current cases are not enough, actively generate some
+ * domain-sensitive + cross-TU cases for supplementary
+ * support".</p>
  *
  * <p>The generator produces small, self-contained C source
  * snippets that exercise specific cross-domain and

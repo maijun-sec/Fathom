@@ -51,7 +51,7 @@ import org.fathom.reporter.FindingReporter;
  * taint family of checkers, used to flag cases where untrusted input flows
  * into a "sink" function family. Every call site is checked via
  * {@link SinkFamilyRegistry}; the {@link TaintedChecker} base class
- * pre-declares the two common kinds 鈥?{@code UntrustedSource} / {@code UntrustedSink}.
+ * pre-declares the two common kinds — {@code UntrustedSource} / {@code UntrustedSink}.
  *
  * <p>R7-R8 status: holding at the v1 baseline. The R7 family assignment fix
  * (in {@code AbstractJulietTestRunner.expandFamilyNames}) removed 30
@@ -63,7 +63,7 @@ import org.fathom.reporter.FindingReporter;
  */
 public class TaintChecker extends TaintedChecker {
 
-    /** Per function: name 鈫?set of tainted variable names (base names, no version).
+    /** Per function: name → set of tainted variable names (base names, no version).
      *  Reset on every {@code initFunction}, so checker order matters: taint
      *  first, then sink. */
     private final Map<TacFunction, Set<String>> taintedByFunction = new LinkedHashMap<>();
@@ -77,8 +77,8 @@ public class TaintChecker extends TaintedChecker {
      * numeric value (strtol / atoi / scanf %d), a pointer
      * (malloc / calloc), or unknown (no source we
      * recognise). The default {@code TaintChecker} behaviour
-     * is unchanged 鈥?the domain is metadata, not a
-     * gate on the existing taint set 鈥?but a future
+     * is unchanged — the domain is metadata, not a
+     * gate on the existing taint set — but a future
      * "strict" mode can read the domain to suppress
      * cross-domain flows (e.g. a numeric taint flowing
      * into a string sink should not be a TP, the
@@ -111,15 +111,15 @@ public class TaintChecker extends TaintedChecker {
         }
     }
 
-    /** R23: cross-function taint summary 鈥?callee name 鈫?"taint propagator" set
-     *  (formal-parameter index 鈫?the call result is tainted if the corresponding
+    /** R23: cross-function taint summary — callee name → "taint propagator" set
+     *  (formal-parameter index → the call result is tainted if the corresponding
      *  argument is). This is how taint propagates through wrapper functions
      *  (e.g. {@code badSource(data)} which is essentially {@code return arg}).
      *  Lazily populated on each function visit, so analysis stays intra-procedural
      *  per call but the summary keeps growing over the program's lifetime. */
     private final Map<String, TaintPropagator> propagatorByName = new HashMap<>();
 
-    /** R29: context-sensitive propagator map 鈥?key is
+    /** R29: context-sensitive propagator map — key is
      *  (GlobalFunctionId, ContextKey). When k=0, the context is always
      *  ContextKey.EMPTY and there is exactly one entry per function
      *  (degenerates into propagatorByName). When k>0, calls to the same
@@ -173,7 +173,7 @@ public class TaintChecker extends TaintedChecker {
      * wiping out the selfExposures that other TaintRuleCheckers had already
      * put there. The {@code firstInit} flag flips to true on the first call
      * and stays true for the JVM's lifetime; the actual reset is done in
-     * {@link #postPass} 鈥?by then every function has been analyzed, the map
+     * {@link #postPass} — by then every function has been analyzed, the map
      * is no longer needed, and the next run can start clean. */
     private static boolean firstInit = true;
 
@@ -314,7 +314,7 @@ public class TaintChecker extends TaintedChecker {
      *  a tainted value to a callee whose {@link #exposureByName} entry says
      *  the callee then passes taint into a sink. The checkFunction pass emits
      *  one Finding per such call site. Reset on every {@code initFunction}
-     *  call (consistent with TaintedChecker semantics 鈥?each function has
+     *  call (consistent with TaintedChecker semantics — each function has
      *  its own analysis). */
     private final Map<TacFunction, java.util.Set<TacInstruction.Call>> exposedCallsByFunction = new java.util.LinkedHashMap<>();
 
@@ -356,7 +356,7 @@ public class TaintChecker extends TaintedChecker {
          *  function that internally calls recv() then returns the buffer;
          *  callers writing {@code data = badSource(data)} used to miss
          *  because the first intra-function pass's taint set was empty
-         *  (no taint source in the file), so the "arg0 tainted 鈬?return
+         *  (no taint source in the file), so the "arg0 tainted ⇒ return
          *  tainted" rule never triggered and the cross-file flow silently
          *  broke. Turning {@code alwaysTainted = true} on makes the wrapper's
          *  return value unconditionally tainted on every call, breaking the
@@ -424,15 +424,15 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
-     * R89-6: the "domain" of a taint 鈥?the kind of value
+     * R89-6: the "domain" of a taint — the kind of value
      * the variable holds. The default check uses only the
      * boolean taint set, but a future strict mode can
      * read this to suppress cross-domain flows. The
      * default initialisation is {@link #UNKNOWN}; a
      * source-family match upgrades the entry to a
      * more specific domain based on the source callee
-     * name (e.g. {@code strtol} 鈫?{@link #NUMERIC},
-     * {@code recv} 鈫?{@link #STRING}). Propagators
+     * name (e.g. {@code strtol} → {@link #NUMERIC},
+     * {@code recv} → {@link #STRING}). Propagators
      * preserve the domain (string copy keeps the
      * string domain; arithmetic on a numeric value
      * keeps the numeric domain). When two domains
@@ -444,7 +444,7 @@ public class TaintChecker extends TaintedChecker {
      */
     public enum TaintDomain {
         /** No domain assigned yet. The strict mode treats this as
-         *  "unknown 鈥?don't suppress" (same as the default). */
+         *  "unknown — don't suppress" (same as the default). */
         UNKNOWN,
         /** A character buffer that came from a string-producing source
          *  (recv, fgets, getenv, scanf %s, ...). String-domain sinks
@@ -455,7 +455,7 @@ public class TaintChecker extends TaintedChecker {
          *  (printf %d, fprintf %d) match this. */
         NUMERIC,
         /** A pointer to a heap / stack allocation (malloc, calloc).
-         *  Treated as opaque by the strict mode 鈥?pointer arithmetic
+         *  Treated as opaque by the strict mode — pointer arithmetic
          *  is not the same as numeric taint. */
         POINTER,
         /** Two domains converged on the same variable. The strict
@@ -466,11 +466,11 @@ public class TaintChecker extends TaintedChecker {
         /**
          * Combine two domains. The result is:
          * <ul>
-         *   <li>{@code UNKNOWN} combined with anything 鈫?that
+         *   <li>{@code UNKNOWN} combined with anything → that
          *       anything (the more specific domain wins, since
          *       the variable wasn't tainted before the merge).</li>
-         *   <li>Same domain + same domain 鈫?same domain.</li>
-         *   <li>Different concrete domains 鈫?{@link #MIXED}.</li>
+         *   <li>Same domain + same domain → same domain.</li>
+         *   <li>Different concrete domains → {@link #MIXED}.</li>
          *   <li>Anything combined with {@link #MIXED} stays
          *       {@link #MIXED}.</li>
          * </ul>
@@ -516,7 +516,7 @@ public class TaintChecker extends TaintedChecker {
         // inherit this method; without the firstInit guard, each one
         // would clear the map and wipe out the selfExposures that other
         // instances already put there. The reset for the next run is done
-        // in {@link #postPass} 鈥?confirming that the current run is done.
+        // in {@link #postPass} — confirming that the current run is done.
         synchronized (exposureByName) {
             if (firstInit) {
                 exposureByName.clear();
@@ -806,7 +806,7 @@ public class TaintChecker extends TaintedChecker {
 
     /** Test-only entry point that lets unit tests clear the static
      *  cross-function summaries between cases. Not used by the production
-     *  engine 鈥?it goes through {@link #initEngine}. */
+     *  engine — it goes through {@link #initEngine}. */
     static void resetStaticSummaries() {
         synchronized (exposureByName) {
             exposureByName.clear();
@@ -869,7 +869,7 @@ public class TaintChecker extends TaintedChecker {
         // "strict" mode reads it to suppress
         // cross-domain flows.
         Map<String, TaintDomain> taintedDomain = new java.util.HashMap<>();
-        // R24: detect "passthrough" wrappers 鈥?function bodies that are a
+        // R24: detect "passthrough" wrappers — function bodies that are a
         // single call to one other function, with all call arguments
         // resolving through Assign/Cast to same-order formal parameters.
         // Juliet 52a/52b/52c / 53 / 54 / 67a/67b/67c/67d / 68a/68b flow
@@ -924,7 +924,7 @@ public class TaintChecker extends TaintedChecker {
         // `snprintf(dst, size, fmt, ...)` family writes the formatted output
         // to arg0, with the vararg sources coming from arg3+. CWE-90 Juliet's
         // `_snwprintf(filter, 256-1, L"(cn=%s)", data)` call needs the
-        // `data` 鈫?`filter` taint flow, so the downstream
+        // `data` → `filter` taint flow, so the downstream
         // `ldap_search_ext_sW(..., filter, ...)` sink gets detected.
         // Without this, w32_wchar_t single-file Juliet CWE-90 cases
         // silently miss badSink, because the format constructor is treated
@@ -933,7 +933,7 @@ public class TaintChecker extends TaintedChecker {
         // R30 (Juliet 2026-07-17): the v-prefix family (`vsnprintf`,
         // `vprintf`, `vfprintf`, `vswprintf`, ...) takes the vararg
         // payload from a `va_list` slot (arg 3+), not as a direct
-        // taint source 鈥?the `va_list` is invisible to the IR. Scanning
+        // taint source — the `va_list` is invisible to the IR. Scanning
         // the varargs and treating any local touched by `va_start(args,
         // param)` as tainted would over-taint w32 CWE-134
         // `goodB2G/goodB2GVaSink/...` helpers (which use a hardcoded
@@ -952,7 +952,7 @@ public class TaintChecker extends TaintedChecker {
         java.util.Set<String> allPropagators = new java.util.HashSet<>(propagators);
         allPropagators.addAll(formatPropagators);
 
-        // R11: pre-compute the name 鈫?(GEP/BinaryOp base variable) map.
+        // R11: pre-compute the name → (GEP/BinaryOp base variable) map.
         // When a propagator (strncat, strcat, etc.) writes through a
         // pointer-arithmetic arg0 (e.g. `data+dataLen` lowered to a
         // BinaryOp whose target variable is `binop_1`), the propagator
@@ -1185,7 +1185,7 @@ public class TaintChecker extends TaintedChecker {
                         // tests pass the buffer as a pointer-arithmetic
                         // expression: {@code recv(sock, (char*)(data +
                         // dataLen), ...)}, whose 2nd argument lowers to
-                        // a {@code Cast(BinaryOp(data, +, dataLen))} 鈥?
+                        // a {@code Cast(BinaryOp(data, +, dataLen))} — 
                         // a {@code TacInstruction}, not a {@code TacVar}.
                         // The bare-arg loop misses it, so the buffer
                         // {@code data} never gets tainted and the
@@ -1305,9 +1305,9 @@ public class TaintChecker extends TaintedChecker {
                         // _snwprintf / ...). The destination is arg0;
                         // any tainted vararg (index 2+) flows to it.
                         // This closes the gap on
-                        // `_snwprintf(filter, 256-1, L"%s", data)` 鈥?
+                        // `_snwprintf(filter, 256-1, L"%s", data)` — 
                         // the existing buffer-copy propagators
-                        // (strcat-style, arg1鈫抋rg0) don't apply because
+                        // (strcat-style, arg1→arg0) don't apply because
                         // the vararg source is at arg3, not arg1.
                         if (c.arguments().get(0) instanceof TacOperand.TacVar dstFP) {
                             for (int ai = 2; ai < c.arguments().size(); ai++) {
@@ -1330,7 +1330,7 @@ public class TaintChecker extends TaintedChecker {
                         // pointer-arithmetic GEP/BinaryOp (e.g.
                         // `strncat(data+dataLen, src, n)`, where the
                         // TAC builder lowers `data+dataLen` to a
-                        // BinaryOp whose target variable is `binop` 鈥?
+                        // BinaryOp whose target variable is `binop` — 
                         // a temporary name that the TAC builder reuses
                         // for every pointer-arithmetic instruction
                         // within the function). For the latter case, we
@@ -1362,7 +1362,7 @@ public class TaintChecker extends TaintedChecker {
                             && c.arguments().get(selfSummary.sourceParam) instanceof TacOperand.TacVar argSrc
                             && c.target() instanceof TacOperand.TacVar ret) {
                         // R23.2: intra-function identity wrappers. E.g.
-                        // `data = badSource(data)` 鈥?if the argument is
+                        // `data = badSource(data)` — if the argument is
                         // tainted, the call result is tainted too.
                         if (selfSummary != null && selfSummary.alwaysTainted
                                 && c.target() instanceof TacOperand.TacVar retAll) {
@@ -1377,7 +1377,7 @@ public class TaintChecker extends TaintedChecker {
                     } else {
                         // R23.3: cross-file / forward-declared wrappers.
                         // Look up the cached propagator summary. This
-                        // matches s02/s21/s62 and similar 鈥?`bad` calls
+                        // matches s02/s21/s62 and similar — `bad` calls
                         // `badSource` from a later definition in the
                         // same TU. R29: prefer the context-sensitive
                         // lookup; fall back to name-based when k=0 or
@@ -1496,14 +1496,14 @@ public class TaintChecker extends TaintedChecker {
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (ins instanceof TacInstruction.GetElementPtr gep) {
-                        // Forward: base variable tainted 鈫?result tainted.
+                        // Forward: base variable tainted → result tainted.
                         if (gep.base() instanceof TacOperand.TacVar baseVar
                                 && tainted.contains(baseVar.toString())
                                 && !tainted.contains(gep.target().toString())) {
                             tainted.add(gep.target().toString());
                             changed = true;
                         }
-                        // Reverse: result tainted 鈫?base variable tainted (alias-write model).
+                        // Reverse: result tainted → base variable tainted (alias-write model).
                         if (tainted.contains(gep.target().toString())
                                 && gep.base() instanceof TacOperand.TacVar baseVar
                                 && !tainted.contains(baseVar.toString())) {
@@ -1532,7 +1532,7 @@ public class TaintChecker extends TaintedChecker {
                             && tainted.contains(boDst.toString())) {
                         // R8.F: BinaryOp PLUS/MINUS reverse propagation.
                         // If `result = base + k` (or `base - k`) is tainted,
-                        // then `base` is also tainted 鈥?this is the standard
+                        // then `base` is also tainted — this is the standard
                         // C alias model used when the TAC builder lowers
                         // pointer arithmetic to a BinaryOp rather than a GEP.
                         if (bo.op() == org.fathom.tac.ir.BinaryOperator.PLUS
@@ -1585,8 +1585,8 @@ public class TaintChecker extends TaintedChecker {
                             && tainted.contains(caSrc2.toString())) {
                         // R88A-1: Cast forward propagation. The
                         // R8.F fixpoint loop already handles reverse
-                        // cast taint (cast result 鈫?source). The
-                        // forward direction (source 鈫?cast result)
+                        // cast taint (cast result → source). The
+                        // forward direction (source → cast result)
                         // was historically only applied once, before
                         // the R8.F fixpoint, in the in-pass section
                         // above (~line 593-617). That single pass
@@ -1755,7 +1755,7 @@ public class TaintChecker extends TaintedChecker {
         // R89-6: stash the per-variable taint domain map so
         // a future strict-mode check can read it from
         // outside initFunction. The map is empty for
-        // functions with no taint sources 鈥?the strict
+        // functions with no taint sources — the strict
         // mode treats "no entry" as "unknown domain,
         // don't suppress" (matches the R88A-1 default).
         taintedDomainByFunction.put(fn, taintedDomain);
@@ -1766,7 +1766,7 @@ public class TaintChecker extends TaintedChecker {
         // Step 1: for the function we just analyzed, build the
         // "if formal parameter N is tainted, the function reaches sink S"
         // summary and put it in the program-level map. The walk is
-        // depth-bounded 鈥?a sink argument counts as "exposed" iff it
+        // depth-bounded — a sink argument counts as "exposed" iff it
         // eventually lands on a formal parameter after some number of
         // Assign/Cast hops. The Juliet w32 sink helpers (badVaSink /
         // goodB2GVaSink) pass their `data` argument directly into
@@ -2001,16 +2001,16 @@ public class TaintChecker extends TaintedChecker {
         // (badSink / badVaSink) haven't been analyzed yet. We can't
         // look up a summary that doesn't exist yet. So we record every
         // call site that <em>might</em> be a cross-function sink exposure
-        // in the static deferredCandidates list. The postPass hook 鈥?
+        // in the static deferredCandidates list. The postPass hook — 
         // which runs after every function in the program has been
-        // walked 鈥?re-evaluates that list against the now-complete
+        // walked — re-evaluates that list against the now-complete
         // exposureByName map and emits findings for the matches.
         //
         // Storage: we record the caller function (so we can look up its
         // taint set later), the call instruction (the finding location),
         // the callee name, the tainted argument index, and the tainted
         // argument name. We do <em>not</em> record whether the callee
-        // currently has an exposure 鈥?that decision is made in
+        // currently has an exposure — that decision is made in
         // postPass, when the map is filled in.
         java.util.List<TacInstruction.Call> sinkCallsInFn = new java.util.ArrayList<>();
         for (TacBasicBlock block : fn.blocks()) {
@@ -2087,7 +2087,7 @@ public class TaintChecker extends TaintedChecker {
      * variables that are not tainted (or for functions
      * that have not been analysed yet). The result is the
      * "merged" domain the variable has accumulated over
-     * every source that has tainted it 鈥?a variable that
+     * every source that has tainted it — a variable that
      * was first hit by {@code recv} (STRING) and then
      * passed through {@code strtol} (NUMERIC) returns
      * {@link TaintDomain#MIXED}.
@@ -2103,10 +2103,10 @@ public class TaintChecker extends TaintedChecker {
      * R89-6: classify a source callee into a taint domain.
      * The mapping is intentionally coarse: anything that
      * reads a string into a buffer (recv, fgets, getenv,
-     * scanf %s, ...) 鈫?{@link TaintDomain#STRING};
+     * scanf %s, ...) → {@link TaintDomain#STRING};
      * anything that parses a number from a buffer (strtol,
-     * atoi, scanf %d) 鈫?{@link TaintDomain#NUMERIC};
-     * anything that allocates memory (malloc, calloc) 鈫?
+     * atoi, scanf %d) → {@link TaintDomain#NUMERIC};
+     * anything that allocates memory (malloc, calloc) → 
      * {@link TaintDomain#POINTER}; everything else is
      * {@link TaintDomain#UNKNOWN}. The classifier is
      * intentionally narrow so the strict mode only
@@ -2611,7 +2611,7 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
-     * R5: walk an operand's def-use chain (Assign/Cast only 鈥?kept
+     * R5: walk an operand's def-use chain (Assign/Cast only — kept
      * deliberately shallow to avoid exponential blowup) and return the
      * function formal-parameter index it ultimately resolves to. Returns
      * {@code -1} if the chain doesn't reach a formal parameter or
@@ -2709,11 +2709,11 @@ public class TaintChecker extends TaintedChecker {
             // Reason: CWE-78's execlp(path, path, arg1, data, NULL)
             // puts the tainted data at position 3 (1-based), and the
             // old "check the first argument only" check missed it.
-            // CWE-90's ldap_simple_bind_s(ld, dn, pw) is similar 鈥?
+            // CWE-90's ldap_simple_bind_s(ld, dn, pw) is similar — 
             // the password is the tainted argument, not the first.
             // For the printf family, the format string itself is the
             // user input (arg 0), so for format-string sinks we
-            // <em>do</em> check arg 0 鈥?the old `arg 1` check assumed
+            // <em>do</em> check arg 0 — the old `arg 1` check assumed
             // a format specifier like `printf("%s", buf)`, but most
             // Juliet CWE-134 cases pass the buffer as `printf(buf)`,
             // which is exactly what we want to catch.
@@ -2808,7 +2808,7 @@ public class TaintChecker extends TaintedChecker {
                 // rely on recognizing the buffer as a format-string sink.
                 // But the same family entry also matches
                 // `strcat(data, ...)`, which is a pure propagator and
-                // should not be reported as a sink 鈥?reporting it would
+                // should not be reported as a sink — reporting it would
                 // treat every `strcat(data, "*.*")` in a Juliet goodG2B
                 // body as a tainted sink. Fix: skip the sink check when
                 // the callee is a known propagator and not a format-string
@@ -2822,7 +2822,7 @@ public class TaintChecker extends TaintedChecker {
                 boolean isFmt = matchesAnyPrefix(calleeName, formatStringSinks);
                 // R9: scan every argument for taint (previously: only
                 // the first argument). For format-string sinks, the
-                // format string itself (arg 0) is the user input 鈥?we
+                // format string itself (arg 0) is the user input — we
                 // must check it too. See Juliet CWE-134
                 // char_file_/char_listen_socket_ classes, which pass
                 // `printf(buf)` (no format specifier) and rely on the
@@ -2830,7 +2830,7 @@ public class TaintChecker extends TaintedChecker {
                 //
                 // R9: scan every argument for taint (previously: only
                 // the first argument). For format-string sinks, the
-                // format string itself (arg 0) is the user input 鈥?we
+                // format string itself (arg 0) is the user input — we
                 // must check it too. See Juliet CWE-134
                 // char_file_/char_listen_socket_ classes, which pass
                 // `printf(buf)` (no format specifier) and rely on the
@@ -2843,7 +2843,7 @@ public class TaintChecker extends TaintedChecker {
                 // safe fix (`fprintf(stdout, "%s\n", data)`). The limit
                 // to the FILE* subset is because a broader R27 (which
                 // also covers printf / sprintf / syslog) would degrade
-                // CWE-90 (LDAP) 189鈫?5 TP for an unknown reason; only
+                // CWE-90 (LDAP) 189→ 5 TP for an unknown reason; only
                 // the FILE* variant is sound.
                 String taintedArgName = null;
                 String lowerName = calleeName.toLowerCase(java.util.Locale.ROOT);
@@ -2853,13 +2853,13 @@ public class TaintChecker extends TaintedChecker {
                 // Juliet CWE-134 goodB2G safe fix
                 // (`fprintf(stdout, "%s\n", data)`). A broader R27
                 // (which also covers printf / sprintf / syslog /
-                // snprintf) would degrade CWE-90 189鈫?5 TP for an
+                // snprintf) would degrade CWE-90 189→ 5 TP for an
                 // unknown reason; only the FILE* variant is sound.
                 // snprintf is not in the set, because its format is at
                 // position 2 (after buf and size), and a position-1
                 // check would silently miss `snprintf(buf, N, data)`
                 // (the CWE-134 bad case) while correctly accepting
-                // `snprintf(buf, N, "%s", data)` (the goodB2G case) 鈥?
+                // `snprintf(buf, N, "%s", data)` (the goodB2G case) — 
                 // possibly causing a TP regression in another CWE
                 // (most likely the CWE-90 data-construction helpers).
                 // R27 (extended): position-aware format-sink check.
@@ -3038,7 +3038,7 @@ public class TaintChecker extends TaintedChecker {
                     // formal parameter, and the source's
                     // `#define COMMAND_ARG3 data` macro expands to a
                     // <em>different</em> identifier. After the
-                    // R22.c macro-name鈫抯ubstitute form fix in the TAC
+                    // R22.c macro-name→substitute form fix in the TAC
                     // builder, the IR name (`data_0`) no longer matches
                     // the parameter name (`dataPtr_0`), so the
                     // intra-function R9 check silently misses the flow.
@@ -3294,7 +3294,7 @@ public class TaintChecker extends TaintedChecker {
      * "Tainted format string flows into {@code <sink>} via
      * {@code <callee>}" for printf-family sinks. The "via" wording
      * matches the w32 Juliet naming convention (bad() / badVaSink() /
-     * badSink()), so the source鈫抯ink chain is auditable in reports.</p>
+     * badSink()), so the source→sink chain is auditable in reports.</p>
      */
     private void emitExposedCalls(TacFunction fn,
                                   java.util.Set<TacInstruction.Call> exposed,
@@ -3414,7 +3414,7 @@ public class TaintChecker extends TaintedChecker {
     @Override
     public void postPass(FindingReporter reporter) {
         // If the map is empty, this TaintChecker instance was
-        // called as the second (or later) postPass in this run 鈥?
+        // called as the second (or later) postPass in this run — 
         // the first TaintChecker instance has already cleared the
         // map and emitted findings. Skip work to avoid duplicate
         // reports.
@@ -3466,7 +3466,7 @@ public class TaintChecker extends TaintedChecker {
                 // index. The deferred candidate records the argIdx
                 // that was tainted at initFunction time; we then
                 // confirm the argument is still tainted (it should
-                // be 鈥?the intra-function taint set is final after
+                // be — the intra-function taint set is final after
                 // initFunction) and that the callee's exposed
                 // paramIdx matches.
                 boolean matched = false;
@@ -3795,10 +3795,10 @@ public class TaintChecker extends TaintedChecker {
      *   {@code return param_<N>;} (or a chain of plain assignments
      *   that ends in {@code return param_<N>;}). The wrapper's
      *   observable effect on the caller is "the return value is
-     *   tainted when param-N is tainted" 鈥?exactly the Juliet
+     *   tainted when param-N is tainted" — exactly the Juliet
      *   {@code badSource}/{@code goodG2BSource} pattern.
      *
-     * <p>This is a deliberately conservative detector 鈥?it only flags
+     * <p>This is a deliberately conservative detector — it only flags
      * function bodies with one block and at most one Return. Juliet
      * wrappers all fit that shape. The propagator summary is then
      * stashed in {@link #propagatorByName} keyed by function name, so
@@ -3847,7 +3847,7 @@ public class TaintChecker extends TaintedChecker {
         // so this is a single-element map; when k>0 the same
         // propagator is shared across all the function's contexts.
         // (A future R30 enhancement could let the propagator depend
-        // on context 鈥?e.g. "identity when called from main, but
+        // on context — e.g. "identity when called from main, but
         // always-tainted when called from cleanup".)
         mirrorPropagatorToInstances(fn.name(), p);
         return p;
@@ -3962,7 +3962,7 @@ public class TaintChecker extends TaintedChecker {
             }
             if (fid != null) {
                 // In the context analyzer's instance list, find a
-                // matching instance 鈥?prefer exact context match,
+                // matching instance — prefer exact context match,
                 // otherwise take the closest ancestor context (under
                 // shared-propagator semantics, fall back to any
                 // available instance)
@@ -4012,7 +4012,7 @@ public class TaintChecker extends TaintedChecker {
         //
         //   static void badVaSink(char * data, ...) {
         //       va_list args;
-        //       va_start(args, data);        // assign data 鈫?args
+        //       va_start(args, data);        // assign data → args
         //       vsnprintf(dest, 100-1, "%s", args);
         //       va_end(args);
         //   }

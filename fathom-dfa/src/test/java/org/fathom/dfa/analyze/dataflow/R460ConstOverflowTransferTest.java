@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * R460-5 (2026-08-12): tests for
- * {@link R460ConstOverflowTransfer} 閳?the
+ * {@link R460ConstOverflowTransfer} — the
  * const-propagation transfer function with Z3
  * overflow detection.
  *
@@ -69,7 +69,7 @@ public class R460ConstOverflowTransferTest {
         return new TacOperand.TacConst(v, intType());
     }
 
-    // 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓 Per-instruction tests 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓
+    // ────────── Per-instruction tests ──────────
 
     @Test
     void maxIntPlusOneOverflows() {
@@ -125,12 +125,12 @@ public class R460ConstOverflowTransferTest {
                 var("result"),
                 org.fathom.tac.ir.BinaryOperator.PLUS,
                 lit(Integer.MAX_VALUE), lit(2));
-        // The TacConst stores int 閳?long val
+        // The TacConst stores int — long val
         // conversion. For long overflow detection,
         // the const-fold will compute (long)MAX+2
         // which is still in int range but as long
         // is the next value.
-        // For the shadow test, this is OK 閳?it
+        // For the shadow test, this is OK — it
         // exercises the long-range logic.
         Map<TacOperand.TacVar, ConstValue> f = new LinkedHashMap<>();
         t.transferWithFacts(b, ConstValue.UNKNOWN, f);
@@ -175,7 +175,7 @@ public class R460ConstOverflowTransferTest {
                 "reset should clear overflow state");
     }
 
-    // 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓 Integration test (R460-5 Step 2) 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓
+    // ────────── Integration test (R460-5 Step 2) ──────────
 
     @Test
     void julietCwe190PatternDetectedByFramework() throws Exception {
@@ -241,7 +241,7 @@ public class R460ConstOverflowTransferTest {
                 "framework should detect INT_MIN - 1 underflow");
     }
 
-    // 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓 R460-13b: Full Z3 result-BV check 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓
+    // ────────── R460-13b: Full Z3 result-BV check ──────────
 
     @Test
     void symbolicUnderflowDetectedByZ3() throws Exception {
@@ -285,7 +285,7 @@ public class R460ConstOverflowTransferTest {
     @Test
     void symbolicOverflowDetectedByZ3Plus() throws Exception {
         // R460-13d: same-width PLUS overflow
-        // (mkBVAddNoOverflow) 閳?the result-sgt
+        // (mkBVAddNoOverflow) — the result-sgt
         // check is unsound for the same-width
         // case (BV32 wrap suppresses the BAD
         // case). The same-width BV-aware
@@ -362,7 +362,7 @@ public class R460ConstOverflowTransferTest {
         // is wired. The same-width PLUS case is a
         // known limitation (BV32 wrap suppresses
         // the result-sgt polarity-corrected check
-        // for INT_MAX + 1 閳?INT_MIN). Future work
+        // for INT_MAX + 1 — INT_MIN). Future work
         // will add mkBVAddNoOverflow symmetric to
         // mkBVSubNoUnderflow used for underflow.
         org.junit.jupiter.api.Assumptions.assumeTrue(
@@ -398,7 +398,7 @@ public class R460ConstOverflowTransferTest {
                 "R460-13b: all-const INT_MAX + 1 still detected");
     }
 
-    // 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓 R460-13c: PathCondition suppression 閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓閳光偓
+    // ────────── R460-13c: PathCondition suppression ──────────
 
     @Test
     void pathConditionSuppressesFalsePositiveOverflow() throws Exception {
@@ -441,7 +441,7 @@ public class R460ConstOverflowTransferTest {
         // default. This test just sanity-checks
         // the path-condition API.
         assertFalse(t.hasOverflow(),
-                "all-const 200 + 1 = 201 within INT range 閳?no overflow");
+                "all-const 200 + 1 = 201 within INT range — no overflow");
     }
 
     @Test

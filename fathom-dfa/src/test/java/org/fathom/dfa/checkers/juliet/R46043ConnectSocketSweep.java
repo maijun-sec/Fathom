@@ -32,8 +32,9 @@
  * do-while + recv + connect + socket +
  * memset chain before the guard) still
  * produces 2 FPs per goodB2G function. The
- * user priority #1 is "do-while + 多 syscall
- * IR 适配（connect_socket 类 FP 还没干净）".
+ * user priority #1 is "do-while + multi-syscall IR
+ * adaptation (connect_socket-class FPs are not fully
+ * clean yet)".
  *
  * This sweep measures the actual FP rate
  * across all 86 connect_socket CWE-121 s01

@@ -47,7 +47,7 @@ import org.junit.jupiter.api.Test;
  * </ul>
  *
  * <p>Tests use real-world code shapes (kernel / Lua / error
- * recovery patterns) per the user's "完整真实代码" requirement.</p>
+ * recovery patterns) per the user's "complete and realistic code" requirement.</p>
  */
 class Cwe415DoubleFreeCheckerTest {
 
