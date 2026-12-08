@@ -188,6 +188,34 @@ public final class ClangTranslator {
     }
 
     /**
+     * R243: the name of the destructor of an object type.
+     *
+     * <p>The TAC names a destructor after the class it belongs to, with a
+     * tilde in front: the destructor of {@code T} is {@code ~T}.  In C++
+     * a pointer to an object <em>is</em> the object (R238), so the
+     * pointee is the type the destructor belongs to.</p>
+     *
+     * @param type the type of the deleted expression
+     * @return the destructor's name, or {@code null} when the type names
+     *         no object
+     */
+    private static String destructorNameOf(TacType type) {
+        if (type instanceof TacType.Pointer p) {
+            type = p.pointee();
+        }
+        String name = null;
+        if (type instanceof TacType.Struct s) {
+            name = s.name();
+        } else if (type instanceof TacType.Union u) {
+            name = u.name();
+        }
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        return "~" + name;
+    }
+
+    /**
      * R238: the address of the object a variable names, or {@code null}
      * when the variable does not name an object.
      */
@@ -1942,6 +1970,20 @@ public final class ClangTranslator {
                 AstNode operand = e.node("operand");
                 TacOperand v = operand == null ? null : expression(operand);
                 if (v != null) {
+                    // R243: `delete p` runs the destructor before the
+                    // memory goes away.  Without the call the
+                    // destructor's body was unreachable code - and the
+                    // destructor is where the cleanup usually is.
+                    String dtor = destructorNameOf(v.type());
+                    if (dtor != null) {
+                        TacOperand.TacVar dst = ctx.freshVersion("call",
+                                new TacType.Void());
+                        ctx.emitComment("destructor " + dtor
+                                + " runs on the object");
+                        emit(new TacInstruction.Call(dst,
+                                new TacOperand.TacConst(dtor, new TacType.Void()),
+                                List.of(), v));
+                    }
                     emit(new TacInstruction.Free(v));
                 }
                 return v;
