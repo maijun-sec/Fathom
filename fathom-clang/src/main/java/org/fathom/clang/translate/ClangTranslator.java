@@ -574,6 +574,14 @@ public final class ClangTranslator {
             case "Switch":
                 switchStatement(s);
                 return;
+            case "Try":
+                // R235: the try body and the catch handlers are TAC code.
+                tryStatement(s);
+                return;
+            case "Throw":
+                // R235: a throw is an unwind edge, not a lost statement.
+                throwExpression(s);
+                return;
             case "Case":
             case "Default":
                 // Handled by the enclosing switch.
@@ -689,9 +697,23 @@ public final class ClangTranslator {
     private void initializerList(TacOperand.TacVar target, AstNode list, TacType type) {
         TacType aggregate = ClangTypeMapper.aggregateOf(type);
         List<AstNode> inits = list.nodes("inits");
+        List<String> fieldNames;
+        List<TacType> fieldTypes;
+        // R235: a union is an aggregate like a struct.  A brace-init list
+        // of a union initialises its *first* member, so only that member is
+        // written.
+        boolean isUnion = aggregate instanceof TacType.Union;
         if (aggregate instanceof TacType.Struct s) {
-            List<String> fieldNames = s.fieldNames();
-            List<TacType> fieldTypes = s.fields();
+            fieldNames = s.fieldNames();
+            fieldTypes = s.fields();
+        } else if (aggregate instanceof TacType.Union u) {
+            fieldNames = u.memberNames();
+            fieldTypes = u.alternatives();
+        } else {
+            fieldNames = null;
+            fieldTypes = null;
+        }
+        if (fieldNames != null) {
             for (int i = 0; i < inits.size(); i++) {
                 AstNode in = inits.get(i);
                 String field;
@@ -708,7 +730,7 @@ public final class ClangTranslator {
                         ctx.emitComment("designated initialiser without a field name");
                         continue;
                     }
-                    int ord = ClangTypeMapper.fieldOrdinalOf(aggregate, field);
+                    int ord = types.fieldOrdinalOf(aggregate, field);
                     if (ord < 0) {
                         ctx.emitComment("designated initialiser names an unknown field: " + field);
                         continue;
@@ -725,6 +747,11 @@ public final class ClangTranslator {
                     target = rebuilt;
                     continue;
                 }
+                if (isUnion && i > 0) {
+                    // Only the first member of a union is initialised.
+                    ctx.emitComment("union initialiser: only the first member is initialised");
+                    break;
+                }
                 if (i >= fieldNames.size()) {
                     ctx.emitComment("initializer list has more elements than the struct has fields");
                     break;
@@ -740,7 +767,7 @@ public final class ClangTranslator {
                 } else {
                     value = expression(in);
                 }
-                int ordinal = ClangTypeMapper.fieldOrdinalOf(aggregate, field);
+                int ordinal = types.fieldOrdinalOf(aggregate, field);
                 TacOperand.TacVar rebuilt = ctx.freshVersion(
                         "init_" + field, aggregate);
                 emit(new TacInstruction.InsertValue(rebuilt, target, value, List.of(ordinal)));
@@ -794,6 +821,9 @@ public final class ClangTranslator {
     }
 
     private void ifStatement(AstNode s) {
+        // R234: an `if` may carry an init statement (C++17 / C23).  It
+        // runs before the condition, in the block the `if` itself opens.
+        statement(s.node("init"));
         TacOperand cond = expression(s.node("cond"));
         if (cond == null) {
             cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
@@ -1196,10 +1226,15 @@ public final class ClangTranslator {
         }
         emit(new TacInstruction.Goto(testLabel));
         ctx.sealCurrentBlock(testLabel);
-        TacOperand cond = expression(s.node("range"));
-        if (cond == null) {
-            cond = new TacOperand.TacConst(1L, TacType.UNKNOWN);
-        }
+        // The range expression is translated for its side effects; it is
+        // not the loop condition.
+        expression(s.node("range"));
+        // R234: the loop ends when the range is exhausted.  That cannot
+        // be decided without the iterator protocol, and the range object
+        // itself is never null — using it as the condition made the exit
+        // unreachable, so the loop looked infinite.  An undefined value
+        // is the honest answer: the loop may end, and it may not.
+        TacOperand.TacVar cond = ctx.freshVersion("range_cond", TacType.UNKNOWN);
         emit(new TacInstruction.Branch(cond, bodyLabel, exitLabel));
         ctx.sealCurrentBlock(bodyLabel);
         statement(s.node("body"));
@@ -1230,14 +1265,18 @@ public final class ClangTranslator {
      * the default, and a {@code break} that leaves to {@code switch_exit}.</p>
      */
     private void switchStatement(AstNode s) {
+        // R234: a `switch` may carry an init statement (C++17 / C23).
+        statement(s.node("init"));
         TacOperand cond = expression(s.node("cond"));
         if (cond == null) {
             cond = new TacOperand.TacConst(0L, TacType.UNKNOWN);
         }
         String exitLabel = ctx.newLabel("switch_exit");
         // A `break` inside the switch leaves to the switch's exit; a
-        // `continue` inside it belongs to the enclosing loop.
-        ctx.pushLoop(exitLabel, exitLabel);
+        // `continue` inside it belongs to the enclosing loop.  R234: the
+        // switch therefore pushes only the break target — pushing it as
+        // a loop made `continue` jump out of the switch.
+        ctx.pushSwitch(exitLabel);
 
         AstNode body = s.node("body");
         List<AstNode> children = new ArrayList<>();
@@ -1305,7 +1344,7 @@ public final class ClangTranslator {
         if (ctx.hasCurrentBlock()) {
             emit(new TacInstruction.Goto(exitLabel));
         }
-        ctx.popLoop();
+        ctx.popSwitch();
         ctx.sealCurrentBlock(exitLabel);
     }
 
@@ -1327,10 +1366,113 @@ public final class ClangTranslator {
             }
         }
         TacOperand op = expression(v);
-        if (op instanceof TacOperand.TacConst c && c.value() instanceof Number n) {
-            return n.longValue();
+        if (op instanceof TacOperand.TacConst c) {
+            // R234: a character constant is a `Character`, not a
+            // `Number`.  It used to fall through to 0, so `case 'a'`
+            // dispatched to the same arm as `case 0`.
+            if (c.value() instanceof Number n) return n.longValue();
+            if (c.value() instanceof Character ch) return ch;
         }
         return 0L;
+    }
+
+    // ==================================================================
+    //  exceptions
+    // ==================================================================
+
+    /**
+     * R235: lower a C++ try statement.
+     *
+     * <p>The try body and every catch handler become TAC code.  Before
+     * R235 the sidecar replaced the whole statement with an empty
+     * compound, so the try body and the handlers vanished from the TAC
+     * without a trace &mdash; and without a marker, so the coverage gate
+     * could not see the loss either.</p>
+     *
+     * <p>The catch dispatch is a landing pad: the exception object lands
+     * there, and the pad's clauses name the handler each caught type goes
+     * to.  A {@code throw} inside the try body is an unwind edge to that
+     * pad.</p>
+     */
+    private void tryStatement(AstNode s) {
+        String landingLabel = ctx.newLabel("catch_dispatch");
+        String afterLabel = ctx.newLabel("after_try");
+
+        // The try body.  Its normal exit skips the catch dispatch, and a
+        // throw inside it is an unwind edge to the pad.
+        ctx.pushUnwind(landingLabel);
+        try {
+            statement(s.node("body"));
+        } finally {
+            ctx.popUnwind();
+        }
+        if (ctx.hasCurrentBlock()) {
+            emit(new TacInstruction.Goto(afterLabel));
+        }
+
+        // The catch dispatch.
+        List<AstNode> catches = s.nodes("catches");
+        List<String> handlerLabels = new ArrayList<>();
+        List<TacInstruction.CatchClause> clauses = new ArrayList<>();
+        for (AstNode c : catches) {
+            String handlerLabel = ctx.newLabel("catch_handler");
+            handlerLabels.add(handlerLabel);
+            TacType excType = c.type() == null ? TacType.UNKNOWN : types.toTac(c.type());
+            clauses.add(new TacInstruction.CatchClause(excType, handlerLabel));
+        }
+        ctx.sealCurrentBlock(landingLabel);
+        TacOperand.TacVar exc = ctx.freshVersion("exc", TacType.UNKNOWN);
+        emit(new TacInstruction.LandingPad(exc, landingLabel, clauses));
+
+        // The handlers.  A handler binds the exception object to the
+        // name its clause declares (`catch (int e)` binds `e`).  A throw
+        // inside a handler is not caught by the same try, so the handler
+        // does not push the pad.
+        for (int i = 0; i < catches.size(); i++) {
+            AstNode c = catches.get(i);
+            ctx.sealCurrentBlock(handlerLabels.get(i));
+            String var = c.str("var", "");
+            if (!var.isEmpty()) {
+                TacType varType = c.type() == null ? TacType.UNKNOWN : types.toTac(c.type());
+                ctx.recordDeclaredType(var, varType);
+                TacOperand.TacVar bound = ctx.declareVariable(var, varType);
+                emit(new TacInstruction.Assign(bound, exc));
+            }
+            statement(c.node("body"));
+            if (ctx.hasCurrentBlock()) {
+                emit(new TacInstruction.Goto(afterLabel));
+            }
+        }
+        ctx.sealCurrentBlock(afterLabel);
+    }
+
+    /**
+     * R235: lower a C++ {@code throw}.
+     *
+     * <p>The operand is evaluated &mdash; its side effects and its taint
+     * matter &mdash; and the exception leaves the function on an unwind
+     * edge that lands on the enclosing try's landing pad.  A throw
+     * outside any try cannot be caught here, so it resumes the
+     * unwinding.</p>
+     */
+    private void throwExpression(AstNode e) {
+        AstNode operandNode = e.node("expr");
+        TacOperand value = operandNode == null ? null : expression(operandNode);
+        String unwind = ctx.currentUnwindLabel();
+        if (unwind == null) {
+            ctx.emitComment("throw outside a try: the exception leaves the function");
+            emit(new TacInstruction.Resume());
+            // The resume is a terminator: the block ends with it.
+            ctx.sealCurrentBlock(ctx.newLabel("after_resume"));
+            return;
+        }
+        List<TacOperand> args = value == null ? List.of() : List.of(value);
+        TacOperand callee = new TacOperand.TacConst("__cxa_throw", TacType.UNKNOWN);
+        String normal = ctx.newLabel("after_throw");
+        emit(new TacInstruction.Invoke(null, callee, args, normal, unwind));
+        // The invoke is a terminator: the block ends with it, and the
+        // code after the throw lands in the block it names.
+        ctx.sealCurrentBlock(normal);
     }
 
     // ==================================================================
@@ -1384,6 +1526,11 @@ public final class ClangTranslator {
                 return memberAccess(e);
             case "Call":
                 return call(e);
+            case "Throw":
+                // R235: a throw in an expression position (`x = (throw 1)`)
+                // is still an unwind edge; the expression has no value.
+                throwExpression(e);
+                return new TacOperand.TacConst(0L, TacType.UNKNOWN);
             case "Bin": {
                 String op = e.str("op", "");
                 if ("=".equals(op)) {
@@ -1542,7 +1689,7 @@ public final class ClangTranslator {
             // a zero for a value.  Both are *initialised*, so the read
             // is not reported as an uninitialised access.
             String owner = currentClass.isEmpty() ? "<unknown>" : currentClass;
-            int ordinal = ClangTypeMapper.fieldOrdinalOf(
+            int ordinal = types.fieldOrdinalOf(
                     types.recordTypeOf(currentClass), name);
             ctx.emitComment("field " + name + " of " + owner
                     + ": read through this (value not modelled"
@@ -1576,11 +1723,14 @@ public final class ClangTranslator {
             }
             ownerType = pointee;
         }
-        int index = ClangTypeMapper.fieldOrdinalOf(
+        int index = types.fieldOrdinalOf(
                 ClangTypeMapper.aggregateOf(ownerType), field);
         if (index < 0) {
             index = 0;
             ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+        } else if (org.fathom.tac.ir.FieldOrdinals.isSynthetic(index)) {
+            ctx.emitComment("field " + field + ": ordinal unresolved, using synthetic "
+                    + index);
         } else {
             ctx.emitComment("field " + field + ": ordinal " + index);
         }
@@ -1684,12 +1834,32 @@ public final class ClangTranslator {
 
     private TacOperand binary(AstNode e, String op) {
         BinaryOperator tacOp = binaryOperator(op);
-        TacOperand lhs = expression(e.node("lhs"));
-        TacOperand rhs = expression(e.node("rhs"));
         TacType type = types.toTac(e.type());
+        TacOperand lhs = expression(e.node("lhs"));
         if (lhs == null) {
             lhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
         }
+        // R234: `&&` and `||` do not evaluate their right operand when
+        // the left one already decides the result.  Lowering them as a
+        // straight-line binary operation loses that, and the loss is
+        // what makes the whole "the pointer is guarded by p != NULL"
+        // family report false positives: the dereference in the right
+        // operand becomes unconditionally reachable.
+        //
+        // The right operand is translated lazily, inside the block the
+        // branch can reach, so it is not even *built* on the path where
+        // the language says it must not be evaluated.
+        if (tacOp == BinaryOperator.LOGICAL_AND || tacOp == BinaryOperator.LOGICAL_OR) {
+            return ctx.shortCircuit(
+                    tacOp == BinaryOperator.LOGICAL_AND ? "&&" : "||",
+                    lhs,
+                    () -> {
+                        TacOperand r = expression(e.node("rhs"));
+                        return r == null
+                                ? new TacOperand.TacConst(0L, TacType.UNKNOWN) : r;
+                    });
+        }
+        TacOperand rhs = expression(e.node("rhs"));
         if (rhs == null) {
             rhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
         }
@@ -1785,8 +1955,25 @@ public final class ClangTranslator {
             rhs = new TacOperand.TacConst(0L, TacType.UNKNOWN);
         }
         if (lhsNode == null || !"Ref".equals(lhsNode.kind())) {
-            ctx.emitComment("compound assignment to a non-variable target");
-            return rhs;
+            // R234: a compound assignment to an lvalue that is not a
+            // plain variable — `buf[i] += 3`, `obj.field += 1`, `*p += 2`.
+            //
+            // It has to read the old value, combine it with the right
+            // operand, and write the result back.  The old lowering did
+            // none of that: it returned the right operand, so the value
+            // the left operand had was gone and the write never
+            // happened at all.
+            TacOperand current = readFromLValue(lhsNode, type);
+            if (current == null) {
+                ctx.emitComment("compound assignment to a target with no address");
+                return rhs;
+            }
+            TacOperand.TacVar combined = ctx.freshVersion("compound", type);
+            emit(new TacInstruction.BinaryOp(combined, plain, current, rhs));
+            if (!writeToLValue(lhsNode, combined)) {
+                ctx.emitComment("compound assignment: the result was not written back");
+            }
+            return combined;
         }
         String name = lhsNode.str("name", "?");
         TacOperand cur = ctx.currentVersion(name, type);
@@ -2026,6 +2213,29 @@ public final class ClangTranslator {
             emit(new TacInstruction.Assign(dst, rhs));
             return dst;
         }
+        if (writeToLValue(lhsNode, rhs)) {
+            return rhs;
+        }
+        TacOperand.TacVar tmp = ctx.freshVersion("assign", type);
+        emit(new TacInstruction.Assign(tmp, rhs));
+        return tmp;
+    }
+
+    /**
+     * R234: write a value into an lvalue that is not a plain variable.
+     *
+     * <p>Three shapes: a member of an object (or of the object a
+     * pointer points at), an element of an array, and the object a
+     * pointer points at.  Returns {@code false} when the lvalue is
+     * none of them, so the caller can fall back to a plain
+     * assignment.</p>
+     *
+     * <p>The compound assignment writes through the same helper: it has
+     * to put the <em>result</em> back where the plain assignment would
+     * have put the right operand.</p>
+     */
+    private boolean writeToLValue(AstNode lhsNode, TacOperand value) {
+        if (lhsNode == null) return false;
         if ("Member".equals(lhsNode.kind())) {
             AstNode baseNode = lhsNode.node("base");
             TacOperand owner = baseNode == null ? null : expression(baseNode);
@@ -2039,7 +2249,7 @@ public final class ClangTranslator {
                 aggregate = ctx.load(owner, pointee);
                 ownerType = pointee;
             }
-            int index = ClangTypeMapper.fieldOrdinalOf(
+            int index = types.fieldOrdinalOf(
                     ClangTypeMapper.aggregateOf(ownerType), field);
             if (index < 0) {
                 index = 0;
@@ -2047,23 +2257,23 @@ public final class ClangTranslator {
             TacType aggType = aggregate == null || aggregate.type() == null
                     ? TacType.UNKNOWN : aggregate.type();
             TacOperand.TacVar rebuilt = ctx.freshVersion("field_assign_" + field, aggType);
-            emit(new TacInstruction.InsertValue(rebuilt, aggregate, rhs, List.of(index)));
+            emit(new TacInstruction.InsertValue(rebuilt, aggregate, value, List.of(index)));
             if (throughPointer && owner != null) {
                 ctx.store(owner, rebuilt);
             } else if (baseNode != null && "Ref".equals(baseNode.kind())) {
                 TacOperand.TacVar base = ctx.freshVersion(baseNode.str("name", "?"), aggType);
                 emit(new TacInstruction.Assign(base, rebuilt));
             }
-            return rhs;
+            return true;
         }
         if ("Index".equals(lhsNode.kind())) {
             TacOperand base = expression(lhsNode.node("base"));
             TacOperand index = expression(lhsNode.node("index"));
             if (base != null && index != null) {
                 TacOperand.TacVar elemPtr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
-                ctx.store(elemPtr, rhs);
+                ctx.store(elemPtr, value);
             }
-            return rhs;
+            return true;
         }
         if ("Un".equals(lhsNode.kind()) && "*".equals(lhsNode.str("op", ""))) {
             // R617: `*p = v` writes *through* the pointer p, so the store
@@ -2074,13 +2284,57 @@ public final class ClangTranslator {
             // never updated.
             TacOperand addr = expression(lhsNode.node("operand"));
             if (addr != null) {
-                ctx.store(addr, rhs);
+                ctx.store(addr, value);
             }
-            return rhs;
+            return true;
         }
-        TacOperand.TacVar tmp = ctx.freshVersion("assign", type);
-        emit(new TacInstruction.Assign(tmp, rhs));
-        return tmp;
+        return false;
+    }
+
+    /**
+     * R234: read the current value of an lvalue that is not a plain
+     * variable, so that a compound assignment has something to add to.
+     *
+     * <p>Returns {@code null} when the lvalue has no readable
+     * address.</p>
+     */
+    private TacOperand readFromLValue(AstNode lhsNode, TacType type) {
+        if (lhsNode == null) return null;
+        if ("Un".equals(lhsNode.kind()) && "*".equals(lhsNode.str("op", ""))) {
+            TacOperand addr = expression(lhsNode.node("operand"));
+            return addr == null ? null : ctx.load(addr, type);
+        }
+        if ("Index".equals(lhsNode.kind())) {
+            TacOperand base = expression(lhsNode.node("base"));
+            TacOperand index = expression(lhsNode.node("index"));
+            if (base == null || index == null) return null;
+            TacOperand.TacVar elemPtr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
+            return ctx.load(elemPtr, type);
+        }
+        if ("Member".equals(lhsNode.kind())) {
+            AstNode baseNode = lhsNode.node("base");
+            TacOperand owner = baseNode == null ? null : expression(baseNode);
+            String field = lhsNode.str("name", "?");
+            TacType ownerType = owner == null ? TacType.UNKNOWN : owner.type();
+            boolean throughPointer = lhsNode.flag("arrow");
+            TacOperand aggregate = owner;
+            if (throughPointer && owner != null) {
+                TacType pointee = (ownerType instanceof TacType.Pointer p)
+                        ? p.pointee() : TacType.UNKNOWN;
+                aggregate = ctx.load(owner, pointee);
+                ownerType = pointee;
+            }
+            if (aggregate == null) return null;
+            int index = types.fieldOrdinalOf(
+                    ClangTypeMapper.aggregateOf(ownerType), field);
+            if (index < 0) {
+                index = 0;
+            }
+            TacOperand.TacVar cur = ctx.freshVersion("field", type);
+            emit(new TacInstruction.ExtractValue(cur, aggregate, List.of(index)));
+            return cur;
+        }
+        return null;
     }
 
     // ==================================================================

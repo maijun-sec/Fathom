@@ -1103,12 +1103,17 @@ def translate_expr(cursor, toks):
             return node("FloatLit", cursor, value="0")
 
         if k == _CK.CXX_THROW_EXPR:
-            # `throw x`: the operand is evaluated — its side effects and
-            # its taint matter — but the expression itself has no value.
+            # R235: `throw x` keeps its operand.  The exception leaves the
+            # function on an unwind edge, so the expression itself has no
+            # value -- but the operand is evaluated, and its side effects
+            # and its taint matter, so the operand is handed on instead of
+            # being dropped on the floor.
+            operand = None
             for ch in cursor.get_children():
                 if ch.kind != _CK.TYPE_REF:
-                    translate_expr(ch, toks)
-            return node("IntLit", cursor, value="0")
+                    operand = translate_expr(ch, toks)
+                    break
+            return node("Throw", cursor, expr=operand)
 
         if k == _CK.DECL_STMT:
             # A declaration used where a value is expected: the
@@ -1577,6 +1582,34 @@ def _as_stmt(cursor, toks):
     return translate_stmt(cursor, toks)
 
 
+def _catch_clause(cursor, toks):
+    """One catch clause of a try statement.
+
+    The clause names the exception type it catches, the variable it binds
+    to the exception object (`catch (int e)` binds `e`, `catch (...)`
+    binds nothing) and the handler body.
+    """
+    exc_type = None
+    var = ""
+    body = None
+    try:
+        for ch in cursor.get_children():
+            if ch.kind in (_CK.VAR_DECL, _CK.PARM_DECL):
+                var = ch.spelling or ""
+                try:
+                    exc_type = encode_type(ch.type, set())
+                except Exception:
+                    exc_type = None
+            elif ch.kind == _CK.COMPOUND_STMT and body is None:
+                body = _as_stmt(ch, toks)
+    except Exception:
+        pass
+    clause = {"var": var, "body": body}
+    if exc_type is not None:
+        clause["type"] = exc_type
+    return clause
+
+
 def _for_slots(cursor, kids, toks):
     """Split a for statement's children into (init, cond, inc).
 
@@ -1644,6 +1677,44 @@ def _for_slots(cursor, kids, toks):
     return init, cond, inc, body
 
 
+def _init_cond_arms(kids, toks):
+    """Split the children of an `if` or a `switch` into (init, cond, arms).
+
+    R234: an `if` or a `switch` may carry an init statement (C++17
+    `if (init; cond)`, C23 `if (init; cond)`), and libclang reports it
+    as an extra child.  Taking the children by position then reads the
+    init as the condition and the then branch as the else branch, so
+    the two arms of the statement were reversed.
+
+    The init is a declaration statement or an expression, the
+    condition is an expression, and the arms are statements.  So:
+      * a declaration statement child is the init;
+      * with two expression children, the first is the init and the
+        last is the condition;
+      * everything that is neither is an arm.
+    """
+    init = None
+    exprs = []
+    arms = []
+    for ch in kids:
+        if ch.kind == _CK.DECL_STMT:
+            if init is None:
+                init = translate_stmt(ch, toks)
+            continue
+        if _is_expression(ch):
+            exprs.append(ch)
+            continue
+        arms.append(ch)
+    if len(exprs) == 1:
+        cond = translate_expr(exprs[0], toks)
+    elif len(exprs) >= 2:
+        init = node("ExprStmt", exprs[0], expr=translate_expr(exprs[0], toks))
+        cond = translate_expr(exprs[-1], toks)
+    else:
+        cond = None
+    return init, cond, arms
+
+
 def translate_stmt(cursor, toks):
     k = cursor.kind
     try:
@@ -1658,10 +1729,16 @@ def translate_stmt(cursor, toks):
 
         if k == _CK.IF_STMT:
             kids = list(cursor.get_children())
-            cond = translate_expr(kids[0], toks) if len(kids) > 0 else None
-            then = _as_stmt(kids[1], toks) if len(kids) > 1 else None
-            els = _as_stmt(kids[2], toks) if len(kids) > 2 else None
-            return node("If", cursor, cond=cond, then=then, els=els)
+            # R234: an `if` may carry an init statement (C++17
+            # `if (init; cond)`, C23 `if (init; cond)`), and libclang
+            # reports it as an extra child.  Taking the children by
+            # position therefore read the init as the condition and the
+            # then branch as the else branch -- the two arms were
+            # reversed.  The children are selected by kind instead.
+            init, cond, arms = _init_cond_arms(kids, toks)
+            then = _as_stmt(arms[0], toks) if arms else None
+            els = _as_stmt(arms[-1], toks) if len(arms) > 1 else None
+            return node("If", cursor, init=init, cond=cond, then=then, els=els)
 
         if k == _CK.WHILE_STMT:
             kids = list(cursor.get_children())
@@ -1697,9 +1774,12 @@ def translate_stmt(cursor, toks):
 
         if k == _CK.SWITCH_STMT:
             kids = list(cursor.get_children())
-            return node("Switch", cursor,
-                        cond=translate_expr(kids[0], toks) if len(kids) > 0 else None,
-                        body=_as_stmt(kids[1], toks) if len(kids) > 1 else None)
+            # R234: a `switch` may carry an init statement too, and the
+            # children cannot be taken by position for the same reason
+            # as for an `if`.
+            init, cond, arms = _init_cond_arms(kids, toks)
+            body = _as_stmt(arms[0], toks) if arms else None
+            return node("Switch", cursor, init=init, cond=cond, body=body)
 
         if k == _CK.CASE_STMT:
             kids = list(cursor.get_children())
@@ -1758,10 +1838,31 @@ def translate_stmt(cursor, toks):
             kids = list(cursor.get_children())
             if len(kids) == 1:
                 return _as_stmt(kids[0], toks)
+            if kids:
+                # R235: an unexposed wrapper with *several* children
+                # carries code as well: the body of a coroutine arrives
+                # as one such wrapper, holding the user's statements next
+                # to the compiler's ramp.  The wrapper used to become an
+                # empty statement, which erased the whole body of every
+                # coroutine.
+                return node("Compound", cursor,
+                            children=[_as_stmt(ch, toks) for ch in kids])
             return node("NullStmt", cursor)
 
         if k == _CK.CXX_TRY_STMT:
-            return node("Compound", cursor, children=[])
+            # R235: a try statement carries its body and its catch
+            # clauses.  Before R235 the whole statement was replaced by
+            # an *empty* compound: the try body and every catch handler
+            # vanished from the TAC without a trace -- and without a
+            # marker, so the coverage gate could not see the loss either.
+            body = None
+            catches = []
+            for ch in cursor.get_children():
+                if ch.kind == _CK.CXX_CATCH_STMT:
+                    catches.append(_catch_clause(ch, toks))
+                elif body is None and ch.kind == _CK.COMPOUND_STMT:
+                    body = _as_stmt(ch, toks)
+            return node("Try", cursor, body=body, catches=catches)
 
         if _is_expression(cursor):
             return node("ExprStmt", cursor, expr=translate_expr(cursor, toks))

@@ -54,6 +54,9 @@ public final class ClangTypeMapper {
     private final Map<String, Layout> layouts = new HashMap<>();
     /** Records currently being mapped — guards against type cycles. */
     private final Set<String> mapping = new HashSet<>();
+    /** R235: the ordinals handed out for members of an unknown layout. */
+    private final org.fathom.tac.ir.FieldOrdinals fieldOrdinals =
+            new org.fathom.tac.ir.FieldOrdinals();
 
     /**
      * Record the layouts the sidecar harvested for the whole translation
@@ -110,7 +113,7 @@ public final class ClangTypeMapper {
             types.add(toTac(ft, 0));
         }
         return "union".equals(l.kind())
-                ? new TacType.Union(l.name(), types, l.size())
+                ? new TacType.Union(l.name(), types, l.fieldNames(), l.size())
                 : new TacType.Struct(l.name(), types, l.fieldNames(), l.size());
     }
 
@@ -252,7 +255,7 @@ public final class ClangTypeMapper {
                 types.add(toTac(ft, depth + 1));
             }
             if (isUnion) {
-                return new TacType.Union(name, types, size);
+                return new TacType.Union(name, types, fieldNames, size);
             }
             return new TacType.Struct(name, types, fieldNames, size);
         } finally {
@@ -262,20 +265,45 @@ public final class ClangTypeMapper {
 
     /**
      * Resolve the ordinal of a field inside an aggregate, or {@code -1}
-     * when the aggregate is not a struct or the field is unknown.
+     * when the aggregate is not a struct / union or the field is unknown.
+     *
+     * <p>R235: a union is an aggregate like a struct, and its members are
+     * named like a struct's.  Before R235 only a struct was considered, so
+     * every union member resolved to {@code -1} and fell back to ordinal
+     * {@code 0} &mdash; which made all members of the union alias.</p>
      */
-    public static int fieldOrdinalOf(TacType aggregate, String field) {
-        if (!(aggregate instanceof TacType.Struct s) || field == null) {
-            return -1;
-        }
-        return s.fieldNames().indexOf(field);
+    public static int lookupFieldOrdinal(TacType aggregate, String field) {
+        return org.fathom.tac.ir.FieldOrdinals.lookup(aggregate, field);
     }
 
-    /** Peel a type down to the aggregate (struct) it describes. */
+    /**
+     * R235: the ordinal of a member inside its aggregate.
+     *
+     * <p>An exact position is returned when the harvested layout knows
+     * it.  When it does not &mdash; an anonymous struct or union member, a
+     * C++ base-class member whose base layout was not harvested, a record
+     * the sidecar never saw &mdash; the member gets a synthetic ordinal of
+     * its own, so that it does not alias member 0 the way every
+     * unresolved member used to.</p>
+     *
+     * @return the ordinal, or {@code -1} when the member has no name.
+     */
+    public int fieldOrdinalOf(TacType aggregate, String field) {
+        int idx = lookupFieldOrdinal(aggregate, field);
+        if (idx >= 0) {
+            return idx;
+        }
+        return fieldOrdinals.resolve(aggregate, field);
+    }
+
+    /** Peel a type down to the aggregate (struct / union) it describes. */
     public static TacType aggregateOf(TacType t) {
         TacType cur = t;
         for (int depth = 0; depth < 16 && cur != null; depth++) {
             if (cur instanceof TacType.Struct) {
+                return cur;
+            }
+            if (cur instanceof TacType.Union) {
                 return cur;
             }
             if (cur instanceof TacType.Qualified q) { cur = q.inner(); continue; }

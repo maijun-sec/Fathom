@@ -68,6 +68,8 @@ public final class TypeMapper {
 
     private final TargetConfig targetConfig;
     private final Map<IType, TacType> cache = new HashMap<>();
+    /** R235: the ordinals handed out for members of an unknown layout. */
+    private final FieldOrdinals fieldOrdinals = new FieldOrdinals();
 
     /** Default: X86-64 Linux sizes, matches the historical behaviour. */
     public TypeMapper() { this(TargetConfig.X86_64_LINUX); }
@@ -104,6 +106,7 @@ public final class TypeMapper {
         TacType cur = t;
         for (int depth = 0; depth < 16 && cur != null; depth++) {
             if (cur instanceof TacType.Struct) return cur;
+            if (cur instanceof TacType.Union) return cur;
             if (cur instanceof TacType.Qualified q) { cur = q.inner(); continue; }
             if (cur instanceof TacType.Atomic a) { cur = a.base(); continue; }
             if (cur instanceof TacType.Pointer p) { cur = p.pointee(); continue; }
@@ -122,8 +125,15 @@ public final class TypeMapper {
      *         C++ base-class fields, and unresolved layouts all land here).
      */
     public static int fieldIndexOf(TacType aggregateType, String fieldName) {
-        if (!(aggregateType instanceof TacType.Struct s) || fieldName == null) return -1;
-        return s.fieldNames().indexOf(fieldName);
+        if (fieldName == null) return -1;
+        if (aggregateType instanceof TacType.Struct s) {
+            return s.fieldNames().indexOf(fieldName);
+        }
+        // R235: a union names its members the way a struct does.
+        if (aggregateType instanceof TacType.Union u) {
+            return u.memberNames().indexOf(fieldName);
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------------
@@ -351,6 +361,23 @@ public final class TypeMapper {
             if (layout != null) return layout.indexOf(fieldName);
         }
         return -1;
+    }
+
+    /**
+     * R235: the ordinal of a member, with a synthetic ordinal for a
+     * member whose position cannot be resolved.
+     *
+     * <p>The exact lookup is {@link #fieldOrdinalOf}.  When it fails, the
+     * member gets an ordinal of its own instead of the ordinal {@code 0}
+     * every unresolved member used to share — so two unresolved members
+     * of the same aggregate no longer alias each other.</p>
+     *
+     * @return the ordinal, or {@code -1} when the member has no name.
+     */
+    public int resolvedFieldOrdinal(TacType aggregateType, String fieldName) {
+        int idx = fieldOrdinalOf(aggregateType, fieldName);
+        if (idx >= 0) return idx;
+        return fieldOrdinals.resolve(aggregateOf(aggregateType), fieldName);
     }
 
     /** R607: the harvested layout for {@code structName}, or null. */

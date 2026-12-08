@@ -1055,6 +1055,130 @@ public final class TacBuilderContext {
         currentFunction.wire(fromLabel, toLabel);
     }
 
+    // ------------------------------------------------------- short circuit
+
+    /**
+     * R234: lower a short-circuiting logical operator.
+     *
+     * <p>{@code a && b} and {@code a || b} do not evaluate their right
+     * operand when the left one already decides the result.  Lowering
+     * them as a straight-line binary operation loses exactly that, and
+     * the loss is not a detail: the right operand becomes
+     * unconditionally reachable, and with it every dereference it
+     * contains.  That is the whole "the pointer is guarded by
+     * {@code p != NULL}" family of false positives &mdash; the guard
+     * lives in the left operand, and the right operand is only reached
+     * when the guard holds.</p>
+     *
+     * <p>The shape is the one a conditional expression uses
+     * ({@link TacInstruction.Branch} plus {@link TacInstruction.Phi}):</p>
+     *
+     * <pre>
+     *   a &amp;&amp; b:
+     *     branch a -&gt; rhs / skip
+     *     rhs:  b' = (b != 0) ; goto merge
+     *     skip: goto merge
+     *     merge: result = phi(rhs -&gt; b', skip -&gt; 0)
+     *
+     *   a || b:
+     *     branch a -&gt; skip / rhs
+     *     rhs:  b' = (b != 0) ; goto merge
+     *     skip: goto merge
+     *     merge: result = phi(rhs -&gt; b', skip -&gt; 1)
+     * </pre>
+     *
+     * <p>The branch carries the left operand as it is.  That matters
+     * twice: the engine reads a non-zero operand as true, and the guard
+     * machinery reads the comparison that produced the operand &mdash;
+     * so {@code p != NULL && *p} now has a real edge that says "the
+     * dereference is reached only when the comparison held".</p>
+     *
+     * <p>The right operand is translated by {@code right}, and only
+     * inside the block the branch can reach, so the supplier must not
+     * emit anything outside that block.</p>
+     *
+     * @param op    {@code "&&"} or {@code "||"}
+     * @param left  the already-translated left operand
+     * @param right translates the right operand on demand
+     * @return the 0/1 result of the operator
+     */
+    public TacOperand.TacVar shortCircuit(
+            String op,
+            TacOperand left,
+            java.util.function.Supplier<TacOperand> right) {
+        boolean isAnd = "&&".equals(op);
+        if (!isAnd && !"||".equals(op)) {
+            throw new IllegalArgumentException("short circuit operator: " + op);
+        }
+        Objects.requireNonNull(left, "left");
+        Objects.requireNonNull(right, "right");
+
+        TacType boolType = new TacType.Primitive(TacType.PrimitiveKind.INT, 4);
+        String rhsLabel = newLabel("sc_rhs");
+        String skipLabel = newLabel("sc_skip");
+        String mergeLabel = newLabel("sc_merge");
+
+        TacOperand.TacVar result = freshVersion("logic", boolType);
+
+        // The left operand decides which side is reachable.  For "&&"
+        // a true left operand means the right one has to be evaluated;
+        // for "||" it means the result is already decided.
+        emit(isAnd
+                ? new TacInstruction.Branch(left, rhsLabel, skipLabel)
+                : new TacInstruction.Branch(left, skipLabel, rhsLabel));
+
+        sealCurrentBlock(rhsLabel);
+        TacOperand r = right.get();
+        TacOperand truth = booleanValue(r);
+        emit(new TacInstruction.Goto(mergeLabel));
+
+        sealCurrentBlock(skipLabel);
+        emit(new TacInstruction.Goto(mergeLabel));
+
+        sealCurrentBlock(mergeLabel);
+        TacOperand skipped = new TacOperand.TacConst(isAnd ? 0L : 1L, boolType);
+        emit(new TacInstruction.Phi(result, List.of(
+                new TacInstruction.Phi.Incoming(rhsLabel, truth),
+                new TacInstruction.Phi.Incoming(skipLabel, skipped))));
+        return result;
+    }
+
+    /**
+     * R234: the 0/1 value of a condition.
+     *
+     * <p>A constant is folded; anything else becomes a comparison
+     * against zero, so that the comparison is visible to the guard
+     * machinery the same way the one the programmer wrote is.</p>
+     */
+    public TacOperand booleanValue(TacOperand v) {
+        TacType boolType = new TacType.Primitive(TacType.PrimitiveKind.INT, 4);
+        if (v instanceof TacOperand.TacConst c) {
+            return new TacOperand.TacConst(truthy(c.value()) ? 1L : 0L, boolType);
+        }
+        TacType operandType = v.type() == null ? boolType : v.type();
+        TacOperand.TacVar dst = freshVersion("bool", boolType);
+        emit(new TacInstruction.BinaryOp(dst,
+                org.fathom.tac.ir.BinaryOperator.NE, v,
+                new TacOperand.TacConst(0L, operandType)));
+        return dst;
+    }
+
+    /**
+     * R234: whether a constant operand counts as true.
+     *
+     * <p>A number is true when it is not zero, a boolean by its own
+     * value, and anything else (a name, a string) is true when it is
+     * not empty &mdash; an unresolved identifier is an unknown value,
+     * and treating it as false would drop the branch it guards.</p>
+     */
+    private static boolean truthy(Object value) {
+        if (value == null) return false;
+        if (value instanceof Boolean b) return b;
+        if (value instanceof Number n) return n.doubleValue() != 0.0d;
+        if (value instanceof String s) return !s.isEmpty();
+        return true;
+    }
+
     /**
      * Mark the current block as terminated and open a new block with the
      * given label. The new block becomes current.
@@ -1578,13 +1702,16 @@ public final class TacBuilderContext {
 
     /**
      * R607: resolve a field's ordinal position inside its owning struct.
-     * Falls back to {@code 0} when the aggregate's layout is unknown
-     * (anonymous unions, unresolved struct types, C++ inherited fields).
+     *
+     * <p>R235: a member whose position the layout does not know gets a
+     * synthetic ordinal of its own instead of the ordinal {@code 0} that
+     * every unresolved member used to share (which made every member of
+     * an unresolved aggregate alias member 0).</p>
      */
     private int resolveFieldOrdinal(TacOperand aggregate, TacType aggregateType,
                                     String field) {
         TacType t = (aggregate != null && aggregate.type() != null) ? aggregate.type() : aggregateType;
-        int idx = typeMapper.fieldOrdinalOf(t, field);
+        int idx = typeMapper.resolvedFieldOrdinal(t, field);
         return idx < 0 ? 0 : idx;
     }
 
@@ -1615,6 +1742,32 @@ public final class TacBuilderContext {
         continueLabels.push(continueLabel);
     }
 
+    /**
+     * R234: a {@code switch} is a break target, not a continue target.
+     *
+     * <p>{@code break} leaves the switch; {@code continue} belongs to
+     * the <em>enclosing</em> loop and must not leave it.  A switch used
+     * to be pushed as a loop with the same label for both, so a
+     * {@code continue} inside a {@code switch} jumped out of the
+     * switch instead of continuing the loop &mdash; and when the switch
+     * was the innermost construct, it jumped out of the function.</p>
+     *
+     * <p>So a switch pushes only the break label.  The continue label
+     * of the enclosing loop stays on top of the continue stack, where
+     * {@link #currentContinueLabel()} finds it.</p>
+     */
+    public void pushSwitch(String breakLabel) {
+        breakLabels.push(breakLabel);
+    }
+
+    /** R234: pop the break target of a switch. */
+    public void popSwitch() {
+        if (breakLabels.isEmpty()) {
+            throw new IllegalStateException("popSwitch with empty stacks");
+        }
+        breakLabels.pop();
+    }
+
     public void popLoop() {
         if (breakLabels.isEmpty() || continueLabels.isEmpty()) {
             throw new IllegalStateException("popLoop with empty stacks");
@@ -1625,6 +1778,37 @@ public final class TacBuilderContext {
 
     public String currentBreakLabel() { return breakLabels.peek(); }
     public String currentContinueLabel() { return continueLabels.peek(); }
+
+    // ------------------------------------------------------- exception edges
+
+    /**
+     * R235: the landing pad of the enclosing {@code try} statement.
+     *
+     * <p>A {@code throw} inside a {@code try} leaves the function on an
+     * unwind edge, and the edge lands on the try's landing pad &mdash;
+     * the block that dispatches the exception to the catch handlers.
+     * The stack holds the landing pads of the enclosing try statements,
+     * innermost first.</p>
+     */
+    private final java.util.ArrayDeque<String> unwindLabels = new java.util.ArrayDeque<>();
+
+    /** R235: enter a try statement whose landing pad is {@code label}. */
+    public void pushUnwind(String label) {
+        unwindLabels.push(label);
+    }
+
+    /** R235: leave the innermost try statement. */
+    public void popUnwind() {
+        if (unwindLabels.isEmpty()) {
+            throw new IllegalStateException("popUnwind with an empty stack");
+        }
+        unwindLabels.pop();
+    }
+
+    /** R235: the landing pad of the innermost try statement, or null. */
+    public String currentUnwindLabel() {
+        return unwindLabels.peek();
+    }
 
     // ---------------------------------------------------------------- phi
 

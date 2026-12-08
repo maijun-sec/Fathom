@@ -58,6 +58,7 @@ import org.fathom.tac.ir.BinaryOperator;
 import org.fathom.tac.ir.LoopInfo;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
 
 /**
  * Translates every {@link IASTStatement} subclass into TAC, building basic
@@ -642,7 +643,7 @@ public final class StatementTranslator {
             TacOperand step) { }
 
     private void translateRangeFor(ICPPASTRangeBasedForStatement rbf) {
-        ctx.emitComment("range-based for: lowered as if (init; cond; step)");
+        ctx.emitComment("range-based for: lowered as a loop whose trip count is not modelled");
         String testLabel = ctx.newLabel("rfor_test");
         String bodyLabel = ctx.newLabel("rfor_body");
         String stepLabel = ctx.newLabel("rfor_step");
@@ -652,8 +653,14 @@ public final class StatementTranslator {
         if (rbf.getDeclaration() != null) declarations.translate(rbf.getDeclaration());
         if (ctx.hasCurrentBlock()) ctx.emit(new TacInstruction.Goto(testLabel));
         ctx.sealCurrentBlock(testLabel);
-        ctx.emit(new TacInstruction.Branch(new TacOperand.TacConst(1L, null),
-                bodyLabel, exitLabel));
+        // R234: the loop ends when the range is exhausted, and that
+        // cannot be decided without the iterator protocol.  The
+        // condition used to be the constant 1, so the exit was
+        // unreachable: the loop looked infinite, and everything after
+        // it looked unreachable too.  An undefined value is the honest
+        // answer — the loop may end, and it may not.
+        TacOperand.TacVar unknown = ctx.freshVersion("rfor_cond", TacType.UNKNOWN);
+        ctx.emit(new TacInstruction.Branch(unknown, bodyLabel, exitLabel));
 
         ctx.sealCurrentBlock(bodyLabel);
         translate(rbf.getBody());
@@ -728,7 +735,9 @@ public final class StatementTranslator {
     private void translateSwitch(IASTSwitchStatement sw) {
         TacOperand scrutinee = expressions.translate(sw.getControllerExpression());
         String exitLabel = ctx.newLabel("switch_exit");
-        ctx.pushLoop(exitLabel, exitLabel);
+        // R234: a switch is a break target, not a continue target.  A
+        // `continue` inside it belongs to the enclosing loop.
+        ctx.pushSwitch(exitLabel);
 
         IASTStatement body = sw.getBody();
         java.util.List<IASTStatement> children = new java.util.ArrayList<>();
@@ -779,56 +788,186 @@ public final class StatementTranslator {
             }
         }
         if (ctx.hasCurrentBlock()) ctx.emit(new TacInstruction.Goto(exitLabel));
-        ctx.popLoop();
+        ctx.popSwitch();
         ctx.sealCurrentBlock(exitLabel);
     }
 
+    /**
+     * R234: the value of a {@code case} label.
+     *
+     * <p>An integer constant is its own value.  A character constant is
+     * the code point it denotes &mdash; {@code case 'a'} used to be
+     * read as {@code case 0}, so every switch that dispatched on a
+     * character took the wrong arm.</p>
+     */
     private static long extractCaseValue(org.eclipse.cdt.core.dom.ast.IASTExpression e) {
-        if (e instanceof org.eclipse.cdt.core.dom.ast.IASTLiteralExpression lit
-                && lit.getKind()
+        if (e instanceof org.eclipse.cdt.core.dom.ast.IASTLiteralExpression lit) {
+            int kind = lit.getKind();
+            if (kind
                     == org.eclipse.cdt.core.dom.ast.IASTLiteralExpression.lk_integer_constant) {
-            try {
-                String s = new String(lit.getValue()).toLowerCase();
-                if (s.startsWith("0x") || s.startsWith("0X")) return Long.parseUnsignedLong(s.substring(2), 16);
-                if (s.startsWith("0b") || s.startsWith("0B")) return Long.parseUnsignedLong(s.substring(2), 2);
-                if (s.startsWith("0") && s.length() > 1)       return Long.parseUnsignedLong(s.substring(1), 8);
-                return Long.parseLong(s);
-            } catch (NumberFormatException ignored) {
-                return 0L;
+                try {
+                    String s = new String(lit.getValue()).toLowerCase();
+                    if (s.startsWith("0x") || s.startsWith("0X")) return Long.parseUnsignedLong(s.substring(2), 16);
+                    if (s.startsWith("0b") || s.startsWith("0B")) return Long.parseUnsignedLong(s.substring(2), 2);
+                    if (s.startsWith("0") && s.length() > 1)       return Long.parseUnsignedLong(s.substring(1), 8);
+                    return Long.parseLong(s);
+                } catch (NumberFormatException ignored) {
+                    return 0L;
+                }
+            }
+            if (kind
+                    == org.eclipse.cdt.core.dom.ast.IASTLiteralExpression.lk_char_constant) {
+                Long v = characterConstantValue(new String(lit.getValue()));
+                if (v != null) return v;
             }
         }
         return 0L;
+    }
+
+    /**
+     * R234: the value of a character constant.
+     *
+     * <p>CDT hands the literal over as it was written, quotes
+     * included.  The common escapes are resolved; anything else is
+     * reported as unknown rather than guessed at.</p>
+     */
+    private static Long characterConstantValue(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.length() < 3) return null;
+        if (s.charAt(0) != '\'' || s.charAt(s.length() - 1) != '\'') return null;
+        String body = s.substring(1, s.length() - 1);
+        if (body.isEmpty()) return null;
+        if (body.length() == 1) {
+            return (long) body.charAt(0);
+        }
+        if (body.charAt(0) != '\\') {
+            // A multi-character constant: its value is implementation
+            // defined, so it is not guessed at.
+            return null;
+        }
+        switch (body.charAt(1)) {
+            case 'n':  return 10L;
+            case 't':  return 9L;
+            case 'r':  return 13L;
+            case '0':  return 0L;
+            case 'a':  return 7L;
+            case 'b':  return 8L;
+            case 'f':  return 12L;
+            case 'v':  return 11L;
+            case '\\': return 92L;
+            case '\'': return 39L;
+            case '"':  return 34L;
+            case 'x': {
+                try {
+                    return Long.parseUnsignedLong(body.substring(2), 16);
+                } catch (RuntimeException ignored) {
+                    return null;
+                }
+            }
+            default:
+                return null;
+        }
     }
 
     // ====================================================================
     //  try / catch
     // ====================================================================
 
+    /**
+     * R235: lower a C++ try statement.
+     *
+     * <p>The try body and every catch handler become TAC code, and the
+     * catch dispatch is a landing pad: the exception object lands there,
+     * and the pad's clauses name the handler each caught type goes to.  A
+     * {@code throw} inside the try body is an unwind edge to that pad.
+     * </p>
+     *
+     * <p>Before R235 the try body was lowered straight-line and the
+     * exception edges were omitted, so a {@code throw} inside it became
+     * the constant {@code 0} and the catch handlers had no way to be
+     * reached.</p>
+     */
     private void translateTryBlock(ICPPASTTryBlockStatement tryB) {
-        ctx.emitComment("try: lowered as straight-line; exception edges omitted");
-        translate(tryB.getTryBody());
-        String afterLabel = ctx.newLabel("try_after");
+        String landingLabel = ctx.newLabel("catch_dispatch");
+        String afterLabel = ctx.newLabel("after_try");
+
+        // The try body.  Its normal exit skips the catch dispatch, and a
+        // throw inside it is an unwind edge to the pad.
+        ctx.pushUnwind(landingLabel);
+        try {
+            translate(tryB.getTryBody());
+        } finally {
+            ctx.popUnwind();
+        }
         if (ctx.hasCurrentBlock()) ctx.emit(new TacInstruction.Goto(afterLabel));
-        for (ICPPASTCatchHandler handler : tryB.getCatchHandlers()) {
+
+        // The catch dispatch.
+        ICPPASTCatchHandler[] handlers = tryB.getCatchHandlers();
+        List<String> handlerLabels = new ArrayList<>();
+        List<TacInstruction.CatchClause> clauses = new ArrayList<>();
+        for (ICPPASTCatchHandler handler : handlers) {
             String handlerLabel = ctx.newLabel("catch_handler");
-            ctx.sealCurrentBlock(handlerLabel);
+            handlerLabels.add(handlerLabel);
+            clauses.add(new TacInstruction.CatchClause(
+                    catchExceptionType(handler), handlerLabel));
+        }
+        ctx.sealCurrentBlock(landingLabel);
+        TacOperand.TacVar exc = ctx.freshVersion("exc", TacType.UNKNOWN);
+        ctx.emit(new TacInstruction.LandingPad(exc, landingLabel, clauses));
+
+        // The handlers.  A handler binds the exception object to the name
+        // its clause declares (`catch (int e)` binds `e`).
+        for (int i = 0; i < handlers.length; i++) {
+            ICPPASTCatchHandler handler = handlers[i];
+            ctx.sealCurrentBlock(handlerLabels.get(i));
             org.eclipse.cdt.core.dom.ast.IASTDeclaration hd = handler.getDeclaration();
             boolean translated = false;
+            String bound = "";
             if (hd instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration sd) {
                 org.eclipse.cdt.core.dom.ast.IASTDeclarator[] dts = sd.getDeclarators();
                 if (dts.length > 0 && dts[0].getName() != null
                         && !dts[0].getName().getRawSignature().isEmpty()) {
                     declarations.translate(sd);
                     translated = true;
+                    bound = dts[0].getName().getRawSignature();
                 }
             }
             if (!translated) {
                 ctx.emitComment("catch parameter without binding: " +
                         (hd == null ? "(none)" : hd.getRawSignature()));
+            } else {
+                TacType boundType = catchExceptionType(handler);
+                ctx.emit(new TacInstruction.Assign(
+                        ctx.currentVersion(bound, boundType), exc));
             }
             translate(handler.getCatchBody());
             if (ctx.hasCurrentBlock()) ctx.emit(new TacInstruction.Goto(afterLabel));
         }
         ctx.sealCurrentBlock(afterLabel);
+    }
+
+    /**
+     * R235: the exception type a catch handler catches.
+     *
+     * @return the type, or {@link TacType#UNKNOWN} when the handler
+     *         catches everything (`catch (...)`) or the declaration does
+     *         not name one
+     */
+    private TacType catchExceptionType(ICPPASTCatchHandler handler) {
+        try {
+            org.eclipse.cdt.core.dom.ast.IASTDeclaration hd = handler.getDeclaration();
+            if (hd instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration sd) {
+                org.eclipse.cdt.core.dom.ast.IASTDeclarator[] dts = sd.getDeclarators();
+                if (dts.length > 0 && dts[0].getName() != null) {
+                    org.eclipse.cdt.core.dom.ast.IBinding binding =
+                            dts[0].getName().getBinding();
+                    if (binding instanceof org.eclipse.cdt.core.dom.ast.IVariable v) {
+                        return ctx.typeMapper().fromCDTType(v.getType());
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return TacType.UNKNOWN;
     }
 }

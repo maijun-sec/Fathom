@@ -266,27 +266,63 @@ public sealed interface TacType extends java.io.Serializable
         }
     }
 
-    /** Union type (all members share storage). */
-    record Union(String name, List<TacType> alternatives,
+    /**
+     * Union type (all members share storage).
+     *
+     * <p>R235: the union carries the <em>names</em> of its members, the
+     * way {@link Struct} does.  Without them the field-access lowering
+     * could not resolve a member's position, every unresolved access fell
+     * back to ordinal {@code 0}, and a write through one member was seen
+     * as a write to all of them &mdash; so {@code u.i = 1} made
+     * {@code u.f} look initialised too.</p>
+     */
+    record Union(String name, List<TacType> alternatives, List<String> memberNames,
                  int sizeBytes) implements TacType {
         public Union {
             if (name == null || name.isEmpty()) throw new IllegalArgumentException("name");
             alternatives = List.copyOf(alternatives);
+            memberNames = List.copyOf(memberNames);
+            if (alternatives.size() != memberNames.size()) {
+                throw new IllegalArgumentException("alternatives and memberNames size mismatch");
+            }
             if (sizeBytes < 0) throw new IllegalArgumentException("sizeBytes");
         }
+        /**
+         * A union whose members are not named.  The member list stays
+         * parallel to the alternatives, so the ordinals of the named
+         * members are unaffected.
+         */
+        public Union(String name, List<TacType> alternatives, int sizeBytes) {
+            this(name, alternatives,
+                    java.util.Collections.nCopies(alternatives.size(), ""), sizeBytes);
+        }
         @Override public String tag() { return "union"; }
-        @Override public String toString() { return "union " + name; }
+        @Override public String toString() {
+            // R180: depth cap. Same as Pointer/Struct.
+            if (toStringEnter()) return "union " + name + "{...}";
+            try {
+                StringBuilder sb = new StringBuilder("union ").append(name).append('{');
+                for (int i = 0; i < alternatives.size(); i++) {
+                    if (i > 0) sb.append(", ");
+                    sb.append(alternatives.get(i)).append(' ').append(memberNames.get(i));
+                }
+                return sb.append('}').toString();
+            } finally { toStringExit(); }
+        }
         @Override public boolean equals(Object o) {
             if (this == o) return true;
             if (!(o instanceof Union other)) return false;
             if (!name.equals(other.name)) return false;
             if (sizeBytes != other.sizeBytes) return false;
             if (TacType.cycleEnter(this, other)) return true;
-            try { return alternatives.equals(other.alternatives); }
-            finally { TacType.cycleExit(this, other); }
+            try {
+                return alternatives.equals(other.alternatives)
+                        && memberNames.equals(other.memberNames);
+            } finally { TacType.cycleExit(this, other); }
         }
         @Override public int hashCode() {
-            return 31 * (31 * name.hashCode() + alternatives.hashCode()) + sizeBytes;
+            return 31 * (31 * (31 * name.hashCode() + alternatives.hashCode())
+                    + memberNames.hashCode()) + sizeBytes;
         }
     }
 

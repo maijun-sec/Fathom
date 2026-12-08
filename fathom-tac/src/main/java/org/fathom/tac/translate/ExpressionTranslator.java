@@ -45,6 +45,7 @@ import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTPackExpansionExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTSimpleTypeConstructorExpression;
 
 import org.fathom.tac.ir.BinaryOperator;
+import org.fathom.tac.ir.FieldOrdinals;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacType;
@@ -327,15 +328,14 @@ public final class ExpressionTranslator {
             return dst;
         }
 
-        if (tacOp != null && tacOp.isLogical()) {
-            ctx.emitComment("short-circuit " + tacOp + " lowered to straight-line");
-        }
-
         if (tacOp == BinaryOperator.ASSIGN) {
             return translateAssign(lhs, rhs, type);
         }
         if (tacOp != null && tacOp.isCompoundAssignment()) {
             return translateCompoundAssign(bin, lhs, rhs, tacOp, type);
+        }
+        if (tacOp != null && tacOp.isLogical()) {
+            return translateShortCircuit(lhs, rhs, tacOp);
         }
 
         TacOperand l = translate(lhs);
@@ -385,8 +385,33 @@ public final class ExpressionTranslator {
         return dst;
     }
 
-    private static boolean isArithmeticBinop(BinaryOperator op) {
-        return op == BinaryOperator.PLUS
+    /**
+     * R234: lower {@code a && b} / {@code a || b} with the
+     * short-circuit semantics the language defines.
+     *
+     * <p>Both operators used to be lowered as a straight-line binary
+     * operation, with a comment saying so.  That loses the only thing
+     * the operator says: the right operand is not evaluated when the
+     * left one already decides the result.  Everything the right
+     * operand contains &mdash; a dereference above all &mdash; becomes
+     * unconditionally reachable, so a pointer that the programmer
+     * guarded with {@code p != NULL &&} is dereferenced on a path where
+     * the guard does not hold.</p>
+     *
+     * <p>The lowering itself lives in
+     * {@link TacBuilderContext#shortCircuit}, so that the Clang
+     * backend produces the same IR for the same source.</p>
+     */
+    private TacOperand translateShortCircuit(IASTExpression lhs, IASTExpression rhs,
+                                              BinaryOperator tacOp) {
+        TacOperand l = translate(lhs);
+        return ctx.shortCircuit(
+                tacOp == BinaryOperator.LOGICAL_AND ? "&&" : "||",
+                l,
+                () -> translate(rhs));
+    }
+
+    private static boolean isArithmeticBinop(BinaryOperator op) {        return op == BinaryOperator.PLUS
                 || op == BinaryOperator.MINUS
                 || op == BinaryOperator.MULT
                 || op == BinaryOperator.DIV
@@ -506,10 +531,16 @@ public final class ExpressionTranslator {
             }
 
             // R607: real ordinal instead of the legacy hard-coded 0.
-            int index = typeMapper.fieldOrdinalOf(ownerType, field);
+            // R235: a member whose position the layout does not know gets
+            // a synthetic ordinal of its own instead of the ordinal 0 that
+            // every unresolved member shared.
+            int index = typeMapper.resolvedFieldOrdinal(ownerType, field);
             if (index < 0) {
                 index = 0;
                 ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+            } else if (FieldOrdinals.isSynthetic(index)) {
+                ctx.emitComment("field " + field + ": ordinal unresolved, using synthetic "
+                        + index);
             } else {
                 ctx.emitComment("field " + field + ": ordinal " + index);
             }
@@ -577,26 +608,102 @@ public final class ExpressionTranslator {
         BinaryOperator plain = compound.compoundToPlain();
         ctx.emitComment("compound assignment " + compound + " lowered via " + plain);
         TacOperand r = translate(rhs);
-        if (!(lhs instanceof IASTIdExpression id)) {
-            ctx.emitComment("compound assignment to non-id LHS not supported");
+        if (lhs instanceof IASTIdExpression id) {
+            String name = id.getName().getRawSignature();
+            TacOperand cur = ctx.currentVersion(name, type);
+            TacOperand.TacVar tmp = ctx.freshVersion("compound", type);
+            ctx.emit(new TacInstruction.BinaryOp(tmp, plain, cur, r));
+            TacOperand.TacVar dst = ctx.freshVersion(name, type);
+            ctx.emit(new TacInstruction.Assign(dst, tmp));
+            return dst;
+        }
+        // R234: a compound assignment to an lvalue that is not a plain
+        // variable — `buf[i] += 3`, `p->field += 1`, `*p += 2`.
+        //
+        // It has to read the old value, combine it with the right
+        // operand, and write the result back.  The old lowering did
+        // none of that: it fell through to a plain assignment of the
+        // right operand, so the value the left operand had was gone and
+        // the write never happened at all.
+        TacOperand address = lvalueAddress(lhs, type);
+        if (address == null) {
+            ctx.emitComment("compound assignment to an lvalue with no address");
             return translateAssign(lhs, rhs, type);
         }
-        String name = id.getName().getRawSignature();
-        TacOperand cur = ctx.currentVersion(name, type);
+        TacOperand cur = ctx.load(address, type);
         TacOperand.TacVar tmp = ctx.freshVersion("compound", type);
         ctx.emit(new TacInstruction.BinaryOp(tmp, plain, cur, r));
-        TacOperand.TacVar dst = ctx.freshVersion(name, type);
-        ctx.emit(new TacInstruction.Assign(dst, tmp));
-        return dst;
+        ctx.store(address, tmp);
+        return tmp;
+    }
+
+    /**
+     * R234: the address of an lvalue that is not a plain variable.
+     *
+     * <p>{@code *p} has the pointer itself as its address.  Everything
+     * else &mdash; {@code buf[i]}, {@code obj.field}, {@code p->field}
+     * &mdash; is named through the address-of cell model: the root
+     * object plus the path to the member.</p>
+     *
+     * @return the address, or {@code null} when the lvalue has none
+     */
+    private TacOperand lvalueAddress(IASTExpression lhs, TacType type) {
+        if (lhs instanceof IASTUnaryExpression u
+                && u.getOperator() == IASTUnaryExpression.op_star) {
+            return translate(u.getOperand());
+        }
+        if (rootIdentifier(lhs).isEmpty()) {
+            return null;
+        }
+        return translateAddrOf(lhs, type);
     }
 
     // --------------------------------------------------------------- un ---
+
+    /**
+     * R235: lower a C++ {@code throw}.
+     *
+     * <p>The thrown expression is evaluated &mdash; its side effects and
+     * its taint matter &mdash; and the exception leaves the function on an
+     * unwind edge that lands on the enclosing try's landing pad.  A throw
+     * outside any try cannot be caught here, so it resumes the
+     * unwinding.</p>
+     *
+     * @return a constant, because the expression itself has no value
+     */
+    private TacOperand translateThrow(IASTExpression thrown) {
+        TacOperand value = thrown == null ? null : translate(thrown);
+        String unwind = ctx.currentUnwindLabel();
+        if (unwind == null) {
+            ctx.emitComment("throw outside a try: the exception leaves the function");
+            ctx.emit(new TacInstruction.Resume());
+            // The resume is a terminator: the block ends with it.
+            ctx.sealCurrentBlock(ctx.newLabel("after_resume"));
+            return new TacOperand.TacConst(0L, TacType.UNKNOWN);
+        }
+        List<TacOperand> args = value == null ? List.of() : List.of(value);
+        TacOperand callee = new TacOperand.TacConst("__cxa_throw", TacType.UNKNOWN);
+        String normal = ctx.newLabel("after_throw");
+        ctx.emit(new TacInstruction.Invoke(null, callee, args, normal, unwind));
+        // The invoke is a terminator: the block ends with it, and the code
+        // after the throw lands in the block it names.
+        ctx.sealCurrentBlock(normal);
+        return new TacOperand.TacConst(0L, TacType.UNKNOWN);
+    }
 
     private TacOperand translateUnary(IASTUnaryExpression un) {
         int op = un.getOperator();
         UnaryOperator tacOp = UnaryOperator.fromKind(op);
         IASTExpression inner = un.getOperand();
         TacType type = typeMapper.fromCDTType(un.getExpressionType());
+
+        if (op == IASTUnaryExpression.op_throw) {
+            // R235: a throw leaves the function on an unwind edge.  It used
+            // to fall into the "unknown unary op" branch below and become
+            // the constant 0, so the exception and everything it carried
+            // were gone.
+            return translateThrow(inner);
+        }
 
         if (tacOp == null) {
             // v1.2.5: just return the constant 0 directly. The
@@ -854,10 +961,16 @@ public final class ExpressionTranslator {
         // legacy hard-coded 0. Every field of every struct used to alias
         // every other field, which made field-level taint / OOB / uninit
         // analysis impossible downstream.
-        int index = typeMapper.fieldOrdinalOf(ownerType, field);
+        // R235: a member whose position the layout does not know gets a
+        // synthetic ordinal of its own instead of the ordinal 0 that every
+        // unresolved member shared.
+        int index = typeMapper.resolvedFieldOrdinal(ownerType, field);
         if (index < 0) {
             index = 0;
             ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+        } else if (FieldOrdinals.isSynthetic(index)) {
+            ctx.emitComment("field " + field + ": ordinal unresolved, using synthetic "
+                    + index);
         } else {
             ctx.emitComment("field " + field + ": ordinal " + index);
         }

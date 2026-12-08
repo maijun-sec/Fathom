@@ -41,6 +41,7 @@ import org.fathom.clang.ast.AstTranslationUnit;
 import org.fathom.clang.sidecar.ClangRequest;
 import org.fathom.clang.sidecar.ClangSidecarPool;
 import org.fathom.clang.translate.ClangTranslator;
+import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacProgram;
@@ -83,10 +84,25 @@ public final class R618FeatureMatrix {
                           List<String> symbols, String expect) {
     }
 
-    /** What one backend did with one construct. */
+    /**
+     * What one backend did with one construct.
+     *
+     * <p>R235: {@code emptyBodies} names the declared symbols whose
+     * function reached the TAC with an <em>empty</em> body.  Before R235
+     * the record carried a single program-wide flag, so one function with
+     * code was enough to call the whole translation unit non-empty: a
+     * construct whose body was erased did not show up, as long as some
+     * other function of the same file had code.  That is how the Clang
+     * backend's dropping of every C++ try statement went unnoticed.</p>
+     */
     public record Backend(String name, boolean parsed, List<String> missingSymbols,
-                          boolean bodyNonEmpty, List<String> markers,
+                          List<String> emptyBodies, List<String> markers,
                           List<String> errors) {
+
+        /** True when no declared symbol reached the TAC with an empty body. */
+        public boolean bodyNonEmpty() {
+            return emptyBodies.isEmpty();
+        }
     }
 
     /** One corpus entry measured on both backends. */
@@ -232,7 +248,7 @@ public final class R618FeatureMatrix {
             tu = pool.parse(new ClangRequest(file.toAbsolutePath().toString(),
                     args, Map.of(), includes, f.lang()));
         } catch (RuntimeException ex) {
-            return new Backend("clang", false, List.of(), false, List.of(),
+            return new Backend("clang", false, List.of(), List.of(), List.of(),
                     List.of("sidecar failure: " + ex));
         }
         List<String> errors = new ArrayList<>();
@@ -246,7 +262,7 @@ public final class R618FeatureMatrix {
             program = ClangTranslator.translate(tu);
         } catch (RuntimeException ex) {
             errors.add("translator failure: " + ex);
-            return new Backend("clang", false, List.of(), false, List.of(), errors);
+            return new Backend("clang", false, List.of(), List.of(), List.of(), errors);
         }
         return analyse("clang", program, f, errors);
     }
@@ -271,7 +287,7 @@ public final class R618FeatureMatrix {
             program = new TacBuilder().build(tu);
         } catch (RuntimeException ex) {
             errors.add("translator failure: " + ex);
-            return new Backend("cdt", false, List.of(), false, List.of(), errors);
+            return new Backend("cdt", false, List.of(), List.of(), List.of(), errors);
         }
         return analyse("cdt", program, f, errors);
     }
@@ -308,13 +324,12 @@ public final class R618FeatureMatrix {
         }
     }
 
-    /** Derive the missing symbols, the body flag and the markers. */
+    /** Derive the missing symbols, the empty bodies and the markers. */
     private static Backend analyse(String name, TacProgram program,
                                    Feature f, List<String> errors) {
         Map<String, TacFunction> bySimpleName = new LinkedHashMap<>();
         java.util.Set<String> classParts = new java.util.LinkedHashSet<>();
         List<String> markers = new ArrayList<>();
-        boolean bodyNonEmpty = false;
         for (TacFunction fn : program.functions()) {
             // The qualified name is the one that carries the class: the
             // bare name of a method is `value`, the qualified one is
@@ -332,13 +347,12 @@ public final class R618FeatureMatrix {
                 for (TacInstruction ins : block.instructions()) {
                     if (ins instanceof TacInstruction.Comment c) {
                         markers.add(fn.name() + ": " + c.text());
-                    } else if (meaningful(ins)) {
-                        bodyNonEmpty = true;
                     }
                 }
             }
         }
         List<String> missing = new ArrayList<>();
+        List<String> emptyBodies = new ArrayList<>();
         for (String symbol : f.symbols()) {
             // A destructor is spelled `~X` in libclang and in the TAC; a
             // class `X` is reached through the functions that qualify
@@ -351,10 +365,95 @@ public final class R618FeatureMatrix {
                     || bySimpleName.containsKey("~" + symbol);
             if (!found) {
                 missing.add(symbol);
+                continue;
+            }
+            // R235: the body of the function that carries this symbol.
+            // A class is reached through its methods, so only a symbol
+            // that is a function of its own can have an empty body — and
+            // a symbol that names a class as well is one of its members
+            // (a constructor), whose body may be empty by design.
+            TacFunction fn = bySimpleName.get(symbol);
+            if (fn == null) {
+                fn = bySimpleName.get("~" + symbol);
+            }
+            boolean namesAClass = classParts.contains(symbol)
+                    || classParts.contains(stripTilde(symbol));
+            if (fn != null && !namesAClass && !hasSourceBody(fn)
+                    && !isConstructorOrDestructor(fn)) {
+                emptyBodies.add(symbol);
             }
         }
-        return new Backend(name, errors.isEmpty(), missing, bodyNonEmpty,
+        return new Backend(name, errors.isEmpty(), missing, emptyBodies,
                 markers, errors);
+    }
+
+    /**
+     * R235: true when the function is a constructor or a destructor.
+     *
+     * <p>Both may legitimately have an empty body: a destructor
+     * {@code ~X() {}} has nothing to do, and a delegating constructor
+     * {@code X() : X(0) {}} puts its work into the initialiser list.
+     * Neither is a construct whose code was erased, so neither may be
+     * reported as an empty body.</p>
+     */
+    private static boolean isConstructorOrDestructor(TacFunction fn) {
+        String name = fn.name() == null ? "" : fn.name();
+        if (name.startsWith("~")) {
+            return true;
+        }
+        String qualified = fn.qualifiedName() == null || fn.qualifiedName().isEmpty()
+                ? fn.name() : fn.qualifiedName();
+        String simple = rawSimpleName(qualified);
+        // A constructor repeats the class it belongs to: `X::X`.  The two
+        // backends spell it differently — the Clang backend qualifies the
+        // name, the CDT backend does not — so both the qualified name and
+        // the enclosing class are checked.
+        if (!classPart(qualified).isEmpty() && classPart(qualified).equals(simple)) {
+            return true;
+        }
+        String enclosing = fn.enclosingClass();
+        return enclosing != null && !enclosing.isEmpty() && enclosing.equals(simple);
+    }
+
+    /**
+     * R235: true when the function carries code of its own.
+     *
+     * <p>The implicit {@code return} that the lowering appends when a
+     * function's body falls off the end does not count: it is the only
+     * thing a function whose body was erased has left.  It is easy to
+     * tell from a source {@code return} &mdash; the lowering appends it
+     * in the block just before the exit block, and the exit block exists
+     * only when that implicit return was written.</p>
+     */
+    private static boolean hasSourceBody(TacFunction fn) {
+        List<TacBasicBlock> blocks = fn.blocks();
+        int exitIndex = -1;
+        for (int i = 0; i < blocks.size(); i++) {
+            if (TacFunction.EXIT_LABEL.equals(blocks.get(i).label())) {
+                exitIndex = i;
+                break;
+            }
+        }
+        for (int i = 0; i < blocks.size(); i++) {
+            TacBasicBlock block = blocks.get(i);
+            List<TacInstruction> ins = block.instructions();
+            for (int j = 0; j < ins.size(); j++) {
+                TacInstruction x = ins.get(j);
+                if (!meaningful(x)) {
+                    continue;
+                }
+                boolean implicitReturn = exitIndex > 0
+                        && i == exitIndex - 1
+                        && j == ins.size() - 1
+                        && x instanceof TacInstruction.Return r
+                        && r.value() == null;
+                if (implicitReturn) {
+                    continue;
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

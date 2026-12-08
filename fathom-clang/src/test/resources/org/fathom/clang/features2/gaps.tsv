@@ -59,8 +59,6 @@ CPP23.DEDUCING_THIS	cdt	parse	CDT's GNU C++ parser does not know this construct 
 CPP23.EXPLICIT_OBJECT_PARAM	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp23): Syntax error in file: <inline>:7
 CPP23.IF_CONSTEVAL	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp23): Syntax error in file: <inline>:5
 CPP23.LABEL_AT_END	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp23): Syntax error in file: <inline>:9
-CPP98.EXCEPTION_SPEC	cdt	weak	the construct is translated, but a part of it is not lowered: feat_cpp98_exception_spec: unknown unary op 12 lowered to constant 0 (v1.2.5)
-CPP98.TRY_CATCH_THROW	cdt	weak	the construct is translated, but a part of it is not lowered: feat_cpp98_try_catch_throw: unknown unary op 12 lowered to constant 0 (v1.2.5)
 C23.CONSTEXPR	clang	parse	libclang 18.1.1 does not implement C23 constexpr objects: with -std=c23 (and with the c2x spelling) `constexpr int x = 1;` is rejected with 'unknown type name constexpr'
 C23.EMBED	clang	parse	libclang 18.1.1 does not implement the C23 #embed directive: the preprocessor reports 'invalid preprocessing directive'
 C23.STATIC_COMPOUND_LITERAL	clang	parse	libclang 18.1.1 does not implement C23 compound literals with a storage class: `(static int[]){1,2,3}` is a parse error, while the C99 spelling of the same construct parses
