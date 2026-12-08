@@ -320,6 +320,43 @@ def _record_fields(cursor):
     return out
 
 
+def _record_bases(cursor):
+    """The names of the base classes of a class declaration, in order.
+
+    R240: a derived class holds its base classes *before* its own
+    members, so the layout of a derived class is the base classes'
+    layouts followed by its own.  The Java side needs to know the bases
+    to work that out; without them every inherited member was looked
+    up in the derived class's own field list, where it is not, and
+    fell back to offset 0.
+
+    The name is the base class's own spelling (not the type's), so a
+    template base is reported as `Base` and the Java side can find
+    the layout it harvested for it.
+    """
+    out = []
+    try:
+        for ch in cursor.get_children():
+            if ch.kind != _CK.CXX_BASE_SPECIFIER:
+                continue
+            name = ""
+            try:
+                t = ch.type
+                if t is not None:
+                    decl = t.get_declaration()
+                    if decl is not None and decl.spelling:
+                        name = decl.spelling
+                    elif t.spelling:
+                        name = t.spelling
+            except Exception:
+                name = ""
+            if name and name not in out:
+                out.append(name)
+    except Exception:
+        pass
+    return out
+
+
 def _class_of(decl):
     """The name of the class a declaration belongs to, or ""."""
     try:
@@ -2265,7 +2302,7 @@ def collect_record_layouts(cursor, out):
                         fields.append({"name": f.spelling,
                                        "type": encode_type(f.type, seen)})
                     out[name] = {"name": name, "kind": kind, "fields": fields,
-                                 "size": size}
+                                 "size": size, "bases": _record_bases(ch)}
             collect_record_layouts(ch, out)
     except Exception:
         pass
@@ -2338,7 +2375,8 @@ def _harvest_one(decl, out):
     fields = []
     for f in _record_fields(decl):
         fields.append({"name": f.spelling, "type": encode_type(f.type, seen)})
-    out[name] = {"name": name, "kind": kind, "fields": fields, "size": size}
+    out[name] = {"name": name, "kind": kind, "fields": fields, "size": size,
+                 "bases": _record_bases(decl)}
 
 
 MAX_SYSTEM_DIAGNOSTICS = 20

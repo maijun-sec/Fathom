@@ -49,7 +49,8 @@ public final class ClangTypeMapper {
 
     /** One harvested record layout. */
     private record Layout(String name, String kind, List<String> fieldNames,
-                           List<AstType> fieldTypes, int size) {}
+                           List<AstType> fieldTypes, int size,
+                           List<String> bases) {}
 
     private final Map<String, Layout> layouts = new HashMap<>();
     /** Records currently being mapped — guards against type cycles. */
@@ -87,7 +88,21 @@ public final class ClangTypeMapper {
                 }
             }
             int size = intOf(obj, "size", 0);
-            layouts.put(name, new Layout(name, kind, names, types, Math.max(0, size)));
+            // R240: the base classes of a class, in declaration order.
+            // The layout of a derived class is the base classes' layouts
+            // followed by its own - that is where the inherited members
+            // live.
+            List<String> bases = new ArrayList<>();
+            JsonElement basesEl = obj.get("bases");
+            if (basesEl != null && basesEl.isJsonArray()) {
+                for (JsonElement b : basesEl.getAsJsonArray()) {
+                    if (b != null && b.isJsonPrimitive()) {
+                        bases.add(b.getAsString());
+                    }
+                }
+            }
+            layouts.put(name, new Layout(name, kind, names, types,
+                    Math.max(0, size), bases));
         }
     }
 
@@ -99,22 +114,54 @@ public final class ClangTypeMapper {
     /**
      * The TAC type of a harvested record, or {@code null} when the record
      * was never seen.
+     *
+     * <p>R240: the field list is the <em>flattened</em> layout — the base
+     * classes' members first, then the record's own.  That is where the
+     * inherited members actually live: a derived object holds its base
+     * subobject at offset 0 and its own members after it.  Before this,
+     * an inherited member was looked up in the derived class's own field
+     * list, where it is not, and fell back to offset 0 — which made it
+     * alias the first member.</p>
      */
     public TacType recordTypeOf(String name) {
-        if (name == null) {
-            return null;
-        }
+        if (name == null) return null;
         Layout l = layouts.get(name);
         if (l == null) {
             return null;
         }
-        List<TacType> types = new ArrayList<>(l.fieldTypes().size());
-        for (AstType ft : l.fieldTypes()) {
-            types.add(toTac(ft, 0));
+        List<TacType> types = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (Layout part : layoutChain(l, new HashSet<>())) {
+            for (int i = 0; i < part.fieldTypes().size(); i++) {
+                types.add(toTac(part.fieldTypes().get(i), 0));
+                names.add(part.fieldNames().get(i));
+            }
         }
         return "union".equals(l.kind())
-                ? new TacType.Union(l.name(), types, l.fieldNames(), l.size())
-                : new TacType.Struct(l.name(), types, l.fieldNames(), l.size());
+                ? new TacType.Union(l.name(), types, names, l.size())
+                : new TacType.Struct(l.name(), types, names, l.size());
+    }
+
+    /**
+     * R240: the layouts whose members make up a record, base classes
+     * first and the record itself last.
+     *
+     * <p>A derived object holds its base subobject at offset 0 and its
+     * own members after it, so the members of the object are the base
+     * classes' members followed by its own.  The {@code seen} set stops a
+     * cycle (a class that somehow lists itself as a base) and a diamond
+     * (the same base reached twice) from being counted twice.</p>
+     */
+    private List<Layout> layoutChain(Layout l, Set<String> seen) {
+        List<Layout> out = new ArrayList<>();
+        if (l == null || !seen.add(l.name())) {
+            return out;
+        }
+        for (String base : l.bases()) {
+            out.addAll(layoutChain(layouts.get(base), seen));
+        }
+        out.add(l);
+        return out;
     }
 
     /** Convert a Clang type into the TAC type. */
@@ -219,8 +266,15 @@ public final class ClangTypeMapper {
         List<AstType> fieldTypes;
         int size;
         if (layout != null) {
-            fieldNames = layout.fieldNames();
-            fieldTypes = layout.fieldTypes();
+            // R240: the members of a record are the base classes' members
+            // first, then its own - that is the layout the object has.
+            List<Layout> chain = layoutChain(layout, new HashSet<>());
+            fieldNames = new ArrayList<>();
+            fieldTypes = new ArrayList<>();
+            for (Layout part : chain) {
+                fieldNames.addAll(part.fieldNames());
+                fieldTypes.addAll(part.fieldTypes());
+            }
             size = layout.size();
         } else {
             fieldNames = new ArrayList<>();
