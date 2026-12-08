@@ -1,26 +1,26 @@
-﻿# Juliet CWE476 NULL Pointer Dereference 璇勪及鏂囨。
+﻿# Juliet CWE476 NULL Pointer Dereference 评估文档
 
-> 鏈枃妗ｆ⒊鐞?Juliet Test Suite v1.3 CWE476 娴嬭瘯闆嗙殑缁撴瀯銆佸懡鍚嶈鍒?
-> 浠ュ強褰撳墠 `fathom-dfa` 鍦ㄨ娴嬭瘯闆嗕笂鐨勮瘎浼版祦绋嬩笌鍩虹嚎鎸囨爣銆?
-> 闈㈠悜 `NullPtrDereferenceChecker` 鐨勫悗缁紭鍖栧伐浣溿€?
+> 本文档梳理 Juliet Test Suite v1.3 CWE476 测试集的结构、命名规则
+> 以及当前 `fathom-dfa` 在该测试集上的评估流程与基线指标。
+> 面向 `NullPtrDereferenceChecker` 的后续优化工作。
 
-## 1. 鑳屾櫙涓庤矾寰?
+## 1. 背景与路径
 
-`fathom-dfa` 妯″潡鐨?NULL 鎸囬拡瑙ｅ紩鐢ㄦ鏌ュ櫒浠?Juliet Test Suite v1.3 涓?
-鐨?CWE476 鐩綍浣滀负涓诲洖褰掗泦銆傛墍鏈夌浉鍏虫簮鐮佸潎鍦?`fathom-dfa` 鍐呴儴,
-涓嶉渶瑕佷慨鏀瑰叾浠栧瓙妯″潡銆?
+`fathom-dfa` 模块的 NULL 指针解引用检查器以 Juliet Test Suite v1.3 中
+的 CWE476 目录作为主回归集。所有相关源码均在 `fathom-dfa` 内部,
+不需要修改其他子模块。
 
-| 鐢ㄩ€?| 璺緞 |
+| 用途 | 路径 |
 |------|------|
-| Juliet 娴嬭瘯闆嗘牴 | `D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master` |
-| CWE476 鐢ㄤ緥鐩綍 | `...\C\testcases\CWE476_NULL_Pointer_Dereference` |
-| Juliet 澶存枃浠舵敮鎸?| `...\C\testcasesupport` (鍚?`std_testcase.h`) |
-| 娴嬭瘯椹卞姩 | `fathom-dfa\src\test\java\org\fathom\dfa\checkers\juliet\JulietTestRunner.java` |
-| 妫€鏌ュ櫒瀹炵幇 | `fathom-dfa\src\main\java\org\fathom\dfa\checkers\NullPtrDereferenceChecker.java` |
-| 娉ㄥ唽涓績 | `fathom-dfa\src\main\java\org\fathom\dfa\checkers\DefaultCheckerRegistry.java` |
-| 褰撳墠璇勪及鏂囨。鐩綍 | `fathom-dfa\docs` |
+| Juliet 测试集根 | `D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master` |
+| CWE476 用例目录 | `...\C\testcases\CWE476_NULL_Pointer_Dereference` |
+| Juliet 头文件支持 | `...\C\testcasesupport` (后 `std_testcase.h`) |
+| 测试驱动 | `fathom-dfa\src\test\java\org\fathom\dfa\checkers\juliet\JulietTestRunner.java` |
+| 检查器实现 | `fathom-dfa\src\main\java\org\fathom\dfa\checkers\NullPtrDereferenceChecker.java` |
+| 注册中心 | `fathom-dfa\src\main\java\org\fathom\dfa\checkers\DefaultCheckerRegistry.java` |
+| 当前评估文档目录 | `fathom-dfa\docs` |
 
-椹卞姩鍛戒护(浠庝粨搴撴牴鐩綍鎵ц):
+驱动命令(从仓库根目录执行):
 
 ```
 mvn -pl fathom-dfa -am -DskipTests=false ^
@@ -28,59 +28,59 @@ mvn -pl fathom-dfa -am -DskipTests=false ^
   "-Dsurefire.failIfNoSpecifiedTests=false" test
 ```
 
-`JulietTestRunner.runAllJulietCwe476` 璺戝畬浼氬悜 stdout 鎵撳嵃姹囨€汇€?
-鍒嗙被璁℃暟銆丗P 鍒楄〃鍜?FN 鍒楄〃銆傛敞鎰忓畠鍙鏌ヨ矾寰勬槸鍚﹀瓨鍦?
-鑻?Juliet 鐩綍缂哄け鍒欑敤 `assumeTrue(false, ...)` 璺宠繃璇?JUnit 鐢ㄤ緥,
-涓嶄細璁╂瀯寤哄け璐ャ€?
+`JulietTestRunner.runAllJulietCwe476` 跑完会向 stdout 打印汇总。
+分类计数、FP 列表和 FN 列表。注意它只检查路径是否存在
+若 Juliet 目录缺失则用 `assumeTrue(false, ...)` 跳过该 JUnit 用例,
+不会让构建失败。
 
-## 2. Juliet CWE476 鐢ㄤ緥鍛藉悕瑙勫垯
+## 2. Juliet CWE476 用例命名规则
 
-CWE476 鐩綍閲岀殑婧愭枃浠剁粺涓€閲囩敤濡備笅妯″紡:
+CWE476 目录里的源文件统一采用如下模式:
 
 ```
 CWE476_NULL_Pointer_Dereference__<category>_<variant>.<ext>
 ```
 
-- `category` 鎻忚堪鏁版嵁绫诲瀷鎴栨眹鐐?sink)妯″紡銆傚綋鍓嶅彲瑙佺殑绫诲埆:
-  `char`, `int`, `int64_t`, `long`, `struct`, `wchar_t`(C 鏁版嵁绫诲瀷);
-  `class`(C++ 绫?;浠ュ強涓夌姹囩偣妯″紡 `binary_if`, `deref_after_check`,
-  `null_check_after_deref`銆?
-- `variant` 鏄袱浣嶆垨涓や綅浠ヤ笂鏁板瓧,鏁板瓧鍚庨潰鍙兘杩樻湁瀛楁瘝鍚庣紑 `a/b/c/d/e`,
-  琛ㄧず婧愮爜琚媶鍒板涓枃浠朵腑浠ユ瀯閫犺法鏂囦欢娴併€?
-- 鎵╁睍鍚? `.c` 鎴?`.cpp`銆俙class` 鍏ㄤ负 `.cpp`;`char_33`銆乣int_33`銆?
-  `int64_t_33`銆乣long_33`銆乣struct_33`銆乣wchar_t_33` 鏄?C++ 鐢ㄤ緥,
-  鍏朵粬绫诲埆鍩烘湰鏄?C銆?
-- 澶存敞閲婇噷鐨?`Sinks:` / `Flow Variant:` 鏍囨槑璇ョ敤渚嬮拡瀵圭殑鍏蜂綋缂洪櫡妯″紡
-  涓庢祦鍙樹綋,鍙笌鍙樹綋缂栧彿浜ゅ弶瀵圭収銆?
+- `category` 描述数据类型或汇点(sink)模式。当前可见的类别:
+  `char`, `int`, `int64_t`, `long`, `struct`, `wchar_t`(C 数据类型);
+  `class`(C++ 类);以及三种汇点模式 `binary_if`, `deref_after_check`,
+  `null_check_after_deref`。
+- `variant` 是两位或两位以上数字,数字后面可能还有字母后缀 `a/b/c/d/e`,
+  表示源码被拆到多个文件中以构造跨文件流。
+- 扩展名  `.c` 或 `.cpp`。`class` 全为 `.cpp`;`char_33`、`int_33`。
+  `int64_t_33`、`long_33`、`struct_33`、`wchar_t_33` 是 C++ 用例,
+  其他类别基本是 C。
+- 头注释里的 `Sinks:` / `Flow Variant:` 标明该用例针对的具体缺陷模式
+  与流变体,可与变体编号交叉对照。
 
-## 3. 鍙樹綋缂栧彿鑼冨洿涓庡惈涔?
+## 3. 变体编号范围与含义
 
-鍙樹綋缂栧彿鏄?Juliet 鐢ㄦ潵鍖哄垎鎺у埗娴?/ 鏁版嵁娴佸舰鎬佺殑鏍稿績缁村害銆?
-CWE476 瑕嗙洊浠ヤ笅缂栧彿娈?
+变体编号是 Juliet 用来区分控制流 / 数据流形态的核心维度。
+CWE476 覆盖以下编号段
 
-| 缂栧彿娈?| 鍚箟 |
+| 编号段 | 含义 |
 |--------|------|
-| `01`-`18` | 鍩虹嚎娴佸彉浣撱€傛簮浠ｇ爜涓庢眹鐐归兘鍦ㄥ悓涓€涓嚱鏁颁綋鍐?宸紓涓昏鍦ㄦ眹鐐规ā寮忔垨鍙橀噺鏉ユ簮鏂瑰紡銆?|
-| `21`    | 鎸囬拡鍦ㄥ嚱鏁伴棿浼犻€掑苟鏈€缁堣瑙ｅ紩鐢?婧愬嚱鏁版妸 `NULL` 浣滀负杩斿洖鍊间紶鍑恒€?|
-| `22`    | 婧愪笌姹囩偣鎷嗗埌涓嶅悓鏂囦欢,閫氬父鎷嗘垚 `22a.c`(婧?鍒嗗彂) 涓?`22b.c`(姹囩偣)銆?|
-| `31`    | `const` 闄愬畾绗︽暟鎹€?|
-| `32`    | `volatile` 闄愬畾绗︽暟鎹€?|
-| `33`    | C++ 绫荤被鍨?甯︽瀯閫?鏋愭瀯璺緞(`.cpp`)銆?|
-| `34`    | 鎸囬拡鏁扮粍 / 鏁扮粍褰㈠紡鐨勯棿鎺ヨВ寮曠敤銆?|
-| `41`    | 缁撴瀯浣撴垚鍛橀€氳繃鍑芥暟鎸囬拡浣跨敤銆?|
-| `44`-`45` | 涓?41 鐩歌繎鐨勭粨鏋勪綋 / 鎺у埗娴佸彉浣?鍏蜂綋璇箟浠ョ敤渚嬪ご娉ㄩ噴涓哄噯銆?|
-| `51`-`54` | 璺ㄥ嚱鏁拌皟鐢ㄩ摼銆?1 閫氬父鏄簩鍑芥暟閾?52 涓夊嚱鏁?53 鍥涘嚱鏁?54 浜斿嚱鏁?褰撶敤渚嬫媶鏂囦欢鏃?浼氬嚭鐜?`a/b/c/d/e` 鍚庣紑銆?|
-| `61`-`68` | 璺ㄥ嚱鏁?+ 澶嶆潅鎺у埗娴併€?1-68 澶ч噺浠?`a/b` 涓ゆ枃浠跺嚭鐜?鍏蜂綋褰㈡€?鍥炶皟銆侀棿鎺ヨ皟鐢ㄣ€佸€奸┍鍔ㄧ殑鍒嗗彂绛?浠ュご娉ㄩ噴涓哄噯銆?|
-| `72`-`74` | C++ 绫荤浉鍏崇殑璺ㄥ嚱鏁?/ 璺ㄦ枃浠舵祦鍙樹綋,鍧囦负 `.cpp`,甯歌 `a/b` 鎷嗗垎銆?|
-| `81`-`84` | 铏氬嚱鏁拌皟鐢ㄦ祦鍙樹綋銆俙81` 涓?`82` 鍦?CWE476 涓綋鐜颁负鍥涚鏂囦欢: `_a.cpp`(椹卞姩)銆乣_bad.cpp`銆乣_goodB2G.cpp`銆乣_goodG2B.cpp`,鍒嗗埆鎵挎媴"鍧忔簮 + 鍧忔眹"銆?鍧忔簮 + 濂芥眹(鍘?null 鍖?"銆?濂芥簮 + 鍧忔眹"鐨勮鑹层€?|
+| `01`-`18` | 基线流变体。源代码与汇点都在同一个函数体内,差异主要在汇点模式或变量来源方式。 |
+| `21`    | 指针在函数间传递并最终被解引用,源函数把 `NULL` 作为返回值传出。 |
+| `22`    | 源与汇点拆到不同文件,通常拆成 `22a.c`(源/分发) 与 `22b.c`(汇点)。 |
+| `31`    | `const` 限定符数据。 |
+| `32`    | `volatile` 限定符数据。 |
+| `33`    | C++ 类类型,带构造/析构路径(`.cpp`)。 |
+| `34`    | 指针数组 / 数组形式的间接解引用。 |
+| `41`    | 结构体成员通过函数指针使用。 |
+| `44`-`45` | 与 41 相近的结构体 / 控制流变体,具体语义以用例头注释为准。 |
+| `51`-`54` | 跨函数调用链。51 通常是二函数链,52 三函数,53 四函数,54 五函数,当用例拆文件时,会出现 `a/b/c/d/e` 后缀。 |
+| `61`-`68` | 跨函数 + 复杂控制流。61-68 大量以 `a/b` 两文件出现,具体形态,回调、间接调用、值驱动的分发等,以头注释为准。 |
+| `72`-`74` | C++ 类相关的跨函数 / 跨文件流变体,均为 `.cpp`,常见 `a/b` 拆分。 |
+| `81`-`84` | 虚函数调用流变体。`81` 与 `82` 在 CWE476 中体现为四种文件: `_a.cpp`(驱动)、`_bad.cpp`、`_goodB2G.cpp`、`_goodG2B.cpp`,分别承担"坏源 + 坏汇"、"坏源 + 好汇(原 null 化)"、"好源 + 坏汇"的角色。 |
 
-> 娉?鍙樹綋缂栧彿鐨勬煇浜涙(濡?51-54)鍦ㄦ簮鐮佷腑琚繘涓€姝ョ粏鍒嗕负 `a/b/c/...`
-> 瀛愭枃浠朵互鏋勯€犳洿娣辩殑璋冪敤閾俱€俙JulietTestRunner` 閫氳繃鍑芥暟鍚嶅墠缂€
-> (涓嶄緷璧栧彉浣撶紪鍙?瀹氫綅 bad/good 鍑芥暟,鎵€浠ュ瓙鏂囦欢鎷嗗垎瀵硅鏁版病鏈夊奖鍝嶃€?
+> 注:变体编号的某些段(如 51-54)在源码中被进一步细分为 `a/b/c/...`
+> 子文件以构造更深的调用链。`JulietTestRunner` 通过函数名前缀
+> (不依赖变体编号)定位 bad/good 函数,所以子文件拆分对计数没有影响。
 
-## 4. good/bad 鍑芥暟涓?TP/FP/FN/TN 鏄犲皠
+## 4. good/bad 函数与 TP/FP/FN/TN 映射
 
-姣忎釜 `.c` / `.cpp` 鏂囦欢閲岄兘鏈夊舰濡?
+每个 `.c` / `.cpp` 文件里都有形如
 
 ```
 void CWE476_NULL_Pointer_Dereference__<cat>_<NN>_bad() { ... }
@@ -88,72 +88,72 @@ void CWE476_NULL_Pointer_Dereference__<cat>_<NN>_good() { ... }
 static void good1() / goodB2G1() / goodG2B() / ... { ... }
 ```
 
-鐨勫嚱鏁板畾涔夈€俙JulietTestRunner` 閫氳繃婧愮爜閲岀殑姝ｅ垯
+的函数定义。`JulietTestRunner` 通过源码里的正则
 
 ```
 (CWE476_NULL_Pointer_Dereference__[A-Za-z0-9_]+?)_(bad|good\w*)\(
 ```
 
-鎵弿鍑烘墍鏈?bad / good 鍑芥暟鍚?骞舵妸鍧忎唬鐮佺粺涓€鏀剁撼鍦?`_bad` 涓€涓嚭鍙ｄ笅,
-濂戒唬鐮佹敹绾冲湪 `_good*`(鍙兘澶氫釜,渚嬪 `goodB2G1`, `goodB2G2`, `goodG2B`)
-鍚勫嚭鍙ｄ笅銆?
+扫描出所有 bad / good 函数后,并把坏代码统一收纳在 `_bad` 一个出口下,
+好代码收纳在 `_good*`(可能多个,例如 `goodB2G1`, `goodB2G2`, `goodG2B`)
+各出口下。
 
-婧愭枃浠剁敤 `#ifndef OMITBAD` / `#ifndef OMITGOOD` 鎶婂潖/濂戒唬鐮佸潡闅斿紑,
-纭繚缂栬瘧鏃跺彧淇濈暀涓€渚с€俙#ifdef INCLUDEMAIN` 鍧楅噷鐨?`main()` 鍦ㄦ墦鍖?
-鍗曚釜鐢ㄤ緥璋冭瘯鏃舵墠浼氳鍚敤,姝ｅ紡鍥炲綊鏃朵笉杩涘叆鍒嗘瀽銆?
+源文件用 `#ifndef OMITBAD` / `#ifndef OMITGOOD` 把坏/好代码块隔开,
+确保编译时只保留一侧。`#ifdef INCLUDEMAIN` 块里的 `main()` 在打包
+单个用例调试时才会被启用,正式回归时不进入分析。
 
-鍒ゆ柇鐭╅樀(JuliettestRunner 鐢ㄦ瀵规瘡涓枃浠舵墦鏍囩):
+判断矩阵(JuliettestRunner 用此对每个文件打标签):
 
-| 鏉′欢 | 鍒嗙被 |
+| 条件 | 分类 |
 |------|------|
-| `_bad()` 涓嚦灏?1 鏉?finding | TP |
-| `_good*()` 涓嚦灏?1 鏉?finding | FP |
-| `_bad()` 瀹屽叏娌℃湁 finding | FN |
-| `_good*()` 瀹屽叏娌℃湁 finding | TN |
+| `_bad()` 中至少 1 条 finding | TP |
+| `_good*()` 中至少 1 条 finding | FP |
+| `_bad()` 完全没有 finding | FN |
+| `_good*()` 完全没有 finding | TN |
 
-娉ㄦ剰:姣忎釜鏂囦欢璁′负 1 涓?TP/FP/FN/TN,鑰屼笉鏄寜 finding 鏉℃暟璁?
-璺ㄦ枃浠跺彉浣?`22a`/`22b`銆乣81a` + `81_bad` 绛?鐢?`JulietTestRunner`
-鐙珛澶勭悊銆?
+注意:每个文件计为 1 个 TP/FP/FN/TN,而不是按 finding 条数计
+跨文件变体 `22a`/`22b`、`81a` + `81_bad` 等,用 `JulietTestRunner`
+独立处理。
 
-## 5. 褰撳墠 fathom-dfa 鎵弿娴佺▼
+## 5. 当前 fathom-dfa 扫描流程
 
-椹卞姩绫绘槸 `JulietTestRunner`,鍗曟祴鏂规硶鏄?`runAllJulietCwe476`,
-浼唬鐮佹鎷涓?
+驱动类是 `JulietTestRunner`,单测方法是 `runAllJulietCwe476`,
+伪代码概括如下
 
-1. 鍒楀嚭 `JULIET_ROOT` 涓嬫墍鏈?`.c` / `.cpp` 鏂囦欢骞舵寜鏂囦欢鍚嶆帓搴忋€?
-2. 瀵规瘡涓枃浠?
-   1. 璇诲彇婧愮爜,鐢ㄦ鍒欐壂鎻忓嚭鎵€鏈?`bad` / `good*` 鍑芥暟鍚嶃€?
-      鑻ョ己澶?bad 鎴?good,鍒欒涓?`parseFail` 骞惰烦杩囥€?
-   2. 閫氳繃 `TacBuilder` + `fathom-tac` 鐨?`TacDemo.parse` 鎶婃簮鐮?
-      瑙ｆ瀽鍒?TAC IR銆俙TacBuilder` 鍦ㄨВ鏋?C/C++ 鏃堕渶瑕?`JULIET_SUPPORT`
-      浣滀负澶存枃浠舵悳绱㈣矾寰?浠ヤ究璇嗗埆 `std_testcase.h` 涓殑杈呭姪绫诲瀷
-      (`twoIntsStruct` 绛?銆?
-   3. 鎶婄▼搴忔敞鍐岃繘 `InMemoryGlobalTACStore` 骞剁敤 `FindingReporter`
-      鏀堕泦 finding銆?
-   4. 鐢?`AnalysisEngine` + `DefaultCheckerRegistry.all()` 瑙﹀彂鏁村
-      妫€鏌ュ櫒,鍖呮嫭 `NullPtrDereferenceChecker`銆?
-   5. 鎸夊嚱鏁板悕鎶?finding 鏁扮疮鍔?鏍规嵁涓婇潰鐨勫垽鏂煩闃电粰褰撳墠鏂囦欢
-      鎵?TP/FP/FN/TN,骞舵妸缁撴灉绱姞鍒?`perCat`(鎸夌被鍒?渚嬪
-      `binary_if`, `char_22`)鍒嗙被妗堕噷銆?
-3. 璺戝畬鍚庢妸澶辫触鐨勬枃浠跺悕 + 绫诲埆璁板綍鍒?`failures` 鍒楄〃,FP 鍗曠嫭
-   璁板埌 `fpDetails` 鍒楄〃,浠ヤ究浜哄伐瀹氫綅銆?
-4. 鎸変互涓嬪叕寮忚緭鍑烘眹鎬?
+1. 列出 `JULIET_ROOT` 下所有 `.c` / `.cpp` 文件并按文件名排序。
+2. 对每个文件
+   1. 读取源码,用正则扫描出所有 `bad` / `good*` 函数名。
+      若缺失 bad 或 good,则记个 `parseFail` 并跳过。
+   2. 通过 `TacBuilder` + `fathom-tac` 的 `TacDemo.parse` 把源码
+      解析到 TAC IR。`TacBuilder` 在解析 C/C++ 时需要 `JULIET_SUPPORT`
+      作为头文件搜索路径,以便识别 `std_testcase.h` 中的辅助类型
+      (`twoIntsStruct` 等)。
+   3. 把程序注册进 `InMemoryGlobalTACStore` 并用 `FindingReporter`
+      收集 finding。
+   4. 用 `AnalysisEngine` + `DefaultCheckerRegistry.all()` 触发整套
+      检查器,包括 `NullPtrDereferenceChecker`。
+   5. 按函数名把 finding 数累加,根据上面的判断矩阵给当前文件
+      找 TP/FP/FN/TN,并把结果累加到 `perCat`(按类别,例如
+      `binary_if`, `char_22`)分类桶里。
+3. 跑完后把失败的文件名 + 类别记录到 `failures` 列表,FP 单独
+   记到 `fpDetails` 列表,以便人工定位。
+4. 按以下公式输出汇总
 
 ```
 Precision = (TP + TN) / (TP + FP + FN + TN)  * 100%
 Recall    = TP / (TP + FN)                   * 100%
 ```
 
-娉ㄦ剰 `Precision` 鐢ㄧ殑鏄噯纭巼(accuracy)鐨勫彛寰?鍥犱负瀹冩妸 TN 涔熻鍏ヤ簡銆?
-杩欐槸 JulietTestRunner 褰撳墠瀹炵幇鐨勫彛寰?涓嶈涓庣粡鍏镐俊鎭绱㈢殑
-`Precision = TP / (TP + FP)` 娣锋穯銆?
+注意 `Precision` 用的是准确率(accuracy)的口径,因为它把 TN 也计入了。
+这是 JulietTestRunner 当前实现的口径,不要与经典信息检索的
+`Precision = TP / (TP + FP)` 混淆。
 
-椹卞姩杩樺唴缃簡 `dumpIrForBinaryIf()` 鍗曟祴,鍙墦鍗?`binary_if_01.c`
-鐨?TAC IR,鐢ㄤ簬浜哄伐璋冭瘯婕忔姤銆?
+驱动还内置了 `dumpIrForBinaryIf()` 单测,可打印 `binary_if_01.c`
+的 TAC IR,用于人工调试漏报。
 
-## 6. 褰撳墠鍩虹嚎鎸囨爣
+## 6. 当前基线指标
 
-| 鎸囨爣 | 鍊?|
+| 指标 | 值 |
 |------|----|
 | Parsed     | 270 |
 | TP         | 142 |
@@ -162,139 +162,139 @@ Recall    = TP / (TP + FN)                   * 100%
 | Precision  | 76.3% |
 | Recall     | 52.6% |
 
-> 涓婅堪鏁版嵁鏄?`JulietTestRunner` 鏈€杩戜竴娆¤窇閫氬悗鐨勮緭鍑哄揩鐓с€?
-> 浠讳綍鍚庣画浼樺寲鍦ㄥ仛鏁堟灉瀵规瘮鏃?蹇呴』鍩轰簬鍚屼竴浠?Juliet 鏁版嵁闆嗕笌鍚屼竴
-> 鏉?Maven 鍛戒护銆?
+> 上述数据是 `JulietTestRunner` 最近一次跑通后的输出快照。
+> 任何后续优化在做效果对比时,必须基于同一份 Juliet 数据集与同一
+> 条 Maven 命令。
 
-涓昏婕忔姤绫诲埆(per-category 妗?:
+主要漏报类别(per-category 桶):
 
-| 绫诲埆      | TP | FN | 璇存槑 |
+| 类别      | TP | FN | 说明 |
 |-----------|----|----|------|
-| `binary_if` | 0 | 18 | 鍏ㄥ憳婕忔姤,瑙佷笅鏂?|
-| 鍏朵粬绫诲埆    | 142 | 110 | 鍚勭被鍙樹綋鐨勯浂鏁ｆ紡鎶?|
+| `binary_if` | 0 | 18 | 全员漏报,见下文 |
+| 其他类别    | 142 | 110 | 各类变体的零散漏报 |
 
-## 7. 褰撳墠涓昏婕忔姤绫诲埆:binary_if(0/18)
+## 7. 当前主要漏报类别:binary_if(0/18)
 
-`binary_if` 涓€鏁寸粍 18 涓敤渚嬪叏鍐涜娌?鏍瑰洜鍦?C 婧愮爜鏈韩:
+`binary_if` 一整组 18 个用例全军覆没,根因在 C 源码本身:
 
 ```c
 if ((twoIntsStructPointer != NULL) & (twoIntsStructPointer->intOne == 5))
 ```
 
-娉ㄦ剰涓棿鏄竴涓寜浣嶄笌 `&`,**涓嶆槸** 鐭矾涓?`&&`銆傚洜涓?`&` 涓や晶閮戒細琚眰鍊?
-鍙充晶鐨?`twoIntsStructPointer->intOne` 鍗充究鍦?`pointer == NULL` 鏃朵篃浼氭墽琛?
-浠庤€岃Е鍙戠┖鎸囬拡瑙ｅ紩鐢ㄣ€傚ソ浠ｇ爜 `good1()` 鐨勪慨澶嶅氨鏄妸瀹冩敼鎴?`&&`銆?
+注意中间是一个按位与 `&`,**不是** 短路与 `&&`。因为 `&` 两侧都会被求值
+右侧的 `twoIntsStructPointer->intOne` 即便在 `pointer == NULL` 时也会执行
+从而触发空指针解引用。好代码 `good1()` 的修复就是把它改成 `&&`。
 
-婕忔姤鍘熷洜:`NullPtrDereferenceChecker` 鐨?null-check 娑堥櫎鐩墠鍙湅
-`Branch` 鏉′欢鏄惁涓?`p != 0` 鐨勭煭璺垽鏂?瀵规寜浣嶄笌鏋勬垚鐨勫鍚堟潯浠朵笉璇嗗埆,
-浜庢槸鎶婂彸渚х殑 `ExtractValue` / `Load` 褰撴垚"宸茬粡琚畧鍗繃",鐩存帴鏀捐,
-涔熷氨涓嶄細浜х敓 finding銆?
+漏报原因:`NullPtrDereferenceChecker` 的 null-check 消除目前只看
+`Branch` 条件是否为 `p != 0` 的短路判断,对按位与构成的复合条件不识别,
+于是把右侧的 `ExtractValue` / `Load` 当成"已经被守卫过",直接放行,
+也就不会产生 finding。
 
-淇鏂瑰悜鍦ㄧ 9 鑺傚垪鍑恒€?
+修复方向在第 9 节列出。
 
-## 8. 甯歌璇勪及闄烽槺
+## 8. 常见评估陷阱
 
-1. **绫诲埆瀛楁鐨勬涔?*: `extractCategory` 鐢ㄦ枃浠跺悕鏈€鍚庝竴涓?`_` 涔嬪墠
-   鐨勫瓙涓插仛绫诲埆,鎵€浠?`char_22a` 妗朵笅鍏跺疄浼氬悓鏃跺嚭鐜?`22a` 涓?`22b`
-   涓や釜鏂囦欢;`81_bad.cpp` 浼氳惤鍏ュ悕涓?`81_bad` 鐨勬《,鑰屼笉鏄?`81`銆?
-   鐪?per-category 妗舵椂瑕佹剰璇嗗埌杩欎竴鐐广€?
-2. **璺ㄦ枃浠舵祦鍙樹綋**: `22a`/`22b`銆乣81a` + `81_bad` + `81_goodB2G` 绛?
-   鏄€昏緫涓婄殑鍚屼竴涓敤渚嬭鎷嗘垚澶氭枃浠?`JulietTestRunner` 鍚勮嚜鐙珛
-   璁?TP/FP/FN/TN銆傝繖鎰忓懗鐫€涓€涓法鏂囦欢娴佸彉浣撶殑"婕忔姤"浼氬湪涓や釜鏂囦欢鐨?
-   妗堕噷閮藉嚭鐜?鍋?姣忎釜鐢ㄤ緥涓€浠?缁熻鏃堕渶瑕佸仛涓€娆″綊骞躲€?
-3. **Baseline 涓嶅惈 SARIF/JSON 杈撳嚭**: 褰撳墠璇勪及鍙湁 stdout 鏂囨湰杈撳嚭銆?
-   浠讳綍鎻愬埌"鍩虹嚎閲?SARIF/JSON 鎶ュ憡"鐨勮娉曢兘涓嶅噯纭€俙verify` 鍖呬笅
-   鍙湁 `FindingReporter`,娌℃湁 `SarifReporter` / `JsonReporter` /
-   `TextReporter`銆?
-4. **Precision 鐨勫彛寰?*: 涓婇潰鐨?76.3% 鏄?accuracy 鍙ｅ緞(鍚?TN);
-   涓嶆槸 `TP / (TP + FP)`銆傛眹鎶ユ寚鏍囨椂鍔″繀璇存槑鐢ㄧ殑鏄?JulietTestRunner
-   鐨勫疄鐜板彛寰勩€?
-5. **瑙ｆ瀽澶辫触涓庨潪娉曞彉浣?*: `.cpp` 鐢ㄤ緥闇€瑕?`TacBuilder` 瀹屾暣鏀寔 C++,
-   `class_*` 涓?`33` 绯诲垪鐩墠鑳藉惁瑙ｆ瀽鍙栧喅浜?`fathom-tac` 瀵?C++ 鐨?
-   瑕嗙洊銆傚嚭鐜?`parseFail++` 鏃?杩欎簺鏂囦欢鏃笉璁″叆 TP 涔熶笉璁″叆 FN,
-   涓嶈鎶婂畠鐩存帴鎶樼畻杩涘彫鍥炵巼鍒嗘瘝銆?
-6. **TAC IR 涓?`NULL` 鐨勮〃绀?*: `data = NULL;` 鍦?TAC 閲岄€氬父琚?
-   lower 鎴?`data_1 = NULL_0`,鍏朵腑 `NULL_0` 鏄竴涓叏灞€甯搁噺 `TacVar`銆?
-   `isNullSource` 宸茬粡鍦?v1.2.4 閫氳繃 `NULL`/`null` 鍛藉悕 + 鍗曡烦 def-use
-   瑙ｆ瀽澶勭悊浜嗚繖绉嶆儏鍐?浣嗕换浣曞瀹冪殑浜轰负绠€鍖栭兘鍙兘璁╀竴绫荤敤渚嬮泦浣撶炕杞︺€?
-7. **`good*` 鍑芥暟涓嶄細鍋?璐熷悜妫€鏌?**: TP=142,FN=128 鐨勪笉瀵圭О璇存槑
-   妫€鏌ュ櫒澶т綋涓嶄細鎶婂ソ浠ｇ爜璇姤,浣嗕换浣曞紩鍏ユ柊鐨?姹囩偣妯″紡"鐨勫伐浣滈兘瑕?
-   璀︽儠寮曞叆鏂扮殑 FP;浼樺寲鎸囨爣鏃朵笉瑕佸彧鐩?FN銆?
+1. **类别字段的歧义**: `extractCategory` 用文件名最后一个 `_` 之前
+   的子串做类别,所以 `char_22a` 桶下其实会同时出现 `22a` 个 `22b`
+   两个文件;`81_bad.cpp` 会落入名为 `81_bad` 的桶,而不是 `81`。
+   真 per-category 桶时要意识到这一点。
+2. **跨文件流变体**: `22a`/`22b`、`81a` + `81_bad` + `81_goodB2G` 等
+   是逻辑上的同一个用例被拆成多文件 `JulietTestRunner` 各自独立
+   计 TP/FP/FN/TN。这意味着一个跨文件流变体的"漏报"会在两个文件的
+   桶里都出现,做,每个用例一件 统计时需要做一次归并。
+3. **Baseline 不含 SARIF/JSON 输出**: 当前评估只有 stdout 文本输出。
+   任何提到"基线里 SARIF/JSON 报告"的说法都不准确。`verify` 包下
+   只有 `FindingReporter`,没有 `SarifReporter` / `JsonReporter` /
+   `TextReporter`。
+4. **Precision 的口径**: 上面的 76.3% 是 accuracy 口径(后 TN);
+   不是 `TP / (TP + FP)`。汇报指标时务必说明用的是 JulietTestRunner
+   的实现口径。
+5. **解析失败与非法变体**: `.cpp` 用例需要 `TacBuilder` 完整支持 C++,
+   `class_*` 与 `33` 系列目前能否解析取决于 `fathom-tac` 对 C++ 的
+   覆盖。出现 `parseFail++` 时,这些文件既不计入 TP 也不计入 FN,
+   不要把它直接折算进召回率分母。
+6. **TAC IR 中 `NULL` 的表示**: `data = NULL;` 在 TAC 里通常被
+   lower 成 `data_1 = NULL_0`,其中 `NULL_0` 是一个全局常量 `TacVar`。
+   `isNullSource` 已经在 v1.2.4 通过 `NULL`/`null` 命名 + 单跳 def-use
+   解析处理了这种情况,但任何对它的人为简化都可能让一类用例集体翻车。
+7. **`good*` 函数不会做 负向检查 **: TP=142,FN=128 的不对称说明
+   检查器大体不会把好代码误报,但任何引入新的 汇点模式"的工作都要
+   警惕引入新的 FP;优化指标时不要只盯 FN。
 
-## 9. 鍚庣画浼樺寲鍏虫敞鐐?
+## 9. 后续优化关注点
 
-鍥寸粫褰撳墠鍩虹嚎,鍚庣画宸ヤ綔寤鸿娌夸互涓嬫柟鍚戝睍寮€銆傛瘡鏉￠兘鏍囨敞浜嗗鍝潯鍩虹嚎
-鎸囨爣鎴栧摢绫诲彉浣撹捣浣滅敤銆?
+围绕当前基线,后续工作建议沿以下方向展开。每条都标注了对哪条基线
+指标或哪类变体起作用。
 
-### 9.1 浣嶈繍绠?`&` 鐨勯潪鐭矾璇箟
+### 9.1 位运算 `&` 的非短路语义
 
-- 鐩爣:娑堢伃 `binary_if` 鐨?18 涓?FN銆?
-- 鎬濊矾:鎵╁睍 `extractNonNullFromCheck`,璇嗗埆 `BinaryOp(BITAND, ...)`
-  褰㈠紡鏋勬垚鐨勫鍚堟潯浠?鍙妸 `Branch` 鏉′欢涓?*鏄惧紡甯︾煭璺?`&&`**(鍦?TAC
-  閲岃〃鐜颁负 `LogicalAnd`)鐨勫鍚堟潯浠惰浣滃畧鍗?瀵规寜浣?`&` 涓€寰嬩笉鍋?
-  浠讳綍 null-guard 鍋囪銆?
-- 楠岃瘉:璺戝畬 `binary_if` 妗舵湡鏈?TP=18 FN=0,涓斾笉鐮村潖鍏朵粬妗剁殑 TP/FN
-  涓庢暣浣?FP=0銆?
+- 目标:消灭 `binary_if` 的 18 个 FN。
+- 思路:扩展 `extractNonNullFromCheck`,识别 `BinaryOp(BITAND, ...)`
+  形式构成的复合条件,只把 `Branch` 条件为**显式带短路 `&&`**(在 TAC
+  里表现为 `LogicalAnd`)的复合条件视作守卫,对按位 `&` 一律不做
+  任何 null-guard 假设。
+- 验证:跑完 `binary_if` 桶期望 TP=18 FN=0,且不破坏其他桶的 TP/FN
+  与整体 FP=0。
 
-### 9.2 璺ㄥ嚱鏁版祦鍙樹綋(21/22/51-54/61-68)
+### 9.2 跨函数流变体(21/22/51-54/61-68)
 
-- 鐩爣:琛ラ綈 interprocedural 娴佸垎鏋愩€?
-- 鐜扮姸:`NullPtrDereferenceChecker` v1.2.2 宸茬粡鑳借瘑鍒?璋冪敤鑰呮妸 NULL
-  浼犲叆"杩欑绠€鍗曟儏鍐?`call_with_condition`),浣嗗彧瑕嗙洊鍚屼竴涓?TU 鍐?
-  鐨勭洿鎺?`Call`銆?
-- 寰呰ˉ:
-  - 璺ㄦ枃浠?`22a`/`22b`,`81a` + `81_bad.cpp` 绛夋媶鍒?閫氳繃
-    `GlobalCallGraph` + `GlobalTACStore` 璺?TU 鍙?callee 浣撱€?
-  - 51-54 澶氬眰璋冪敤閾鹃渶瑕佸嚱鏁版憳瑕佺紦瀛?瑙?9.5)銆?
-  - 61-68 涓?浠ュ叏灞€鍙橀噺椹卞姩鎺у埗娴?鐨勫舰鎬?鍙傝€?`char_22_badGlobal`)
-    闇€瑕佹妸鍏ㄥ眬鍙橀噺涔熺撼鍏?null 鐘舵€佷紶鎾€?
-- 鎸囨爣:鐩爣鏄 `22` 绯诲垪(浠ュ強 `61-68` 涓墍鏈夋媶 `a/b` 鐨勫彉浣?
-  鐨?TP 浠庡綋鍓嶆按骞冲線涓婃姮;FP 蹇呴』缁х画缁存寔 0銆?
+- 目标:补齐 interprocedural 流分析。
+- 现状:`NullPtrDereferenceChecker` v1.2.2 已经能识别 调用者把 NULL
+  传入"这种简单情况(`call_with_condition`),但只覆盖同一个 TU 内
+  的直接 `Call`。
+- 待补:
+  - 跨文件 `22a`/`22b`,`81a` + `81_bad.cpp` 等拆分 通过
+    `GlobalCallGraph` + `GlobalTACStore` 跨 TU 只 callee 体。
+  - 51-54 多层调用链需要函数摘要缓存 见(9.5)。
+  - 61-68 中 以全局变量驱动控制流 的形态 参而 `char_22_badGlobal`)
+    需要把全局变量也纳入 null 状态传播。
+- 指标:目标是让 `22` 系列(以及 `61-68` 中所有拆 `a/b` 的变体
+  的 TP 从当前水平往上抬;FP 必须继续维持 0。
 
-### 9.3 null-check 瀹堝崼璇嗗埆
+### 9.3 null-check 守卫识别
 
-- 鐩爣:璁?`deref_after_check` 涓?`null_check_after_deref` 涓や釜鍒嗙被
-  妗朵笉鍐嶈繃搴︿繚瀹堟垨杩囧害婵€杩涖€?
-- 鐜扮姸:`safeByBlock` 璧扮殑鏄崟璺?`Branch` 鏉′欢 + 鍗曡烦 def-use 瑙ｆ瀽銆?
-  瀵逛互涓嬪舰鎬佽瘑鍒笉鍒?
-  - `p` 缁忚繃 `Assign`/`Cast`/`GEP` 鍚庡啀姣旇緝銆?
-  - 澶氬眰宓屽 `if`銆?
-  - 閫氳繃瀹忔垨鍐呰仈鍑芥暟灞曞紑鍚庣殑瀹堝崼銆?
-- 鎬濊矾:鎶婂畧鍗瘑鍒粠鍗曡烦鎵╁睍鍒?def-use 閾句笂鐨勫璺充紶鎾?鎴栨崲鐢?
-  鐜版湁鐨?`analysis.SparseReachingDefinitions` 鍦ㄥ潡鍏ュ彛鍋?may-null
-  姹傚弽銆?
+- 目标:让 `deref_after_check` 与 `null_check_after_deref` 两个分类
+  桶不再过度保守或过度激进。
+- 现状:`safeByBlock` 走的是单跳 `Branch` 条件 + 单跳 def-use 解析。
+  对以下形态识别不到
+  - `p` 经过 `Assign`/`Cast`/`GEP` 后再比较。
+  - 多层嵌套 `if`。
+  - 通过宏或内联函数展开后的守卫。
+- 思路:把守卫识别从单跳扩展到 def-use 链上的多跳传播,或换用
+  现有的 `analysis.SparseReachingDefinitions` 在块入口做 may-null
+  求反。
 
-### 9.4 鍒悕涓庤祴鍊间紶鎾?
+### 9.4 别名与赋值传播
 
-- 鐩爣:瑕嗙洊 `struct_*` / `class_*` / `int_*` 涓€氳繃缁撴瀯浣撴垚鍛樻垨
-  寮曠敤鍒悕闂存帴寰楀埌 NULL 鐨勭敤渚嬨€?
-- 鐜扮姸:`isNullSource` 宸茬粡澶勭悊浜?`Assign`銆乣Cast`銆乣GEP`銆乣Load` 鐨?
-  涓€璺?def-use銆備絾璺ㄦ寚閽堥摼(`p = q; q = NULL; *p;`)鍜屽埆鍚嶈祴鍊?
-  (`*p = NULL; ...; *p;`)杩樻病瑕嗙洊銆?
-- 鎬濊矾:澶嶇敤 `SparseReachingDefinitions` 鐨?def-use 閾?鎶?
-  `Load` / `Store` 涓婄殑鍒悕绾冲叆浼犳挱;瀵?GEP 閾惧仛澶氳烦杩借釜銆?
+- 目标:覆盖 `struct_*` / `class_*` / `int_*` 中通过结构体成员或
+  引用别名间接得到 NULL 的用例。
+- 现状:`isNullSource` 已经处理了 `Assign`、`Cast`、`GEP`、`Load` 的
+  一跳 def-use。但跨指针链(`p = q; q = NULL; *p;`)和别名赋值
+  (`*p = NULL; ...; *p;`)还没覆盖。
+- 思路:复用 `SparseReachingDefinitions` 的 def-use 链 报
+  `Load` / `Store` 上的别名纳入传播;对 GEP 链做多跳追踪。
 
-### 9.5 鍑芥暟鎽樿
+### 9.5 函数摘要
 
-- 鐩爣:鏀拺 9.2 鐨勮法鍑芥暟娴佸垎鏋?閬垮厤姣忔閬囧埌 callee 閮介噸鍋氬叏閲?
-  鍒嗘瀽銆?
-- 鐜扮姸:`isBodyReturnZero` 鍙瘑鍒?鏁翠釜鍑芥暟鍙湁涓€涓?`return 0;`"
-  鐨勬渶绠€褰㈡€併€?
-- 寰呰ˉ:
-  - 瀵?`if/else` 鍒嗘敮鍧囪繑鍥?`NULL` 鐨勫嚱鏁拌繑鍥?NULL 鎽樿銆?
-  - 瀵瑰甫 `void func(int* p)` 褰㈠弬鐨勫嚱鏁?鍩轰簬褰㈠弬鐢熸垚
-    "鑻ュ疄鍙傚彲鑳戒负 NULL,鍒?p 鍦?callee 鍐呭彲鑳戒负 NULL"鐨勬憳瑕併€?
-  - 鍦?`GlobalCallGraph` 涓婂仛 memo,鎶婃憳瑕佺紦瀛樺埌 `GlobalTACStore`
-    鎴栫嫭绔嬬殑 `FunctionSummaryCache`銆?
+- 目标:支撑 9.2 的跨函数流分析,避免每次遇到 callee 都重做全量
+  分析。
+- 现状:`isBodyReturnZero` 只识到"整个函数只有一个 `return 0;`"
+  的最简形态。
+- 待补:
+  - 对 `if/else` 分支均返回 `NULL` 的函数返回 NULL 摘要。
+  - 对带 `void func(int* p)` 形参的函数,基于形参生成
+    "若实参可能为 NULL,到 p 在 callee 内可能为 NULL"的摘要。
+  - 在 `GlobalCallGraph` 上做 memo,把摘要缓存到 `GlobalTACStore`
+    或独立的 `FunctionSummaryCache`。
 
-### 9.6 瑙ｅ紩鐢ㄦ眹鐐瑰缓妯?
+### 9.6 解引用汇点建模
 
-- 鐩爣:璁╂眹鐐规ā鍨嬩笉鍐嶅彧瑕嗙洊 `Load` / `Store` / `ExtractValue` 涓夌
-  IR 鑺傜偣,鍑忓皯"浠ｇ爜鐪嬩笂鍘绘槑鏄炬湁 NPD 浣?checker 涓嶆姤"鐨勬紡鎶ャ€?
-- 鐜扮姸:`initState` 鍙湪 `Load` / `Store` / `ExtractValue` 涓婃寕
-  `PointerUse`銆傚叾浠栧彲鑳借Е鍙?NPD 鐨勫舰鎬?濡傛煇浜?`Call`/`Invoke`
-  鐨勫疄鍙傛眰鍊笺€乣InsertValue`銆佽嚜瀹氫箟鎿嶄綔绗︾殑闅愬紡 this 瑙ｅ紩鐢?鍦?
-  TAC IR 鍑虹幇鏃朵笉浼氳璇嗗埆銆?
-- 鎬濊矾:涓烘眹鐐瑰畾涔変竴涓竻鏅扮殑 `PointerSink` 鎺ュ彛,璁╂墍鏈?璇?鍐?
-  TacVar 浣滀负鍦板潃"鐨勬寚浠ょ粺涓€鎸傝浇;鍚屾椂鍜?`OutOfBoundsChecker`
-  鍏变韩涓€浠?鍦板潃绫诲瀷绛涢€?閫昏緫,閬垮厤閲嶅鍒ゅ畾銆
+- 目标:让汇点模型不再只覆盖 `Load` / `Store` / `ExtractValue` 三种
+  IR 节点,减少"代码看上去明显有 NPD 但 checker 不报"的漏报。
+- 现状:`initState` 只在 `Load` / `Store` / `ExtractValue` 上挂
+  `PointerUse`。其他可能触发 NPD 的形态 如某些 `Call`/`Invoke`
+  的实参求值、`InsertValue`、自定义操作符的隐式 this 解引用 在
+  TAC IR 出现时不会被识别。
+- 思路:为汇点定义一个清晰的 `PointerSink` 接口,让所有 试 内
+  TacVar 作为地址"的指令统一挂载;同时和 `OutOfBoundsChecker`
+  共享一件 地址类型筛选 逻辑,避免重复判定。
