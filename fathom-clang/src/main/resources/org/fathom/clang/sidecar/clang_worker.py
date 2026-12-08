@@ -320,6 +320,67 @@ def _record_fields(cursor):
     return out
 
 
+def _class_of(decl):
+    """The name of the class a declaration belongs to, or ""."""
+    try:
+        sem = decl.semantic_parent
+    except Exception:
+        return ""
+    if sem is None:
+        return ""
+    try:
+        if sem.kind in (_CK.CLASS_DECL, _CK.STRUCT_DECL, _CK.UNION_DECL):
+            return sem.spelling or ""
+    except Exception:
+        pass
+    return ""
+
+
+def _member_target(cursor):
+    """What a member reference names: (owner, is_virtual, kind).
+
+    R236: a member reference with no base names a member of the
+    enclosing class - `value` written inside a method.  What it names
+    decides how it is lowered: a *field* is read from the object, a
+    *method* is called, a *static data member* is a global of the
+    class.  Before R236 every such reference was reported as a field,
+    so a call of an inherited method (`base_value()`) became "read
+    field 0 and call it" - a call of a constant.
+
+    `owner` is the class that declares the member, which is not
+    necessarily the class the reference was written in: a method
+    inherited from a base class belongs to the base.
+    """
+    owner = ""
+    virtual = False
+    kind = "field"
+    try:
+        ref = cursor.referenced
+    except Exception:
+        ref = None
+    if ref is None:
+        return owner, virtual, kind
+    owner = _class_of(ref)
+    try:
+        rk = ref.kind
+    except Exception:
+        return owner, virtual, kind
+    if rk in (_CK.CXX_METHOD, _CK.FUNCTION_TEMPLATE, _CK.CONVERSION_FUNCTION):
+        kind = "method"
+        try:
+            virtual = bool(ref.is_virtual_method())
+        except Exception:
+            virtual = False
+    elif rk == _CK.VAR_DECL:
+        # A static data member is declared as a variable; a variable
+        # that belongs to a class is a static data member of it.
+        if owner:
+            kind = "staticField"
+    elif rk == _CK.ENUM_CONSTANT_DECL:
+        kind = "enum"
+    return owner, virtual, kind
+
+
 def _enum_constants(cursor):
     """Enumerator cursors of an enum declaration."""
     try:
@@ -1180,17 +1241,34 @@ def translate_expr(cursor, toks):
         if k == _CK.DECL_REF_EXPR:
             ref = cursor.referenced
             kind = "var"
+            owner = ""
             if ref is not None:
-                if ref.kind in (_CK.FUNCTION_DECL, _CK.CXX_METHOD, _CK.CONSTRUCTOR,
+                if ref.kind in (_CK.FUNCTION_DECL, _CK.CONSTRUCTOR,
                                 _CK.DESTRUCTOR, _CK.FUNCTION_TEMPLATE,
                                 _CK.CONVERSION_FUNCTION):
                     kind = "func"
+                elif ref.kind == _CK.CXX_METHOD:
+                    # R236: a method named by a plain identifier is a
+                    # static member function - a non-static one has to
+                    # be reached through an object.  It names the
+                    # method, so the call reaches the method's body.
+                    kind = "staticMethod"
+                    owner = _class_of(ref)
                 elif ref.kind == _CK.ENUM_CONSTANT_DECL:
                     kind = "enum"
                 elif ref.kind == _CK.FIELD_DECL:
                     kind = "field"
+                else:
+                    # R236: a static data member is declared as a
+                    # variable.  Written plain (`total` inside the
+                    # class) or qualified (`C::total` outside it), it
+                    # names one global of the class, not a local of the
+                    # function that mentions it.
+                    owner = _class_of(ref)
+                    if owner:
+                        kind = "staticField"
             return node("Ref", cursor, name=cursor.spelling, refKind=kind,
-                        type=encode_type(cursor.type))
+                        owner=owner, type=encode_type(cursor.type))
 
         if k == _CK.MEMBER_REF_EXPR:
             kids = list(cursor.get_children())
@@ -1199,16 +1277,24 @@ def translate_expr(cursor, toks):
                 if ch.kind != _CK.TYPE_REF:
                     base = translate_expr(ch, toks)
                     break
+            owner, virtual, kind = _member_target(cursor)
             if base is None:
-                # An implicit `this` field access (`value` written inside
-                # a method) has no base: it is a field of the enclosing
-                # class, not a member expression.
+                # An implicit `this` reference (`value` written inside
+                # a method) has no base: it is a member of the
+                # enclosing class, not a member expression.  What it
+                # names decides how it is lowered: a field of the
+                # object, a method of the class, a static member of
+                # the class.
+                if kind == "field":
+                    kind = "thisField"
                 return node("Ref", cursor, name=cursor.spelling,
-                            refKind="field", type=encode_type(cursor.type))
+                            refKind=kind, owner=owner, isVirtual=virtual,
+                            type=encode_type(cursor.type))
             op = toks.operator_token(cursor)
             arrow = (op == "->")
             return node("Member", cursor, base=base, name=cursor.spelling,
-                        arrow=arrow, type=encode_type(cursor.type))
+                        arrow=arrow, owner=owner, isVirtual=virtual,
+                        type=encode_type(cursor.type))
 
         if k == _CK.CALL_EXPR:
             kids = list(cursor.get_children())
@@ -1358,7 +1444,10 @@ def translate_expr(cursor, toks):
             return node("Delete", cursor, operand=operand, isArray=is_array)
 
         if k == _CK.CXX_THIS_EXPR:
-            return node("This", cursor)
+            # R236: `this` carries the type of the object it points
+            # at, so the lowering can give it the class's own layout
+            # instead of a string.
+            return node("This", cursor, type=encode_type(cursor.type))
 
         if k == _CK.TYPE_REF:
             return node("TypeRef", cursor, name=cursor.spelling,
@@ -1451,6 +1540,16 @@ def translate_expr(cursor, toks):
                     # `free(data)` whose argument was wrapped in a cast
                     # would no longer be recognised as freeing `data`.
                     if isinstance(sub, dict):
+                        # R236: the conversion changes the type the
+                        # operand is *used* at, not the type it *has*.
+                        # The operand's own type is kept in `srcType`,
+                        # so a `new Derived()` that is converted to a
+                        # `Base *` still says that it allocates a
+                        # Derived - before this the conversion
+                        # overwrote the operand's type and the object
+                        # was allocated with the base's layout.
+                        if "type" in sub:
+                            sub["srcType"] = sub["type"]
                         sub["type"] = encode_type(cursor.type)
                     return sub
                 return node("Cast", cursor, cast=name, sub=sub,

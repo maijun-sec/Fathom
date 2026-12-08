@@ -54,6 +54,21 @@ public final class TacProgram implements Serializable {
      */
     private static final long serialVersionUID = -6837811231130575197L;
 
+    /**
+     * The version of the IR the lowering produces.
+     *
+     * <p>R236: the TAC cache was keyed by the source text alone, so a
+     * change to the lowering kept serving the IR of the previous version
+     * &mdash; a scan after a lowering change analysed the old IR without
+     * saying so.  The version is part of the cache key now: a lowering
+     * change invalidates the cache instead of mixing two IR versions in
+     * one scan.</p>
+     *
+     * <p>Bump it whenever the lowering changes what an instruction
+     * means.</p>
+     */
+    public static final String IR_VERSION = "r236";
+
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
     public record GlobalVariable(

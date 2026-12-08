@@ -549,9 +549,13 @@ public final class ScanRunner {
         @Override public Path file() { return result.sourceFile; }
 
         @Override public String cacheKey() {
-            // Pre-R608 key: the hash of the source text alone. Keeping
-            // it unchanged means the existing cache stays valid.
-            return TacCache.keyOf(result.translationUnit.getRawSignature());
+            // The backend and the IR version are part of the key: the two
+            // backends produce different IR for the same source, and a
+            // lowering change produces different IR again.  Serving an
+            // entry of either kind to the other would silently mix two
+            // IR versions in one scan.
+            return TacCache.keyOf(TacProgram.IR_VERSION + "\ncdt\n"
+                    + result.translationUnit.getRawSignature());
         }
 
         @Override public TacProgram buildTac() {
@@ -570,17 +574,16 @@ public final class ScanRunner {
         @Override public Path file() { return result.sourceFile(); }
 
         @Override public String cacheKey() {
-            // The backend is part of the key: the two backends produce
-            // different IR for the same source, and serving one
-            // backend's cache entry to the other would silently mix
-            // them.
+            // The backend and the IR version are part of the key: the two
+            // backends produce different IR for the same source, and a
+            // lowering change produces different IR again.
             String source;
             try {
                 source = java.nio.file.Files.readString(file());
             } catch (java.io.IOException ex) {
                 source = file().toString();
             }
-            return TacCache.keyOf("clang\n" + source);
+            return TacCache.keyOf(TacProgram.IR_VERSION + "\nclang\n" + source);
         }
 
         @Override public TacProgram buildTac() {

@@ -159,7 +159,7 @@ public sealed interface TacInstruction extends java.io.Serializable
             StringBuilder sb = new StringBuilder();
             sb.append(target).append(" = extractvalue ").append(aggregate);
             for (Integer i : indices) sb.append(", ").append(i);
-            return sb.append(']').toString();
+            return sb.toString();
         }
     }
 
@@ -175,7 +175,7 @@ public sealed interface TacInstruction extends java.io.Serializable
             StringBuilder sb = new StringBuilder();
             sb.append(target).append(" = insertvalue ").append(aggregate).append(", ").append(value);
             for (Integer i : indices) sb.append(", ").append(i);
-            return sb.append(']').toString();
+            return sb.toString();
         }
     }
 

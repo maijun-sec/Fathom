@@ -92,6 +92,13 @@ public final class ClangTranslator {
     private final Map<String, String> lambdaByVariable = new HashMap<>();
     /** The class whose method is currently being lowered. */
     private String currentClass = "";
+    /**
+     * R236: the object the method being lowered belongs to - the {@code this}
+     * of the enclosing class.  It is a value of the class's own type, so a
+     * member of it is read and written as a member of a real object rather
+     * than as a constant.
+     */
+    private TacOperand.TacVar thisObject;
     /** A counter that keeps the closure ids unique across the file. */
     private int lambdaCounter;
 
@@ -286,6 +293,10 @@ public final class ClangTranslator {
         ctx.pushLocation(locationOf(fn));
         String previousClass = currentClass;
         currentClass = parent;
+        // R236: every function has its own `this`; the object of the
+        // method being lowered is created when the body mentions it.
+        TacOperand.TacVar previousThis = thisObject;
+        thisObject = null;
         try {
             // R610: the same self-documenting entry comment the CDT
             // backend emits (DeclarationTranslator.translateFunction), so
@@ -315,6 +326,7 @@ public final class ClangTranslator {
             }
         } finally {
             currentClass = previousClass;
+            thisObject = previousThis;
             ctx.popLocation();
             ctx.exitFunction();
         }
@@ -1555,9 +1567,19 @@ public final class ClangTranslator {
                 return new TacOperand.TacConst((long) e.i("value", 0), t);
             }
             case "This":
-                return new TacOperand.TacConst("this", TacType.UNKNOWN);
+                // R236: `this` is the object of the enclosing class, not
+                // the string "this".  It is a value of the class's own
+                // type, so a member of it is read and written as a
+                // member of a real object.
+                return thisObject();
             case "New": {
-                TacType t = types.toTac(e.type());
+                // R236: the type of a `new` expression is the type it
+                // allocates.  An implicit conversion to a base class
+                // pointer (`Base *p = new Derived()`) changes the type
+                // the pointer is *used* at, not the type that is
+                // allocated, so the source type is kept by the sidecar
+                // and used here.
+                TacType t = types.toTac(e.type("srcType") != null ? e.type("srcType") : e.type());
                 TacOperand.TacVar dst = ctx.freshVersion("new", t);
                 List<TacOperand> ctorArgs = new ArrayList<>();
                 for (AstNode a : e.nodes("args")) {
@@ -1682,29 +1704,112 @@ public final class ClangTranslator {
         if (type == null) {
             type = types.toTac(e.type());
         }
-        if ("field".equals(e.str("refKind", "var"))) {
-            // A field of the enclosing class, read through `this`.  The
-            // TAC does not model the content of an object, so the read
-            // yields an unknown value: a fresh allocation for a pointer,
-            // a zero for a value.  Both are *initialised*, so the read
-            // is not reported as an uninitialised access.
-            String owner = currentClass.isEmpty() ? "<unknown>" : currentClass;
-            int ordinal = types.fieldOrdinalOf(
-                    types.recordTypeOf(currentClass), name);
-            ctx.emitComment("field " + name + " of " + owner
-                    + ": read through this (value not modelled"
-                    + (ordinal >= 0 ? ", ordinal " + ordinal : "") + ")");
+        String refKind = e.str("refKind", "var");
+        if ("thisField".equals(refKind)) {
+            // R236: a field of the enclosing class, read through
+            // `this`.  It is a member of the object the method belongs
+            // to, so it is read as a member of that object - with the
+            // field's own ordinal - instead of as a constant.
+            return readThisField(name, type);
+        }
+        if ("method".equals(refKind) || "staticMethod".equals(refKind)) {
+            // R236: a method of the enclosing class, or of a base class
+            // it inherits, or a static member function.  The reference
+            // names the method, so the call reaches the method's own
+            // body.  Before R236 the sidecar reported every such
+            // reference as a field, and a call of an inherited method
+            // became "read field 0 and call it" - a call of a constant.
+            String owner = e.str("owner", "");
+            ctx.emitComment("method " + name
+                    + (owner.isEmpty() ? "" : " of " + owner)
+                    + ("staticMethod".equals(refKind)
+                            ? ": a static member function"
+                            : ": called on the object of the enclosing class"));
+            return new TacOperand.TacConst(name, type);
+        }
+        if ("field".equals(refKind)) {
+            // A field named by a plain identifier.  It is not a local of
+            // the function, so the read has no value of its own.
+            String owner = e.str("owner", "");
+            ctx.emitComment("field " + name
+                    + (owner.isEmpty() ? "" : " of " + owner)
+                    + ": read outside the class");
             TacOperand.TacVar dst = ctx.freshVersion("field", type);
-            if (type instanceof TacType.Pointer p) {
-                // A fresh allocation is a *non-null* pointer, so the
-                // read is neither null nor uninitialised.
-                emit(new TacInstruction.Alloca(dst, p.pointee(), name, 0, false));
-            } else {
-                emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
-            }
+            emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
             return dst;
         }
+        if ("staticField".equals(refKind)) {
+            // R236: a static data member is a global of its class, not
+            // a local of the function that mentions it.
+            String owner = e.str("owner", "");
+            ctx.emitComment("static member " + name
+                    + (owner.isEmpty() ? "" : " of " + owner)
+                    + ": read as a global");
+            return ctx.currentVersion(name, type);
+        }
         return ctx.currentVersion(name, type);
+    }
+
+    /**
+     * R236: the object the method being lowered belongs to.
+     *
+     * <p>It is a value of the class's own type, initialised with the
+     * constant zero: the TAC does not know what the caller put into the
+     * object, but the object is a real object, so its members are
+     * distinct from each other and a write to one of them is
+     * recorded.</p>
+     */
+    private TacOperand thisObject() {
+        if (thisObject != null) {
+            return thisObject;
+        }
+        TacType objectType = types.recordTypeOf(currentClass);
+        if (objectType == null) {
+            objectType = TacType.UNKNOWN;
+        }
+        TacOperand.TacVar obj = ctx.freshVersion("this", objectType);
+        ctx.emitComment("this: the object of the method; its contents are not modelled");
+        emit(new TacInstruction.Assign(obj, new TacOperand.TacConst(0L, objectType)));
+        thisObject = obj;
+        return obj;
+    }
+
+    /**
+     * R236: read a member of the object the method belongs to.
+     *
+     * @param name the member's name
+     * @param type the member's type
+     */
+    private TacOperand readThisField(String name, TacType type) {
+        TacOperand object = thisObject();
+        int ordinal = types.fieldOrdinalOf(types.recordTypeOf(currentClass), name);
+        ctx.emitComment("field " + name + " of "
+                + (currentClass.isEmpty() ? "<unknown>" : currentClass)
+                + ": read through this (ordinal " + ordinal
+                + "; the contents of the object are not modelled)");
+        TacOperand.TacVar dst = ctx.freshVersion("field", type);
+        emit(new TacInstruction.ExtractValue(dst, object, List.of(ordinal)));
+        return dst;
+    }
+
+    /**
+     * R236: write a member of the object the method belongs to.
+     *
+     * <p>The object is a local of the method, so the write produces a new
+     * version of it.  The rebuilt object keeps the name {@code this}, so
+     * the chain of versions reads as one object being updated.</p>
+     */
+    private boolean writeThisField(String name, TacOperand value) {
+        TacOperand object = thisObject();
+        int ordinal = types.fieldOrdinalOf(types.recordTypeOf(currentClass), name);
+        TacType aggType = object.type() == null ? TacType.UNKNOWN : object.type();
+        ctx.emitComment("field " + name + " of "
+                + (currentClass.isEmpty() ? "<unknown>" : currentClass)
+                + ": written through this (ordinal " + ordinal + ")");
+        TacOperand.TacVar rebuilt = ctx.freshVersion("this", aggType);
+        emit(new TacInstruction.InsertValue(rebuilt, object, value, List.of(ordinal)));
+        thisObject = rebuilt;
+        return true;
     }
 
     private TacOperand memberAccess(AstNode e) {
@@ -1787,8 +1892,20 @@ public final class ClangTranslator {
             if (baseNode != null) {
                 expression(baseNode);
             }
-            fn = new TacOperand.TacConst(calleeNode.str("name", "?"),
-                    types.toTac(calleeNode.type()));
+            String method = calleeNode.str("name", "?");
+            String owner = calleeNode.str("owner", "");
+            if (calleeNode.flag("isVirtual")) {
+                // R236: a virtual method is dispatched on the object's
+                // dynamic type, so the call reaches whichever override
+                // the object has.  The TAC names the method statically,
+                // and the overriding implementation is not part of the
+                // call.
+                ctx.emitComment("virtual call " + method
+                        + (owner.isEmpty() ? "" : " of " + owner)
+                        + ": dispatched on the dynamic type, which the TAC"
+                        + " does not resolve");
+            }
+            fn = new TacOperand.TacConst(method, types.toTac(calleeNode.type()));
         } else {
             fn = calleeNode == null
                     ? new TacOperand.TacConst("?", TacType.UNKNOWN)
@@ -2208,6 +2325,15 @@ public final class ClangTranslator {
             return tmp;
         }
         if ("Ref".equals(lhsNode.kind())) {
+            if ("thisField".equals(lhsNode.str("refKind", "var"))) {
+                // R236: a member of the object the method belongs to.
+                // The write goes into the object, so it is recorded -
+                // before R236 the assignment fell through to the
+                // generic `assign_0 = rhs` and the member was never
+                // written.
+                writeThisField(lhsNode.str("name", "?"), rhs);
+                return rhs;
+            }
             String name = lhsNode.str("name", "?");
             TacOperand.TacVar dst = ctx.freshVersion(name, type);
             emit(new TacInstruction.Assign(dst, rhs));
@@ -2236,6 +2362,10 @@ public final class ClangTranslator {
      */
     private boolean writeToLValue(AstNode lhsNode, TacOperand value) {
         if (lhsNode == null) return false;
+        if ("Ref".equals(lhsNode.kind()) && "thisField".equals(lhsNode.str("refKind", "var"))) {
+            // R236: a member of the object the method belongs to.
+            return writeThisField(lhsNode.str("name", "?"), value);
+        }
         if ("Member".equals(lhsNode.kind())) {
             AstNode baseNode = lhsNode.node("base");
             TacOperand owner = baseNode == null ? null : expression(baseNode);
@@ -2300,6 +2430,10 @@ public final class ClangTranslator {
      */
     private TacOperand readFromLValue(AstNode lhsNode, TacType type) {
         if (lhsNode == null) return null;
+        if ("Ref".equals(lhsNode.kind()) && "thisField".equals(lhsNode.str("refKind", "var"))) {
+            // R236: a member of the object the method belongs to.
+            return readThisField(lhsNode.str("name", "?"), type);
+        }
         if ("Un".equals(lhsNode.kind()) && "*".equals(lhsNode.str("op", ""))) {
             TacOperand addr = expression(lhsNode.node("operand"));
             return addr == null ? null : ctx.load(addr, type);
