@@ -1178,6 +1178,11 @@ public final class ClangTranslator {
                     // the constructor, and the constructor runs on the
                     // object that was just allocated.
                     call(init, slot);
+                } else if ("InitList".equals(init.kind())) {
+                    // R245: an aggregate initialiser writes the members
+                    // into the object - one write per member, each at the
+                    // member's own place.
+                    initialiseObject(slot, init, type);
                 } else {
                     TacOperand value = expression(init);
                     ctx.store(slot, value);
@@ -1295,11 +1300,23 @@ public final class ClangTranslator {
             // The CDT backend lowers it the same way (an ArrayStore per
             // clause); without it the whole initialiser was dropped and
             // the array stayed empty.
+            TacType elementType = array instanceof TacType.Array a
+                    ? a.element() : TacType.UNKNOWN;
             for (int i = 0; i < inits.size(); i++) {
                 AstNode in = inits.get(i);
                 TacOperand value;
                 if ("InitList".equals(in.kind())) {
-                    value = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+                    // R245: an element that is itself an aggregate is
+                    // built member by member.  Before this it was stored
+                    // as a zero, so the element kept no value at all.
+                    if (ClangTypeMapper.aggregateOf(elementType) != null) {
+                        TacOperand.TacVar element = ctx.freshVersion(
+                                "init_element", elementType);
+                        initializerList(element, in, elementType);
+                        value = element;
+                    } else {
+                        value = new TacOperand.TacConst(0L, TacType.UNKNOWN);
+                    }
                 } else if ("Designated".equals(in.kind())) {
                     AstNode valueNode = in.node("value");
                     value = valueNode == null
@@ -1315,6 +1332,107 @@ public final class ClangTranslator {
             return;
         }
         ctx.emitComment("initializer list for a non-aggregate type");
+    }
+
+    /**
+     * R245: write an aggregate initialiser into the object it initialises.
+     *
+     * <p>An object lives in memory (R238), so an initialiser is a write into
+     * the object - one write per member, each at the member's own place.
+     * Before R245 the whole object was stored with a single value (the last
+     * element of the list), so every member of the object ended up with the
+     * value of one unrelated field, and the members the list did not reach
+     * were never written at all.</p>
+     *
+     * <p>A designated initialiser names the member it writes, so the write
+     * goes to that member and not to the member that happens to sit at the
+     * same position in the list.</p>
+     *
+     * @param object the address of the object the initialiser fills
+     * @param list   the initialiser list
+     * @param type   the type of the object
+     */
+    private void initialiseObject(TacOperand object, AstNode list, TacType type) {
+        TacType aggregate = ClangTypeMapper.aggregateOf(type);
+        if (aggregate == null) {
+            // Not an aggregate: the list is a value of some other type.
+            TacOperand value = expression(list);
+            if (value != null) {
+                ctx.store(object, value);
+            }
+            return;
+        }
+        List<String> fieldNames;
+        List<TacType> fieldTypes;
+        // R235: a union is an aggregate like a struct.  A brace-init list
+        // of a union initialises its *first* member, so only that member is
+        // written.
+        boolean isUnion = aggregate instanceof TacType.Union;
+        if (aggregate instanceof TacType.Struct s) {
+            fieldNames = s.fieldNames();
+            fieldTypes = s.fields();
+        } else if (aggregate instanceof TacType.Union u) {
+            fieldNames = u.memberNames();
+            fieldTypes = u.alternatives();
+        } else {
+            fieldNames = List.of();
+            fieldTypes = List.of();
+        }
+        List<AstNode> inits = list.nodes("inits");
+        for (int i = 0; i < inits.size(); i++) {
+            AstNode in = inits.get(i);
+            String field;
+            AstNode valueNode = in;
+            if ("Designated".equals(in.kind())) {
+                AstNode designator = in.node("designator");
+                field = designator == null ? null : designator.str("name", null);
+                valueNode = in.node("value");
+                if (field == null) {
+                    ctx.emitComment("designated initialiser without a field name");
+                    continue;
+                }
+            } else {
+                if (isUnion && i > 0) {
+                    ctx.emitComment("union initialiser: only the first member is initialised");
+                    break;
+                }
+                if (i >= fieldNames.size()) {
+                    ctx.emitComment("initializer list has more elements than the struct has fields");
+                    break;
+                }
+                field = fieldNames.get(i);
+            }
+            int ordinal = types.fieldOrdinalOf(aggregate, field);
+            if (ordinal < 0) {
+                ctx.emitComment("initializer names an unknown field: " + field);
+                continue;
+            }
+            TacType fieldType = ordinal < fieldTypes.size()
+                    ? fieldTypes.get(ordinal) : TacType.UNKNOWN;
+            TacOperand address = fieldAddress(object, field, fieldType);
+            if (address == null) {
+                continue;
+            }
+            if (valueNode != null && "InitList".equals(valueNode.kind())) {
+                // A member of aggregate type is filled member by member, in
+                // the member's own place.
+                initialiseObject(address, valueNode, fieldType);
+                continue;
+            }
+            if (valueNode != null && "Call".equals(valueNode.kind())
+                    && valueNode.flag("ctor")) {
+                // A member of class type is constructed in the member: the
+                // constructor runs on the member's own address.
+                call(valueNode, address);
+                continue;
+            }
+            TacOperand value = valueNode == null
+                    ? new TacOperand.TacConst(0L, fieldType)
+                    : expression(valueNode);
+            if (value != null) {
+                ctx.store(address, value);
+            }
+        }
     }
 
     /** Peel a type down to the array it describes, or {@code null}. */

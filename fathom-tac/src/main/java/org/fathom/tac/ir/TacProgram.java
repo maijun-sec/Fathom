@@ -74,7 +74,7 @@ public final class TacProgram implements Serializable {
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
      */
-    public static final String IR_VERSION = "r244";
+    public static final String IR_VERSION = "r245";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

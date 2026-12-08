@@ -1006,6 +1006,13 @@ def _ctor_name(cursor):
         if t is not None:
             sp = t.spelling
             if sp:
+                # R245: the type of an object written `struct P p` is
+                # spelled "struct P", but the constructor is named after the
+                # class - and the class is "P".  With the prefix the call
+                # named a function that does not exist.
+                for prefix in ("struct ", "class ", "union "):
+                    if sp.startswith(prefix):
+                        return sp[len(prefix):]
                 return sp
     except Exception:
         pass
@@ -1511,6 +1518,12 @@ def translate_expr(cursor, toks):
                 rest = kids
             for ch in rest:
                 args.append(translate_expr(ch, toks))
+            # R245: the arguments the source left out are the declared
+            # defaults.  The compiler inserts a value for each of them, and
+            # libclang exposes that value as an unexposed expression without
+            # an extent - it is not in the AST at the call site.  The
+            # declaration does carry it, so the default is taken from there.
+            args = _fill_default_arguments(cursor, rest, args, toks)
             ctor = callee is None and not operator_call
             return node("Call", cursor, callee=callee, args=args, obj=obj,
                         ctor=ctor, operatorCall=operator_call,
@@ -1603,7 +1616,13 @@ def translate_expr(cursor, toks):
 
         if k == _CK.INIT_LIST_EXPR:
             inits = [translate_expr(ch, toks) for ch in cursor.get_children()]
-            return node("InitList", cursor, inits=inits)
+            # R245: the list carries the type of the thing it initialises.
+            # Without it the translator cannot tell an aggregate list from a
+            # list of scalars, and it kept only the last element of the
+            # list - so the members of the initialised aggregate never got
+            # their own value.
+            return node("InitList", cursor, inits=inits,
+                        type=encode_type(cursor.type))
 
         if k == _CK.COMPOUND_LITERAL_EXPR:
             kids = list(cursor.get_children())
@@ -1787,6 +1806,115 @@ def _designated_init(cursor, kids, toks):
         return None
     return node("Designated", cursor, designator=dnode, value=vnode,
                 type=encode_type(cursor.type))
+
+
+def _is_implicit_placeholder(cursor):
+    """True for the value the compiler inserted for an omitted argument.
+
+    The value the compiler puts in for an argument the source left out has
+    no source extent at all - it does not exist in the text - and libclang
+    reports it as an unexposed expression without children.
+    """
+    try:
+        if cursor.kind != _CK.UNEXPOSED_EXPR:
+            return False
+        # `get_children` hands out a generator, so it has to be consumed
+        # before it can be asked whether it is empty.
+        if list(cursor.get_children()):
+            return False
+        ext = cursor.extent
+        return ext.start.offset == 0 and ext.end.offset == 0
+    except Exception:
+        return False
+
+
+def _default_argument(param):
+    """The default argument of a parameter, or ``None``.
+
+    A parameter that has a default carries the expression that computes it
+    as its child.  A parameter whose type is a function pointer carries the
+    parameters of that pointer instead - those are not a default argument.
+    """
+    try:
+        for ch in param.get_children():
+            if ch.kind == _CK.PARM_DECL:
+                continue
+            if _is_expression(ch):
+                return ch
+    except Exception:
+        pass
+    return None
+
+
+def _names_parameter(cursor):
+    """True when the expression names one of the parameters of the call.
+
+    C++ forbids a default argument from naming a parameter - the compiler
+    rejects such a program - so this is a guard, not a normal case.  It
+    matters because such a default would live in the callee's frame, and
+    moving it to the call site would be meaningless.
+    """
+    try:
+        stack = [cursor]
+        while stack:
+            cur = stack.pop()
+            try:
+                if cur.kind == _CK.DECL_REF_EXPR:
+                    ref = cur.referenced
+                    if ref is not None and ref.kind == _CK.PARM_DECL:
+                        return True
+                for ch in cur.get_children():
+                    stack.append(ch)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return False
+
+
+def _fill_default_arguments(cursor, rest, args, toks):
+    """Put the declared default arguments back into a call's argument list.
+
+    The compiler inserts a value for every argument the source left out, so
+    the call always has as many arguments as the declaration has parameters.
+    The inserted value is not in the AST at the call site, but the
+    declaration carries it, so the default is taken from there.
+    """
+    try:
+        ref = cursor.referenced
+    except Exception:
+        return args
+    if ref is None:
+        return args
+    try:
+        params = [ch for ch in ref.get_children() if ch.kind == _CK.PARM_DECL]
+    except Exception:
+        return args
+    if not params:
+        return args
+    # The arguments the compiler inserted are the trailing ones.
+    inserted = 0
+    while inserted < len(rest) and \
+            _is_implicit_placeholder(rest[len(rest) - 1 - inserted]):
+        inserted += 1
+    if inserted == 0:
+        return args
+    written = len(rest) - inserted
+    # Every argument the source left out has to be a parameter with a
+    # default; if the counts do not line up the call is not the shape this
+    # assumes, and it is left as it is.
+    if len(params) - written != inserted:
+        return args
+    filled = list(args[:written])
+    for i in range(written, len(params)):
+        default = _default_argument(params[i])
+        if default is None or _names_parameter(default):
+            # No default, or a default that lives in the callee's frame:
+            # the compiler-inserted value stays.
+            filled.append(args[i])
+            continue
+        filled.append(translate_expr(default, toks))
+    return filled
 
 
 def cast_name(cursor, kids):
