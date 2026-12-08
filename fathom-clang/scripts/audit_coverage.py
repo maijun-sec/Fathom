@@ -12,13 +12,17 @@ them it did **not** recognise.  A construct the translator did not
 recognise does not reach the TAC at all, so it is a hole in the coverage.
 
 The sidecar is a loop: one process serves any number of requests, so all
-the files are fed to a single child process.
+the files are fed to a single child process.  With ``--jobs`` the files
+are split over several child processes, which is what a whole corpus needs:
+one process audits about a file a second, and a corpus of a hundred
+thousand files is a day of work for one of them.
 
 Usage:
     python audit_coverage.py <root> [<root> ...] [options]
 
 Options:
     --limit N        audit at most N files (0 = no limit, the default)
+    --jobs N         audit with N sidecar processes (default: 1)
     --lang c|c++     force the language instead of deriving it from the
                      file name
     --std STD        the -std= to use (default: c99 for C, c++11 for C++)
@@ -31,7 +35,9 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(HERE, "..", "src", "main", "resources", "org",
@@ -80,28 +86,34 @@ def language_of(path, forced):
     return "c++" if path.lower().endswith(CPP_EXT) else "c"
 
 
-def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("roots", nargs="+")
-    ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--lang", default=None, choices=("c", "c++"))
-    ap.add_argument("--std", default=None)
-    ap.add_argument("--out", default=None)
-    ap.add_argument("--quiet", action="store_true")
-    args = ap.parse_args(argv)
+def split_files(files, jobs):
+    """The files in `jobs` chunks, round robin.
 
-    python = find_python()
-    if not os.path.isfile(python):
-        print("no python interpreter found", file=sys.stderr)
-        return 2
+    Round robin, not contiguous blocks: the files of one family are next to
+    each other on disk, and a block of them would give one worker a family
+    of test cases and the others nothing.
+    """
+    if jobs <= 1:
+        return [list(files)]
+    chunks = [[] for _ in range(jobs)]
+    for index, path in enumerate(files):
+        chunks[index % jobs].append(path)
+    return [c for c in chunks if c]
 
-    files = collect_files(args.roots, args.limit)
-    if not files:
-        print("no source files found", file=sys.stderr)
-        return 2
 
+def audit_chunk(python, files, args, index):
+    """Audit one chunk of files with its own sidecar process.
+
+    The sidecar's stderr goes to a file, not to a pipe: a pipe nobody
+    reads fills up, and then the sidecar blocks on writing to it.  That
+    looks like a slow run - the workers sit at a few per cent of a core
+    and the audit crawls - and not like a broken pipe.
+    """
+    errlog = os.path.join(tempfile.gettempdir(),
+                          "fathom-audit-%d-%d.log" % (os.getpid(), index))
+    errfile = open(errlog, "w", encoding="utf-8")
     child = subprocess.Popen([python, WORKER], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=errfile,
                              text=True, encoding="utf-8", bufsize=1)
     not_recognised = defaultdict(int)
     crashed = defaultdict(int)
@@ -115,7 +127,7 @@ def main(argv):
     fatal = 0
 
     try:
-        for index, path in enumerate(files):
+        for done, path in enumerate(files):
             lang = language_of(path, args.lang)
             std = args.std or ("c99" if lang == "c" else "c++11")
             req = {
@@ -151,8 +163,9 @@ def main(argv):
                 failed += 1
                 continue
             parsed += 1
-            if not args.quiet and (index + 1) % 100 == 0:
-                sys.stderr.write("  %d/%d files\n" % (index + 1, len(files)))
+            if not args.quiet and (done + 1) % 500 == 0:
+                sys.stderr.write("  [%d] %d/%d files\n"
+                                 % (index, done + 1, len(files)))
                 sys.stderr.flush()
             census = ast.get("census") or {}
             visited += int(census.get("visited") or 0)
@@ -187,13 +200,91 @@ def main(argv):
         except Exception:
             child.kill()
 
+    return {
+        "notRecognised": dict(not_recognised),
+        "crashed": dict(crashed),
+        "inFile": dict(in_file),
+        "visitedByKind": dict(visited_kind),
+        "neverLookedAt": dict(skipped),
+        "examples": {k: list(v) for k, v in examples.items()},
+        "visited": visited,
+        "parsed": parsed,
+        "failed": failed,
+        "fatal": fatal,
+    }
+
+
+def merge(into, part):
+    """Add one chunk's counters to the totals."""
+    for table in ("notRecognised", "crashed", "inFile", "visitedByKind",
+                  "neverLookedAt"):
+        for kind, count in part[table].items():
+            into[table][kind] = into[table].get(kind, 0) + count
+    for kind, examples in part["examples"].items():
+        bucket = into["examples"].setdefault(kind, [])
+        for ex in examples:
+            if len(bucket) < 3:
+                bucket.append(ex)
+    for key in ("visited", "parsed", "failed", "fatal"):
+        into[key] += part[key]
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("roots", nargs="+")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--lang", default=None, choices=("c", "c++"))
+    ap.add_argument("--std", default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--quiet", action="store_true")
+    args = ap.parse_args(argv)
+
+    python = find_python()
+    if not os.path.isfile(python):
+        print("no python interpreter found", file=sys.stderr)
+        return 2
+
+    files = collect_files(args.roots, args.limit)
+    if not files:
+        print("no source files found", file=sys.stderr)
+        return 2
+
+    chunks = split_files(files, max(1, args.jobs))
+    if len(chunks) == 1:
+        parts = [audit_chunk(python, chunks[0], args, 0)]
+    else:
+        with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+            parts = list(pool.map(
+                lambda pair: audit_chunk(python, pair[1], args, pair[0]),
+                list(enumerate(chunks))))
+
+    totals = {
+        "notRecognised": {},
+        "crashed": {},
+        "inFile": {},
+        "visitedByKind": {},
+        "neverLookedAt": {},
+        "examples": {},
+        "visited": 0,
+        "parsed": 0,
+        "failed": 0,
+        "fatal": 0,
+    }
+    for part in parts:
+        merge(totals, part)
+
+    not_recognised = totals["notRecognised"]
+    crashed = totals["crashed"]
+    skipped = totals["neverLookedAt"]
+    examples = totals["examples"]
+    visited = totals["visited"]
+    parsed = totals["parsed"]
+    failed = totals["failed"]
+    fatal = totals["fatal"]
+
     lost = sum(not_recognised.values()) + sum(crashed.values())
     pct = (100.0 * (visited - lost) / visited) if visited else 0.0
-
-    # The constructs the file holds that the translator never even looked
-    # at.  Some of them are legitimately not translated (a type reference
-    # is a type, not a value); the rest are holes.
-    skipped = dict(skipped)
 
     print("files: %d audited, %d parsed, %d did not parse, %d fatal"
           % (len(files), parsed, failed, fatal))

@@ -1251,7 +1251,7 @@ public final class ClangTranslator {
                     field = designator == null ? null : designator.str("name", null);
                     valueNode = in.node("value");
                     if (field == null) {
-                        ctx.emitComment("designated initialiser without a field name");
+                        ctx.emitDegradation("designated initialiser without a field name");
                         continue;
                     }
                     int ord = types.fieldOrdinalOf(aggregate, field);
@@ -1277,7 +1277,7 @@ public final class ClangTranslator {
                     break;
                 }
                 if (i >= fieldNames.size()) {
-                    ctx.emitComment("initializer list has more elements than the struct has fields");
+                    ctx.emitDegradation("initializer list has more elements than the struct has fields");
                     break;
                 }
                 field = fieldNames.get(i);
@@ -1337,7 +1337,7 @@ public final class ClangTranslator {
             }
             return;
         }
-        ctx.emitComment("initializer list for a non-aggregate type");
+        ctx.emitDegradation("initializer list for a non-aggregate type");
     }
 
     /**
@@ -1394,7 +1394,7 @@ public final class ClangTranslator {
                 field = designator == null ? null : designator.str("name", null);
                 valueNode = in.node("value");
                 if (field == null) {
-                    ctx.emitComment("designated initialiser without a field name");
+                    ctx.emitDegradation("designated initialiser without a field name");
                     continue;
                 }
             } else {
@@ -1403,7 +1403,7 @@ public final class ClangTranslator {
                     break;
                 }
                 if (i >= fieldNames.size()) {
-                    ctx.emitComment("initializer list has more elements than the struct has fields");
+                    ctx.emitDegradation("initializer list has more elements than the struct has fields");
                     break;
                 }
                 field = fieldNames.get(i);
@@ -2320,7 +2320,7 @@ public final class ClangTranslator {
                 // initialiser list; reaching it here means the list was
                 // not recognised, so the value is kept and the designator
                 // is reported.
-                ctx.emitComment("designated initialiser outside an initializer list");
+                ctx.emitDegradation("designated initialiser outside an initializer list");
                 AstNode valueNode = e.node("value");
                 return valueNode == null
                         ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
@@ -2988,13 +2988,13 @@ public final class ClangTranslator {
             // happened at all.
             TacOperand current = readFromLValue(lhsNode, type);
             if (current == null) {
-                ctx.emitComment("compound assignment to a target with no address");
+                ctx.emitDegradation("compound assignment to a target with no address");
                 return rhs;
             }
             TacOperand.TacVar combined = ctx.freshVersion("compound", type);
             emit(new TacInstruction.BinaryOp(combined, plain, current, rhs));
             if (!writeToLValue(lhsNode, combined)) {
-                ctx.emitComment("compound assignment: the result was not written back");
+                ctx.emitDegradation("compound assignment: the result was not written back");
             }
             return combined;
         }
@@ -3036,7 +3036,7 @@ public final class ClangTranslator {
         if ("++".equals(op) || "--".equals(op)) {
             boolean post = !e.flag("prefix");
             if (operandNode == null || !"Ref".equals(operandNode.kind())) {
-                ctx.emitComment("inc/dec on a non-variable operand");
+                ctx.emitDegradation("inc/dec on a non-variable operand");
                 TacOperand fallback = operandNode == null
                         ? null : expression(operandNode);
                 return fallback == null

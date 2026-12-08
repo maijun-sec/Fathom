@@ -934,7 +934,7 @@ public final class StatementTranslator {
                 }
             }
             if (!translated) {
-                ctx.emitComment("catch parameter without binding: " +
+                ctx.emitDegradation("catch parameter without binding: " +
                         (hd == null ? "(none)" : hd.getRawSignature()));
             } else {
                 TacType boundType = catchExceptionType(handler);

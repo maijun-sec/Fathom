@@ -1003,7 +1003,7 @@ public final class ExpressionTranslator {
         List<TacOperand> args = new ArrayList<>();
         for (org.eclipse.cdt.core.dom.ast.IASTInitializerClause a : fc.getArguments()) {
             if (a instanceof IASTExpression e) args.add(translate(e));
-            else ctx.emitComment("non-expression argument: " + a.getClass().getSimpleName());
+            else ctx.emitDegradation("non-expression argument: " + a.getClass().getSimpleName());
         }
         TacType ret = typeMapper.fromCDTType(fc.getExpressionType());
         TacOperand.TacVar dst = ctx.freshVersion("call", ret);
@@ -1364,7 +1364,7 @@ public final class ExpressionTranslator {
     private TacOperand translateFold(ICPPASTFoldExpression fold) {
         List<IASTNode> children = java.util.Arrays.asList(fold.getChildren());
         TacType type = typeMapper.fromCDTType(fold.getExpressionType());
-        ctx.emitComment("fold expression with " + children.size() + " child(ren)");
+        ctx.emitDegradation("fold expression with " + children.size() + " child(ren)");
         TacOperand acc = null;
         for (IASTNode child : children) {
             if (child instanceof IASTExpression e) {

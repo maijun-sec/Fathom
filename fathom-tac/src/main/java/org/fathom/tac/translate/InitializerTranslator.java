@@ -57,7 +57,7 @@ public final class InitializerTranslator {
     public void apply(TacOperand.TacVar target, IASTInitializer init, String varName) {
         if (init == null) return;
         if (target == null) {
-            ctx.emitComment("apply: null target for " + varName);
+            ctx.emitDegradation("apply: null target for " + varName);
             return;
         }
         if (init instanceof IASTEqualsInitializer eq) {
@@ -97,7 +97,7 @@ public final class InitializerTranslator {
     private TacOperand translateClause(IASTInitializerClause clause) {
         if (clause == null) return null;
         if (clause instanceof IASTExpression e) return expressions.translate(e);
-        ctx.emitComment("non-expression init clause: " + clause.getClass().getSimpleName());
+        ctx.emitDegradation("non-expression init clause: " + clause.getClass().getSimpleName());
         return null;
     }
 
