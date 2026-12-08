@@ -48,6 +48,13 @@ import org.eclipse.cdt.core.dom.ast.IASTNode;
  */
 public final class SourceMap implements java.io.Serializable {
 
+    /**
+     * Pinned to the value Java derives for the current class shape,
+     * so existing caches keep loading and later field additions do
+     * not invalidate them.
+     */
+    private static final long serialVersionUID = -8252000927774422788L;
+
     private final Map<TacInstruction, SourceLocation> instLocs = new IdentityHashMap<>();
     private final Map<TacOperand.TacVar,  SourceLocation> varLocs = new IdentityHashMap<>();
     private final Map<String,             SourceLocation> funcLocs  = new HashMap<>(); // keyed by name

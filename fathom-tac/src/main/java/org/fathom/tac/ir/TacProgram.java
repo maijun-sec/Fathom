@@ -34,6 +34,26 @@ import java.util.Objects;
  */
 public final class TacProgram implements Serializable {
 
+    /**
+     * Pinned on purpose.
+     *
+     * <p>Without an explicit value, Java derives the serialVersionUID
+     * from the class's name, its fields and its method signatures.  Every
+     * field added to this class therefore changes the UID and makes every
+     * cache artifact written by an earlier build unreadable &mdash; the
+     * whole on-disk TAC cache is lost the first time the IR grows a
+     * field.  Pinning the UID keeps the stream format stable, so adding a
+     * field is the backward-compatible change it is supposed to be: the
+     * reader fills the new field with its default value.</p>
+     *
+     * <p>The value below is the UID this class had before the
+     * {@code language} field was added, so caches written by earlier
+     * builds still load.  A program deserialized from such a cache has a
+     * {@code null} language, which {@link #language()} reports as
+     * {@link SourceLanguage#C}.</p>
+     */
+    private static final long serialVersionUID = -6837811231130575197L;
+
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
     public record GlobalVariable(
@@ -150,6 +170,39 @@ public final class TacProgram implements Serializable {
      */
     private final Map<String, String> classToParent =
             new java.util.HashMap<>();
+
+    /**
+     * The source language this program was built from.
+     *
+     * <p>C and C++ are two languages, not one language with a flag
+     * (see {@link SourceLanguage} for why the difference matters).  The
+     * frontend records the answer here, so that every consumer of the
+     * IR &mdash; the checkers, the call graph, the type mapper &mdash;
+     * can ask it instead of guessing from the file name or from the
+     * presence of a construct.</p>
+     *
+     * <p>The default is {@link SourceLanguage#C}: a program that never
+     * had its language set is treated as C, which is the conservative
+     * choice for the checkers that exist today (they were written
+     * against C sources).</p>
+     */
+    private SourceLanguage language = SourceLanguage.C;
+
+    /** The source language of this program. */
+    public SourceLanguage language() {
+        // A program deserialized from a cache written before the
+        // language field existed has a null there: Java does not run
+        // field initializers on the deserialization path.  C is the
+        // conservative answer for such a legacy artifact.
+        return language == null ? SourceLanguage.C : language;
+    }
+
+    /** Record the source language of this program. */
+    public void setLanguage(SourceLanguage language) {
+        if (language != null) {
+            this.language = language;
+        }
+    }
 
     public TacProgram() {
         this.globals = new ArrayList<>();

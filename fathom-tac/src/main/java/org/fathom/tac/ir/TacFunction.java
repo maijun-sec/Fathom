@@ -74,13 +74,22 @@ import java.util.Map;
  * Adding the field is a backward-compatible serialisation change
  * because {@link java.io.Serializable} lets us add non-required
  * fields with a {@code @SuppressWarnings("unchecked")} cast on
- * the {@code readObject} path; the existing tests use Java
- * in-memory serialisation and the on-disk
- * {@code DiskBackedGlobalTACStore} rebuilds the index from the
- * file, so the lack of a custom {@code serialVersionUID} does
- * not break those code paths.</p>
+ * the {@code readObject} path.</p>
+ *
+ * <p>The serialVersionUID is pinned (see below) so that adding a
+ * field stays backward compatible on disk too: without a pinned
+ * value Java re-derives the UID from the class shape, so the first
+ * field added to this class makes every cache artifact written by
+ * an earlier build unreadable.</p>
  */
 public final class TacFunction implements Serializable {
+
+    /**
+     * Pinned to the value Java derives for the current class shape,
+     * so existing caches keep loading and later field additions do
+     * not invalidate them.
+     */
+    private static final long serialVersionUID = 429750713101847816L;
 
     public static final String ENTRY_LABEL = "entry";
     public static final String EXIT_LABEL  = "exit";

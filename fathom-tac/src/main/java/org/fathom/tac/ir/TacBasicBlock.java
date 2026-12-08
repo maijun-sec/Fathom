@@ -34,6 +34,13 @@ import java.util.Set;
  */
 public final class TacBasicBlock implements Serializable {
 
+    /**
+     * Pinned to the value Java derives for the current class shape,
+     * so existing caches keep loading and later field additions do
+     * not invalidate them.
+     */
+    private static final long serialVersionUID = -6188452370072756706L;
+
     private final String label;
     private final List<TacInstruction> instructions;
     private final List<String> successors;
