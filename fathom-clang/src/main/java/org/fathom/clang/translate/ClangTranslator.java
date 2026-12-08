@@ -609,21 +609,54 @@ public final class ClangTranslator {
         for (AstNode init : fn.nodes("inits")) {
             String field = init.str("field", "?");
             TacType type = types.toTac(init.type("type"));
-            TacOperand value = expression(init.node("value"));
-            if (value == null) {
-                value = new TacOperand.TacConst(0L, type);
-            }
             if (objectsInMemory()) {
                 TacOperand address = fieldAddress(thisObject(), field, type);
                 if (address != null) {
-                    ctx.store(address, value);
+                    TacOperand value = memberInitValue(init, address, type);
+                    if (value != null) {
+                        ctx.store(address, value);
+                    }
                 }
                 continue;
+            }
+            TacOperand value = expression(init.node("value"));
+            if (value == null) {
+                value = new TacOperand.TacConst(0L, type);
             }
             TacOperand.TacVar v = ctx.declareVariable(field, type);
             ctx.recordVariableLocation(v, locationOf(init));
             emit(new TacInstruction.Assign(v, value));
         }
+    }
+
+    /**
+     * R242: the value a member initialiser gives the member.
+     *
+     * <p>A member of class type is constructed <em>in the member</em> -
+     * the constructor runs on the member's own address, not on a
+     * temporary somewhere else, and it is the constructor that fills
+     * the member in.  A constructor returns nothing, so there is no
+     * value to store afterwards: storing the constructor's (meaningless)
+     * result would overwrite what the constructor just wrote.</p>
+     *
+     * @param init    the member initialiser
+     * @param address the address of the member inside the object
+     * @param type    the member's type
+     * @return the value to store, or {@code null} when the member's
+     *         constructor has already filled it in
+     */
+    private TacOperand memberInitValue(AstNode init, TacOperand address,
+                                       TacType type) {
+        AstNode value = init.node("value");
+        if (value != null && "Call".equals(value.kind()) && value.flag("ctor")) {
+            call(value, address);
+            return null;
+        }
+        TacOperand v = expression(value);
+        if (v == null) {
+            v = new TacOperand.TacConst(0L, type);
+        }
+        return v;
     }
 
     /**

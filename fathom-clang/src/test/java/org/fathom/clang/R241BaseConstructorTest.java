@@ -103,6 +103,14 @@ class R241BaseConstructorTest {
         return "";
     }
 
+    /** The calls of a function. */
+    private static List<TacInstruction.Call> calls(TacProgram program, String fn) {
+        return of(program, fn).stream()
+                .filter(TacInstruction.Call.class::isInstance)
+                .map(TacInstruction.Call.class::cast)
+                .toList();
+    }
+
     @Test
     void theBaseConstructorIsCalledOnTheObjectBeingBuilt() throws Exception {
         TacProgram program = cpp(
@@ -175,10 +183,13 @@ class R241BaseConstructorTest {
         TacProgram program = cpp(
                 "class T { public: int v; T() { v = 1; } };\n"
                 + "class S { public: T t; S() : t() { } };\n");
-        List<TacInstruction.Call> onThis = of(program, "S").stream()
-                .filter(TacInstruction.Call.class::isInstance)
-                .map(TacInstruction.Call.class::cast)
-                .filter(c -> c.receiver() != null)
+        TacFunction ctor = program.function("S");
+        assertNotNull(ctor, "the constructor did not reach the TAC");
+        TacOperand.TacVar thisObject = ctor.receiverParameter();
+        assertNotNull(thisObject,
+                "the constructor has no receiver to tell the calls apart");
+        List<TacInstruction.Call> onThis = calls(program, "S").stream()
+                .filter(c -> thisObject.equals(c.receiver()))
                 .toList();
         assertTrue(onThis.isEmpty(),
                 "the member initialiser was lowered as a constructor call on"

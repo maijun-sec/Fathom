@@ -363,6 +363,82 @@ def _record_bases(cursor):
     return out
 
 
+def _needs_default_constructor(ctors):
+    """True when the class has no default constructor of its own.
+
+    R242: libclang does not expose the *implicit* default constructor
+    of a class - a class without a user-written constructor has no
+    CONSTRUCTOR cursor at all.  But C++ still has one, and it runs the
+    default constructor of every base class and of every class-typed
+    member.  Without it the TAC had no constructor function for the
+    class at all, so `Derived x;` called a function that did not exist
+    and the base constructor never ran.
+
+    A constructor that is only *declared* (`Base();`) is defined
+    somewhere else, and one that is `= delete` does not exist at all -
+    neither is ours to synthesise.  One that is `= default` is the
+    implicit constructor written out, so it is.
+    """
+    if not ctors:
+        return _LANGUAGE.startswith("c+")
+    for c in ctors:
+        try:
+            if c.is_definition():
+                # A constructor with a body of its own.
+                continue
+        except Exception:
+            continue
+        try:
+            toks = [t.spelling for t in c.get_tokens()]
+        except Exception:
+            toks = []
+        if "default" in toks:
+            return True
+    return False
+
+
+def _implicit_default_constructor(cursor, bases, fields):
+    """The default constructor C++ gives a class that has none.
+
+    R242: it runs the default constructor of every base class and of
+    every class-typed member.  The body is synthesised here so the
+    Java side lowers it like any other constructor: the base
+    constructors go into the constructor's `ctorInits`, the member
+    constructors into its member initialiser list.
+    """
+    ctor_inits = []
+    for b in bases:
+        name = b.get("name") or ""
+        if name:
+            ctor_inits.append({"class": name, "args": []})
+    inits = []
+    for f in fields:
+        ftype = f.get("type")
+        if not isinstance(ftype, dict) or ftype.get("t") != "record":
+            continue
+        name = ftype.get("name") or ""
+        if not name:
+            continue
+        inits.append({
+            "field": f.get("name") or "",
+            "value": node("Call", None, callee=None, args=[], obj=None,
+                          ctor=True, operatorCall=False,
+                          ctorName=name, type=ftype),
+            "type": ftype,
+        })
+    return node("Function", cursor, name=cursor.spelling,
+                type=encode_type(cursor.type),
+                ret=encode_type(cursor.result_type),
+                params=[],
+                body=node("Compound", cursor, children=[]),
+                inits=inits,
+                ctorInits=ctor_inits,
+                storage=storage_of(cursor),
+                isMethod=False, isCtor=True, isVirtual=False,
+                parent=cursor.spelling,
+                isDefinition=True)
+
+
 def _constructor_calls(cursor, toks):
     """The constructors a constructor calls before its own body.
 
@@ -533,6 +609,11 @@ def _decl_key(decl):
 # record a type tree can mention registers itself here — and drained by
 # `harvest_record_layouts`.  Cleared for every translation unit.
 _RECORD_DECLS = {}
+
+# The language of the translation unit being translated: "c" or "c++".
+# R242: C has no constructors at all, so the default constructor that C++
+# gives a class is synthesised for C++ only.  Set for every request.
+_LANGUAGE = "c"
 
 
 def encode_type(t, seen=None):
@@ -2262,15 +2343,18 @@ def translate_decl(cursor, toks):
             fields = [translate_decl(f, toks) for f in _record_fields(cursor)]
             bases = []
             methods = []
+            ctors = []
             for b in cursor.get_children():
                 if b.kind == _CK.CXX_BASE_SPECIFIER:
-                    bases.append({"name": b.spelling,
+                    bases.append({"name": _base_name(b),
                                   "type": encode_type(b.type)})
                 elif b.kind in (_CK.CXX_METHOD, _CK.CONSTRUCTOR, _CK.DESTRUCTOR,
                                 _CK.CONVERSION_FUNCTION):
                     # The methods of a record are children of the record
                     # cursor, so they would never reach the top level.
                     methods.append(translate_decl(b, toks))
+                    if b.kind == _CK.CONSTRUCTOR:
+                        ctors.append(b)
                 elif b.kind == _CK.FUNCTION_TEMPLATE:
                     # A member function template is a child of the class,
                     # not of the translation unit, so it is collected the
@@ -2279,6 +2363,13 @@ def translate_decl(cursor, toks):
                     m = _translate_function(b, toks)
                     m["isTemplate"] = True
                     methods.append(m)
+            # R242: the default constructor C++ gives a class that has
+            # none.  libclang does not expose it, so it is synthesised
+            # here - without it the class had no constructor function in
+            # the TAC at all, and the base constructor never ran.
+            if _needs_default_constructor(ctors):
+                methods.append(_implicit_default_constructor(cursor, bases,
+                                                            fields))
             kind = "struct"
             if k == _CK.CLASS_DECL:
                 kind = "class"
@@ -2495,11 +2586,15 @@ def in_system_dirs(path, dirs):
 
 
 def parse_request(req):
+    global _LANGUAGE
     path = req["file"]
     # Per-translation-unit state: the file verdict cache and the record
     # declarations collected while the main file is translated.
     _FILE_VERDICT.clear()
     _RECORD_DECLS.clear()
+    # R242: C has no constructors, so the default constructor C++ gives a
+    # class must not be synthesised for a C translation unit.
+    _LANGUAGE = (req.get("language") or "c").lower()
     args = list(req.get("args") or [])
     defines = req.get("defines") or {}
     includes = req.get("includes") or []
