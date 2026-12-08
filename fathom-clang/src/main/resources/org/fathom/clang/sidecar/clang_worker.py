@@ -615,6 +615,89 @@ _RECORD_DECLS = {}
 # gives a class is synthesised for C++ only.  Set for every request.
 _LANGUAGE = "c"
 
+# R246: the census of the constructs the translator looked at and the ones
+# it did not recognise.  The coverage matrix (R618) measures a curated
+# corpus of known constructs; this measures *every* construct of a
+# translation unit, so a hole nobody thought to put in the corpus still
+# shows up.  Cleared for every request.
+_CENSUS = {"on": False, "visited": 0, "visitedByKind": {},
+           "notRecognised": {}, "crashed": {}, "inFile": {}}
+
+
+def _census_note(table, cursor, where):
+    """Record one construct that did not reach the TAC."""
+    kind = kind_name(cursor)
+    entry = table.get(kind)
+    if entry is None:
+        entry = {"count": 0, "where": where, "examples": []}
+        table[kind] = entry
+    entry["count"] += 1
+    if len(entry["examples"]) < 3:
+        entry["examples"].append(cursor_text(cursor)[:80])
+
+
+def _census_wrap(fn, where):
+    """Wrap a translate entry point so the census sees every construct."""
+    def wrapped(cursor, toks):
+        if not _CENSUS["on"]:
+            return fn(cursor, toks)
+        _CENSUS["visited"] += 1
+        kind = kind_name(cursor)
+        _CENSUS["visitedByKind"][kind] = \
+            _CENSUS["visitedByKind"].get(kind, 0) + 1
+        result = fn(cursor, toks)
+        if isinstance(result, dict) and result.get("k") == "Unknown":
+            # A node with a `note` is one the translator *threw* on; a node
+            # without one is one it did not recognise.
+            if result.get("note"):
+                _census_note(_CENSUS["crashed"], cursor, where)
+            else:
+                _census_note(_CENSUS["notRecognised"], cursor, where)
+        return result
+    return wrapped
+
+
+def _census_raw(tu, path):
+    """Every cursor the main file holds, by kind.
+
+    This is the denominator the translator's own count is compared with:
+    a cursor the translator never even looked at did not reach the TAC
+    either - and unlike the "not recognised" case it did so *silently*.
+    """
+    counts = {}
+    target = os.path.normcase(os.path.abspath(path))
+
+    def visit(cur, depth=0):
+        if depth > 200:
+            return
+        try:
+            kind = kind_name(cur)
+            if kind.endswith("TRANSLATION_UNIT"):
+                # The unit itself is not a construct of the source file,
+                # but the declarations under it are.
+                for ch in cur.get_children():
+                    visit(ch, depth + 1)
+                return
+            loc = cur.location
+            # A cursor without a file is one of the compiler's own
+            # (a predefined macro, say) - it is not in the source file.
+            if loc is None or loc.file is None:
+                return
+            name = os.path.normcase(os.path.abspath(loc.file.name))
+            if name != target:
+                return
+            counts[kind] = counts.get(kind, 0) + 1
+            for ch in cur.get_children():
+                visit(ch, depth + 1)
+        except Exception:
+            pass
+
+    try:
+        visit(tu.cursor)
+    except Exception:
+        pass
+    return counts
+
 
 def encode_type(t, seen=None):
     """Encode a clang type into the compact JSON form.
@@ -2720,6 +2803,15 @@ def parse_request(req):
     # declarations collected while the main file is translated.
     _FILE_VERDICT.clear()
     _RECORD_DECLS.clear()
+    # R246: the census is per translation unit, and it is opt-in: the
+    # census walks the cursor tree a second time, and a normal translation
+    # has no use for that.
+    _CENSUS["on"] = bool(req.get("census"))
+    _CENSUS["visited"] = 0
+    _CENSUS["visitedByKind"] = {}
+    _CENSUS["notRecognised"] = {}
+    _CENSUS["crashed"] = {}
+    _CENSUS["inFile"] = {}
     # R242: C has no constructors, so the default constructor C++ gives a
     # class must not be synthesised for a C translation unit.
     _LANGUAGE = (req.get("language") or "c").lower()
@@ -2817,18 +2909,37 @@ def parse_request(req):
     # and (by subtraction from the round trip) the JSON transfer plus the
     # Java-side AST model.  The field is additive: an older Java side
     # ignores it, and an older worker simply does not send it.
+    #
+    # R246: the census of the constructs this translation unit held.  It is
+    # additive in the same way.
     return {
         "file": path,
         "lang": req.get("language") or "c",
         "diagnostics": diagnostics,
         "decls": decls,
         "records": records,
+        "census": {
+            "visited": _CENSUS["visited"],
+            "visitedByKind": _CENSUS["visitedByKind"],
+            "notRecognised": _CENSUS["notRecognised"],
+            "crashed": _CENSUS["crashed"],
+            "inFile": _census_raw(tu, path) if _CENSUS["on"] else {},
+        },
         "timings": {
             "parse_ms": round((_t_parse1 - _t_parse0) * 1000.0, 3),
             "token_ms": round((_t_tok1 - _t_tok0) * 1000.0, 3),
             "ast_ms": round((_t_ast1 - _t_tok1) * 1000.0, 3),
         },
     }
+
+
+# R246: the census sees every construct through the three entry points.
+# The rebinding has to come after all three are defined, and it does not
+# change what they do - it only counts what they were asked to translate
+# and what they did not recognise.
+translate_expr = _census_wrap(translate_expr, "expr")
+translate_stmt = _census_wrap(translate_stmt, "stmt")
+translate_decl = _census_wrap(translate_decl, "decl")
 
 
 def main():
