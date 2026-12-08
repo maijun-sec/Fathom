@@ -137,7 +137,7 @@ public class R46022OOBCheckerTest {
         //   p_0    = cast_0
         // BufferSizeComputer must record the call
         // result's size so the shadow can match
-        // the GEP `gep p_0, 15]` against a 40-byte
+        // the GEP `gep p_0, 15` against a 40-byte
         // bound.
         String src = "void bad() {\n"
                 + "    int *p = new int[10];\n"

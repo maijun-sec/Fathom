@@ -111,15 +111,22 @@ class R236ObjectModelTest {
                 + "  int get() { return v; }\n"
                 + "};\n"
                 + "int use() { C c; return c.get(); }\n", "c++98");
+        TacFunction fn = program.function("get");
+        assertNotNull(fn, "the method did not reach the TAC");
         List<TacInstruction> body = instructionsOf(program, "get");
         assertFalse(body.stream()
                         .anyMatch(i -> i instanceof TacInstruction.Assign a
                                 && a.source() instanceof TacOperand.TacConst c
                                 && "this".equals(c.value())),
                 "`this` is still the string constant \"this\"");
+        // R238: the member is read out of the object's memory, so the
+        // read is a load from the receiver's address.
         assertTrue(body.stream()
-                        .anyMatch(i -> i instanceof TacInstruction.ExtractValue),
-                "the member of `this` is not read as a member of an object");
+                        .anyMatch(i -> i instanceof TacInstruction.GetElementPtr),
+                "the member of `this` is not read at an offset of the object");
+        assertTrue(body.stream()
+                        .anyMatch(i -> i instanceof TacInstruction.Load),
+                "the member of `this` is not read out of memory");
     }
 
     @Test
@@ -131,13 +138,16 @@ class R236ObjectModelTest {
                 + "  int b;\n"
                 + "  int sum() { return a + b; }\n"
                 + "};\n", "c++98");
-        List<Integer> ordinals = instructionsOf(program, "sum").stream()
-                .filter(TacInstruction.ExtractValue.class::isInstance)
-                .map(i -> ((TacInstruction.ExtractValue) i).indices().get(0))
+        // R238: the two members sit at two offsets of the object.
+        List<Integer> offsets = instructionsOf(program, "sum").stream()
+                .filter(TacInstruction.GetElementPtr.class::isInstance)
+                .map(i -> ((TacInstruction.GetElementPtr) i).indices().get(0))
+                .map(o -> ((TacOperand.TacConst) o).value() instanceof Long l
+                        ? l.intValue() : -1)
                 .distinct()
                 .toList();
-        assertEquals(2, ordinals.size(),
-                "the two members of the object read the same value: " + ordinals);
+        assertEquals(2, offsets.size(),
+                "the two members of the object are at the same offset: " + offsets);
     }
 
     @Test
@@ -148,8 +158,9 @@ class R236ObjectModelTest {
                 + "  int v;\n"
                 + "  void set(int x) { v = x; }\n"
                 + "};\n", "c++98");
+        // R238: the write goes into the object's memory.
         assertTrue(instructionsOf(program, "set").stream()
-                        .anyMatch(i -> i instanceof TacInstruction.InsertValue),
+                        .anyMatch(i -> i instanceof TacInstruction.Store),
                 "the write to the member of `this` was dropped");
     }
 

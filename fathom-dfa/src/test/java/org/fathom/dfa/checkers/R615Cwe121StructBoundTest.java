@@ -149,7 +149,7 @@ class R615Cwe121StructBoundTest {
      *   call_0 = malloc_0(800)
      *   cast_0 = (struct _twoIntsStruct*) call_0
      *   data_2 = cast_0
-     *   gep_0  = gep data_2, &lt;index&gt;]
+     *   gep_0  = gep data_2, &lt;index&gt;
      *   load_0 = *(gep_0)
      * </pre>
      *
@@ -206,7 +206,7 @@ class R615Cwe121StructBoundTest {
      *              dataGoodBuffer = cast#1
      *   if_then:   data#1 = dataBadBuffer    // (or dataGoodBuffer)
      *   if_merge:  data#2 = phi(data#0@entry, data#1@if_then)
-     *   body:      gep#0 = gep data#2, &lt;index&gt;]
+     *   body:      gep#0 = gep data#2, &lt;index&gt;
      *              load#0 = *(gep#0)
      * </pre>
      *

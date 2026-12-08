@@ -178,6 +178,12 @@ public final class Mem2Reg {
         else if (ins instanceof TacInstruction.Call c) {
             addRef(sites, c.function(), escape);
             for (TacOperand a : c.arguments()) addRef(sites, a, escape);
+            // R238: the receiver is the address of the object a member
+            // call is made on.  It is a use of that address just like an
+            // argument is, and the callee can write through it - so an
+            // alloca that is only reachable this way must not be dropped
+            // while the call still names it.
+            addRef(sites, c.receiver(), escape);
         }
         else if (ins instanceof TacInstruction.Invoke iv) {
             addRef(sites, iv.function(), escape);

@@ -149,7 +149,7 @@ class R617AddressCellTest {
      *           *(dataPtr1) = data#2              // writes data's cell
      *           deref#1 = *(dataPtr2)             // reads data's cell
      *           data#3  = deref#1
-     *   body:   gep#0   = gep data#3, &lt;index&gt;]
+     *   body:   gep#0   = gep data#3, &lt;index&gt;
      *           *(gep#0) = value
      * </pre>
      *

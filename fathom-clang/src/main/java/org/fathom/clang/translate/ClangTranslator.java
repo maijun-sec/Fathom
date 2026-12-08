@@ -24,6 +24,7 @@ package org.fathom.clang.translate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -105,6 +106,21 @@ public final class ClangTranslator {
      * that is not a method.
      */
     private TacOperand.TacVar thisReceiver;
+    /**
+     * R238: the variables that name an <em>object</em> - a class, a struct
+     * or a union - in C++, mapped to the address of the memory the object
+     * occupies.
+     *
+     * <p>An object has identity: two pointers to it are the same object,
+     * and a write through one of them is visible through the other.  The
+     * TAC can only say that when the object lives in memory, so in C++
+     * mode an object variable names its address and the contents are read
+     * and written through it.  In C mode a struct is a plain value, and
+     * that is what the language says - so nothing is registered there and
+     * the C shape is untouched.</p>
+     */
+    private final Map<String, TacOperand.TacVar> objectAddrs =
+            new LinkedHashMap<>();
     /** A counter that keeps the closure ids unique across the file. */
     private int lambdaCounter;
 
@@ -112,6 +128,116 @@ public final class ClangTranslator {
         this.ctx = ctx;
         this.types = types;
         this.file = file;
+    }
+
+    /**
+     * R238: does this translator model objects in memory?
+     *
+     * <p>Only in C++.  In C a {@code struct} is a value: copying it
+     * copies the bytes, and there is no identity behind the name.  In
+     * C++ a class is an object with an address, a constructor and a
+     * lifetime, and the analysis has to see that address or it cannot say
+     * anything true about aliasing.</p>
+     */
+    private boolean objectsInMemory() {
+        SourceLanguage language = ctx.program().language();
+        return language != null && language.isCpp();
+    }
+
+    /**
+     * R238: is the type itself an object - a class, a struct or a union?
+     *
+     * <p>A pointer to a struct is not an object, and neither is a
+     * reference to one: both name something else.</p>
+     */
+    private static boolean isObjectType(TacType t) {
+        TacType cur = t;
+        for (int depth = 0; depth < 16 && cur != null; depth++) {
+            if (cur instanceof TacType.Struct || cur instanceof TacType.Union) {
+                return true;
+            }
+            if (cur instanceof TacType.Qualified q) {
+                cur = q.inner();
+                continue;
+            }
+            if (cur instanceof TacType.Atomic a) {
+                cur = a.base();
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    /**
+     * R238: the type of the object a type names, or {@code null} when the
+     * type does not name an object.
+     *
+     * <p>A record is the object itself.  A reference to a record names the
+     * object it refers to - the caller keeps that object, so a parameter
+     * of that kind is the caller's address rather than a copy.</p>
+     */
+    private static TacType objectTypeOf(TacType t) {
+        if (isObjectType(t)) {
+            return t;
+        }
+        if (t instanceof TacType.Reference r && isObjectType(r.referent())) {
+            return r.referent();
+        }
+        return null;
+    }
+
+    /**
+     * R238: the address of the object a variable names, or {@code null}
+     * when the variable does not name an object.
+     */
+    private TacOperand objectAddress(String name) {
+        return objectAddrs.get(name);
+    }
+
+    /**
+     * R238: a parameter that names an object.
+     *
+     * @param name       the parameter's name
+     * @param type       the type of the object
+     * @param parameter  the parameter variable - the address the caller
+     *                   passes
+     * @param byReference whether the parameter refers to the caller's
+     *                   object (a {@code T&}) rather than to a copy
+     */
+    private record ObjectParam(String name, TacType type,
+                                TacOperand.TacVar parameter,
+                                boolean byReference) {
+    }
+
+    /**
+     * R238: the address of an expression that denotes an object.
+     *
+     * <p>A variable names its object directly.  A member of an object is
+     * reached through the object's address.  Anything else - a temporary,
+     * the result of a function call - gets a slot of its own, because an
+     * object that is passed around needs an address to live at.</p>
+     */
+    private TacOperand objectAddressOf(AstNode e, TacType objectType) {
+        if (e == null) {
+            return null;
+        }
+        if ("Ref".equals(e.kind())) {
+            TacOperand addr = objectAddress(e.str("name", ""));
+            if (addr != null) {
+                return addr;
+            }
+        }
+        if ("Member".equals(e.kind())) {
+            return memberAddress(e);
+        }
+        TacOperand value = expression(e);
+        if (value == null) {
+            return null;
+        }
+        TacOperand.TacVar slot = ctx.alloca(objectType, "object", 0);
+        ctx.store(slot, value);
+        return slot;
     }
 
     /** Emit an instruction tagged with the current source location. */
@@ -276,12 +402,30 @@ public final class ClangTranslator {
 
         TacType ret = types.toTac(fn.type("ret"));
         List<TacOperand.TacVar> params = new ArrayList<>();
+        // R238: the parameters that name an object.  The caller passes
+        // the address of the object; a by-value parameter copies it, a
+        // by-reference parameter works on the caller's object.
+        List<ObjectParam> objectParams = new ArrayList<>();
         for (AstNode p : fn.nodes("params")) {
             String pname = p.str("name", "?");
             if (pname.isEmpty()) {
                 pname = "?";
             }
             TacType ptype = types.toTac(p.type());
+            TacType objectType = objectTypeOf(ptype);
+            if (objectsInMemory() && objectType != null) {
+                // R238: the parameter names an object, so it is the
+                // address of that object.  A reference parameter is the
+                // caller's object itself; a by-value parameter is a copy
+                // the callee makes on entry.
+                TacOperand.TacVar pv = new TacOperand.TacVar(
+                        pname, 0, new TacType.Pointer(objectType));
+                params.add(pv);
+                ctx.recordDeclaredType(pname, ptype);
+                boolean byReference = !isObjectType(ptype);
+                objectParams.add(new ObjectParam(pname, objectType, pv, byReference));
+                continue;
+            }
             TacOperand.TacVar pv = new TacOperand.TacVar(pname, 0, ptype);
             params.add(pv);
             ctx.recordDeclaredType(pname, ptype);
@@ -294,6 +438,20 @@ public final class ClangTranslator {
         ctx.addFunction(f);
         ctx.recordFunctionLocation(bare, locationOf(fn));
         ctx.enterFunction(f);
+        // R238: the objects of this function start empty; the ones it
+        // declares are registered as it declares them.
+        objectAddrs.clear();
+        // R238: a by-value object parameter is the callee's own copy: the
+        // caller passes an address, and the copy is made here, on entry.
+        for (ObjectParam op : objectParams) {
+            if (op.byReference) {
+                objectAddrs.put(op.name, op.parameter);
+                continue;
+            }
+            TacOperand.TacVar copy = ctx.alloca(op.type, op.name, 0);
+            ctx.store(copy, ctx.load(op.parameter, op.type));
+            objectAddrs.put(op.name, copy);
+        }
         // R237: a member function's `this` is the receiver the caller
         // passes.  It is a parameter of the function, so it is defined
         // here, at function entry - not created when the body first
@@ -305,7 +463,10 @@ public final class ClangTranslator {
             if (objectType == null) {
                 objectType = TacType.UNKNOWN;
             }
-            receiver = new TacOperand.TacVar("this", 0, objectType);
+            // R238: the receiver is the address of the object the method
+            // is called on - the same thing C++'s `this` is.
+            receiver = new TacOperand.TacVar(
+                    "this", 0, new TacType.Pointer(objectType));
             f.setReceiverParameter(receiver);
             ctx.declareReceiverParameter(receiver);
         }
@@ -370,12 +531,10 @@ public final class ClangTranslator {
      * A static member function does not either: it is called on the
      * class, not on an object, so it has no {@code this}.</p>
      *
-     * <p>A constructor is left out on purpose.  Its {@code this} is the
-     * object the {@code new} expression allocates, and the allocation is
-     * not a call site that could pass a receiver - giving the
-     * constructor a receiver parameter would be a value nobody supplies.
-     * The constructor's {@code this} stays the object of R236: a value
-     * whose contents are not modelled.</p>
+     * <p>R238: a constructor has one too.  Its {@code this} is the object
+     * the {@code new} expression allocates, and R238 makes that
+     * allocation a real constructor call - so there is a caller to pass
+     * it.</p>
      *
      * @param fn     the function being lowered
      * @param parent the class the function belongs to, empty when it
@@ -388,26 +547,39 @@ public final class ClangTranslator {
         if ("static".equals(fn.str("storage", ""))) {
             return false;
         }
-        return fn.flag("isMethod");
+        return fn.flag("isMethod") || fn.flag("isCtor");
     }
 
     /**
      * The member initialiser list of a constructor.
      *
-     * <p>The TAC does not model the content of an object, so an
-     * initialiser is lowered as an assignment to a local named after the
-     * field.  The value is therefore visible, but it does not reach the
-     * methods that read the field.</p>
+     * <p>R236: the TAC did not model the content of an object, so an
+     * initialiser was lowered as an assignment to a local named after the
+     * field - the value was visible, but it never reached the object.</p>
+     *
+     * <p>R238: an object has memory, so an initialiser is a write into
+     * the object the constructor is building.  That is also where C++
+     * puts it: the member is initialised before the constructor's body
+     * runs.</p>
      */
     private void memberInitialisers(AstNode fn) {
         for (AstNode init : fn.nodes("inits")) {
             String field = init.str("field", "?");
             TacType type = types.toTac(init.type("type"));
             TacOperand value = expression(init.node("value"));
+            if (value == null) {
+                value = new TacOperand.TacConst(0L, type);
+            }
+            if (objectsInMemory()) {
+                TacOperand address = fieldAddress(thisObject(), field, type);
+                if (address != null) {
+                    ctx.store(address, value);
+                }
+                continue;
+            }
             TacOperand.TacVar v = ctx.declareVariable(field, type);
             ctx.recordVariableLocation(v, locationOf(init));
-            emit(new TacInstruction.Assign(v,
-                    value == null ? new TacOperand.TacConst(0L, type) : value));
+            emit(new TacInstruction.Assign(v, value));
         }
     }
 
@@ -739,6 +911,28 @@ public final class ClangTranslator {
             type = new TacType.Array(elementOf(type), Math.max(0L, len));
         }
         ctx.recordDeclaredType(name, type);
+        if (objectsInMemory() && isObjectType(type)) {
+            // R238: an object occupies memory.  The variable names its
+            // address, so every read and every write of it goes through
+            // that memory - which is what makes two names for the same
+            // object mean the same thing.
+            TacOperand.TacVar slot = ctx.alloca(type, name, 0);
+            objectAddrs.put(name, slot);
+            ctx.recordVariableLocation(slot, locationOf(d));
+            AstNode init = d.node("init");
+            if (init != null) {
+                if ("Call".equals(init.kind()) && init.flag("ctor")) {
+                    // R238: the initialiser of an object declaration is
+                    // the constructor, and the constructor runs on the
+                    // object that was just allocated.
+                    call(init, slot);
+                } else {
+                    TacOperand value = expression(init);
+                    ctx.store(slot, value);
+                }
+            }
+            return;
+        }
         TacOperand.TacVar v = ctx.declareVariable(name, type);
         ctx.recordVariableLocation(v, locationOf(d));
         AstNode init = d.node("init");
@@ -1636,6 +1830,28 @@ public final class ClangTranslator {
                 // and used here.
                 TacType t = types.toTac(e.type("srcType") != null ? e.type("srcType") : e.type());
                 TacOperand.TacVar dst = ctx.freshVersion("new", t);
+                String typeName = t instanceof TacType.Pointer p
+                        ? String.valueOf(p.pointee()) : String.valueOf(t);
+                // R238: the constructor the expression names.  The
+                // sidecar puts the constructor invocation among the
+                // expression's arguments, because that is where clang
+                // puts it too.
+                AstNode ctorCall = null;
+                for (AstNode a : e.nodes("args")) {
+                    if ("Call".equals(a.kind()) && a.flag("ctor")) {
+                        ctorCall = a;
+                        break;
+                    }
+                }
+                if (ctorCall != null && objectsInMemory()) {
+                    // R238: the object is allocated first, and the
+                    // constructor runs on it - so the constructor's `this`
+                    // is the object the caller holds, and the
+                    // constructor's body is reachable code.
+                    emit(new TacInstruction.Alloc(dst, typeName, List.of()));
+                    call(ctorCall, dst);
+                    return dst;
+                }
                 List<TacOperand> ctorArgs = new ArrayList<>();
                 for (AstNode a : e.nodes("args")) {
                     TacOperand v = expression(a);
@@ -1643,8 +1859,6 @@ public final class ClangTranslator {
                         ctorArgs.add(v);
                     }
                 }
-                String typeName = t instanceof TacType.Pointer p
-                        ? String.valueOf(p.pointee()) : String.valueOf(t);
                 emit(new TacInstruction.Alloc(dst, typeName, ctorArgs));
                 return dst;
             }
@@ -1759,6 +1973,12 @@ public final class ClangTranslator {
         if (type == null) {
             type = types.toTac(e.type());
         }
+        // R238: a variable that names an object is the object's address;
+        // reading it reads what the object holds.
+        TacOperand objectAddr = objectAddress(name);
+        if (objectAddr != null) {
+            return ctx.load(objectAddr, type);
+        }
         String refKind = e.str("refKind", "var");
         if ("thisField".equals(refKind)) {
             // R236: a field of the enclosing class, read through
@@ -1806,79 +2026,214 @@ public final class ClangTranslator {
     }
 
     /**
-     * R236: the object the method being lowered belongs to.
-     *
-     * <p>It is a value of the class's own type, initialised with the
-     * constant zero: the TAC does not know what the caller put into the
-     * object, but the object is a real object, so its members are
-     * distinct from each other and a write to one of them is
-     * recorded.</p>
+     * R238: the object the method being lowered belongs to.
      *
      * <p>R237: a member function's object is its <em>receiver</em> - the
-     * one the caller passes - so the body reads the caller's object and
-     * not a fresh one.</p>
+     * one the caller passes.  R238: the receiver is the <em>address</em>
+     * of that object.  So a member of it is read and written through
+     * memory, and a write is visible to everyone who holds the same
+     * object - which is what an object is.</p>
      */
     private TacOperand thisObject() {
-        // R237: the rebuilt object wins over the receiver: a write to a
-        // field produces a new version of the object, and the reads
-        // that follow it have to see that version, not the receiver the
-        // caller passed.
-        if (thisObject != null) {
-            return thisObject;
-        }
         if (thisReceiver != null) {
             return thisReceiver;
         }
+        if (thisObject != null) {
+            return thisObject;
+        }
+        // A function that has no receiver but mentions `this` anyway
+        // gets an object of its own.
         TacType objectType = types.recordTypeOf(currentClass);
         if (objectType == null) {
             objectType = TacType.UNKNOWN;
         }
-        TacOperand.TacVar obj = ctx.freshVersion("this", objectType);
-        ctx.emitComment("this: the object of the method; its contents are not modelled");
-        emit(new TacInstruction.Assign(obj, new TacOperand.TacConst(0L, objectType)));
+        TacOperand.TacVar obj = ctx.alloca(objectType, "this", 0);
+        ctx.emitComment("this: the object of the method");
         thisObject = obj;
         return obj;
     }
 
     /**
-     * R236: read a member of the object the method belongs to.
+     * R238: the address of a member of an object.
+     *
+     * <p>The member sits at its ordinal inside the object, so the address
+     * is the object's address moved to that ordinal.  The ordinal is the
+     * same one the aggregate model used, so a field keeps its identity
+     * across the two shapes.</p>
+     *
+     * @param object    the address of the object the member belongs to
+     * @param field     the member's name
+     * @param fieldType the member's type
+     */
+    private TacOperand fieldAddress(TacOperand object, String field,
+                                     TacType fieldType) {
+        if (object == null) {
+            return null;
+        }
+        TacType objectType = object.type() == null ? TacType.UNKNOWN : object.type();
+        TacType aggregate = ClangTypeMapper.aggregateOf(objectType);
+        int ordinal;
+        if (aggregate instanceof TacType.Union) {
+            // R238: the members of a union share one address - that is
+            // what a union is.  The aggregate model had to give them
+            // separate slots, because a value has no addresses to share.
+            ordinal = 0;
+            ctx.emitComment("field " + field + ": a member of a union, at offset 0");
+        } else {
+            ordinal = types.fieldOrdinalOf(aggregate, field);
+            if (ordinal < 0 || org.fathom.tac.ir.FieldOrdinals.isSynthetic(ordinal)) {
+                // R238: the position of the member is unknown.  A
+                // synthetic ordinal is not an offset - it is a million
+                // elements into the object - so the member is read at
+                // offset 0.  That aliases member 0, but it never points
+                // outside the object.
+                ordinal = 0;
+                ctx.emitComment("field " + field
+                        + ": position unknown, using offset 0");
+            } else {
+                ctx.emitComment("field " + field + ": ordinal " + ordinal);
+            }
+        }
+        TacType pointerType = new TacType.Pointer(
+                fieldType == null ? TacType.UNKNOWN : fieldType);
+        return ctx.gep(object,
+                List.of(new TacOperand.TacConst((long) ordinal, TacType.UNKNOWN)),
+                pointerType);
+    }
+
+    /**
+     * R238: read a member of the object the method belongs to.
      *
      * @param name the member's name
      * @param type the member's type
      */
     private TacOperand readThisField(String name, TacType type) {
         TacOperand object = thisObject();
-        int ordinal = types.fieldOrdinalOf(types.recordTypeOf(currentClass), name);
         ctx.emitComment("field " + name + " of "
                 + (currentClass.isEmpty() ? "<unknown>" : currentClass)
-                + ": read through this (ordinal " + ordinal
-                + "; the contents of the object are not modelled)");
-        TacOperand.TacVar dst = ctx.freshVersion("field", type);
-        emit(new TacInstruction.ExtractValue(dst, object, List.of(ordinal)));
-        return dst;
+                + ": read through this");
+        TacOperand address = fieldAddress(object, name, type);
+        if (address == null) {
+            TacOperand.TacVar dst = ctx.freshVersion("field", type);
+            emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
+            return dst;
+        }
+        if (type instanceof TacType.Array) {
+            // R238: an array member decays to a pointer, so the
+            // expression is the address of the array.
+            return address;
+        }
+        return ctx.load(address, type);
     }
 
     /**
-     * R236: write a member of the object the method belongs to.
+     * R238: write a member of the object the method belongs to.
      *
-     * <p>The object is a local of the method, so the write produces a new
-     * version of it.  The rebuilt object keeps the name {@code this}, so
-     * the chain of versions reads as one object being updated.</p>
+     * <p>The write goes into the object's own memory, so it is visible
+     * through every other name of the same object.</p>
      */
     private boolean writeThisField(String name, TacOperand value) {
         TacOperand object = thisObject();
-        int ordinal = types.fieldOrdinalOf(types.recordTypeOf(currentClass), name);
-        TacType aggType = object.type() == null ? TacType.UNKNOWN : object.type();
+        TacType fieldType = value == null || value.type() == null
+                ? TacType.UNKNOWN : value.type();
         ctx.emitComment("field " + name + " of "
                 + (currentClass.isEmpty() ? "<unknown>" : currentClass)
-                + ": written through this (ordinal " + ordinal + ")");
-        TacOperand.TacVar rebuilt = ctx.freshVersion("this", aggType);
-        emit(new TacInstruction.InsertValue(rebuilt, object, value, List.of(ordinal)));
-        thisObject = rebuilt;
+                + ": written through this");
+        TacOperand address = fieldAddress(object, name, fieldType);
+        if (address == null) {
+            return false;
+        }
+        ctx.store(address, value);
         return true;
     }
 
+    /**
+     * R238: the address of the member a member expression names.
+     *
+     * <p>Both spellings reach the same place: in C++ an object <em>is</em>
+     * an address, so {@code obj.field} and {@code p-&gt;field} differ only
+     * in whether the base is the object or a pointer to it.</p>
+     */
+    private TacOperand memberAddress(AstNode e) {
+        AstNode baseNode = e.node("base");
+        if (baseNode == null) {
+            return null;
+        }
+        String field = e.str("name", "?");
+        TacType fieldType = types.toTac(e.type());
+        TacOperand base = memberBase(baseNode);
+        if (base == null) {
+            return null;
+        }
+        return fieldAddress(base, field, fieldType);
+    }
+
+    /**
+     * R238: the address a member is reached through.
+     *
+     * <p>An object variable is its own address.  A member of an object is
+     * reached through the object's address.  Anything else - a pointer, a
+     * temporary, the result of a call - is a value, and a value that is
+     * used as an object needs a slot to live at.</p>
+     */
+    private TacOperand memberBase(AstNode baseNode) {
+        if ("Member".equals(baseNode.kind())) {
+            return memberAddress(baseNode);
+        }
+        if ("Ref".equals(baseNode.kind())) {
+            TacOperand addr = objectAddress(baseNode.str("name", ""));
+            if (addr != null) {
+                return addr;
+            }
+            if ("thisField".equals(baseNode.str("refKind", ""))) {
+                // R238: a field of the enclosing class is the base of a
+                // member access, so the access goes through the *address*
+                // of the field.  Reading the field instead would copy it
+                // - and a write into the copy would never reach the
+                // object, which is how a nested member lost its writes.
+                return fieldAddress(thisObject(), baseNode.str("name", ""),
+                        types.toTac(baseNode.type()));
+            }
+        }
+        TacOperand value = expression(baseNode);
+        if (value == null) {
+            return null;
+        }
+        if (value.type() instanceof TacType.Pointer) {
+            return value;
+        }
+        TacType valueType = value.type() == null ? TacType.UNKNOWN : value.type();
+        TacOperand.TacVar slot = ctx.alloca(valueType, "object", 0);
+        ctx.store(slot, value);
+        return slot;
+    }
+
     private TacOperand memberAccess(AstNode e) {
+        if (!objectsInMemory()) {
+            return memberAccessAsValue(e);
+        }
+        String field = e.str("name", "?");
+        TacType type = types.toTac(e.type());
+        TacOperand address = memberAddress(e);
+        if (address == null) {
+            TacOperand.TacVar dst = ctx.freshVersion("field", type);
+            emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
+            return dst;
+        }
+        if (type instanceof TacType.Array) {
+            // R238: an array member decays to a pointer, so the
+            // expression is the address of the array - which is what
+            // makes it usable as the buffer of a call.
+            return address;
+        }
+        return ctx.load(address, type);
+    }
+
+    /**
+     * R238: a member of a <em>value</em> - the shape C uses, where a
+     * struct is a plain aggregate and copying it copies the bytes.
+     */
+    private TacOperand memberAccessAsValue(AstNode e) {
         AstNode baseNode = e.node("base");
         TacOperand owner = baseNode == null ? null : expression(baseNode);
         String field = e.str("name", "?");
@@ -1915,13 +2270,29 @@ public final class ClangTranslator {
     }
 
     private TacOperand call(AstNode e) {
+        return call(e, null);
+    }
+
+    /**
+     * R238: lower a call, with the receiver the caller supplies.
+     *
+     * <p>A constructor call reached through a {@code new} expression is
+     * made on the object that expression allocates, and the allocation
+     * happens first - so the receiver cannot be known when the call is
+     * reached the ordinary way.  The {@code new} lowering passes it in.</p>
+     *
+     * @param e              the call
+     * @param forcedReceiver the receiver to use, or {@code null} to work
+     *                       it out from the call itself
+     */
+    private TacOperand call(AstNode e, TacOperand forcedReceiver) {
         AstNode calleeNode = e.node("callee");
         TacOperand fn;
         // R237: the object a member call is made on.
-        TacOperand receiver = null;
+        TacOperand receiver = forcedReceiver;
         List<TacOperand> args = new ArrayList<>();
         for (AstNode a : e.nodes("args")) {
-            TacOperand v = expression(a);
+            TacOperand v = argumentValue(a);
             if (v != null) {
                 args.add(v);
             }
@@ -1957,7 +2328,10 @@ public final class ClangTranslator {
             // positions have to stay the ones the sink families expect —
             // so it travels in the call's own receiver channel (R237).
             AstNode baseNode = calleeNode.node("base");
-            TacOperand base = baseNode == null ? null : expression(baseNode);
+            // R238: the receiver is the object the call is made on, and
+            // an object is its address.
+            TacOperand base = baseNode == null ? null
+                    : (objectsInMemory() ? memberBase(baseNode) : expression(baseNode));
             receiver = receiverOf(base, calleeNode.flag("arrow"));
             String method = calleeNode.str("name", "?");
             String owner = calleeNode.str("owner", "");
@@ -1991,16 +2365,38 @@ public final class ClangTranslator {
     }
 
     /**
+     * R238: the value an argument contributes to a call.
+     *
+     * <p>An object is passed by address.  A by-value parameter copies it
+     * on the callee's side, so the callee still works on the same object
+     * the caller named - and a reference parameter works on it directly,
+     * which is what C++ says.</p>
+     */
+    private TacOperand argumentValue(AstNode a) {
+        if (objectsInMemory()) {
+            TacType objectType = objectTypeOf(types.toTac(a.type()));
+            if (objectType != null) {
+                return objectAddressOf(a, objectType);
+            }
+        }
+        return expression(a);
+    }
+
+    /**
      * R237: the object a member call is made on.
      *
      * <p>For {@code obj.m()} it is the value of {@code obj}; for
      * {@code p->m()} it is the object the pointer points at.</p>
+     *
+     * <p>R238: in C++ an object <em>is</em> an address, so both spellings
+     * end at the same place - the object itself, or the pointer that
+     * points at it.</p>
      */
     private TacOperand receiverOf(TacOperand base, boolean arrow) {
         if (base == null) {
             return null;
         }
-        if (!arrow) {
+        if (!arrow || objectsInMemory()) {
             return base;
         }
         TacType baseType = base.type();
@@ -2309,6 +2705,11 @@ public final class ClangTranslator {
             return new TacOperand.TacConst("&?", ptrType);
         }
         if ("Ref".equals(operandNode.kind())) {
+            // R238: the address of an object is the object's own address.
+            TacOperand addr = objectAddress(operandNode.str("name", ""));
+            if (addr != null) {
+                return addr;
+            }
             return new TacOperand.TacConst(
                     new TacOperand.AddressOf(operandNode.str("name", ""), ""), ptrType);
         }
@@ -2428,6 +2829,13 @@ public final class ClangTranslator {
                 return rhs;
             }
             String name = lhsNode.str("name", "?");
+            TacOperand objectAddr = objectAddress(name);
+            if (objectAddr != null) {
+                // R238: assigning to an object writes the whole object
+                // into its memory.
+                ctx.store(objectAddr, rhs);
+                return rhs;
+            }
             TacOperand.TacVar dst = ctx.freshVersion(name, type);
             emit(new TacInstruction.Assign(dst, rhs));
             return dst;
@@ -2460,6 +2868,15 @@ public final class ClangTranslator {
             return writeThisField(lhsNode.str("name", "?"), value);
         }
         if ("Member".equals(lhsNode.kind())) {
+            if (objectsInMemory()) {
+                // R238: the member is written into the object's memory.
+                TacOperand address = memberAddress(lhsNode);
+                if (address == null) {
+                    return false;
+                }
+                ctx.store(address, value);
+                return true;
+            }
             AstNode baseNode = lhsNode.node("base");
             TacOperand owner = baseNode == null ? null : expression(baseNode);
             String field = lhsNode.str("name", "?");
@@ -2539,6 +2956,18 @@ public final class ClangTranslator {
             return ctx.load(elemPtr, type);
         }
         if ("Member".equals(lhsNode.kind())) {
+            if (objectsInMemory()) {
+                // R238: the member is read out of the object's memory.
+                TacOperand address = memberAddress(lhsNode);
+                if (address == null) {
+                    return null;
+                }
+                if (type instanceof TacType.Array) {
+                    // An array member decays to a pointer.
+                    return address;
+                }
+                return ctx.load(address, type);
+            }
             AstNode baseNode = lhsNode.node("base");
             TacOperand owner = baseNode == null ? null : expression(baseNode);
             String field = lhsNode.str("name", "?");

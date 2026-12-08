@@ -64,14 +64,17 @@ public final class TacProgram implements Serializable {
      * change invalidates the cache instead of mixing two IR versions in
      * one scan.</p>
      *
-     * <p>R237: a {@code Call} can carry a receiver - the object a C++
-     * member call is made on - so the meaning of a call changed again.
-     * The version follows.</p>
+     * <p>R238: a C++ object lives in memory.  Members are reached with
+     * a GEP and read or written with a load or a store, a constructor
+     * runs on the address of the object it constructs, and the address
+     * of a local object is its own name.  The meaning of a member
+     * access, of a call with a receiver, and of an allocation changed,
+     * so the version follows.</p>
      *
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
      */
-    public static final String IR_VERSION = "r237";
+    public static final String IR_VERSION = "r238";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

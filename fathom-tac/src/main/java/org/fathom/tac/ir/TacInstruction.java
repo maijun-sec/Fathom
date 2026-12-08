@@ -143,7 +143,7 @@ public sealed interface TacInstruction extends java.io.Serializable
             StringBuilder sb = new StringBuilder();
             sb.append(target).append(" = gep ").append(base);
             for (TacOperand idx : indices) sb.append(", ").append(idx);
-            return sb.append(']').toString();
+            return sb.toString();
         }
     }
 

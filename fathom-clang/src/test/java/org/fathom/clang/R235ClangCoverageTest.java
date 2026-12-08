@@ -37,6 +37,7 @@ import org.fathom.clang.sidecar.ClangPython;
 import org.fathom.clang.sidecar.ClangRequest;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 
 /**
@@ -138,18 +139,24 @@ class R235ClangCoverageTest {
     }
 
     @Test
-    void theMembersOfAUnionDoNotAlias() throws Exception {
+    void theMembersOfAUnionShareOneAddress() throws Exception {
+        // R238: a union's members share one address - that is what a
+        // union is.  The aggregate model could not say that (a value has
+        // no addresses to share), so it gave every member a slot of its
+        // own; the object model puts them all at offset 0.
         TacProgram program = build(
                 "union U { int i; float f; };\n"
                 + "int feat(union U u) {\n"
                 + "  return (u.i == 1) + (u.f == 1.0f);\n"
                 + "}\n", "c++98");
-        List<Integer> ordinals = instructions(program).stream()
-                .filter(TacInstruction.ExtractValue.class::isInstance)
-                .map(i -> ((TacInstruction.ExtractValue) i).indices().get(0))
+        List<Integer> offsets = instructions(program).stream()
+                .filter(TacInstruction.GetElementPtr.class::isInstance)
+                .map(i -> ((TacInstruction.GetElementPtr) i).indices().get(0))
+                .map(o -> ((TacOperand.TacConst) o).value() instanceof Long l
+                        ? l.intValue() : -1)
                 .distinct()
                 .toList();
-        assertTrue(ordinals.size() >= 2,
-                "the members of the union alias each other: " + ordinals);
+        assertEquals(List.of(0), offsets,
+                "the members of the union do not share one address: " + offsets);
     }
 }

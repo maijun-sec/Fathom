@@ -250,6 +250,22 @@ public class UninitializedReadChecker extends DfaChecker {
             baseCases.add(receiver.name());
         }
 
+        // R238: the objects that `new` allocated.  A member call on one
+        // of them is the constructor, and the constructor is what fills
+        // the object in - so a member of it is not an uninitialised
+        // read.  Without this, every read of a member of a freshly
+        // allocated object was reported as a read of an uninitialised
+        // object, because the object lives in memory now and the read
+        // goes through it.
+        Set<String> allocated = new HashSet<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Alloc al) {
+                    allocated.add(((TacOperand.TacVar) al.target()).name());
+                }
+            }
+        }
+
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 // Definition map: the first instruction that targets a
@@ -286,6 +302,15 @@ public class UninitializedReadChecker extends DfaChecker {
                     if (matchesAnyPrefix(callee, alloc) || isOutputBufferSource(callee)) {
                         baseCases.add(dst.name());
                     }
+                }
+                // R238: a member call works on the object the receiver
+                // names.  When that object is one `new` allocated, the
+                // call is the constructor - and the constructor is what
+                // initialises the object.
+                if (ins instanceof TacInstruction.Call c
+                        && c.receiver() instanceof TacOperand.TacVar rv
+                        && allocated.contains(rv.name())) {
+                    baseCases.add(rv.name());
                 }
                 // Cast / Assign: a constant initialiser, or a value
                 // derived from another variable.
