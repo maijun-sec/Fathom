@@ -46,6 +46,7 @@ import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
+import org.fathom.tac.translate.TacBuilderContext;
 
 /**
  * R618 — the C/C++ syntax coverage matrix.
@@ -581,38 +582,20 @@ public final class R618FeatureMatrix {
      * True when a marker says that a construct was <em>not</em> fully
      * lowered.
      *
-     * <p>The translators emit two kinds of comment.  The informational
-     * ones describe what the translator did ("function f entry
-     * (qualified=...)", "field v: ordinal 2", "R132-loop: ..."), and the
-     * degradation ones say that something was lost ("unhandled
-     * expression", "unknown binary op", "placeholder constant",
-     * "ordinal unresolved").  Only the second kind must fail the
-     * coverage gate — otherwise every lowered function would look
-     * degraded.</p>
+     * <p>R247: the translator says so itself.  A comment that reports a
+     * loss carries the {@link TacBuilderContext#DEGRADED} prefix, so the
+     * matrix does not have to guess what a comment means by reading it.
+     * The guess was the weak link: the comment texts interpolate the
+     * source's own names, and a name may contain any word — a method
+     * called {@code unhandled_exception} used to make its own entry
+     * comment look like a report of a loss, and the coverage gate then
+     * failed on a construct that was fully lowered.</p>
      *
-     * <p>R618 sharpened the split.  A marker that says the construct was
-     * <em>translated but approximated</em> — a member read through
-     * {@code this}, a template whose instantiations are not analysed, a
-     * field whose ordinal is unknown, a range-based {@code for} lowered
-     * into a counted loop — is <em>not</em> a syntax gap: the syntax was
-     * understood.  Those are reported separately by
-     * {@link #isValueLimit(String)}, because they are a question of the
-     * value model, not of the syntax coverage.</p>
+     * <p>Only the comment decides.  The function's name is source text
+     * and says nothing about the construct.</p>
      */
     public static boolean isDegradation(String marker) {
-        String m = marker.toLowerCase(Locale.ROOT);
-        // "compound assignment PLUS_ASSIGN lowered via PLUS" is a correct
-        // lowering — `a += b` becomes `a = a + b` — and must not count as
-        // a degradation, or every function with a compound assignment
-        // would look degraded.
-        if (m.contains("lowered via")) {
-            return false;
-        }
-        // Something of the construct was not translated at all.
-        return m.contains("unhandled") || m.contains("unknown ")
-                || m.contains("not supported") || m.contains("not expanded")
-                || m.contains("declined") || m.contains("placeholder")
-                || m.contains("cannot") || m.contains("not resolved");
+        return commentBody(marker).startsWith(TacBuilderContext.DEGRADED);
     }
 
     /**
@@ -621,22 +604,27 @@ public final class R618FeatureMatrix {
      *
      * <p>These are limits of the value model, not of the syntax
      * coverage: the construct was parsed and lowered, but the value it
-     * carries is unknown (a member read through {@code this}, a field
-     * whose ordinal could not be resolved, a template instantiation that
-     * libclang does not expose) or the lowering is an approximation (a
-     * range-based {@code for} turned into a counted loop, a lambda turned
-     * into a nested function).</p>
+     * carries is unknown (a field whose ordinal could not be resolved, a
+     * template instantiation that libclang does not expose) or the
+     * lowering is an approximation (a range-based {@code for} turned
+     * into a counted loop, a lambda turned into a nested function).  The
+     * translator marks them with the {@link TacBuilderContext#LIMITED}
+     * prefix, so they are told apart from a loss the same way.</p>
      */
     public static boolean isValueLimit(String marker) {
-        String m = marker.toLowerCase(Locale.ROOT);
-        if (isDegradation(m)) {
-            return false;
-        }
-        return m.contains("ordinal unresolved") || m.contains("not modelled")
-                || m.contains("not evaluated") || m.contains("rawsig-hack")
-                || m.contains("only the pattern body is analysed")
-                || m.contains("lowered as") || m.contains("lowered to")
-                || m.contains("defaulting to true");
+        return commentBody(marker).startsWith(TacBuilderContext.LIMITED);
+    }
+
+    /**
+     * The comment a marker carries: the part after the function name.
+     *
+     * <p>A marker is the function's name, a colon and the comment the
+     * translator emitted, so the comment is what follows the first
+     * {@code ": "}.  A function's name cannot contain one.</p>
+     */
+    public static String commentBody(String marker) {
+        int i = marker.indexOf(": ");
+        return i < 0 ? marker : marker.substring(i + 2);
     }
 
     /** A human-readable summary per standard level. */

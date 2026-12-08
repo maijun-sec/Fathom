@@ -87,6 +87,15 @@ fathom-clang/src/test/resources/org/fathom/clang/features2/
   「值还没建好」的时候也失败，从而失去意义。Clang 侧有 33 个特性带取值限制，
   它们的语法覆盖是完整的。
 
+**R247 起，这两类由翻译器自己声明，不再由矩阵读散文来猜。**
+注释文本带一个固定前缀：`degraded: ` 表示「有一部分没翻译下来」，
+`limited: ` 表示「翻译了，但值是近似」。矩阵只认这两个前缀。
+原因是散文判据会被源码里的名字骗到：一个叫 `unhandled_exception` 的方法，
+它自己的入口注释 `function unhandled_exception entry (...)` 会被
+「包含 unhandled 就当降级」的规则判成降级，于是门禁在一个**完整翻译了**的构造上变红。
+前缀由 `TacBuilderContext.emitDegradation` / `emitLimit` 统一加上，
+两个后端共用同一套发射点。
+
 ---
 
 ## 4. 本轮修掉的缺口（逐项，含根因）

@@ -201,7 +201,7 @@ public final class DeclSpecTranslator {
             if (rawSig != null) ctx.recordDeclaredType(rawSig.trim(), placeholder);
             return placeholder;
         }
-        ctx.emitComment("unhandled decl-spec: " + spec.getClass().getSimpleName());
+        ctx.emitDegradation("unhandled decl-spec: " + spec.getClass().getSimpleName());
         return TacType.UNKNOWN;
     }
 
@@ -286,7 +286,7 @@ public final class DeclSpecTranslator {
             case IASTSimpleDeclSpecifier.t_int128:      return new TacType.Primitive(TacType.PrimitiveKind.INT128,16);
             case IASTSimpleDeclSpecifier.t_float128:    return new TacType.Primitive(TacType.PrimitiveKind.FLOAT128,16);
             default:
-                ctx.emitComment("simple decl-spec code " + code + " -> UNKNOWN");
+                ctx.emitLimit("simple decl-spec code " + code + " -> UNKNOWN");
                 return TacType.UNKNOWN;
         }
     }
@@ -423,7 +423,7 @@ public final class DeclSpecTranslator {
         // ICPPASTDecltypeSpecifier exposes getDecltypeExpression() which is the
         // unevaluated operand expression. We do not try to fold it here;
         // the type is left as UNKNOWN for downstream passes to handle.
-        ctx.emitComment("decltype: operand expression not evaluated");
+        ctx.emitLimit("decltype: operand expression not evaluated");
         return TacType.UNKNOWN;
     }
 

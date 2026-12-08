@@ -41,6 +41,7 @@ import org.fathom.clang.sidecar.ClangRequest;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.printer.TacPrinter;
+import org.fathom.tac.translate.TacBuilderContext;
 
 /**
  * R609: the gate for "every language construct reaches the TAC".
@@ -188,7 +189,15 @@ class ClangFeatureCoverageTest {
         return names;
     }
 
-    /** The lines that carry an {@code unhandled ...} marker. */
+    /**
+     * The lines that report that a construct was not lowered.
+     *
+     * <p>R247: the translator marks the comment itself, so this test does
+     * not read the text for the word "unhandled".  A name in the source
+     * may contain that word - a method called {@code unhandled_exception}
+     * would then be reported as a construct the backend did not
+     * understand, although it understood it perfectly well.</p>
+     */
     private static List<String> unhandledLines(TacProgram program) {
         List<String> out = new ArrayList<>();
         String[] lines = new TacPrinter().format(program).split("\\R");
@@ -197,7 +206,7 @@ class ClangFeatureCoverageTest {
             if (line.startsWith("function ")) {
                 fn = line.substring("function ".length()).split("\\s")[0];
             }
-            if (line.contains("unhandled")) {
+            if (line.startsWith("// " + TacBuilderContext.DEGRADED)) {
                 out.add(fn + ": " + line.trim());
             }
         }

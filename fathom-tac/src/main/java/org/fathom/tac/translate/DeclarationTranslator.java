@@ -128,7 +128,7 @@ public final class DeclarationTranslator {
             return;
         }
 
-        ctx.emitComment("unhandled declaration: " + decl.getClass().getSimpleName());
+        ctx.emitDegradation("unhandled declaration: " + decl.getClass().getSimpleName());
     }
 
     // ====================================================================
@@ -568,7 +568,7 @@ public final class DeclarationTranslator {
                         ctx.emit(new TacInstruction.Assign(
                                 v0,
                                 new TacOperand.TacConst(info.initRhs(), fpType)));
-                        ctx.emitComment("rawSig-hack: funcptr "
+                        ctx.emitLimit("rawSig-hack: funcptr "
                                 + name + " = " + info.initRhs());
                     } else {
                         // File-scope: register as global so downstream
@@ -580,7 +580,7 @@ public final class DeclarationTranslator {
                         ctx.recordGlobalLocation(name, dtor);
                         ctx.recordVariableLocation(g0, dtor);
                         ctx.recordDeclaredType(name, fpType);
-                        ctx.emitComment("rawSig-hack (file-scope, init='"
+                        ctx.emitLimit("rawSig-hack (file-scope, init='"
                                 + info.initRhs() + "' deferred): " + name);
                     }
                     continue;
@@ -766,7 +766,7 @@ public final class DeclarationTranslator {
             // Record a comment + skip the side-table entry; the
             // placeholder TacVars are still emitted so the
             // pre-R134 baseline is preserved.
-            ctx.emitComment("enum " + name + " declined: " + bad.getMessage());
+            ctx.emitDegradation("enum " + name + " declined: " + bad.getMessage());
             return;
         }
         // Emit the original placeholder TacVars + Assigns so the

@@ -148,7 +148,7 @@ public final class ExpressionTranslator {
         else if (expr instanceof ICPPASTPackExpansionExpression pe) result = translatePackExpansion(pe);
         else if (expr instanceof ICPPASTSimpleTypeConstructorExpression ctor) result = translateCtor(ctor);
         else {
-            ctx.emitComment("unhandled expression type: " + expr.getClass().getSimpleName());
+            ctx.emitDegradation("unhandled expression type: " + expr.getClass().getSimpleName());
             TacOperand.TacVar tmp = ctx.freshVersion("unhandled",
                     typeMapper.fromCDTType(expr.getExpressionType()));
             ctx.emit(new TacInstruction.Assign(tmp,
@@ -351,7 +351,7 @@ public final class ExpressionTranslator {
             ctx.emit(new TacInstruction.Call(dst,
                     new TacOperand.TacConst("op#" + op, null),
                     List.of(l, r)));
-            ctx.emitComment("unknown binary op: " + op);
+            ctx.emitDegradation("unknown binary op: " + op);
             return dst;
         }
         // R108: const-fold when both operands are numeric TacConsts.
@@ -537,9 +537,9 @@ public final class ExpressionTranslator {
             int index = typeMapper.resolvedFieldOrdinal(ownerType, field);
             if (index < 0) {
                 index = 0;
-                ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+                ctx.emitLimit("field " + field + ": ordinal unresolved, using 0");
             } else if (FieldOrdinals.isSynthetic(index)) {
-                ctx.emitComment("field " + field + ": ordinal unresolved, using synthetic "
+                ctx.emitLimit("field " + field + ": ordinal unresolved, using synthetic "
                         + index);
             } else {
                 ctx.emitComment("field " + field + ": ordinal " + index);
@@ -713,7 +713,7 @@ public final class ExpressionTranslator {
             // enclosing condition was always false, so the null
             // deref inside the `&` branch was unreachable).
             // The Juliet CWE476 binary_if series exposed this.
-            ctx.emitComment("unknown unary op " + op
+            ctx.emitDegradation("unknown unary op " + op
                     + " lowered to constant 0 (v1.2.5)");
             return new TacOperand.TacConst(0L, type);
         }
@@ -767,7 +767,7 @@ public final class ExpressionTranslator {
         if (tacOp == UnaryOperator.NOEXCEPT
                 || tacOp == UnaryOperator.LABEL_REF
                 || tacOp == UnaryOperator.INTEGER_PACK) {
-            ctx.emitComment("unary " + tacOp + " lowered to constant 0");
+            ctx.emitLimit("unary " + tacOp + " lowered to constant 0");
             return new TacOperand.TacConst(0L, type);
         }
 
@@ -967,9 +967,9 @@ public final class ExpressionTranslator {
         int index = typeMapper.resolvedFieldOrdinal(ownerType, field);
         if (index < 0) {
             index = 0;
-            ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+            ctx.emitLimit("field " + field + ": ordinal unresolved, using 0");
         } else if (FieldOrdinals.isSynthetic(index)) {
-            ctx.emitComment("field " + field + ": ordinal unresolved, using synthetic "
+            ctx.emitLimit("field " + field + ": ordinal unresolved, using synthetic "
                     + index);
         } else {
             ctx.emitComment("field " + field + ": ordinal " + index);
@@ -1037,7 +1037,7 @@ public final class ExpressionTranslator {
     // ----------------------------------------------------- typeid, etc.
 
     private TacOperand translateTypeId(IASTTypeIdExpression tid) {
-        ctx.emitComment("typeid(...) placeholder constant");
+        ctx.emitDegradation("typeid(...) placeholder constant");
         return new TacOperand.TacConst("typeid", typeMapper.fromCDTType(tid.getExpressionType()));
     }
 
@@ -1354,7 +1354,7 @@ public final class ExpressionTranslator {
     // -------------------------------------------------------- lambda --
 
     private TacOperand translateLambda(ICPPASTLambdaExpression lam) {
-        ctx.emitComment("lambda body lowered as nested function: " + lam.getRawSignature());
+        ctx.emitLimit("lambda body lowered as nested function: " + lam.getRawSignature());
         return new TacOperand.TacConst("lambda#" + System.nanoTime(),
                 typeMapper.fromCDTType(lam.getExpressionType()));
     }
@@ -1385,7 +1385,7 @@ public final class ExpressionTranslator {
     // ---------------------------------------------- pack expansion ---
 
     private TacOperand translatePackExpansion(ICPPASTPackExpansionExpression pe) {
-        ctx.emitComment("pack expansion lowered as single value");
+        ctx.emitLimit("pack expansion lowered as single value");
         TacOperand v = translate(pe.getPattern());
         TacOperand.TacVar dst = ctx.freshVersion("pack", typeMapper.fromCDTType(pe.getExpressionType()));
         ctx.emit(new TacInstruction.Assign(dst, v));

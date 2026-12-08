@@ -91,7 +91,7 @@ public final class InitializerTranslator {
             applyDesignated(target, di, varName);
             return;
         }
-        ctx.emitComment("unhandled init: " + init.getClass().getSimpleName());
+        ctx.emitDegradation("unhandled init: " + init.getClass().getSimpleName());
     }
 
     private TacOperand translateClause(IASTInitializerClause clause) {
@@ -166,7 +166,7 @@ public final class InitializerTranslator {
             } else if (c instanceof IASTInitializer nested) {
                 apply(target, nested, varName + "_" + i);
             } else {
-                ctx.emitComment("unhandled init-list clause: " + c.getClass().getSimpleName());
+                ctx.emitDegradation("unhandled init-list clause: " + c.getClass().getSimpleName());
             }
         }
     }

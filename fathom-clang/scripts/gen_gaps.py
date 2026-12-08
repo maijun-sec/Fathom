@@ -56,6 +56,12 @@ DEFAULT_OUT = os.path.abspath(os.path.join(
     HERE, '..', 'src', 'test', 'resources', 'org', 'fathom', 'clang',
     'features2', 'gaps.tsv'))
 
+# The severity prefixes the translators put on their comments.  They are
+# the same constants as ``TacBuilderContext.DEGRADED`` and
+# ``TacBuilderContext.LIMITED``.
+DEGRADED = 'degraded: '
+LIMITED = 'limited: '
+
 # The Clang gaps, with the reason each one was measured.
 CLANG_REASON = {
     'C23.CONSTEXPR':
@@ -86,19 +92,44 @@ CLANG_REASON = {
 }
 
 
+def comment_body(marker):
+    """The comment a marker carries: the part after the function name.
+
+    A marker is the function's name, a colon and the comment the
+    translator emitted.  Only the comment says what the marker means —
+    the function's name is source text.
+    """
+    i = marker.find(': ')
+    return marker[i + 2:] if i >= 0 else marker
+
+
 def is_degradation(marker):
     """True when the marker says a construct was not fully lowered.
 
-    Kept in step with ``R618FeatureMatrix.isDegradation``.
+    Kept in step with ``R618FeatureMatrix.isDegradation``.  The
+    translator marks the comment itself (R247), so the judgement does
+    not read prose: a source name may contain any word, and a method
+    called ``unhandled_exception`` used to make its own entry comment
+    look like a report of a loss.
     """
-    m = marker.lower()
-    if 'lowered via' in m:
-        return False
-    for k in ('unhandled', 'unknown ', 'not supported', 'not expanded',
-              'declined', 'placeholder', 'cannot', 'not resolved'):
-        if k in m:
-            return True
-    return False
+    return comment_body(marker).startswith(DEGRADED)
+
+
+def without_severity(marker):
+    """The marker without the severity prefix the translator put on it.
+
+    The gap list says in words that a part of the construct was not
+    lowered, so the prefix would only repeat it.
+    """
+    i = marker.find(': ')
+    if i < 0:
+        return marker
+    body = marker[i + 2:]
+    for prefix in (DEGRADED, LIMITED):
+        if body.startswith(prefix):
+            body = body[len(prefix):]
+            break
+    return marker[:i + 2] + body
 
 
 def read_matrix(path):
@@ -197,7 +228,8 @@ def build_rows(matrix, detail):
                 tier = 'weak'
                 reason = ("the construct is translated, but a part of it is "
                           "not lowered: "
-                          + (markers[0] if markers else 'no marker'))
+                          + (without_severity(markers[0]) if markers
+                             else 'no marker'))
             rows.append((fid, side, tier, reason))
     rows.sort(key=lambda r: (r[1], r[0]))
     return rows

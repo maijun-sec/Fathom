@@ -1865,7 +1865,50 @@ public final class TacBuilderContext {
 
     public void emitNop() { emit(new TacInstruction.Nop()); }
 
+    /**
+     * The prefix a comment carries when the translator dropped part of a
+     * construct: something in the source was not translated at all.
+     *
+     * <p>The severity lives in the text on purpose.  A TAC text file is
+     * the artefact a reader looks at, and a reader has to be able to see
+     * that a line is a report of a loss rather than a note about what the
+     * translator did.  It also keeps the channel lossless: a comment read
+     * back from a TAC text file still says what it is.</p>
+     */
+    public static final String DEGRADED = "degraded: ";
+
+    /**
+     * The prefix a comment carries when the construct was translated but
+     * the value it carries is an approximation.
+     */
+    public static final String LIMITED = "limited: ";
+
+    /**
+     * A comment that only describes what the translator did.
+     *
+     * @param text the comment
+     */
     public void emitComment(String text) { emit(new TacInstruction.Comment(text)); }
+
+    /**
+     * A comment that reports that part of a construct was not lowered.
+     *
+     * <p>Use this for every construct the translator did not understand,
+     * could not model, or replaced with a placeholder.  The coverage
+     * matrix asks the TAC which comments say that, so a note that hides
+     * a loss is a loss the gate cannot see.</p>
+     *
+     * @param text the comment
+     */
+    public void emitDegradation(String text) { emitComment(DEGRADED + text); }
+
+    /**
+     * A comment that reports that the construct was translated but its
+     * value is an approximation.
+     *
+     * @param text the comment
+     */
+    public void emitLimit(String text) { emitComment(LIMITED + text); }
 
     private static final class Scope {
         final Map<String, Integer> bindings = new HashMap<>();

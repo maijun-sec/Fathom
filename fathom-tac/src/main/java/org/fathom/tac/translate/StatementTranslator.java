@@ -125,7 +125,7 @@ public final class StatementTranslator {
             if (stmt instanceof ICPPASTTryBlockStatement tryB)     { translateTryBlock(tryB);   return; }
             if (stmt instanceof ICPPASTCatchHandler)               { /* handled by try */ return; }
 
-            ctx.emitComment("unhandled statement: " + stmt.getClass().getSimpleName());
+            ctx.emitDegradation("unhandled statement: " + stmt.getClass().getSimpleName());
         } finally {
             ctx.popAstNode();
         }
@@ -163,7 +163,7 @@ public final class StatementTranslator {
     private void translateIf(IASTIfStatement ifs) {
         TacOperand cond = expressions.translate(ifs.getConditionExpression());
         if (cond == null) {
-            ctx.emitComment("if: condition could not be translated; defaulting to true");
+            ctx.emitLimit("if: condition could not be translated; defaulting to true");
             cond = new TacOperand.TacConst(1L, null);
         }
         String thenLabel  = ctx.newLabel("if_then");
@@ -643,7 +643,7 @@ public final class StatementTranslator {
             TacOperand step) { }
 
     private void translateRangeFor(ICPPASTRangeBasedForStatement rbf) {
-        ctx.emitComment("range-based for: lowered as a loop whose trip count is not modelled");
+        ctx.emitLimit("range-based for: lowered as a loop whose trip count is not modelled");
         String testLabel = ctx.newLabel("rfor_test");
         String bodyLabel = ctx.newLabel("rfor_body");
         String stepLabel = ctx.newLabel("rfor_step");

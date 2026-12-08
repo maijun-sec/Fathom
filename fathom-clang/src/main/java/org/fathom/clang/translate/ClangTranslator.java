@@ -647,7 +647,7 @@ public final class ClangTranslator {
                     + " (qualified=" + qualified
                     + ", mangled=" + f.mangledName() + ")");
             if (note != null) {
-                ctx.emitComment(note);
+                ctx.emitLimit(note);
             }
             constructorInitialisers(fn);
             memberInitialisers(fn);
@@ -1129,12 +1129,12 @@ public final class ClangTranslator {
             case "UnknownStmt":
                 // R618: name the Clang cursor kind that fell through, so
                 // the coverage matrix says *which* construct was lost.
-                ctx.emitComment("unhandled statement: ckind="
+                ctx.emitDegradation("unhandled statement: ckind="
                         + s.str("ckind", "?")
                         + (s.has("note") ? " note=" + s.str("note", "") : ""));
                 return;
             default:
-                ctx.emitComment("unhandled statement kind " + s.kind());
+                ctx.emitDegradation("unhandled statement kind " + s.kind());
         }
     }
 
@@ -1250,7 +1250,7 @@ public final class ClangTranslator {
                     }
                     int ord = types.fieldOrdinalOf(aggregate, field);
                     if (ord < 0) {
-                        ctx.emitComment("designated initialiser names an unknown field: " + field);
+                        ctx.emitDegradation("designated initialiser names an unknown field: " + field);
                         continue;
                     }
                     TacType fieldType = ord < fieldTypes.size()
@@ -1404,7 +1404,7 @@ public final class ClangTranslator {
             }
             int ordinal = types.fieldOrdinalOf(aggregate, field);
             if (ordinal < 0) {
-                ctx.emitComment("initializer names an unknown field: " + field);
+                ctx.emitDegradation("initializer names an unknown field: " + field);
                 continue;
             }
             TacType fieldType = ordinal < fieldTypes.size()
@@ -2328,25 +2328,25 @@ public final class ClangTranslator {
                 // expression without children.  Its value is not exposed,
                 // but the construct itself was understood, so this is an
                 // unknown value and not a lost construct.
-                ctx.emitComment("compiler-inserted value lowered to an opaque constant");
+                ctx.emitLimit("compiler-inserted value lowered to an opaque constant");
                 return new TacOperand.TacConst(0L, TacType.UNKNOWN);
             case "Requires":
                 // R618: a requires-expression states a constraint.  The
                 // compiler checked it before the translation unit
                 // compiled, and the TAC has no notion of constraints.
-                ctx.emitComment("requires-expression lowered to the constant true");
+                ctx.emitLimit("requires-expression lowered to the constant true");
                 return new TacOperand.TacConst(1L, TacType.UNKNOWN);
             case "Unknown":
                 // R618: name the Clang cursor kind that fell through, so
                 // the coverage matrix says *which* construct was lost
                 // instead of only that something was.
-                ctx.emitComment("unhandled expression: ckind="
+                ctx.emitDegradation("unhandled expression: ckind="
                         + e.str("ckind", "?")
                         + (e.has("text") ? " text=" + e.str("text", "") : "")
                         + (e.has("note") ? " note=" + e.str("note", "") : ""));
                 return new TacOperand.TacConst(0L, TacType.UNKNOWN);
             default:
-                ctx.emitComment("unhandled expression kind " + e.kind());
+                ctx.emitDegradation("unhandled expression kind " + e.kind());
                 return new TacOperand.TacConst(0L, TacType.UNKNOWN);
         }
     }
@@ -2472,7 +2472,7 @@ public final class ClangTranslator {
                 // offset 0.  That aliases member 0, but it never points
                 // outside the object.
                 ordinal = 0;
-                ctx.emitComment("field " + field
+                ctx.emitLimit("field " + field
                         + ": position unknown, using offset 0");
             } else {
                 ctx.emitComment("field " + field + ": ordinal " + ordinal);
@@ -2637,9 +2637,9 @@ public final class ClangTranslator {
                 ClangTypeMapper.aggregateOf(ownerType), field);
         if (index < 0) {
             index = 0;
-            ctx.emitComment("field " + field + ": ordinal unresolved, using 0");
+            ctx.emitLimit("field " + field + ": ordinal unresolved, using 0");
         } else if (org.fathom.tac.ir.FieldOrdinals.isSynthetic(index)) {
-            ctx.emitComment("field " + field + ": ordinal unresolved, using synthetic "
+            ctx.emitLimit("field " + field + ": ordinal unresolved, using synthetic "
                     + index);
         } else {
             ctx.emitComment("field " + field + ": ordinal " + index);
@@ -2725,7 +2725,7 @@ public final class ClangTranslator {
                 // the object has.  The TAC names the method statically,
                 // and the overriding implementation is not part of the
                 // call.
-                ctx.emitComment("virtual call " + method
+                ctx.emitLimit("virtual call " + method
                         + (owner.isEmpty() ? "" : " of " + owner)
                         + ": dispatched on the dynamic type, which the TAC"
                         + " does not resolve");
@@ -2989,7 +2989,7 @@ public final class ClangTranslator {
         if (e.flag("synth") && op.isEmpty()) {
             TacOperand operand = operandNode == null
                     ? null : expression(operandNode);
-            ctx.emitComment("synthesised unary operator lowered to its operand");
+            ctx.emitLimit("synthesised unary operator lowered to its operand");
             return operand == null
                     ? new TacOperand.TacConst(0L, TacType.UNKNOWN) : operand;
         }
@@ -3032,7 +3032,7 @@ public final class ClangTranslator {
             operand = new TacOperand.TacConst(0L, TacType.UNKNOWN);
         }
         if (tacOp == null) {
-            ctx.emitComment("unknown unary operator " + op);
+            ctx.emitDegradation("unknown unary operator " + op);
             return operand;
         }
         // A dereference is a memory read: it must become a Load, like

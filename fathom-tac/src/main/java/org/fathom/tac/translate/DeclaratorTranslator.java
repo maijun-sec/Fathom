@@ -89,10 +89,10 @@ public final class DeclaratorTranslator {
             } else if (op instanceof ICPPASTReferenceOperator) {
                 t = new TacType.Reference(t);
             } else if (op instanceof ICPPASTPointerToMember) {
-                ctx.emitComment("pointer-to-member owner type not resolved");
+                ctx.emitDegradation("pointer-to-member owner type not resolved");
                 t = new TacType.MemberPointer(TacType.UNKNOWN, t);
             } else {
-                ctx.emitComment("unknown pointer-operator: " + op.getClass().getSimpleName());
+                ctx.emitDegradation("unknown pointer-operator: " + op.getClass().getSimpleName());
             }
         }
         if (d instanceof IASTArrayDeclarator ad) {
