@@ -33,6 +33,7 @@ import org.fathom.clang.ast.AstTranslationUnit;
 import org.fathom.tac.ir.BinaryOperator;
 import org.fathom.tac.ir.LoopInfo;
 import org.fathom.tac.ir.SourceLocation;
+import org.fathom.tac.ir.SourceLanguage;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
@@ -139,6 +140,13 @@ public final class ClangTranslator {
         ctx.resetClassFieldAssignments();
 
         ClangTranslator t = new ClangTranslator(ctx, types, tu.file());
+
+        // The language of the translation unit.  C and C++ are two
+        // languages, not one language with a flag: the same construct
+        // means different things in the two, and a checker that does
+        // not know which one it is looking at produces findings that
+        // are wrong in one of them (see SourceLanguage).
+        ctx.program().setLanguage(SourceLanguage.fromId(tu.language()));
 
         for (AstTranslationUnit.Diagnostic d : tu.diagnostics()) {
             // R613: a diagnostic from a system header is the build

@@ -70,6 +70,20 @@ public final class CompilationDatabase {
         public String output;
 
         /**
+         * The compiler the build actually used.
+         *
+         * <p>An <b>extension</b> field: the JSON Compilation Database
+         * specification does not define it, and a consumer that does
+         * know it ignores it.  It is written by the compile-command
+         * capture tool when it translates a build's commands into clang
+         * commands, because the translation replaces the compiler with
+         * clang &mdash; and the original compiler is the only thing
+         * that knows which target the build was for.</p>
+         */
+        @SerializedName(value = "compiler")
+        public String compiler;
+
+        /**
          * Lazily resolved absolute source path.
          * {@link CompilationDatabaseLoader#toScannerInfo} depends on it
          * being non-null and absolute;

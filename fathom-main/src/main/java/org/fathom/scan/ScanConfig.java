@@ -183,6 +183,9 @@ public final class ScanConfig {
     /** R612: the Clang target triple to force, or {@code null} to derive it
      *  from each compile-database entry's compiler. */
     private final String target;
+    /** The compile-command capture tool to use, or {@code null} to use the
+     *  discovered one. */
+    private final Path ccap;
     private final boolean streamNdjson;
     private final boolean failOnParseError;
     private final boolean logProgress;
@@ -241,6 +244,7 @@ public final class ScanConfig {
         this.frontend = b.frontend == null ? Frontend.CLANG : b.frontend;
         this.useBuiltinHeaders = b.useBuiltinHeaders;
         this.target = b.target;
+        this.ccap = b.ccap;
         this.streamNdjson = b.streamNdjson;
         this.failOnParseError = b.failOnParseError;
         this.logProgress = b.logProgress;
@@ -282,6 +286,8 @@ public final class ScanConfig {
     public boolean useBuiltinHeaders()   { return useBuiltinHeaders; }
     /** R612: the forced Clang target triple, or {@code null}. */
     public String target()                { return target; }
+    /** The compile-command capture tool, or {@code null} to discover it. */
+    public Path ccap()                    { return ccap; }
     public boolean streamNdjson()        { return streamNdjson; }
     public boolean failOnParseError()    { return failOnParseError; }
     public boolean logProgress()         { return logProgress; }
@@ -418,6 +424,12 @@ public final class ScanConfig {
                 tgt = ((Map<String, Object>) map.get("parser")).get("target");
             }
             if (tgt instanceof String) b.target((String) tgt);
+            // ── the compile-command capture tool ──
+            Object ccap = map.get("ccap");
+            if (ccap == null && map.get("parser") instanceof Map) {
+                ccap = ((Map<String, Object>) map.get("parser")).get("ccap");
+            }
+            if (ccap instanceof String) b.ccap(Path.of((String) ccap));
             Object fpe = map.get("failOnParseError");
             if (fpe == null && map.get("parser") instanceof Map) {
                 fpe = ((Map<String, Object>) map.get("parser")).get("failOnParseError");
@@ -629,6 +641,8 @@ public final class ScanConfig {
         /** R612: forced Clang target triple; {@code null} = derive from the
          *  compile database. */
         private String target;
+        /** The compile-command capture tool; {@code null} = discover it. */
+        private Path ccap;
         private boolean streamNdjson = true;
         private boolean failOnParseError = false;
         private boolean logProgress = true;
@@ -698,6 +712,8 @@ public final class ScanConfig {
         public Builder useBuiltinHeaders(boolean b) { this.useBuiltinHeaders = b; return this; }
         /** R612: force a Clang target triple (e.g. {@code x86_64-unknown-linux-gnu}). */
         public Builder target(String t) { this.target = t; return this; }
+        /** The compile-command capture tool to use. */
+        public Builder ccap(Path p) { this.ccap = p; return this; }
         public Builder streamNdjson(boolean b) { this.streamNdjson = b; return this; }
         public Builder failOnParseError(boolean b) { this.failOnParseError = b; return this; }
         public Builder logProgress(boolean b) { this.logProgress = b; return this; }

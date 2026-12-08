@@ -38,6 +38,7 @@ import org.fathom.dfa.rule.RuleId;
  *               [--input PATH] [--output PATH] [--cache PATH]
  *               [--define KEY=VALUE] [--include PATH]
  *               [--std c++17] [--no-builtin-headers] [--target TRIPLE]
+ *               [--ccap PATH]
  *               [--frontend clang|cdt]
  *               [--parallel N] [--dfa-parallel N] [--bb-parallel N] [--solver-parallel N]
  *               [--aggregate-json] [--pretty] [--quiet]
@@ -172,6 +173,10 @@ public final class ScanMain {
                 case "--target":
                     if (i + 1 >= args.length) { err.println("--target requires a value"); return null; }
                     pa.config.target(args[++i]);
+                    i++; break;
+                case "--ccap":
+                    if (i + 1 >= args.length) { err.println("--ccap requires a path"); return null; }
+                    pa.config.ccap(Path.of(args[++i]));
                     i++; break;
                 case "--changed-since": {
                     if (i + 1 >= args.length) { err.println("--changed-since requires a git ref (e.g. HEAD~1, main, <sha>)"); return null; }
@@ -351,6 +356,10 @@ public final class ScanMain {
         out.println("      --no-builtin-headers  Don't force-include the modeled system headers.");
         out.println("      --target TRIPLE  Clang target triple (e.g. x86_64-unknown-linux-gnu).");
         out.println("                      Default: derived from the compile database's compiler.");
+        out.println("      --ccap PATH     The compile-command capture tool to use.");
+        out.println("                      It captures the build's compile commands and");
+        out.println("                      converts them into a clang-style compilation");
+        out.println("                      database. Default: discovered (FATHOM_CCAP).");
         out.println("      --frontend WHAT  TAC generation backend: clang (default) or cdt.");
         out.println("                      clang reads the JSON compilation database through libclang;");
         out.println("                      cdt uses the Eclipse CDT frontend.");

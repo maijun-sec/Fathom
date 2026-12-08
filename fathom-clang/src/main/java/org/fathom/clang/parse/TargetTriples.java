@@ -118,8 +118,23 @@ public final class TargetTriples {
         return toClangTriple(dumpmachine(path.toString()));
     }
 
-    /** {@code argv[0]} of the entry, or {@code null}. */
+    /**
+     * The compiler that produced the entry, or {@code null}.
+     *
+     * <p>The compile database's {@code compiler} extension field wins
+     * over {@code argv[0]}.  The capture tool writes that field when it
+     * translates a build's commands into clang commands, and the
+     * translation replaces the compiler with clang &mdash; so
+     * {@code argv[0]} alone would name clang and the original target
+     * would be lost.</p>
+     */
     static String compilerOf(CompilationDatabase.Entry entry) {
+        if (entry == null) {
+            return null;
+        }
+        if (entry.compiler != null && !entry.compiler.isBlank()) {
+            return entry.compiler.trim();
+        }
         List<String> raw = CompileCommandTranslator.rawArguments(entry);
         if (raw == null || raw.isEmpty()) {
             return null;

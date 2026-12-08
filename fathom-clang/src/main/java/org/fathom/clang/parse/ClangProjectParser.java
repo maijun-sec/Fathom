@@ -221,13 +221,60 @@ public final class ClangProjectParser {
     }
 
     /**
+     * Prepare a compilation database for the Clang backend.
+     *
+     * <p>The backend needs a database whose entries carry clang
+     * arguments, because those are the arguments libclang understands.
+     * The conversion is the capture tool's job (see
+     * {@link CompileDatabaseCapture}), so this method runs it &mdash;
+     * unless the database is already in clang's spelling, in which case
+     * there is nothing to translate and it is used as it is.</p>
+     *
+     * @param input  a {@code compile_commands.json}, a directory that
+     *               contains one, or a single source file
+     * @param tool   the capture tool, or {@code null} to use the
+     *               discovered one
+     * @param scratch a directory for the converted database; the file is
+     *               written there and deleted when the JVM exits
+     * @return the database to parse
+     * @throws IOException when the database cannot be read or the
+     *                     conversion fails
+     */
+    public static Path prepareDatabase(Path input, CommandCaptureTool tool,
+                                       Path scratch) throws IOException {
+        Path db = resolveDatabase(input);
+        List<CompilationDatabase.Entry> entries =
+                CompilationDatabaseLoader.loadFromFile(db);
+        if (CompileDatabaseCapture.isClangStyle(entries)) {
+            return db;
+        }
+        CommandCaptureTool t = tool != null ? tool : CommandCaptureTool.require();
+        Path out = scratch == null
+                ? db.resolveSibling(db.getFileName() + ".clang.json")
+                : scratch.resolve("compile_commands.clang.json");
+        new CompileDatabaseCapture(t).translate(db, out);
+        out.toFile().deleteOnExit();
+        return out;
+    }
+
+    /**
      * Resolve the input to a compile database file.  A single source
      * file gets a one-entry database synthesized for it.
      */
-    private static Path resolveDatabase(Path input) throws IOException {
+    public static Path resolveDatabase(Path input) throws IOException {
         if (Files.isRegularFile(input)) {
             String name = input.getFileName().toString();
             if (name.equals("compile_commands.json") || name.equals("compile_commands.json.gz")) {
+                return input;
+            }
+            // A file that **is** a compilation database is used as it is,
+            // whatever it is called.  The name check above is a
+            // convenience, not the definition: the capture tool's
+            // output is written under a name of its own, and treating
+            // that file as a *source file* would ask libclang to parse a
+            // JSON document as C -- which succeeds, produces no
+            // functions, and makes the whole scan silently empty.
+            if (isCompilationDatabase(input)) {
                 return input;
             }
             // A single source file: synthesize a one-entry database.
@@ -254,6 +301,31 @@ public final class ClangProjectParser {
                     + " — the Clang backend needs a compilation database");
         }
         throw new IOException("cannot use " + input + " as a Clang project input");
+    }
+
+    /**
+     * True when the file is a JSON compilation database.
+     *
+     * <p>The test is deliberately cheap: the first non-whitespace
+     * character of a compilation database is the {@code [} that opens
+     * the array of entries.  A source file never starts with one
+     * &mdash; a C file cannot, and a header cannot either.</p>
+     */
+    private static boolean isCompilationDatabase(Path file) {
+        try (java.io.InputStream in = Files.newInputStream(file)) {
+            byte[] buf = new byte[64];
+            int n = in.read(buf);
+            for (int i = 0; i < n; i++) {
+                char c = (char) (buf[i] & 0xFF);
+                if (Character.isWhitespace(c)) {
+                    continue;
+                }
+                return c == '[';
+            }
+            return false;
+        } catch (IOException | RuntimeException ex) {
+            return false;
+        }
     }
 
     private static String escape(String s) {

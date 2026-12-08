@@ -54,6 +54,15 @@ fathom-scan [options] <input>
 | `compile_commands.json` 文件 | compile-db 模式，按 `clang` 的标准 JSON 解析       |
 | 单个 `.c` / `.cpp` 文件      | 自动在 temp 目录合成 compile-db，保持流水线统一   |
 
+> **Clang 前端会先把编译库过一遍编译命令捕获工具。** 捕获工具负责把构建
+> 真正用的编译命令翻译成 clang 拼写（MSVC 的 `/I`、`/D`、`/std:` 之类
+> libclang 不认），并保留每个条目的工作目录与编译单元。编译库本来就是
+> clang 拼写时就原样使用。翻译这一步**不在本仓实现**——本仓再放一份切换表
+> 就等于有两份 bug，而曾经那份手写翻译丢过宏的值、丢过包含目录，还把强制
+> 包含的头当成了源文件。
+>
+> 捕获工具找不到时报错并给出安装提示，不会退回「自己翻译一遍」。
+
 ### 参数一览
 
 | 短 / 长                       | 说明                                                                              |
@@ -69,6 +78,8 @@ fathom-scan [options] <input>
 | `--include PATH`             | 添加 `-I` 头文件搜索路径，可重复                                                       |
 | `--std STD`                  | 语言标准，如 `c++17`、`c11`、`gnu11`                                                 |
 | `--no-builtin-headers`       | 关闭强制内建的 system 头（如 `<stddef.h>`、`<inttypes.h>`）模型                        |
+| `--target TRIPLE`            | 固定 Clang 目标三元组；默认由编译库里的编译器推导                                     |
+| `--ccap PATH`                | 编译命令捕获工具（CommandCapture）的可执行文件；默认自动发现                          |
 | `-r, --rule SPEC`            | 启用一条规则（重复可指定多条），SPEC 见下                                              |
 | `-p, --parallel N`           | 并行度（TAC 阶段、DFA 阶段共用的 worker 数）。`0` = 自动（`# CPUs`）                   |
 | `-q, --quiet`                | 关闭进度输出到 stderr                                                               |

@@ -31,21 +31,47 @@ import java.util.Map;
 
 import org.fathom.cdtparser.compiledb.CompilationDatabase;
 import org.fathom.clang.sidecar.ClangRequest;
+import org.fathom.tac.ir.SourceLanguage;
 
 /**
  * Turns a compile-database entry into the argument list libclang expects.
  *
- * <p>The compile database stores a full compiler command line, which
- * contains plenty of things libclang does not want (the compiler
- * itself, {@code -c}, {@code -o}, dependency-generation flags) and
- * plenty of things it does want ({@code -I}, {@code -D}, {@code -std},
- * {@code -isystem}, ...).  This class keeps the second group, rewrites
- * the MSVC spellings into the clang ones, and drops the first.</p>
+ * <h3>The database is already in clang's spelling</h3>
  *
- * <p>The working directory of the entry is passed on as
- * {@code -working-directory}, so that relative include paths resolve
- * against the directory the compiler was invoked in rather than against
- * whatever directory the JVM happens to run in.</p>
+ * <p>The entry this class reads comes from a compilation database that
+ * the compile-command capture tool has already translated: its
+ * arguments are clang arguments, produced by that tool's switch table
+ * rather than by a second copy of it here.  That is the whole point of
+ * the arrangement &mdash; a second, hand-written translation of the
+ * compiler's option syntax is a second set of bugs, and the bugs it
+ * had were silent ones: a separated {@code /D NAME} lost its value, a
+ * separated {@code /I dir} lost its directory.</p>
+ *
+ * <p>So this class no longer translates anything.  What it does is the
+ * part that is about <em>libclang</em> rather than about compilers:</p>
+ *
+ * <ul>
+ *   <li>drop the options a parse-only run does not want ({@code -o},
+ *       the dependency-file options, {@code -E} ...);</li>
+ *   <li>drop the source file, because libclang is given the
+ *       translation unit separately and a second one makes it load a
+ *       second unit;</li>
+ *   <li>pass the entry's working directory on as
+ *       {@code -working-directory}, so that a relative include path
+ *       resolves against the directory the compiler was invoked in
+ *       rather than against whatever directory the JVM happens to run
+ *       in;</li>
+ *   <li>pin the target triple (see {@link TargetTriples});</li>
+ *   <li>work out whether the translation unit is C or C++.</li>
+ * </ul>
+ *
+ * <h3>C and C++ are two languages</h3>
+ *
+ * <p>The language is decided by the <b>driver</b> the translated
+ * command names, because the driver is the compiler's own statement
+ * about the translation unit: {@code clang} compiles C, {@code clang++}
+ * compiles C++.  A forced language ({@code -x c++}) overrides it, and
+ * the file name is the last resort.</p>
  */
 public final class CompileCommandTranslator {
 
@@ -54,13 +80,22 @@ public final class CompileCommandTranslator {
     /** Arguments that take a separate value. */
     private static final List<String> VALUE_FLAGS = List.of(
             "-I", "-isystem", "-iquote", "-idirafter", "-include",
-            "-D", "-U", "-x", "-target", "-Xclang", "-imacros",
-            "--sysroot", "-resource-dir", "-isysroot");
+            "-imacros", "-D", "-U", "-x", "-target", "-Xclang",
+            "--sysroot", "-resource-dir", "-isysroot", "-F",
+            "-iframework", "-B", "-L");
 
-    /** Flags that are meaningless (or harmful) for a parse-only run. */
+    /**
+     * Flags that are meaningless (or harmful) for a parse-only run.
+     *
+     * <p>{@code -E} is the harmful one: it asks for the preprocessed
+     * output, and libclang would then produce no AST at all.  The
+     * dependency-file options ask for a file listing, not a
+     * translation unit.</p>
+     */
     private static final List<String> DROPPED = List.of(
             "-c", "-S", "-E", "-M", "-MM", "-MD", "-MMD", "-MP",
-            "-fdiagnostics-color", "-fno-color-diagnostics", "--serialize-diagnostics");
+            "-fdiagnostics-color", "-fno-color-diagnostics",
+            "--serialize-diagnostics");
 
     /** Flags whose value is dropped together with the flag. */
     private static final List<String> VALUE_DROPPED = List.of(
@@ -95,7 +130,7 @@ public final class CompileCommandTranslator {
         List<String> raw = rawArguments(entry);
         List<String> args = new ArrayList<>();
         Map<String, String> defines = new LinkedHashMap<>();
-        String language = null;
+        SourceLanguage language = null;
 
         String directory = entry.directory;
         if (directory != null && !directory.isBlank()) {
@@ -108,8 +143,11 @@ public final class CompileCommandTranslator {
             if (arg == null || arg.isEmpty()) {
                 continue;
             }
-            // argv[0] is the compiler itself.
+            // argv[0] is the compiler.  It is not an argument for
+            // libclang, but it is the compiler's own statement about
+            // the language of the translation unit.
             if (i == 0 && !arg.startsWith("-")) {
+                language = SourceLanguage.fromDriver(arg);
                 continue;
             }
             // The source file is passed separately by libclang.  It
@@ -118,23 +156,6 @@ public final class CompileCommandTranslator {
             // alone — passing it as an argument makes libclang try to
             // load a second translation unit and fail.
             if (!arg.startsWith("-") && isSourceFile(arg, entry)) {
-                continue;
-            }
-            if (arg.startsWith("/") && arg.length() > 1 && !arg.startsWith("//")) {
-                String converted = convertMsvcFlag(arg);
-                if (converted == null) {
-                    continue;
-                }
-                if (converted.startsWith("-x")) {
-                    language = languageOf(converted);
-                    args.add(converted);
-                    continue;
-                }
-                if (converted.startsWith("-D")) {
-                    addDefine(defines, converted);
-                    continue;
-                }
-                args.add(converted);
                 continue;
             }
             if (DROPPED.contains(arg)) {
@@ -148,7 +169,12 @@ public final class CompileCommandTranslator {
                 continue;
             }
             if (arg.startsWith("-D")) {
-                addDefine(defines, arg);
+                // The macro stays in the argument list, in its own
+                // place.  Moving it into a map would put every
+                // definition at the end, and the order matters: a
+                // "-D X -U X" leaves X undefined, while a "-D X -U X
+                // -D X" leaves it defined.
+                args.add(arg);
                 continue;
             }
             if (arg.startsWith("-U")) {
@@ -157,7 +183,10 @@ public final class CompileCommandTranslator {
             }
             if (arg.equals("-x")) {
                 if (i + 1 < raw.size()) {
-                    language = languageOf(raw.get(i + 1));
+                    // A forced language is the compiler's own
+                    // statement about the translation unit, so it
+                    // overrides what the driver says.
+                    language = SourceLanguage.fromForcedLanguage(raw.get(i + 1));
                     args.add(arg);
                     args.add(raw.get(i + 1));
                     i++;
@@ -220,58 +249,58 @@ public final class CompileCommandTranslator {
             args.add(dir.toString());
         }
 
-        if (language == null) {
-            language = languageOfFile(entry.absoluteFile != null
-                    ? entry.absoluteFile : entry.file);
-        }
         String file = entry.absoluteFile != null ? entry.absoluteFile : entry.file;
-        return new ClangRequest(file, args, defines, includes, language);
+        if (language == null) {
+            language = SourceLanguage.fromFileName(file);
+        }
+        return new ClangRequest(file, args, defines, includes, language.id());
     }
 
     /**
      * True when an argument names the translation unit's source file.
- *
- * <p>The argument may be absolute, relative to the entry's working
- * directory, or just the file name; all three spellings are
- * recognised.</p>
- */
-static boolean isSourceFile(String arg, CompilationDatabase.Entry entry) {
-    String file = entry.absoluteFile != null ? entry.absoluteFile : entry.file;
-    if (file == null) {
-        return false;
-    }
-    Path target = normalize(file, entry.directory);
-    Path candidate = normalize(arg, entry.directory);
-    if (target != null && target.equals(candidate)) {
-        return true;
-    }
-    // Same file name in a different directory is still the source file
-    // for the common "compile from the source directory" layout.
-    Path fileName = target == null ? null : target.getFileName();
-    Path argName = candidate == null ? null : candidate.getFileName();
-    return fileName != null && fileName.equals(argName)
-            && candidate != null && candidate.getParent() != null
-            && target != null && target.getParent() != null
-            && candidate.getParent().equals(target.getParent());
-}
-
-/** Resolve a path against a working directory, tolerating nulls. */
-private static Path normalize(String path, String directory) {
-    if (path == null || path.isBlank()) {
-        return null;
-    }
-    try {
-        Path p = Path.of(path);
-        if (!p.isAbsolute() && directory != null && !directory.isBlank()) {
-            p = Path.of(directory).resolve(p);
+     *
+     * <p>The argument may be absolute, relative to the entry's working
+     * directory, or just the file name; all three spellings are
+     * recognised.</p>
+     */
+    static boolean isSourceFile(String arg, CompilationDatabase.Entry entry) {
+        String file = entry.absoluteFile != null ? entry.absoluteFile : entry.file;
+        if (file == null) {
+            return false;
         }
-        return p.normalize().toAbsolutePath();
-    } catch (RuntimeException ex) {
-        return null;
+        Path target = normalize(file, entry.directory);
+        Path candidate = normalize(arg, entry.directory);
+        if (target != null && target.equals(candidate)) {
+            return true;
+        }
+        // Same file name in a different directory is still the source file
+        // for the common "compile from the source directory" layout.
+        Path fileName = target == null ? null : target.getFileName();
+        Path argName = candidate == null ? null : candidate.getFileName();
+        return fileName != null && fileName.equals(argName)
+                && candidate != null && candidate.getParent() != null
+                && target != null && target.getParent() != null
+                && candidate.getParent().equals(target.getParent());
     }
-}
 
-/** The raw argv of an entry, from {@code arguments} or {@code command}. */    public static List<String> rawArguments(CompilationDatabase.Entry entry) {
+    /** Resolve a path against a working directory, tolerating nulls. */
+    private static Path normalize(String path, String directory) {
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+        try {
+            Path p = Path.of(path);
+            if (!p.isAbsolute() && directory != null && !directory.isBlank()) {
+                p = Path.of(directory).resolve(p);
+            }
+            return p.normalize().toAbsolutePath();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** The raw argv of an entry, from {@code arguments} or {@code command}. */
+    public static List<String> rawArguments(CompilationDatabase.Entry entry) {
         if (entry.arguments != null && !entry.arguments.isEmpty()) {
             return entry.arguments;
         }
@@ -336,75 +365,21 @@ private static Path normalize(String path, String directory) {
         return out;
     }
 
-    /**
-     * Convert an MSVC-style {@code /flag} into the clang spelling, or
-     * return {@code null} when the flag has no clang equivalent.
-     */
-    static String convertMsvcFlag(String flag) {
-        String f = flag;
-        if (f.startsWith("/I")) {
-            return "-I" + f.substring(2);
-        }
-        if (f.startsWith("/D")) {
-            return "-D" + f.substring(2);
-        }
-        if (f.startsWith("/U")) {
-            return "-U" + f.substring(2);
-        }
-        if (f.startsWith("/std:")) {
-            String std = f.substring(5).toLowerCase(Locale.ROOT);
-            return switch (std) {
-                case "c11", "c17" -> "-std=c11";
-                case "c14" -> "-std=c14";
-                case "c" -> "-std=c89";
-                case "c++14" -> "-std=c++14";
-                case "c++17" -> "-std=c++17";
-                case "c++20" -> "-std=c++20";
-                case "c++latest" -> "-std=c++20";
-                default -> "-std=" + std;
-            };
-        }
-        if (f.equals("/w") || f.equals("/W0")) {
-            return "-w";
-        }
-        if (f.equals("/c") || f.startsWith("/Fo") || f.startsWith("/Fe")
-                || f.startsWith("/Fd") || f.startsWith("/Fp")) {
-            return null;
-        }
-        // Every other MSVC flag (codegen, exceptions, debug info, ...)
-        // is meaningless for a parse and is dropped.
-        return null;
-    }
-
-    private static void addDefine(Map<String, String> defines, String arg) {
-        String body = arg.substring(2);
-        int eq = body.indexOf('=');
-        if (eq < 0) {
-            defines.put(body, "");
-        } else {
-            defines.put(body.substring(0, eq), body.substring(eq + 1));
-        }
-    }
-
     /** The TAC language of a {@code -x} value. */
     static String languageOf(String xValue) {
-        String v = xValue.toLowerCase(Locale.ROOT);
-        if (v.startsWith("c++") || v.equals("cpp") || v.equals("cxx")) {
-            return "c++";
-        }
-        return "c";
+        return SourceLanguage.fromForcedLanguage(xValue).id();
     }
 
     /** The TAC language implied by a file name. */
     public static String languageOfFile(String file) {
+        return SourceLanguage.fromFileName(file).id();
+    }
+
+    /** The file name of a path, lower-cased, for diagnostics. */
+    static String baseName(String file) {
         if (file == null) {
-            return "c";
+            return "";
         }
-        String name = Paths.get(file).getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.endsWith(".cpp") || name.endsWith(".cc") || name.endsWith(".cxx")
-                || name.endsWith(".c++") || name.endsWith(".cp") || name.endsWith(".c++")) {
-            return "c++";
-        }
-        return "c";
+        return Paths.get(file).getFileName().toString().toLowerCase(Locale.ROOT);
     }
 }

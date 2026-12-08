@@ -130,14 +130,15 @@ public final class ScanRunner {
         // (per-TU parallelism, cache, ...) uniform.
         Path parsedInput = cfg.input();
         java.nio.file.Path synthesizedDb = null;
+        java.nio.file.Path scratchDir = null;
         if (java.nio.file.Files.isRegularFile(parsedInput)
                 && !parsedInput.getFileName().toString().equals("compile_commands.json")) {
             try {
                 // Use a known-good basename so CdtProjectParser
                 // routes us to compile-db mode. CdtProjectParser
                 // also accepts .gz, but plain .json is fine here.
-                java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("fathom-scan-");
-                synthesizedDb = tmpDir.resolve("compile_commands.json");
+                scratchDir = java.nio.file.Files.createTempDirectory("fathom-scan-");
+                synthesizedDb = scratchDir.resolve("compile_commands.json");
                 String content = "[\n"
                         + "  {\n"
                         + "    \"directory\": \"" + escapeJson(
@@ -169,13 +170,25 @@ public final class ScanRunner {
         if (cfg.frontend() == ScanConfig.Frontend.CLANG) {
             List<org.fathom.clang.parse.ClangParseResult> clangResults;
             try {
+                // The database has to be in clang's spelling: libclang
+                // understands clang options, and the build's compiler
+                // does not use them.  The conversion is the capture
+                // tool's job -- it has the switch table that knows
+                // which options change the meaning of a translation
+                // unit -- so the database goes through it before it is
+                // read.
+                org.fathom.clang.parse.CommandCaptureTool tool =
+                        cfg.ccap() == null ? null
+                                : org.fathom.clang.parse.CommandCaptureTool.at(cfg.ccap());
+                Path clangDb = org.fathom.clang.parse.ClangProjectParser
+                        .prepareDatabase(parsedInput, tool, scratchDir);
                 org.fathom.clang.parse.ClangParseOptions copts =
                         new org.fathom.clang.parse.ClangParseOptions(
                                 cfg.macros(), cfg.includePaths(),
                                 cfg.languageStandard(), cfg.parallelism(),
                                 cfg.useBuiltinHeaders(), cfg.target());
                 clangResults = org.fathom.clang.parse.ClangProjectParser
-                        .parse(parsedInput, copts);
+                        .parse(clangDb, copts);
             } catch (java.io.IOException | RuntimeException ex) {
                 log.println("[fathom-scan] clang parse failed: " + ex);
                 if (synthesizedDb != null) {
