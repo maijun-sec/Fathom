@@ -320,6 +320,26 @@ def _record_fields(cursor):
     return out
 
 
+def _base_name(base_specifier):
+    """The name of the class a base specifier names.
+
+    The name is the base class's own spelling (not the type's), so a
+    template base is reported as `Base` and not as `Base<int>` - that
+    is the name the Java side finds the layout under.
+    """
+    try:
+        t = base_specifier.type
+        if t is not None:
+            decl = t.get_declaration()
+            if decl is not None and decl.spelling:
+                return decl.spelling
+            if t.spelling:
+                return t.spelling
+    except Exception:
+        pass
+    return ""
+
+
 def _record_bases(cursor):
     """The names of the base classes of a class declaration, in order.
 
@@ -329,31 +349,83 @@ def _record_bases(cursor):
     to work that out; without them every inherited member was looked
     up in the derived class's own field list, where it is not, and
     fell back to offset 0.
-
-    The name is the base class's own spelling (not the type's), so a
-    template base is reported as `Base` and the Java side can find
-    the layout it harvested for it.
     """
     out = []
     try:
         for ch in cursor.get_children():
             if ch.kind != _CK.CXX_BASE_SPECIFIER:
                 continue
-            name = ""
-            try:
-                t = ch.type
-                if t is not None:
-                    decl = t.get_declaration()
-                    if decl is not None and decl.spelling:
-                        name = decl.spelling
-                    elif t.spelling:
-                        name = t.spelling
-            except Exception:
-                name = ""
+            name = _base_name(ch)
             if name and name not in out:
                 out.append(name)
     except Exception:
         pass
+    return out
+
+
+def _constructor_calls(cursor, toks):
+    """The constructors a constructor calls before its own body.
+
+    R241: libclang reports a base class initialiser of a constructor
+    (`Derived() : Base() {}`) as a CALL_EXPR child of the constructor -
+    the call names the base class and its arguments are the
+    constructor's arguments.  Without it the base constructor was never
+    called, so the base subobject was never built and the base
+    constructor's body was unreachable code.
+
+    A *member* initialiser of class type (`S() : t() {}`) has the very
+    same shape, so the two are told apart by the sibling that precedes
+    the call: a member initialiser is preceded by the MEMBER_REF of the
+    member, a base initialiser is not.
+
+    A constructor that delegates to another constructor of its own class
+    (`D() : D(1) {}`) names the class itself - it is reported too, for
+    the same reason: that call has to happen as well.
+    """
+    out = []
+    own = ""
+    bases = []
+    try:
+        parent = cursor.semantic_parent
+    except Exception:
+        parent = None
+    if parent is not None:
+        try:
+            own = parent.spelling or ""
+        except Exception:
+            own = ""
+        try:
+            for b in parent.get_children():
+                if b.kind != _CK.CXX_BASE_SPECIFIER:
+                    continue
+                name = _base_name(b)
+                if name and name not in bases:
+                    bases.append(name)
+        except Exception:
+            pass
+    try:
+        kids = list(cursor.get_children())
+    except Exception:
+        kids = []
+    for i, ch in enumerate(kids):
+        if ch.kind != _CK.CALL_EXPR:
+            continue
+        if i > 0 and kids[i - 1].kind == _CK.MEMBER_REF:
+            # The value of a member initialiser, not a constructor call.
+            continue
+        name = ""
+        try:
+            name = ch.spelling or ""
+        except Exception:
+            name = ""
+        if not name:
+            continue
+        if name != own and name not in bases:
+            continue
+        args = []
+        for a in ch.get_children():
+            args.append(translate_expr(a, toks))
+        out.append({"class": name, "args": args})
     return out
 
 
@@ -2106,6 +2178,8 @@ def _translate_function(cursor, toks):
                 type=encode_type(cursor.type),
                 ret=encode_type(cursor.result_type),
                 params=params, body=body, inits=inits,
+                ctorInits=(_constructor_calls(cursor, toks)
+                           if k == _CK.CONSTRUCTOR else []),
                 storage=storage_of(cursor),
                 isMethod=k == _CK.CXX_METHOD,
                 isCtor=k in (_CK.CONSTRUCTOR, _CK.DESTRUCTOR),

@@ -494,6 +494,7 @@ public final class ClangTranslator {
             if (note != null) {
                 ctx.emitComment(note);
             }
+            constructorInitialisers(fn);
             memberInitialisers(fn);
             AstNode body = fn.node("body");
             if (body != null) {
@@ -548,6 +549,48 @@ public final class ClangTranslator {
             return false;
         }
         return fn.flag("isMethod") || fn.flag("isCtor");
+    }
+
+    /**
+     * R241: the constructors a constructor calls before its own body.
+     *
+     * <p>C++ builds a derived object in three steps: the base
+     * subobjects first, then the members, then the body.  The TAC had
+     * only the last two - the base constructor was <em>never called</em>,
+     * so the base subobject was never built and the base constructor's
+     * body was unreachable code.  A method of the base class could
+     * therefore read a member that nothing ever wrote.</p>
+     *
+     * <p>The base constructor runs on the same object: the base subobject
+     * is at the front of it, so the receiver of the call is the
+     * constructor's own {@code this}.</p>
+     *
+     * <p>The sidecar tells the two kinds of initialiser apart: a base
+     * class initialiser is a call the constructor makes, a member
+     * initialiser is a value the member is given.</p>
+     */
+    private void constructorInitialisers(AstNode fn) {
+        if (!objectsInMemory()) {
+            return;
+        }
+        for (AstNode init : fn.nodes("ctorInits")) {
+            String cls = init.str("class", "");
+            if (cls.isEmpty()) {
+                continue;
+            }
+            List<TacOperand> args = new ArrayList<>();
+            for (AstNode a : init.nodes("args")) {
+                TacOperand v = expression(a);
+                if (v != null) {
+                    args.add(v);
+                }
+            }
+            TacOperand.TacVar dst = ctx.freshVersion("call", new TacType.Void());
+            ctx.emitComment("base constructor " + cls + " runs on this");
+            emit(new TacInstruction.Call(dst,
+                    new TacOperand.TacConst(cls, new TacType.Void()),
+                    args, thisReceiver));
+        }
     }
 
     /**
