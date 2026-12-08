@@ -2185,6 +2185,33 @@ public final class ClangTranslator {
                 return arrayAccess(e);
             case "Cast":
                 return cast(e);
+            case "StmtExpr": {
+                // R249: a GNU statement expression (`({ ... })`).  The
+                // statements of the block are lowered first - they may
+                // declare the variables its value reads - and the value
+                // of the expression is the value of the last expression
+                // statement of the block.
+                if (e.flag("control")) {
+                    // The block branches.  A branch in the middle of an
+                    // expression has no place in the TAC: the rest of
+                    // the expression would only be evaluated on the path
+                    // that reaches the join.
+                    ctx.emitDegradation("statement expression with control flow: "
+                            + "the block is not lowered");
+                    return new TacOperand.TacConst(0L, types.toTac(e.type()));
+                }
+                ctx.enterScope();
+                try {
+                    for (AstNode st : e.nodes("stmts")) {
+                        statement(st);
+                    }
+                    TacOperand value = expression(e.node("value"));
+                    return value != null ? value
+                            : new TacOperand.TacConst(0L, types.toTac(e.type()));
+                } finally {
+                    ctx.exitScope();
+                }
+            }
             case "SizeOf": {
                 TacType t = types.toTac(e.type());
                 // The value is the size of the *operand* type, not of

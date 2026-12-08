@@ -131,24 +131,45 @@ never looked at:
 ⇒ 这就是普查的价值：R618 的矩阵量的是「**清单上**的构造到没到」，
 清单上没有的东西不会有人问。R248 修的就是这个洞。
 
-### 4.4 Juliet 的 C 用例：700 个文件
+### 4.4 Juliet 的真实用例：700 个 C 文件、700 个 C++ 文件
 
 ```
-files: 700 audited, 700 parsed, 0 did not parse, 0 fatal
-constructs: 87545 examined, 87542 reached the TAC, 3 did not (99.997% covered)
+C:   files: 700 audited, 700 parsed, 0 did not parse, 0 fatal
+      constructs: 87545 examined, 87542 reached the TAC, 3 did not (99.997% covered)
 
-not recognised (3):
-  2 STRUCT_DECL                                   3
-      CWE188_Reliance_on_Data_Memory_Layout__modify_local_13.c: struct { char charFirst ; int intSecond ; }
+C++: files: 700 audited, 700 parsed, 0 did not parse, 0 fatal
+      constructs: 96046 examined, 96043 reached the TAC, 3 did not (99.997% covered)
 ```
 
-**没认出的只有 3 个**，全是**匿名结构体**（`struct { char a; int b; } v;`
-这种写在声明里的类型）。
+**没认出的只有 3 个**，而且 C 和 C++ 两边**是同一族**：写在声明里的
+**匿名结构体**（`struct { char a; int b; } v;` 这种）。
+R249 修掉了它。
 
-「压根没看」那一栏有 6195 条，但绝大多数是**合法跳过**：
-`TYPE_REF`（2293，类型引用不是值）、`OVERLOADED_DECL_REF`（1143）、
-`INTEGER_LITERAL`（754，表达式是按值翻译的，游标本身不单独走一遍）、
-`DECL_REF_EXPR`（552）。**这一栏不能照单全收**，得逐条判。
+「压根没看」那一栏（C++ 侧 12179 条）绝大多数是**合法跳过**：
+`OVERLOADED_DECL_REF`（3903，重载决议的中间节点）、`TYPE_REF`（2136，
+类型不是值）、`INTEGER_LITERAL`（1712）、`DECL_REF_EXPR`（1521）。
+**这一栏不能照单全收**，得逐条判。
+
+### 4.5 那一栏逐条判完：没有真洞
+
+C++ 抽样里「压根没看」的全部 22 个 kind，逐条判读的结果：
+
+| kind | 数量 | 判读 |
+|---|---|---|
+| `OVERLOADED_DECL_REF` | 3903 | 合法：重载决议的中间节点，不是值 |
+| `TYPE_REF` | 2136 | 合法：类型引用不是值 |
+| `INTEGER_LITERAL` / `STRING_LITERAL` / `CHARACTER_LITERAL` | 2562 | 合法：字面量是表达式的一部分 |
+| `DECL_REF_EXPR` / `MEMBER_REF_EXPR` | 1552 | 合法：名字引用随表达式翻译 |
+| `BINARY_OPERATOR` / `UNARY_OPERATOR` / `CXX_UNARY_EXPR` / `PAREN_EXPR` / `UNEXPOSED_EXPR` | 1743 | 合法：表达式的一部分 |
+| `CXX_ACCESS_SPEC_DECL` | 94 | 合法：`public:` / `private:` 标签 |
+| `LABEL_REF` / `NAMESPACE_REF` | 73 | 合法：`goto` 的目标、命名空间都不是值 |
+| `CXX_BASE_SPECIFIER` | 34 | 合法：基类由 record 分支单独登记 |
+| `PARM_DECL` | 27 | 合法：函数指针声明符的参数属于**类型** |
+| `CALL_EXPR` | 23 | 合法：**宏展开**产生的调用（`stdin` 在 MSVC 的头里展开成一个调用），源码自己那次调用在 TAC 里 |
+| `CSTYLE_CAST_EXPR` | 22 | 合法：转换随表达式翻译 |
+| `CXX_CATCH_STMT` / `VAR_DECL` | 10 | 合法：catch 子句由 `_catch_clause` 直接读，不走 `translate_decl` |
+
+⇒ **除了内联类型定义那一族，没有别的洞。**
 
 ---
 

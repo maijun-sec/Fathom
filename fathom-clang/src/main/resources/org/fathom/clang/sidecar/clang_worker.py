@@ -175,6 +175,10 @@ _CK = _KindProxy(ci.CursorKind)
 # C API values and are stable across the versions we support.
 _KIND_IMPLICIT_CAST = 120      # CXCursor_ImplicitCastExpr
 _KIND_TYPE_TRAIT = 136         # CXCursor_UnaryExprOrTypeTraitExpr (sizeof / alignof)
+# CXCursor_StmtExpr - the GNU statement expression.  The binding spells
+# this one `StmtExpr` and not `STMT_EXPR`, so the number is used: the C
+# API value is stable across the versions we support.
+_KIND_STMT_EXPR = 121
 
 _PRIM_SPEC = (
     ("VOID", "void"), ("BOOL", "bool"), ("CHAR_U", "uchar"),
@@ -1451,6 +1455,31 @@ def _synthesised_unary_op(kids):
     return ""
 
 
+# The statements that branch.  A statement expression is lowered in the
+# middle of an expression, and the TAC cannot carry a branch out of one:
+# the rest of the expression would only be evaluated on the path that
+# reaches the join.
+_BRANCHING_STMTS = ("If", "While", "For", "RangeFor", "Switch", "Try",
+                    "Break", "Continue", "Return", "Goto")
+
+
+def _branches(stmt, depth=0):
+    """True when the lowered statement branches."""
+    if not isinstance(stmt, dict) or depth > 32:
+        return False
+    if stmt.get("k") in _BRANCHING_STMTS:
+        return True
+    for value in stmt.values():
+        if isinstance(value, dict):
+            if _branches(value, depth + 1):
+                return True
+        elif isinstance(value, list):
+            for item in value:
+                if _branches(item, depth + 1):
+                    return True
+    return False
+
+
 def translate_expr(cursor, toks):
     k = cursor.kind
     try:
@@ -1552,6 +1581,38 @@ def translate_expr(cursor, toks):
                 if sub:
                     return translate_expr(sub[0], toks)
             return node("IntLit", cursor, value="0")
+
+        if getattr(k, "value", None) == _KIND_STMT_EXPR:
+            # A GNU statement expression: `({ ... })`.  Its value is the
+            # value of the last expression statement of the block, and
+            # the statements before it have to be lowered as well - they
+            # may declare the variables that value reads, and the
+            # expression statements before the last one still have their
+            # side effects.  The block is a scope of its own, but the
+            # TAC has no notion of one inside an expression, so the
+            # statements are handed over as they are and the Java side
+            # lowers them in order.
+            stmts = []
+            value = None
+            control = False
+            for ch in cursor.get_children():
+                if ch.kind != _CK.COMPOUND_STMT:
+                    continue
+                block = translate_stmt(ch, toks)
+                children = block.get("children") or []
+                for index, st in enumerate(children):
+                    if st.get("k") == "ExprStmt" and index == len(children) - 1:
+                        # The value of the whole expression.
+                        value = st.get("expr")
+                        continue
+                    if _branches(st):
+                        # A block that branches cannot be lowered in the
+                        # middle of an expression: the TAC would have to
+                        # carry the branch out of it.
+                        control = True
+                    stmts.append(st)
+            return node("StmtExpr", cursor, stmts=stmts, value=value,
+                        control=control, type=encode_type(cursor.type))
 
         if k == _CK.GENERIC_SELECTION_EXPR:
             # `_Generic(ctrl, type: value, ..., default: value)`.  The
@@ -2630,6 +2691,15 @@ def translate_decl(cursor, toks):
             for ch in cursor.get_children():
                 if ch.kind == _CK.TYPE_REF:
                     # The written type of the declaration, not a value.
+                    continue
+                if ch.kind in (_CK.STRUCT_DECL, _CK.CLASS_DECL, _CK.UNION_DECL):
+                    # An inline type definition (`struct { int a; } v;`) is
+                    # part of the *type* of the declaration, not its
+                    # initialiser.  Treating it as the initialiser made
+                    # the variable's value unknown - and the census saw
+                    # the type definition as a construct the front end
+                    # did not recognise.  The layout itself still
+                    # reaches the TAC: it is spelled out in the type.
                     continue
                 if ch.kind == _CK.PARM_DECL:
                     # The parameter of a function-pointer declarator
