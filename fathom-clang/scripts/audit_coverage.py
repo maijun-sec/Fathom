@@ -107,6 +107,7 @@ def main(argv):
     crashed = defaultdict(int)
     in_file = defaultdict(int)
     visited_kind = defaultdict(int)
+    skipped = defaultdict(int)
     examples = defaultdict(list)
     visited = 0
     parsed = 0
@@ -114,7 +115,7 @@ def main(argv):
     fatal = 0
 
     try:
-        for path in files:
+        for index, path in enumerate(files):
             lang = language_of(path, args.lang)
             std = args.std or ("c99" if lang == "c" else "c++11")
             req = {
@@ -150,6 +151,9 @@ def main(argv):
                 failed += 1
                 continue
             parsed += 1
+            if not args.quiet and (index + 1) % 100 == 0:
+                sys.stderr.write("  %d/%d files\n" % (index + 1, len(files)))
+                sys.stderr.flush()
             census = ast.get("census") or {}
             visited += int(census.get("visited") or 0)
             for kind, count in (census.get("inFile") or {}).items():
@@ -165,6 +169,13 @@ def main(argv):
                         if len(examples[kind]) < 3:
                             examples[kind].append(
                                 "%s: %s" % (os.path.basename(path), ex))
+            for kind, entry in (census.get("neverLookedAt") or {}).items():
+                count = int(entry.get("count") or 0)
+                skipped[kind] += count
+                for ex in entry.get("examples") or []:
+                    if len(examples[kind]) < 3:
+                        examples[kind].append(
+                            "%s:%s" % (os.path.basename(path), ex))
     finally:
         try:
             child.stdin.close()
@@ -182,11 +193,7 @@ def main(argv):
     # The constructs the file holds that the translator never even looked
     # at.  Some of them are legitimately not translated (a type reference
     # is a type, not a value); the rest are holes.
-    skipped = {}
-    for kind, count in in_file.items():
-        gap = count - visited_kind.get(kind, 0)
-        if gap > 0:
-            skipped[kind] = gap
+    skipped = dict(skipped)
 
     print("files: %d audited, %d parsed, %d did not parse, %d fatal"
           % (len(files), parsed, failed, fatal))
@@ -209,6 +216,8 @@ def main(argv):
         for kind, count in sorted(skipped.items(),
                                   key=lambda kv: (-kv[1], kv[0])):
             print("  %-40s %8d" % (kind, count))
+            for ex in examples.get(kind, [])[:3]:
+                print("      %s" % ex)
 
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:

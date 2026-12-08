@@ -38,6 +38,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import org.fathom.clang.ast.AstTranslationUnit;
+import org.fathom.clang.ast.ClangCensus;
 
 /**
  * One resident Clang sidecar process.
@@ -129,6 +130,31 @@ public final class ClangSidecar implements AutoCloseable {
      * @throws ClangSidecarException when the worker reports a failure
      */
     public AstTranslationUnit parse(ClangRequest request) {
+        return AstTranslationUnit.fromJson(send(request, false));
+    }
+
+    /**
+     * R246: parse one translation unit and report the census of the
+     * constructs that reached the TAC and the ones that did not.
+     *
+     * <p>The census walks the cursor tree of the main file a second time,
+     * so it is not part of an ordinary translation.</p>
+     *
+     * @throws ClangSidecarException when the worker reports a failure
+     */
+    public ClangCensus census(ClangRequest request) {
+        JsonObject ast = send(request, true);
+        JsonObject census = ast.getAsJsonObject("census");
+        return census == null ? ClangCensus.EMPTY : ClangCensus.fromJson(census);
+    }
+
+    /**
+     * Send one request to the worker and return the AST it answered with.
+     *
+     * @param census whether the worker should also count the constructs it
+     *               looked at (R246)
+     */
+    private JsonObject send(ClangRequest request, boolean census) {
         if (closed) {
             throw new ClangSidecarException("sidecar is closed");
         }
@@ -137,6 +163,7 @@ public final class ClangSidecar implements AutoCloseable {
         payload.addProperty("id", id);
         payload.addProperty("file", request.file());
         payload.addProperty("language", request.language());
+        payload.addProperty("census", census);
         com.google.gson.JsonArray args = new com.google.gson.JsonArray();
         request.args().forEach(args::add);
         payload.add("args", args);
@@ -170,7 +197,7 @@ public final class ClangSidecar implements AutoCloseable {
             throw new ClangSidecarException(
                     "the Clang sidecar failed on " + request.file() + ": " + error);
         }
-        return AstTranslationUnit.fromJson(obj.getAsJsonObject("ast"));
+        return obj.getAsJsonObject("ast");
     }
 
     private String stderrSuffix() {

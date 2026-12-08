@@ -435,7 +435,7 @@ def _implicit_default_constructor(cursor, bases, fields):
                 ctorInits=ctor_inits,
                 storage=storage_of(cursor),
                 isMethod=False, isCtor=True, isVirtual=False,
-                parent=cursor.spelling,
+                parent=_record_path(cursor),
                 isDefinition=True)
 
 
@@ -620,7 +620,7 @@ _LANGUAGE = "c"
 # corpus of known constructs; this measures *every* construct of a
 # translation unit, so a hole nobody thought to put in the corpus still
 # shows up.  Cleared for every request.
-_CENSUS = {"on": False, "visited": 0, "visitedByKind": {},
+_CENSUS = {"on": False, "visited": 0, "visitedByKind": {}, "seen": set(),
            "notRecognised": {}, "crashed": {}, "inFile": {}}
 
 
@@ -636,15 +636,34 @@ def _census_note(table, cursor, where):
         entry["examples"].append(cursor_text(cursor)[:80])
 
 
+def _census_visit(cursor):
+    """Count a cursor once, however many paths reached it.
+
+    A function declared inside a record is translated through
+    `_translate_function` and not through `translate_decl`, so counting the
+    entry points alone would make it look like the translator never saw it.
+    """
+    try:
+        key = cursor.hash
+    except Exception:
+        key = None
+    if key is not None:
+        if key in _CENSUS["seen"]:
+            return False
+        _CENSUS["seen"].add(key)
+    kind = kind_name(cursor)
+    _CENSUS["visitedByKind"][kind] = \
+        _CENSUS["visitedByKind"].get(kind, 0) + 1
+    _CENSUS["visited"] += 1
+    return True
+
+
 def _census_wrap(fn, where):
     """Wrap a translate entry point so the census sees every construct."""
     def wrapped(cursor, toks):
         if not _CENSUS["on"]:
             return fn(cursor, toks)
-        _CENSUS["visited"] += 1
-        kind = kind_name(cursor)
-        _CENSUS["visitedByKind"][kind] = \
-            _CENSUS["visitedByKind"].get(kind, 0) + 1
+        _census_visit(cursor)
         result = fn(cursor, toks)
         if isinstance(result, dict) and result.get("k") == "Unknown":
             # A node with a `note` is one the translator *threw* on; a node
@@ -697,6 +716,56 @@ def _census_raw(tu, path):
     except Exception:
         pass
     return counts
+
+
+def _census_unvisited(tu, path):
+    """The cursors of the main file the translator never looked at.
+
+    This one answers with *where* they are: a count says how many, a
+    location says which construct was dropped, and only the second one
+    can be judged.
+    """
+    out = {}
+    target = os.path.normcase(os.path.abspath(path))
+    seen = _CENSUS["seen"]
+
+    def visit(cur, depth=0):
+        if depth > 200:
+            return
+        try:
+            kind = kind_name(cur)
+            if kind.endswith("TRANSLATION_UNIT"):
+                for ch in cur.get_children():
+                    visit(ch, depth + 1)
+                return
+            loc = cur.location
+            if loc is None or loc.file is None:
+                return
+            name = os.path.normcase(os.path.abspath(loc.file.name))
+            if name != target:
+                return
+            try:
+                key = cur.hash
+            except Exception:
+                key = None
+            if key is None or key not in seen:
+                entry = out.get(kind)
+                if entry is None:
+                    entry = {"count": 0, "examples": []}
+                    out[kind] = entry
+                entry["count"] += 1
+                if len(entry["examples"]) < 3:
+                    entry["examples"].append("%d:%d" % (loc.line, loc.column))
+            for ch in cur.get_children():
+                visit(ch, depth + 1)
+        except Exception:
+            pass
+
+    try:
+        visit(tu.cursor)
+    except Exception:
+        pass
+    return out
 
 
 def encode_type(t, seen=None):
@@ -2395,6 +2464,54 @@ def storage_of(cursor):
     return None
 
 
+def _class_path(cursor):
+    """The path of the class a method belongs to: ``Outer::Inner``.
+
+    A method of a nested class belongs to both classes, and the name of
+    the function has to name both - otherwise a method of a nested class
+    and a method of the enclosing class with the same name are the same
+    function.
+    """
+    parts = []
+    try:
+        sem = cursor.semantic_parent
+    except Exception:
+        sem = None
+    depth = 0
+    while sem is not None and depth < 16:
+        depth += 1
+        try:
+            if sem.kind not in (_CK.CLASS_DECL, _CK.STRUCT_DECL,
+                                _CK.UNION_DECL, _CK.CLASS_TEMPLATE,
+                                _CK.FUNCTION_TEMPLATE):
+                break
+            name = sem.spelling
+            if name:
+                parts.append(name)
+            sem = sem.semantic_parent
+        except Exception:
+            break
+    parts.reverse()
+    return "::".join(parts)
+
+
+def _record_path(decl):
+    """The qualified path of a record: ``Outer::Inner``.
+
+    A nested class is named with the path of its enclosing classes, and
+    that is the name its type is spelled with.
+    """
+    name = ""
+    try:
+        name = decl.spelling or ""
+    except Exception:
+        name = ""
+    outer = _class_path(decl)
+    if not name:
+        return outer
+    return outer + "::" + name if outer else name
+
+
 def _translate_function(cursor, toks):
     """Build the Function node of a function-like cursor.
 
@@ -2441,7 +2558,11 @@ def _translate_function(cursor, toks):
                                             _CK.UNION_DECL,
                                             _CK.CLASS_TEMPLATE,
                                             _CK.FUNCTION_TEMPLATE):
-            parent = sem.spelling
+            # R246: the path of the enclosing classes, not just the
+            # innermost one - a method of a nested class belongs to the
+            # nested class *and* to the enclosing one.
+            path = _class_path(cursor)
+            parent = path if path else sem.spelling
     except Exception:
         pass
     is_virtual = False
@@ -2554,6 +2675,7 @@ def translate_decl(cursor, toks):
             fields = [translate_decl(f, toks) for f in _record_fields(cursor)]
             bases = []
             methods = []
+            nested = []
             ctors = []
             for b in cursor.get_children():
                 if b.kind == _CK.CXX_BASE_SPECIFIER:
@@ -2566,6 +2688,13 @@ def translate_decl(cursor, toks):
                     methods.append(translate_decl(b, toks))
                     if b.kind == _CK.CONSTRUCTOR:
                         ctors.append(b)
+                elif b.kind in (_CK.STRUCT_DECL, _CK.CLASS_DECL, _CK.UNION_DECL):
+                    # R246: a nested class is a child of the enclosing
+                    # class, so it never reached the top level - and
+                    # neither did its methods, which is where the code is.
+                    # A promise_type of a coroutine, for one: its eight
+                    # methods were nowhere in the TAC.
+                    nested.append(translate_decl(b, toks))
                 elif b.kind == _CK.FUNCTION_TEMPLATE:
                     # A member function template is a child of the class,
                     # not of the translation unit, so it is collected the
@@ -2588,6 +2717,7 @@ def translate_decl(cursor, toks):
                 kind = "union"
             return node("Record", cursor, name=cursor.spelling, kind=kind,
                         fields=fields, bases=bases, methods=methods,
+                        nested=nested,
                         isDefinition=cursor.is_definition(),
                         type=encode_type(cursor.type))
 
@@ -2753,6 +2883,16 @@ def _harvest_one(decl, out):
         fields.append({"name": f.spelling, "type": encode_type(f.type, seen)})
     out[name] = {"name": name, "kind": kind, "fields": fields, "size": size,
                  "bases": _record_bases(decl)}
+    # R246: the type of a nested class is spelled with the path of its
+    # enclosing classes (`Outer::Inner`), so the layout has to be findable
+    # under that name too - otherwise the members of a nested class have no
+    # known position and every one of them lands at offset 0.
+    try:
+        qualified = _record_path(decl)
+        if qualified and qualified != name and qualified not in out:
+            out[qualified] = dict(out[name], name=qualified)
+    except Exception:
+        pass
 
 
 MAX_SYSTEM_DIAGNOSTICS = 20
@@ -2809,6 +2949,7 @@ def parse_request(req):
     _CENSUS["on"] = bool(req.get("census"))
     _CENSUS["visited"] = 0
     _CENSUS["visitedByKind"] = {}
+    _CENSUS["seen"] = set()
     _CENSUS["notRecognised"] = {}
     _CENSUS["crashed"] = {}
     _CENSUS["inFile"] = {}
@@ -2924,6 +3065,7 @@ def parse_request(req):
             "notRecognised": _CENSUS["notRecognised"],
             "crashed": _CENSUS["crashed"],
             "inFile": _census_raw(tu, path) if _CENSUS["on"] else {},
+            "neverLookedAt": _census_unvisited(tu, path) if _CENSUS["on"] else {},
         },
         "timings": {
             "parse_ms": round((_t_parse1 - _t_parse0) * 1000.0, 3),
@@ -2933,10 +3075,11 @@ def parse_request(req):
     }
 
 
-# R246: the census sees every construct through the three entry points.
-# The rebinding has to come after all three are defined, and it does not
+# R246: the census sees every construct through the entry points.  The
+# rebinding has to come after all of them are defined, and it does not
 # change what they do - it only counts what they were asked to translate
 # and what they did not recognise.
+_translate_function = _census_wrap(_translate_function, "fn")
 translate_expr = _census_wrap(translate_expr, "expr")
 translate_stmt = _census_wrap(translate_stmt, "stmt")
 translate_decl = _census_wrap(translate_decl, "decl")

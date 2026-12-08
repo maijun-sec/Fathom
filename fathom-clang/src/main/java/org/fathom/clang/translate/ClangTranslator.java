@@ -936,6 +936,12 @@ public final class ClangTranslator {
         for (AstNode m : r.nodes("methods")) {
             function(m);
         }
+        // R246: a nested class is a child of the enclosing class, so it
+        // never reached the top level either - and neither did its
+        // methods, which is where the code is.
+        for (AstNode nested : r.nodes("nested")) {
+            record(nested);
+        }
     }
 
     private void enumeration(AstNode e) {

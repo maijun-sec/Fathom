@@ -107,6 +107,49 @@ never looked at (12):
 两栏说的是同一件事：**语句表达式整个没进 TAC**，它里面的 12 个游标一个也没进。
 第二栏正是第一栏的**后果**——这说明「没认出」会连累一整棵子树。
 
+### 4.3 签入的 feature 语料：最大的洞是**嵌套类的方法**
+
+187 个文件跑下来，「压根没看」那一栏里最大的一坨不是生僻语法，
+而是一个**每天都在写**的东西：
+
+```
+never looked at:
+  COMPOUND_STMT    8      ← 8 个函数体
+  CXX_METHOD       8      ← 8 个方法
+  RETURN_STMT      5
+  CALL_EXPR        4
+  INIT_LIST_EXPR   3
+```
+
+这 8 个方法属于 `cpp20_coroutine.cpp` 里嵌套类 `promise_type`
+（C++20 协程的 promise 类型）——**一个方法的函数体整个不在 TAC 里**。
+根因在 §4.2 之外：在 libclang 的游标树里，嵌套类是**外层类的子节点**，
+它自己不会作为顶层声明出现；sidecar 遍历 record 的子节点时只处理
+基类说明符、方法和函数模板，**漏掉了嵌套的 class/struct/union 声明**
+⇒ 嵌套类的方法一个都没被翻译。
+
+⇒ 这就是普查的价值：R618 的矩阵量的是「**清单上**的构造到没到」，
+清单上没有的东西不会有人问。R248 修的就是这个洞。
+
+### 4.4 Juliet 的 C 用例：700 个文件
+
+```
+files: 700 audited, 700 parsed, 0 did not parse, 0 fatal
+constructs: 87545 examined, 87542 reached the TAC, 3 did not (99.997% covered)
+
+not recognised (3):
+  2 STRUCT_DECL                                   3
+      CWE188_Reliance_on_Data_Memory_Layout__modify_local_13.c: struct { char charFirst ; int intSecond ; }
+```
+
+**没认出的只有 3 个**，全是**匿名结构体**（`struct { char a; int b; } v;`
+这种写在声明里的类型）。
+
+「压根没看」那一栏有 6195 条，但绝大多数是**合法跳过**：
+`TYPE_REF`（2293，类型引用不是值）、`OVERLOADED_DECL_REF`（1143）、
+`INTEGER_LITERAL`（754，表达式是按值翻译的，游标本身不单独走一遍）、
+`DECL_REF_EXPR`（552）。**这一栏不能照单全收**，得逐条判。
+
 ---
 
 ## 5. 门禁
