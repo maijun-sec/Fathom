@@ -24,9 +24,9 @@ package org.fathom.reporter.format;
 /**
  * Three-level severity for {@link ReportIssue}.
  *
- * <p>The custom report format deliberately avoids SonarQube's
- * five-level scale (BLOCKER/CRITICAL/MAJOR/MINOR/INFO), to
- * stay independent of the SonarQube codebase (GPL v3). These
+ * <p>The custom report format deliberately avoids the
+ * five-level scale some tools use (BLOCKER/CRITICAL/MAJOR/MINOR/INFO),
+ * to stay independent of any third-party schema. These
  * three levels map cleanly onto the internal
  * {@code Finding.Severity}:</p>
  *

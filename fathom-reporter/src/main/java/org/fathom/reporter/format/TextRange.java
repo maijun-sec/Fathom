@@ -22,13 +22,12 @@
 package org.fathom.reporter.format;
 
 /**
- * SonarQube-compatible text-range span.
+ * A generic-issue text-range span.
  *
  * <p>{@code startLine}/{@code endLine} and
  * {@code startColumn}/{@code endColumn} are all 1-based and
- * <b>inclusive</b>, aligning with SonarQube's
- * {@code sonar-issue.properties#textRange} convention. SARIF
- * (Microsoft) uses 1-based lines + 0-based columns; the JSON
+ * <b>inclusive</b>, the convention the generic-issue format
+ * uses. SARIF uses 1-based lines + 0-based columns; the JSON
  * emitter handles the column-offset conversion.</p>
  *
  * <p>A problem at line 42, columns 5-12 can be encoded as

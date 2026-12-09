@@ -14,18 +14,17 @@
     <artifactId>fathom-reporter</artifactId>
     <name>fathom-reporter</name>
     <description>
-        SonarQube-compatible generic-issue report format for the
+        A generic-issue report format for the
         fathom-dfa checker pipeline. Defines the report schema
         (issues with primary location + optional data-flow
         locations), a converter from
         {@code org.fathom.dfa.verify.Finding} into the schema,
         and a Gson-based JSON emitter.
 
-        The format is a strict subset of SonarQube's "Generic
-        Issue Data" (sonar-issue.properties) extended with a
+        The format is a generic-issue schema extended with a
         lightweight data-flow model that mirrors the SARIF
         "codeFlow" location list, so the same report can be
-        consumed by both SonarQube and SARIF-style tooling.
+        consumed by SARIF-style tooling.
     </description>
 
     <dependencies>

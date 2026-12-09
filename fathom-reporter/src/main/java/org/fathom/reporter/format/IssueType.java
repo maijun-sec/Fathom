@@ -40,8 +40,8 @@ package org.fathom.reporter.format;
  *       formatting).</li>
  *   <li>{@link #SECURITY} -- a security pattern that warrants
  *       review (e.g. weak crypto, hard-coded credentials).
- *       Renamed from SonarQube's "SECURITY_HOTSPOT" to drop
- *       SonarQube-specific terminology.</li>
+ *       Renamed from the generic "SECURITY_HOTSPOT" to drop
+ *       tool-specific terminology.</li>
  * </ul>
  */
 public enum IssueType {

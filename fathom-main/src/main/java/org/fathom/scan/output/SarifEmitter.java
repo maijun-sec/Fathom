@@ -60,9 +60,8 @@ import org.fathom.scan.ScanConfig;
  * <p>SARIF (Static Analysis Results Interchange Format,
  * <a href="https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html">OASIS
  * standard</a>) is the de-facto interchange format for
- * industrial static analysis. GitHub Code Scanning,
- * SonarQube, Snyk, Azure DevOps, and the IDEs (VS Code,
- * IntelliJ Ultimate, Eclipse) all consume it natively. Adding
+ * industrial static analysis. Code-scanning services,
+ * issue trackers and the IDEs all consume it natively. Adding
  * a SARIF back-end to Fathom is the cheapest way to make a
  * Fathom scan show up in a standard code-review workflow.</p>
  *

@@ -18,12 +18,11 @@ fathom-scan -i test.c -o report.sarif      # auto from .sarif extension
 fathom-scan -c fathom.yaml -o build.sarif
 ```
 
-SARIF 是 GitHub Code Scanning / SonarQube / Snyk / Azure DevOps / IDEs (VS Code,
-IntelliJ Ultimate, Eclipse) 消费的事实标准. 加 SARIF 后, Fathom 扫描结果可以:
+SARIF 是代码扫描服务、缺陷跟踪平台与 IDE 消费的事实标准. 加 SARIF 后, Fathom 扫描结果可以:
 
-- 一键 push 到 GitHub Security tab
+- 一键 push 到代码托管平台的安全面板
 - 直接被 其他 SAST 工具 关联到 dashboard
-- 在 VS Code / IntelliJ SARIF viewer 里直接高亮
+- 在 IDE 的 SARIF viewer 里直接高亮
 - 在 CI pipeline 里跟其他 SAST 工具统一报告格式
 
 **关键数字**:
@@ -49,8 +48,8 @@ IntelliJ Ultimate, Eclipse) 消费的事实标准. 加 SARIF 后, Fathom 扫描�
 | R120-ENCODING-EXT | 难 | 6d | 中 | deferred (R125+ 候选) |
 
 SARIF 是这 4 个里价值最高的, 因为:
-1. **工业级 CI 集成标准** - GitHub Code Scanning / SonarQube / Snyk 全部消费
-2. **用户零额外工作** - 把 `.sarif` 文件丢到 GitHub repo, 安全 tab 自动出
+1. **工业级 CI 集成标准** - 代码扫描服务与缺陷跟踪平台都消费
+2. **用户零额外工作** - 把 `.sarif` 文件丢到代码仓库, 安全面板自动出
 3. **跟其他 SAST 工具统一报告格式** - 主流 SAST 工具都输出 SARIF
 4. **Fathom 已经 SARIF-friendly** - R113 PathLocation / R115 ruleId 跟 SARIF schema 高度对齐
 5. **3d 工作量, 100% standalone** - 不依赖其他 R round
@@ -75,7 +74,7 @@ public interface OutputBackend extends AutoCloseable {
 }
 ```
 
-`NdjsonEmitter` 改为 `implements OutputBackend`, 加 `@Override` 标注. SARIF 同样 `implements OutputBackend`. 2 个 back-end 共享同一接口, 未来加 HTML / PDF / Snyk-style 都不用改 ScanRunner.
+`NdjsonEmitter` 改为 `implements OutputBackend`, 加 `@Override` 标注. SARIF 同样 `implements OutputBackend`. 2 个 back-end 共享同一接口, 未来加 HTML / PDF / 其它厂商格式都不用改 ScanRunner.
 
 **关键设计决策**:
 - `registerRule` 仍然接受 `String`-based metadata (而不是 `RuleDef`), 让 back-end 决定怎么映射. SARIF 用 `tags` + `helpUri` + `security-severity`, NDJSON 用 `description` + `severity`.
@@ -313,7 +312,7 @@ Fathom 1-based inclusive ↔ SARIF 0-based half-open 转换在 emitter, 不在 I
 
 **R122 paper contribution**:
 - **SARIF 作为工业标准 back-end** — 跟 R113 CLI / R115 rule mapping 形成完整工程链
-- **OutputBackend SPI 抽象** — 未来加 HTML / PDF / Snyk 格式零改动 ScanRunner
+- **OutputBackend SPI 抽象** — 未来加 HTML / PDF / 其它厂商格式零改动 ScanRunner
 - **Column convention 转换边界** — 单一职责, IR 跟外部 schema 解耦
 - **CWE 自动 helpUri 映射** — 从 `RuleDef.tags` 派生出 MITRE 链接, 零 hard-code
 - **security-severity CVSS-style 评分** — 让 GitHub Code Scanning 等工具正确排序

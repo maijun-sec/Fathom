@@ -37,9 +37,9 @@ import org.fathom.reporter.format.TextRange;
 
 /**
  * Custom JSON emitter for {@link Report}. The format is
- * deliberately <em>not</em> SonarQube-compatible (the SonarQube
- * codebase is GPL v3, and re-implementing it would create a
- * licensing risk). Instead it is a tiny, license-clean schema
+ * deliberately <em>not</em> modelled on an existing tool's
+ * report schema (re-implementing one would create a licensing
+ * risk). Instead it is a tiny, license-clean schema
  * that downstream tools can consume directly or translate to
  * SARIF.
  *

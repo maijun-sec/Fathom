@@ -82,8 +82,8 @@ public final class ScanConfig {
 
     /**
      * Output format selector. R122 adds {@link #SARIF} (the
-     * OASIS-standard format consumed natively by GitHub
-     * Code Scanning, SonarQube, Snyk, Azure DevOps, and the
+     * OASIS-standard format consumed natively by
+     * code-scanning services, issue trackers, and the
      * major IDEs). {@link #AUTO} infers from the output
      * file extension ({@code .sarif} &rarr; SARIF,
      * {@code .ndjson} &rarr; NDJSON, otherwise aggregate

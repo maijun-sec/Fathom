@@ -433,7 +433,7 @@ public final class ScanMain {
         out.println();
         out.println("Output:");
         out.println("  stdout (no -o)         Streamed NDJSON to console (CI-friendly).");
-        out.println("  report.sarif           SARIF 2.1.0 (GitHub Code Scanning / SonarQube / Snyk / IDEs).");
+        out.println("  report.sarif           SARIF 2.1.0 (code-scanning services, issue trackers, IDEs).");
         out.println("  report.json            Aggregate JSON document.");
         out.println("  report.ndjson          One finding per line, plus a rules preamble");
         out.println("                         and a summary postamble.");
