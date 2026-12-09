@@ -36,6 +36,7 @@ import org.fathom.agent.tool.grep.GrepTool;
 import org.fathom.agent.tool.inspect_tac.InspectTacTool;
 import org.fathom.agent.tool.list_findings.ListFindingsTool;
 import org.fathom.agent.tool.read.ReadFileTool;
+import org.fathom.agent.tool.sanitizer.HasSanitizerOnPathTool;
 import org.fathom.agent.tool.verify_finding.VerifyFindingTool;
 import org.fathom.reporter.Finding;
 
@@ -91,6 +92,7 @@ public final class FindingTriager {
                 .add(new GrepTool())
                 .add(new ReadFileTool())
                 .add(new InspectTacTool())
+                .add(new HasSanitizerOnPathTool())
                 .add(new ListFindingsTool())
                 .add(new VerifyFindingTool(reporter))
                 .add(confirm)
