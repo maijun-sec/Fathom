@@ -30,11 +30,9 @@ C23.STATIC_COMPOUND_LITERAL	cdt	parse	CDT's GNU C++ parser does not know this co
 C23.TYPEOF_UNQUAL	cdt	parse	CDT's GNU C++ parser does not know this construct (c23): Missing ; in file: <inline>:7
 C23.U8_CHAR_LITERAL	cdt	parse	CDT's GNU C++ parser does not know this construct (c23): Missing ; in file: <inline>:6
 C99.COMPLEX	cdt	parse	CDT's GNU C++ parser does not know this construct (c99): Missing ; in file: <inline>:7
-C99.COMPOUND_LITERAL	cdt	weak	the construct is translated, but a part of it is not lowered: feat_c99_compound_literal: unhandled expression type: CPPASTTypeIdInitializerExpression
 C99.RESTRICT	cdt	parse	CDT's GNU C++ parser does not know this construct (c99): Syntax error in file: <inline>:5
 C99.STATIC_ARRAY_PARAM	cdt	parse	CDT's GNU C++ parser does not know this construct (c99): Syntax error in file: <inline>:5
 CPP11.STATIC_ASSERT	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp11): Syntax error in file: <inline>:5
-CPP11.VARIADIC_TEMPLATE	cdt	weak	the construct is translated, but a part of it is not lowered: feat_cpp11_variadic: unknown unary op 16 lowered to constant 0 (v1.2.5)
 CPP14.ATTRIBUTE_DEPRECATED	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp14): Syntax error in file: <inline>:5
 CPP17.ATTR_FALLTHROUGH	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp17): Syntax error in file: <inline>:10
 CPP17.ATTR_NODISCARD	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp17): Syntax error in file: <inline>:5

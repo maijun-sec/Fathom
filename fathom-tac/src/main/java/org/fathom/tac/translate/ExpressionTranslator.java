@@ -33,11 +33,13 @@ import org.eclipse.cdt.core.dom.ast.IASTExpressionList;
 import org.eclipse.cdt.core.dom.ast.IASTFieldReference;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTInitializer;
 import org.eclipse.cdt.core.dom.ast.IASTInitializerClause;
 import org.eclipse.cdt.core.dom.ast.IASTInitializerList;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTTypeIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTTypeIdInitializerExpression;
 import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTDeleteExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFoldExpression;
@@ -149,6 +151,7 @@ public final class ExpressionTranslator {
         else if (expr instanceof ICPPASTFoldExpression fold)   result = translateFold(fold);
         else if (expr instanceof ICPPASTPackExpansionExpression pe) result = translatePackExpansion(pe);
         else if (expr instanceof ICPPASTSimpleTypeConstructorExpression ctor) result = translateCtor(ctor);
+        else if (expr instanceof IASTTypeIdInitializerExpression tdi) result = translateTypeIdInitializer(tdi);
         else {
             ctx.emitDegradation("unhandled expression type: " + expr.getClass().getSimpleName());
             TacOperand.TacVar tmp = ctx.freshVersion("unhandled",
@@ -732,6 +735,17 @@ public final class ExpressionTranslator {
 
         if (tacOp.isIncrement()) {
             return translateIncDec(un, inner, tacOp, type);
+        }
+
+        if (tacOp == UnaryOperator.PACK_SIZE) {
+            // R254: `sizeof...(args)` is the number of arguments in the
+            // pack.  That number belongs to the instantiation, not to
+            // the template pattern that is analysed here, so the value
+            // is not computable: it is an opaque value, and the pack
+            // itself is translated so that it stays in the data flow.
+            translate(inner);
+            ctx.emitLimit("sizeof of a parameter pack lowered to an opaque value");
+            return new TacOperand.TacConst(0L, type);
         }
 
         if (tacOp == UnaryOperator.SIZEOF
@@ -1371,6 +1385,26 @@ public final class ExpressionTranslator {
     }
 
     // ---------------------------------------------------- fold expr --
+
+    /**
+     * R254: a compound literal — {@code (int[]){1, 2, 3}} — or a braced
+     * init with a type id — {@code int[]{1, 2, 3}}.
+     *
+     * <p>CDT parses both as a type id plus an initialiser, so the object
+     * is built from the initialiser and the type id names it.  Before
+     * this the whole expression was dropped and its value was a zero the
+     * program never had — the array a compound literal names was
+     * empty.</p>
+     */
+    private TacOperand translateTypeIdInitializer(IASTTypeIdInitializerExpression tdi) {
+        TacType type = typeMapper.fromCDTType(tdi.getExpressionType());
+        TacOperand.TacVar dst = ctx.freshVersion("compound", type);
+        IASTInitializer init = tdi.getInitializer();
+        if (init != null) {
+            new InitializerTranslator(ctx, this).apply(dst, init, "compound");
+        }
+        return dst;
+    }
 
     private TacOperand translateFold(ICPPASTFoldExpression fold) {
         List<IASTNode> children = java.util.Arrays.asList(fold.getChildren());

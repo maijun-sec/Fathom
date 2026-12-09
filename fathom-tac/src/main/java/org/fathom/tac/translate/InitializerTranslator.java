@@ -132,6 +132,30 @@ public final class InitializerTranslator {
 
     private void applyList(TacOperand.TacVar target, IASTInitializerList list, String varName) {
         IASTInitializerClause[] clauses = list.getClauses();
+        TacType type = target.type();
+        if (type instanceof TacType.Struct s) {
+            applyAggregate(target, s, clauses, varName);
+            return;
+        }
+        if (type instanceof TacType.Union u) {
+            // A union is initialised through its first member only - that
+            // is what the C standard says, not a loss.
+            if (clauses.length > 1) {
+                ctx.emitComment("union initialiser: only the first member is initialised");
+            }
+            if (clauses.length == 0) {
+                return;
+            }
+            TacType memberType = u.alternatives().isEmpty()
+                    ? TacType.UNKNOWN : u.alternatives().get(0);
+            TacOperand v = clauseValue(clauses[0], memberType, varName + "_0");
+            if (v == null) {
+                return;
+            }
+            TacOperand.TacVar rebuilt = ctx.freshVersion(varName, type);
+            ctx.emit(new TacInstruction.InsertValue(rebuilt, target, v, List.of(0)));
+            return;
+        }
         for (int i = 0; i < clauses.length; i++) {
             IASTInitializerClause c = clauses[i];
             if (c instanceof IASTExpression e) {
@@ -169,6 +193,74 @@ public final class InitializerTranslator {
                 ctx.emitDegradation("unhandled init-list clause: " + c.getClass().getSimpleName());
             }
         }
+    }
+
+    /**
+     * R254: a struct initialiser writes one member per clause.
+     *
+     * <p>The old behaviour assigned the <em>whole object</em> once per
+     * clause, so the last clause won and every member of the object held
+     * the value of the last one: {@code struct S s = {1, 2};} left
+     * {@code s.a} and {@code s.b} both at {@code 2}, and the code that
+     * read {@code s.a + s.b} added {@code 2 + 2} instead of {@code 1 + 2}.
+     * Every struct initialiser in the corpus was wrong in that
+     * way.</p>
+     *
+     * <p>Each member is written into the object with an
+     * {@code InsertValue}, and the object is re-versioned under its own
+     * name after every write - the same shape a member assignment
+     * ({@code s.a = x}) already uses, so that a later read of the object
+     * observes what the initialiser wrote.</p>
+     */
+    private void applyAggregate(TacOperand.TacVar target, TacType.Struct aggregate,
+                                IASTInitializerClause[] clauses, String varName) {
+        List<String> names = aggregate.fieldNames();
+        TacOperand object = target;
+        for (int i = 0; i < clauses.length; i++) {
+            if (i >= names.size()) {
+                ctx.emitDegradation(
+                        "initializer list has more elements than the struct has fields");
+                break;
+            }
+            TacType memberType = i < aggregate.fields().size()
+                    ? aggregate.fields().get(i) : TacType.UNKNOWN;
+            TacOperand v = clauseValue(clauses[i], memberType, varName + "_" + names.get(i));
+            if (v == null) {
+                continue;
+            }
+            TacOperand.TacVar rebuilt = ctx.freshVersion(varName, aggregate);
+            ctx.emit(new TacInstruction.InsertValue(rebuilt, object, v, List.of(i)));
+            object = rebuilt;
+        }
+    }
+
+    /**
+     * R254: the value of one clause of an initialiser list.
+     *
+     * <p>A clause is either an expression or a nested initialiser.  A
+     * nested initialiser builds the member's own value - a member of
+     * aggregate type is filled member by member, in the member's own
+     * place, and not by overwriting the object that holds it.</p>
+     */
+    private TacOperand clauseValue(IASTInitializerClause clause, TacType memberType,
+                                   String name) {
+        if (clause instanceof IASTExpression e) {
+            TacOperand v = expressions.translate(e);
+            return v == null ? null : v;
+        }
+        if (clause instanceof IASTInitializerList nested) {
+            TacOperand.TacVar value = ctx.freshVersion(name, memberType);
+            applyList(value, nested, name);
+            return value;
+        }
+        if (clause instanceof IASTInitializer other) {
+            TacOperand.TacVar value = ctx.freshVersion(name, memberType);
+            apply(value, other, name);
+            return value;
+        }
+        ctx.emitDegradation("unhandled init-list clause: "
+                + clause.getClass().getSimpleName());
+        return null;
     }
 
     private void applyDesignated(TacOperand.TacVar target,

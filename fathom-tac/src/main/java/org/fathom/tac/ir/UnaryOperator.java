@@ -81,6 +81,12 @@ public enum UnaryOperator {
             // (`(p != NULL) & (p->intOne == 5)` lowered to
             // `0 & 0` so the deref `p->intOne` vanished).
             case IASTUnaryExpression.op_bracketedPrimary: return BRACKETED;
+            // R254: `sizeof...(args)` - the size of a parameter pack.
+            // Without this case `fromKind` returned null for op 16, so
+            // the expression was lowered to a zero the program never
+            // had, and the whole variadic template was reported as a
+            // loss.
+            case IASTUnaryExpression.op_sizeofParameterPack: return PACK_SIZE;
             default: return null;
         }
     }
