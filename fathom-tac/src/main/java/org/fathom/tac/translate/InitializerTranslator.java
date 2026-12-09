@@ -110,24 +110,54 @@ public final class InitializerTranslator {
                 if (v != null) args.add(v);
             }
         }
-        // R119-2 (reverted): a previous attempt tried to
-        // use {@code target.type().name()} as the callee
-        // so that {@code std::ofstream out("file")} would
-        // lower as a Call to "ctor#std::ofstream" rather
-        // than "ctor#out". The TAC builder does not have
-        // FQN resolution for C++ types (the {@code std::}
-        // namespace is not in the classpath), so the
-        // {@code target.type()} falls back to {@code int}
-        // (the default for an unrecognised type). The
-        // callee name would have been "ctor#int", which
-        // is no better than the old "ctor#out". The real
-        // fix requires a TAC type solver (FQN / classpath
-        // resolution), which is a much larger R119+ effort.
-        // We keep the old "ctor#<varName>" behaviour for
-        // now; R118-3 documented the limitation.
-        TacOperand callee = new TacOperand.TacConst("ctor#" + varName,
+        // R257: the constructor call is named after the **class**, not
+        // after the variable it constructs.
+        //
+        // R119-2 (reverted) tried to use the target's type for this and
+        // gave up, because the TAC builder has no FQN resolution for
+        // C++ types: `std::ofstream` is not on the classpath, so the
+        // type of the variable falls back to `int` and the callee would
+        // have been "ctor#int" - no better than "ctor#out".
+        //
+        // That is true for the types of the *standard library* and for
+        // nothing else.  A class that is declared in the translation
+        // unit is known: its type is `struct witharg{...}`, and its
+        // name is the name of the constructor the TAC holds - so the
+        // call reaches the constructor's body instead of naming a
+        // function that does not exist.  The clang backend names the
+        // same call after the same class, so the two backends agree.
+        //
+        // The type of a library class is still unknown here, so that
+        // case keeps the old placeholder.
+        String calleeName = constructorNameOf(target, varName);
+        TacOperand callee = new TacOperand.TacConst(calleeName,
                 target.type() == null ? TacType.UNKNOWN : target.type());
         ctx.emit(new TacInstruction.Call(target, callee, args));
+    }
+
+    /**
+     * The name the constructor call of {@code target} goes by.
+     *
+     * <p>The class of the object, when the TAC knows it; the name of
+     * the variable otherwise, which is a placeholder that names no
+     * function.</p>
+     *
+     * @param target the object being constructed
+     * @param varName the name of the variable, for the fallback
+     * @return the callee name of the constructor call
+     */
+    private static String constructorNameOf(TacOperand.TacVar target, String varName) {
+        TacType type = target.type();
+        String name = null;
+        if (type instanceof TacType.Struct s) {
+            name = s.name();
+        } else if (type instanceof TacType.Union u) {
+            name = u.name();
+        }
+        if (name == null || name.isEmpty()) {
+            return "ctor#" + varName;
+        }
+        return name;
     }
 
     private void applyList(TacOperand.TacVar target, IASTInitializerList list, String varName) {
