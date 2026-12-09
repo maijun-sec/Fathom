@@ -133,6 +133,8 @@ public final class SarifEmitter implements OutputBackend {
     private final List<ReportIssue> issues = new ArrayList<>();
     private final AtomicBoolean open = new AtomicBoolean(true);
     private final AtomicLong findingCount = new AtomicLong();
+    private volatile org.fathom.reporter.ScanCompleteness completeness =
+            org.fathom.reporter.ScanCompleteness.allComplete();
     private final long startedAtMs = System.currentTimeMillis();
 
     public SarifEmitter(Path file, boolean pretty) {
@@ -199,6 +201,11 @@ public final class SarifEmitter implements OutputBackend {
 
     @Override
     public long findingCount() { return findingCount.get(); }
+
+    @Override
+    public void setCompleteness(org.fathom.reporter.ScanCompleteness completeness) {
+        if (completeness != null) this.completeness = completeness;
+    }
 
     @Override
     public void close() {
@@ -282,6 +289,23 @@ public final class SarifEmitter implements OutputBackend {
         }
         if (pretty && !issues.isEmpty()) sb.append(nl).append(ind3).append(ind2);
         sb.append(']');
+        if (pretty) sb.append(nl);
+        // The completeness of the run rides in the run's property bag.
+        // A SARIF consumer that only reads "results" never sees it,
+        // and that is exactly the point: the channel has to exist for
+        // the reader who looks for it, without changing the shape of
+        // the document for the reader who does not.
+        sb.append(',');
+        sb.append(ind3).append("\"properties\":").append(sp).append('{');        sb.append("\"completeness\":{\"complete\":");
+        sb.append(completeness.complete());
+        sb.append(",\"notes\":[");
+        boolean firstNote = true;
+        for (String n : completeness.notes()) {
+            if (!firstNote) sb.append(',');
+            firstNote = false;
+            sb.append(quote(n));
+        }
+        sb.append("]}}");
         if (pretty) sb.append(nl);
         sb.append(ind2).append('}');
         if (pretty) sb.append(nl);
@@ -566,7 +590,7 @@ public final class SarifEmitter implements OutputBackend {
         return sb.toString();
     }
 
-    // ────────────────────── test-only accessors ──────────────────────
+    // 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ test-only accessors 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 
     /** Visible for tests: the rules metadata as currently
      *  registered. */

@@ -64,7 +64,7 @@ import org.fathom.tac.ir.TacProgram;
  *   <li><b>{@link Mode#AGGREGATE_JSON}</b> &mdash; one big
  *       JSON document with a top-level {@code "issues": [...]}
  *       array and a {@code "rules": {...}} map. Use this
- *       for small / medium projects (≤ 100k findings) and
+ *       for small / medium projects (鈮?100k findings) and
  *       when downstream tools need a single document
  *       to parse.</li>
  *   <li><b>{@link Mode#NDJSON}</b> &mdash; one finding per
@@ -137,6 +137,8 @@ public final class NdjsonEmitter implements OutputBackend {
     private final Map<String, RuleId> ruleIds = new HashMap<>();
     private final AtomicBoolean open = new AtomicBoolean(true);
     private final AtomicLong findingCount = new AtomicLong();
+    private volatile org.fathom.reporter.ScanCompleteness completeness =
+            org.fathom.reporter.ScanCompleteness.allComplete();
     private long startedAtMs = System.currentTimeMillis();
 
     public NdjsonEmitter(Path file, Mode mode, boolean pretty) {
@@ -506,6 +508,8 @@ public final class NdjsonEmitter implements OutputBackend {
                     w.write(String.valueOf(findingCount.get()));
                     w.write(",\"elapsedMs\":");
                     w.write(String.valueOf(System.currentTimeMillis() - startedAtMs));
+                    w.write(",\"completeness\":");
+                    w.write(completenessJson());
                     w.write("}\n");
                 } else {
                     w.write("{\n  \"rules\": [");
@@ -531,6 +535,8 @@ public final class NdjsonEmitter implements OutputBackend {
                     w.write(String.valueOf(findingCount.get()));
                     w.write(",\"elapsedMs\":");
                     w.write(String.valueOf(System.currentTimeMillis() - startedAtMs));
+                    w.write(",\"completeness\":");
+                    w.write(completenessJson());
                     w.write("}\n}");
                 }
                 w.flush();
@@ -571,4 +577,32 @@ public final class NdjsonEmitter implements OutputBackend {
     @Override
     public long findingCount() { return findingCount.get(); }
     public Mode mode()          { return mode; }
+
+    @Override
+    public void setCompleteness(org.fathom.reporter.ScanCompleteness completeness) {
+        if (completeness != null) this.completeness = completeness;
+    }
+
+    /**
+     * The completeness record as JSON.
+     *
+     * <p>It is written even when the scan was complete: a reader that
+     * sees no {@code completeness} key cannot tell "nothing was found"
+     * from "the report does not say", and the whole point of the
+     * channel is that the two are different statements.</p>
+     */
+    private String completenessJson() {
+        StringBuilder sb = new StringBuilder(128);
+        sb.append("{\"complete\":");
+        sb.append(completeness.complete());
+        sb.append(",\"notes\":[");
+        boolean first = true;
+        for (String n : completeness.notes()) {
+            if (!first) sb.append(',');
+            first = false;
+            sb.append(quote(n));
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
 }

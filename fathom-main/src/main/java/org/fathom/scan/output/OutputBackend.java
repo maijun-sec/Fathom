@@ -95,6 +95,18 @@ public interface OutputBackend extends AutoCloseable {
     /** Total findings emitted so far. */
     long findingCount();
 
+    /**
+     * Record how much of the scan actually ran.
+     *
+     * <p>The back-end carries it into the report, so a report with no
+     * findings is not read as "the code is clean" when the truth is
+     * that the analysis was cut short. A back-end that has nowhere to
+     * put it may ignore it.</p>
+     *
+     * @param completeness what the scan did and did not do
+     */
+    default void setCompleteness(org.fathom.reporter.ScanCompleteness completeness) { }
+
     /** Flush and close. After close() the back-end is unusable. */
     @Override
     void close();

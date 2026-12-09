@@ -104,6 +104,16 @@ public final class ScanRunner {
     private final ScanConfig cfg;
     private final PrintStream log;
 
+    /**
+     * R265: what this scan did and did not do.
+     *
+     * <p>It travels with the report. A report with no findings and no
+     * completeness record says "this code is clean", which is only
+     * safe when the analysis really did look at everything.</p>
+     */
+    private final org.fathom.reporter.ScanCompleteness completeness =
+            org.fathom.reporter.ScanCompleteness.allComplete();
+
     public ScanRunner(ScanConfig cfg) { this(cfg, System.out); }
     public ScanRunner(ScanConfig cfg, PrintStream log) {
         this.cfg = Objects.requireNonNull(cfg, "cfg");
@@ -194,6 +204,7 @@ public final class ScanRunner {
                         .parse(clangDb, copts);
             } catch (java.io.IOException | RuntimeException ex) {
                 log.println("[fathom-scan] clang parse failed: " + ex);
+                completeness.note("the clang parse stage failed: " + ex);
                 if (synthesizedDb != null) {
                     try { java.nio.file.Files.deleteIfExists(synthesizedDb); }
                     catch (java.io.IOException ignored) {}
@@ -205,6 +216,11 @@ public final class ScanRunner {
                         .filter(r -> r.translationUnit() != null).count();
                 log.println("[fathom-scan] clang parsed " + clangResults.size()
                         + " TUs (" + withAst + " with AST)");
+            }
+            long clangUnparsed = clangResults.stream()
+                    .filter(r -> r.translationUnit() == null).count();
+            if (clangUnparsed > 0) {
+                completeness.note("translation units that could not be parsed", clangUnparsed);
             }
             for (org.fathom.clang.parse.ClangParseResult r : clangResults) {
                 if (r.translationUnit() != null) {
@@ -245,6 +261,11 @@ public final class ScanRunner {
                     sources.add(new CdtTacSource(r));
                 }
             }
+            long unparsed = summary.results.stream()
+                    .filter(r -> r.translationUnit == null).count();
+            if (unparsed > 0) {
+                completeness.note("translation units that could not be parsed", unparsed);
+            }
         }
 
         // ───── 2. TAC build (parallel, with cache) ─────
@@ -279,6 +300,12 @@ public final class ScanRunner {
                         + " misses=" + cache.misses()
                         + " writes=" + cache.writes());
             }
+            // R265: the TAC records a construct it could not model as
+            // a "degraded:" comment. Those comments were, until now,
+            // invisible outside the IR - so a file whose shape the
+            // analysis does not model looked exactly like a clean
+            // file. Count them and say so.
+            collectDegradations(store);
 
             // ───── 3. Build cross-TU call graph + DFA analysis ─────
             GlobalCallGraphBuilder cgBuilder = new GlobalCallGraphBuilder(store);
@@ -423,6 +450,11 @@ public final class ScanRunner {
                         log.println("[fathom-scan] baseline suppressed " + suppressed
                                 + " finding(s) already in " + cfg.baselineFile().getFileName());
                     }
+                    // R265: what the scan did and did not do travels
+                    // with the report, so a report with no findings is
+                    // not read as "the code is clean" when the truth is
+                    // that the analysis was cut short.
+                    emitter.setCompleteness(completeness);
                 }
             }
         }
@@ -502,6 +534,45 @@ public final class ScanRunner {
             throw new IllegalStateException(
                     "RuleDef " + def.id() + " java class not found: "
                             + def.javaClass(), e);
+        }
+    }
+
+    /**
+     * R265: count the constructs the TAC could not model and say so
+     * in the report.
+     *
+     * <p>The TAC records a construct it translated only partially as a
+     * comment prefixed with {@code "degraded: "}. That comment used
+     * to live and die inside the IR: a file whose shape the analysis
+     * does not model produced the same report as a file it models
+     * perfectly. The two are different statements, and only the second
+     * one means "no findings here".</p>
+     */
+    private void collectDegradations(GlobalTACStore store) {
+        java.util.Map<String, Integer> byFile = new java.util.LinkedHashMap<>();
+        int total = 0;
+        for (var id : store.allFunctionIds()) {
+            org.fathom.tac.ir.TacFunction fn = store.function(id).orElse(null);
+            if (fn == null) continue;
+            for (var block : fn.blocks()) {
+                for (var ins : block.instructions()) {
+                    if (ins instanceof org.fathom.tac.ir.TacInstruction.Comment cm
+                            && cm.text() != null
+                            && cm.text().startsWith(
+                                    org.fathom.tac.translate.TacBuilderContext.DEGRADED)) {
+                        total++;
+                        byFile.merge(id.namespace(), 1, Integer::sum);
+                    }
+                }
+            }
+        }
+        if (total == 0) return;
+        completeness.note("constructs the analysis could not model: " + total
+                + " in " + byFile.size() + " translation unit(s)");
+        if (cfg.logProgress()) {
+            log.println("[fathom-scan] degradations: " + total
+                    + " construct(s) the analysis could not model, in "
+                    + byFile.size() + " translation unit(s)");
         }
     }
 
