@@ -69,8 +69,16 @@ import org.fathom.dfa.store.GlobalTACStore;
 public final class PointsToEngine {
 
     private final GlobalTACStore store;
-    /** {@code (TacVar.name) → points-to set}. An empty set means
-     *  "unknown / not yet tracked". */
+    /** {@code (SSA identity of the variable) → points-to set}. An empty
+     *  set means "unknown / not yet tracked".
+     *
+     *  <p>R260: the key used to be the bare variable name. That made
+     *  {@code p_0} and {@code p_1} — two different SSA definitions of
+     *  the same source variable — share one points-to set, so
+     *  {@code p = malloc(); free(p); p = malloc(); free(p);} reported
+     *  the second {@code free} as a double free of the second
+     *  allocation. The key is now the full SSA identity
+     *  (name + version), so each definition carries its own set.</p> */
     private final Map<String, Set<AbstractLoc>> pointsTo = new HashMap<>();
     /** Union-find over {@link AbstractLoc}: each loc's representative is
      *  itself, or its parent after a merge. */
@@ -81,11 +89,29 @@ public final class PointsToEngine {
         analyze();
     }
 
+    /**
+     * The points-to key of a variable: its SSA identity.
+     *
+     * <p>R260: this used to be {@code TacVar.name()}. The bare name
+     * cannot distinguish two SSA definitions of the same source
+     * variable ({@code p_0} vs {@code p_1}), so reassigning a pointer
+     * merged the two definitions' allocation sets and made the
+     * double-free / use-after-free checks report a free of an
+     * allocation that the pointer no longer refers to.
+     *
+     * <p>The separator is {@code '@'} because a C identifier cannot
+     * contain it, so {@code name@version} cannot collide with a
+     * variable literally called {@code p_1}.</p>
+     */
+    private static String key(TacOperand.TacVar v) {
+        return v.name() + "@" + v.version();
+    }
+
     /** Whether two variables may point to the same location. */
     public boolean mayAlias(TacOperand.TacVar a, TacOperand.TacVar b) {
         if (a == null || b == null) return true; // conservative
-        Set<AbstractLoc> pa = pointsTo.get(a.name());
-        Set<AbstractLoc> pb = pointsTo.get(b.name());
+        Set<AbstractLoc> pa = pointsTo.get(key(a));
+        Set<AbstractLoc> pb = pointsTo.get(key(b));
         if (pa == null || pb == null || pa.isEmpty() || pb.isEmpty()) {
             return true; // unknown — assume may-alias
         }
@@ -101,7 +127,7 @@ public final class PointsToEngine {
      *  variable hasn't been tracked. */
     public Set<AbstractLoc> pointsToSet(TacOperand.TacVar v) {
         if (v == null) return Set.of();
-        Set<AbstractLoc> s = pointsTo.get(v.name());
+        Set<AbstractLoc> s = pointsTo.get(key(v));
         return s == null ? Set.of() : s;
     }
 
@@ -127,7 +153,7 @@ public final class PointsToEngine {
     }
 
     private Set<AbstractLoc> pointSet(TacOperand.TacVar v) {
-        return pointsTo.computeIfAbsent(v.name(), k -> new LinkedHashSet<>());
+        return pointsTo.computeIfAbsent(key(v), k -> new LinkedHashSet<>());
     }
 
     private static String calleeName(TacOperand calleeOp) {
@@ -197,7 +223,7 @@ public final class PointsToEngine {
                     && baseOp instanceof TacOperand.TacVar) {
                 TacOperand.TacVar dst = (TacOperand.TacVar) dstOp;
                 TacOperand.TacVar base = (TacOperand.TacVar) baseOp;
-                Set<AbstractLoc> src = pointsTo.get(base.name());
+                Set<AbstractLoc> src = pointsTo.get(key(base));
                 if (src != null && !src.isEmpty()) {
                     pointSet(dst).clear();
                     pointSet(dst).addAll(src);
@@ -209,8 +235,8 @@ public final class PointsToEngine {
         if (ins instanceof TacInstruction.Store st
                 && st.address() instanceof TacOperand.TacVar addr
                 && st.value() instanceof TacOperand.TacVar val) {
-            Set<AbstractLoc> pa = pointsTo.get(addr.name());
-            Set<AbstractLoc> pv = pointsTo.get(val.name());
+            Set<AbstractLoc> pa = pointsTo.get(key(addr));
+            Set<AbstractLoc> pv = pointsTo.get(key(val));
             if (pa != null && pv != null && !pa.isEmpty() && !pv.isEmpty()) {
                 for (AbstractLoc o : pa) {
                     for (AbstractLoc v : pv) union(o, v);
@@ -222,7 +248,7 @@ public final class PointsToEngine {
         if (ins instanceof TacInstruction.Load ld
                 && ld.target() instanceof TacOperand.TacVar dst
                 && ld.address() instanceof TacOperand.TacVar addr) {
-            Set<AbstractLoc> pa = pointsTo.get(addr.name());
+            Set<AbstractLoc> pa = pointsTo.get(key(addr));
             if (pa != null && !pa.isEmpty()) {
                 pointSet(dst).clear();
                 for (AbstractLoc o : pa) pointSet(dst).add(find(o));
@@ -232,8 +258,8 @@ public final class PointsToEngine {
     }
 
     private void unifyVars(TacOperand.TacVar a, TacOperand.TacVar b) {
-        Set<AbstractLoc> pa = pointsTo.get(a.name());
-        Set<AbstractLoc> pb = pointsTo.get(b.name());
+        Set<AbstractLoc> pa = pointsTo.get(key(a));
+        Set<AbstractLoc> pb = pointsTo.get(key(b));
         if (pa == null || pa.isEmpty()) {
             if (pb != null && !pb.isEmpty()) {
                 pointSet(a).addAll(pb);

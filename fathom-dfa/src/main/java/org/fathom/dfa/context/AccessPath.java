@@ -168,11 +168,17 @@ public final class AccessPath {
     /** Build a path from a root + field list. */
     public static AccessPath of(String rootName, List<String> fields) {
         if (rootName == null || rootName.isEmpty()) return EMPTY;
-        if (fields == null || fields.isEmpty()) return EMPTY;
+        if (fields == null) return EMPTY;
         // truncate to MAX_DEPTH
         List<String> truncated = fields.size() > MAX_DEPTH
                 ? fields.subList(0, MAX_DEPTH)
                 : fields;
+        // R260: a path with a root but no fields is a *rooted* path, not
+        // the global empty path. The old code returned EMPTY whenever the
+        // field list was empty, which made every root variable share one
+        // key: the field-sensitive points-to table keyed by AccessPath
+        // collapsed "p", "q" and everything else into a single bucket, so
+        // field sensitivity could not distinguish two objects at all.
         String key = rootName + "#" + String.join(".", truncated);
         return INTERN.computeIfAbsent(key, k -> new AccessPath(rootName, truncated));
     }
@@ -197,7 +203,8 @@ public final class AccessPath {
         if (s == null || s.isEmpty()) return EMPTY;
         if (s.equals("<TOP>")) return TOP;
         int dot = s.indexOf('.');
-        if (dot < 0) return EMPTY;
+        // R260: a root-only string ("p") is a rooted path, not EMPTY.
+        if (dot < 0) return of(s, List.of());
         String root = s.substring(0, dot);
         String[] fields = s.substring(dot + 1).split("\\.");
         return of(root, Arrays.asList(fields));

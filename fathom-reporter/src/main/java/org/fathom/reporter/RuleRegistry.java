@@ -146,6 +146,91 @@ public final class RuleRegistry {
                         + "sequence being reachable.",
                 Severity.LOW, IssueType.CODE_SMELL,
                 List.of("internal", "solver")));
+        // R260: the registry used to describe only 10 of the 25 kinds
+        // the engine can emit. forKind() threw IllegalStateException
+        // for the rest, so a report built from a finding of one of
+        // those kinds crashed instead of describing it. Every kind
+        // below is reachable from a checker the DFA engine registers.
+        m.put(Finding.Kind.FORMAT_STRING, new RuleDefinition(
+                ENGINE_ID + ":CWE-134", "Format string vulnerability",
+                "A format string is taken from an untrusted or "
+                        + "non-constant source.",
+                Severity.HIGH, IssueType.VULNERABILITY,
+                List.of("cwe", "cwe-134", "memory")));
+        m.put(Finding.Kind.DANGEROUS_FUNCTION, new RuleDefinition(
+                ENGINE_ID + ":CWE-676", "Use of a dangerous function",
+                "A function with known unsafe semantics is called.",
+                Severity.HIGH, IssueType.VULNERABILITY,
+                List.of("cwe", "cwe-676", "reliability")));
+        m.put(Finding.Kind.OBSOLETE_FUNCTION, new RuleDefinition(
+                ENGINE_ID + ":CWE-477", "Use of an obsolete function",
+                "A function that should no longer be used is called.",
+                Severity.LOW, IssueType.VULNERABILITY,
+                List.of("cwe", "cwe-477", "maintainability")));
+        m.put(Finding.Kind.MISSING_DEFAULT_CASE, new RuleDefinition(
+                ENGINE_ID + ":CWE-478", "Missing default case in switch",
+                "A switch statement has no default label, so an "
+                        + "unhandled value silently falls through.",
+                Severity.MEDIUM, IssueType.BUG,
+                List.of("cwe", "cwe-478", "reliability")));
+        m.put(Finding.Kind.OMITTED_BREAK, new RuleDefinition(
+                ENGINE_ID + ":CWE-484", "Missing break in switch case",
+                "A switch case falls through unintentionally.",
+                Severity.MEDIUM, IssueType.BUG,
+                List.of("cwe", "cwe-484", "reliability")));
+        m.put(Finding.Kind.INFINITE_LOOP, new RuleDefinition(
+                ENGINE_ID + ":CWE-835", "Infinite loop",
+                "A loop's exit condition cannot be satisfied.",
+                Severity.MEDIUM, IssueType.BUG,
+                List.of("cwe", "cwe-835", "reliability")));
+        m.put(Finding.Kind.UNCHECKED_MALLOC, new RuleDefinition(
+                ENGINE_ID + ":CWE-690", "Unchecked allocation result",
+                "The result of an allocation is not checked for failure.",
+                Severity.MEDIUM, IssueType.BUG,
+                List.of("cwe", "cwe-690", "reliability")));
+        m.put(Finding.Kind.DEADCODE, new RuleDefinition(
+                ENGINE_ID + ":DEADCODE", "Dead code",
+                "A statement or block can never be reached.",
+                Severity.LOW, IssueType.CODE_SMELL,
+                List.of("cwe", "cwe-561", "maintainability")));
+        m.put(Finding.Kind.UNREACHABLE, new RuleDefinition(
+                ENGINE_ID + ":UNREACHABLE", "Unreachable code",
+                "Code follows a terminator and can never run.",
+                Severity.LOW, IssueType.CODE_SMELL,
+                List.of("cwe", "cwe-561", "maintainability")));
+        m.put(Finding.Kind.UNUSED_VALUE, new RuleDefinition(
+                ENGINE_ID + ":UNUSED_VALUE", "Assignment to variable without use",
+                "A value is assigned but never read.",
+                Severity.LOW, IssueType.CODE_SMELL,
+                List.of("cwe", "cwe-563", "maintainability")));
+        m.put(Finding.Kind.NO_EFFECT, new RuleDefinition(
+                ENGINE_ID + ":NO_EFFECT", "Statement with no effect",
+                "A statement computes a value that is discarded and "
+                        + "changes nothing.",
+                Severity.LOW, IssueType.CODE_SMELL,
+                List.of("cwe", "cwe-561", "maintainability")));
+        m.put(Finding.Kind.USELESS_CALL, new RuleDefinition(
+                ENGINE_ID + ":USELESS_CALL", "Call with no effect",
+                "A call cannot change the state of the program.",
+                Severity.LOW, IssueType.CODE_SMELL,
+                List.of("cwe", "cwe-561", "maintainability")));
+        m.put(Finding.Kind.SIZEOF_MISMATCH, new RuleDefinition(
+                ENGINE_ID + ":CWE-467", "sizeof mismatch",
+                "sizeof is applied to a pointer where the pointed-to "
+                        + "type was meant.",
+                Severity.MEDIUM, IssueType.BUG,
+                List.of("cwe", "cwe-467", "reliability")));
+        m.put(Finding.Kind.BAD_ALLOC_STRLEN, new RuleDefinition(
+                ENGINE_ID + ":CWE-131", "Incorrect buffer size calculation",
+                "A buffer size is computed one byte short of the data "
+                        + "it has to hold.",
+                Severity.MEDIUM, IssueType.BUG,
+                List.of("cwe", "cwe-131", "memory")));
+        m.put(Finding.Kind.STYLE_RULE, new RuleDefinition(
+                ENGINE_ID + ":STYLE", "Style rule",
+                "A style convention is violated.",
+                Severity.LOW, IssueType.CODE_SMELL,
+                List.of("internal", "style")));
         return new RuleRegistry(m);
     }
 }

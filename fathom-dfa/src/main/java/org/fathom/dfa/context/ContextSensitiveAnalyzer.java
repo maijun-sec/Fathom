@@ -29,6 +29,7 @@ import java.util.Objects;
 
 import org.fathom.dfa.cg.CallSite;
 import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.tac.ir.TacFunction;
 
 /**
  * R29: runs "bottom-up summary" analysis on top of
@@ -87,12 +88,22 @@ public final class ContextSensitiveAnalyzer {
      * inter-procedural boundaries.
      */
     public void run() {
+        // R260: the summary is a property of the function body, not
+        // of the call chain, so it is computed once per function and
+        // shared by that function's instances. Before R260 every
+        // instance got an EMPTY summary, which made every summary
+        // query answer "no" and left k-CFA with no observable effect.
+        Map<GlobalFunctionId, FunctionSummary> byFunction = new LinkedHashMap<>();
         for (ContextSensitiveCallGraph.Instance inst : cscg.allInstances()) {
             // record: under which contexts does each function have an instance?
             instancesByFunction.computeIfAbsent(inst.function(), k -> new ArrayList<>())
                     .add(inst);
-            // default empty summary; checkers may override in their post-pass
-            summaries.putIfAbsent(inst, FunctionSummary.builder().build());
+            FunctionSummary sum = byFunction.computeIfAbsent(inst.function(), id -> {
+                TacFunction body = cscg.baseGraph().store()
+                        .function(id).orElse(null);
+                return SummaryBuilder.build(body);
+            });
+            summaries.putIfAbsent(inst, sum);
         }
     }
 
