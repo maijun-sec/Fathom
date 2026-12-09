@@ -1926,6 +1926,13 @@ def translate_expr(cursor, toks):
                 # simply not exposed.
                 return node("Implicit", cursor, ckind=kind_name(cursor),
                             text=cursor_text(cursor))
+            if _is_fold(cursor, toks):
+                # R251: a fold expression - `(args + ... + 0)` - has no
+                # cursor kind of its own; libclang hands it over as an
+                # unexposed wrapper.  Read as a binary operator it became
+                # the *opening parenthesis* of the fold, so the whole
+                # expression was dropped without a word.
+                return _translate_fold(cursor, kids, toks)
             designated = _designated_init(cursor, kids, toks)
             if designated is not None:
                 return designated
@@ -1983,6 +1990,68 @@ def translate_expr(cursor, toks):
         return node("Unknown", cursor, note=type(exc).__name__, ckind=kind_name(cursor), text=cursor_text(cursor))
 
     return node("Unknown", cursor, ckind=kind_name(cursor), text=cursor_text(cursor))
+
+
+def _is_fold(cursor, toks):
+    """True when the cursor is a C++17 fold expression.
+
+    libclang has no cursor kind for a fold, so the fold arrives as an
+    unexposed wrapper.  The ellipsis is what gives it away: it is the one
+    token a fold expression has and no other expression has.
+    """
+    try:
+        for tok in toks.in_extent(cursor):
+            if tok[2] == "...":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _fold_operator(cursor, toks):
+    """The operator of a fold expression, recovered from the token stream.
+
+    The operator sits next to the ellipsis: the token before it, or - for
+    the left fold form `(... op pack)` - the token after it.
+    """
+    tokens = toks.in_extent(cursor)
+    index = -1
+    for i, tok in enumerate(tokens):
+        if tok[2] == "...":
+            index = i
+            break
+    if index < 0:
+        return None
+    brackets = ("(", ")", "[", "]", "{", "}")
+
+    def operator_at(i):
+        spelling, kind = tokens[i][2], tokens[i][3]
+        if kind != "PUNCTUATION" or spelling in brackets:
+            return None
+        return spelling
+
+    for i in range(index - 1, -1, -1):
+        op = operator_at(i)
+        if op is not None:
+            return op
+    for i in range(index + 1, len(tokens)):
+        op = operator_at(i)
+        if op is not None:
+            return op
+    return None
+
+
+def _translate_fold(cursor, kids, toks):
+    """Translate a fold expression - `(args + ... + 0)`.
+
+    The operands are the children of the wrapper libclang hands over.  The
+    fold itself is kept as a node of its own: the value of a fold depends
+    on how many arguments the pack holds, so it belongs to the
+    instantiation and not to the pattern that is being analysed.
+    """
+    operands = [translate_expr(k, toks) for k in kids]
+    return node("Fold", cursor, op=_fold_operator(cursor, toks),
+                operands=operands, type=encode_type(cursor.type))
 
 
 def _designated_init(cursor, kids, toks):

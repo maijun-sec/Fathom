@@ -1457,6 +1457,42 @@ public final class ClangTranslator {
         return null;
     }
 
+    /**
+     * R251: a brace-init list that is not a field-wise aggregate
+     * initialisation is an array of its elements.
+     *
+     * <p>{@code std::initializer_list<int>{1, 2, 3}} holds an array of three
+     * integers - the list does not describe the members of the class, it
+     * <em>is</em> the value that is passed.  Read as a field-wise
+     * initialisation the elements past the first were dropped one by one,
+     * and the list of an {@code initializer_list} - one member - lost every
+     * element it had, so nothing inside it was analysed.</p>
+     */
+    private TacOperand initListAsArray(List<AstNode> inits) {
+        List<TacOperand> values = new ArrayList<>();
+        for (AstNode in : inits) {
+            AstNode valueNode = "Designated".equals(in.kind())
+                    ? in.node("value") : in;
+            TacOperand v = valueNode == null
+                    ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
+                    : expression(valueNode);
+            values.add(v == null
+                    ? new TacOperand.TacConst(0L, TacType.UNKNOWN) : v);
+        }
+        TacType element = TacType.UNKNOWN;
+        if (!values.isEmpty() && values.get(0).type() != null) {
+            element = values.get(0).type();
+        }
+        TacOperand.TacVar array = ctx.freshVersion("init_list",
+                new TacType.Array(element, values.size()));
+        for (int i = 0; i < values.size(); i++) {
+            TacOperand index = new TacOperand.TacConst((long) i,
+                    new TacType.Primitive(TacType.PrimitiveKind.INT, 0));
+            emit(new TacInstruction.ArrayStore(array, index, values.get(i)));
+        }
+        return array;
+    }
+
     private void ifStatement(AstNode s) {
         // R234: an `if` may carry an init statement (C++17 / C23).  It
         // runs before the condition, in the block the `if` itself opens.
@@ -2335,14 +2371,28 @@ public final class ClangTranslator {
                 // type the elements are evaluated into temporaries so that
                 // they still take part in the data flow.
                 TacType t = types.toTac(e.type());
+                List<AstNode> inits = e.nodes("inits");
+                TacType aggregate = ClangTypeMapper.aggregateOf(t);
+                if (aggregate instanceof TacType.Struct s
+                        && inits.size() > s.fieldNames().size()) {
+                    // R251: a brace-init list with more elements than the
+                    // aggregate has fields cannot be a field-wise
+                    // initialisation of it.  It is the value itself:
+                    // `std::initializer_list<int>{1, 2, 3}` holds an array.
+                    // Read as a field-wise initialisation the elements
+                    // past the first were dropped one by one, and the
+                    // list of an `initializer_list` — one member — lost
+                    // every element it had.
+                    return initListAsArray(inits);
+                }
                 TacOperand.TacVar dst = ctx.freshVersion("init_list", t);
-                if (ClangTypeMapper.aggregateOf(t) != null || arrayOf(t) != null) {
+                if (aggregate != null || arrayOf(t) != null) {
                     initializerList(dst, e, t);
                     return dst;
                 }
                 TacOperand last = new TacOperand.TacConst(0L, TacType.UNKNOWN);
                 int i = 0;
-                for (AstNode in : e.nodes("inits")) {
+                for (AstNode in : inits) {
                     AstNode valueNode = "Designated".equals(in.kind())
                             ? in.node("value") : in;
                     TacOperand v = valueNode == null
@@ -2354,6 +2404,26 @@ public final class ClangTranslator {
                 }
                 emit(new TacInstruction.Assign(dst, last));
                 return dst;
+            }
+            case "Fold": {
+                // R251: a fold expression — `(args + ... + 0)` — accumulates
+                // over a parameter pack.  How many elements it runs over
+                // belongs to the instantiation, not to the pattern that is
+                // analysed here, so the value is not computable: the
+                // operands are translated and the fold itself is an opaque
+                // value.  Before this the fold reached libclang as an
+                // unexposed wrapper, was read as a binary operator, and
+                // the operator it got was the *opening parenthesis* of
+                // the fold — so the whole expression was lost.
+                String operator = e.str("op", "?");
+                ctx.emitLimit("fold expression with operator '" + operator
+                        + "' over a parameter pack lowered to an opaque value");
+                for (AstNode operand : e.nodes("operands")) {
+                    expression(operand);
+                }
+                TacType t = types.toTac(e.type());
+                return new TacOperand.TacConst(0L,
+                        t == null ? TacType.UNKNOWN : t);
             }
             case "Implicit":
                 // R618: a value the *compiler* inserted - the default

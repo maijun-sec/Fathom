@@ -71,10 +71,15 @@ public final class TacProgram implements Serializable {
      * access, of a call with a receiver, and of an allocation changed,
      * so the version follows.</p>
      *
+     * <p>R251: a brace-init list that is not a field-wise aggregate
+     * initialisation became an array of its elements, and a fold
+     * expression became an opaque value instead of a sum.  Both change
+     * what an instruction means, so the version follows.</p>
+     *
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
      */
-    public static final String IR_VERSION = "r249";
+    public static final String IR_VERSION = "r251";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

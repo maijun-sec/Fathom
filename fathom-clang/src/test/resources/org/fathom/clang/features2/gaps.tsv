@@ -33,13 +33,11 @@ C99.COMPLEX	cdt	parse	CDT's GNU C++ parser does not know this construct (c99): M
 C99.COMPOUND_LITERAL	cdt	weak	the construct is translated, but a part of it is not lowered: feat_c99_compound_literal: unhandled expression type: CPPASTTypeIdInitializerExpression
 C99.RESTRICT	cdt	parse	CDT's GNU C++ parser does not know this construct (c99): Syntax error in file: <inline>:5
 C99.STATIC_ARRAY_PARAM	cdt	parse	CDT's GNU C++ parser does not know this construct (c99): Syntax error in file: <inline>:5
-CPP11.INIT_LIST	cdt	weak	the construct is translated, but a part of it is not lowered: feat_cpp11_init_list: non-expression argument: CPPASTInitializerList
 CPP11.STATIC_ASSERT	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp11): Syntax error in file: <inline>:5
 CPP11.VARIADIC_TEMPLATE	cdt	weak	the construct is translated, but a part of it is not lowered: feat_cpp11_variadic: unknown unary op 16 lowered to constant 0 (v1.2.5)
 CPP14.ATTRIBUTE_DEPRECATED	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp14): Syntax error in file: <inline>:5
 CPP17.ATTR_FALLTHROUGH	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp17): Syntax error in file: <inline>:10
 CPP17.ATTR_NODISCARD	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp17): Syntax error in file: <inline>:5
-CPP17.FOLD_EXPRESSION	cdt	weak	the construct is translated, but a part of it is not lowered: feat_cpp17_fold: fold expression with 2 child(ren)
 CPP17.STATIC_ASSERT_NO_MSG	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp17): Syntax error in file: <inline>:5
 CPP20.CHAR8_T	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp20): Missing ; in file: <inline>:7
 CPP20.CONCEPT	cdt	parse	CDT's GNU C++ parser does not know this construct (cpp20): Syntax error in file: <inline>:6
@@ -64,7 +62,6 @@ CPP23.LABEL_AT_END	cdt	parse	CDT's GNU C++ parser does not know this construct (
 C23.CONSTEXPR	clang	parse	libclang 18.1.1 does not implement C23 constexpr objects: with -std=c23 (and with the c2x spelling) `constexpr int x = 1;` is rejected with 'unknown type name constexpr'
 C23.EMBED	clang	parse	libclang 18.1.1 does not implement the C23 #embed directive: the preprocessor reports 'invalid preprocessing directive'
 C23.STATIC_COMPOUND_LITERAL	clang	parse	libclang 18.1.1 does not implement C23 compound literals with a storage class: `(static int[]){1,2,3}` is a parse error, while the C99 spelling of the same construct parses
-CPP11.INIT_LIST	clang	weak	the construct is translated, but a part of it is not lowered: feat_cpp11_init_list: initializer list has more elements than the struct has fields
 CPP20.MODULE	clang	parse	libclang cannot import a module from source: the module has to be built first (-fmodule-file=), which libclang does not do
 CPP20.SPACESHIP_BUILTIN	clang	parse	the builtin three-way comparison needs the genuine <compare>: libclang rejects a modelled std::strong_ordering ('standard library implementation of std::strong_ordering is not supported; member 'equal' is missing') even when it is spelled exactly like libstdc++'s, so only a user-written operator<=> is supported (CPP20.SPACESHIP)
 CPP23.IF_CONSTEVAL	clang	parse	libclang 18.1.1 does not implement the C++23 `if consteval` statement ('expected ; after expression'); the c++2b spelling is rejected as well

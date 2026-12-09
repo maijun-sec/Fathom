@@ -33,6 +33,8 @@ import org.eclipse.cdt.core.dom.ast.IASTExpressionList;
 import org.eclipse.cdt.core.dom.ast.IASTFieldReference;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTInitializerClause;
+import org.eclipse.cdt.core.dom.ast.IASTInitializerList;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTTypeIdExpression;
@@ -1002,8 +1004,17 @@ public final class ExpressionTranslator {
         }
         List<TacOperand> args = new ArrayList<>();
         for (org.eclipse.cdt.core.dom.ast.IASTInitializerClause a : fc.getArguments()) {
-            if (a instanceof IASTExpression e) args.add(translate(e));
-            else ctx.emitDegradation("non-expression argument: " + a.getClass().getSimpleName());
+            if (a instanceof IASTExpression e) {
+                args.add(translate(e));
+            } else if (a instanceof IASTInitializerList list) {
+                // R251: `f({1, 2, 3})` - a brace-init list is not an
+                // expression, so the argument was dropped and the call
+                // lost one.  The list *is* the value: an array of its
+                // elements.
+                args.add(initializerListValue(list));
+            } else {
+                ctx.emitDegradation("non-expression argument: " + a.getClass().getSimpleName());
+            }
         }
         TacType ret = typeMapper.fromCDTType(fc.getExpressionType());
         TacOperand.TacVar dst = ctx.freshVersion("call", ret);
@@ -1364,22 +1375,55 @@ public final class ExpressionTranslator {
     private TacOperand translateFold(ICPPASTFoldExpression fold) {
         List<IASTNode> children = java.util.Arrays.asList(fold.getChildren());
         TacType type = typeMapper.fromCDTType(fold.getExpressionType());
-        ctx.emitDegradation("fold expression with " + children.size() + " child(ren)");
-        TacOperand acc = null;
+        // R251: a fold accumulates over a parameter pack, so its value
+        // depends on how many arguments the pack holds - that belongs to
+        // the instantiation, not to the pattern that is analysed here.
+        // The operands are translated and the value is opaque.  Before
+        // this the children were *summed*, whatever operator the fold
+        // used: a fold with `*` was lowered as a sum.
+        ctx.emitLimit("fold expression over a parameter pack lowered to an opaque value");
         for (IASTNode child : children) {
             if (child instanceof IASTExpression e) {
-                TacOperand v = translate(e);
-                if (acc == null) {
-                    acc = v;
-                } else {
-                    TacOperand.TacVar dst = ctx.freshVersion("fold", type);
-                    ctx.emit(new TacInstruction.BinaryOp(dst, BinaryOperator.PLUS, acc, v));
-                    acc = dst;
-                }
+                translate(e);
             }
         }
-        if (acc == null) acc = new TacOperand.TacConst(0L, type);
-        return acc;
+        return new TacOperand.TacConst(0L, type == null ? TacType.UNKNOWN : type);
+    }
+
+    /**
+     * R251: the value of a brace-init list used as an argument.
+     *
+     * <p>The list holds the elements, so the value is an array of them.
+     * A brace-init list of a <em>declaration</em> is lowered into stores
+     * into the object; here the list is an argument, so it becomes a
+     * temporary that the callee receives.</p>
+     */
+    private TacOperand initializerListValue(IASTInitializerList list) {
+        IASTInitializerClause[] clauses = list.getClauses();
+        List<TacOperand> values = new ArrayList<>();
+        for (IASTInitializerClause c : clauses) {
+            if (c instanceof IASTExpression e) {
+                TacOperand v = translate(e);
+                values.add(v == null
+                        ? new TacOperand.TacConst(0L, TacType.UNKNOWN) : v);
+            } else if (c instanceof IASTInitializerList nested) {
+                values.add(initializerListValue(nested));
+            } else {
+                values.add(new TacOperand.TacConst(0L, TacType.UNKNOWN));
+            }
+        }
+        TacType element = TacType.UNKNOWN;
+        if (!values.isEmpty() && values.get(0).type() != null) {
+            element = values.get(0).type();
+        }
+        TacOperand.TacVar array = ctx.freshVersion("init_list",
+                new TacType.Array(element, values.size()));
+        for (int i = 0; i < values.size(); i++) {
+            TacOperand index = new TacOperand.TacConst((long) i,
+                    new TacType.Primitive(TacType.PrimitiveKind.INT, 0));
+            ctx.emit(new TacInstruction.ArrayStore(array, index, values.get(i)));
+        }
+        return array;
     }
 
     // ---------------------------------------------- pack expansion ---
