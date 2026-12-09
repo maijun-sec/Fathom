@@ -87,8 +87,52 @@ public final class GlobalCallGraphBuilder {
      *  Juliet) keeps passing. */
     private boolean libraryClassificationEnabled = false;
 
+    /** R261: the plug-in that decides which functions a call site can
+     *  reach. Null means "exactly one callee per call site", which is
+     *  the behaviour every measurement so far was taken against. A
+     *  resolver only widens {@link CallSite#candidates()}; the graph's
+     *  edges keep pointing at the selected callee, so a resolver
+     *  cannot change the existing traversal. */
+    private CallTargetResolver targetResolver;
+
+    /** R261: when true, the graph's edges follow the candidate sets
+     *  instead of the selected callee. Off by default: without a
+     *  resolver the two are the same, and a resolver that widens the
+     *  edges changes what an analysis reaches. */
+    private boolean candidateEdges = false;
+
     public GlobalCallGraphBuilder(GlobalTACStore store) {
         this.store = Objects.requireNonNull(store, "store");
+    }
+
+    /** R261: install a resolver that decides which functions a call
+     *  site can reach (a class-hierarchy dispatch, a reachability-driven
+     *  dispatch, a points-to-driven dispatch). Without one the builder
+     *  behaves exactly as before R261: one callee per call site, and
+     *  the candidate set is that one callee. Returns {@code this}. */
+    public GlobalCallGraphBuilder withTargetResolver(CallTargetResolver resolver) {
+        this.targetResolver = resolver;
+        return this;
+    }
+
+    /** R261: the resolver in use, or null. */
+    public CallTargetResolver targetResolver() {
+        return targetResolver;
+    }
+
+    /** R261: let the graph's edges follow the candidate sets.
+     *
+     * <p>With this on, the traversals (the reachable set, the reverse
+     * postorder, the strongly connected components) reach every
+     * function a call can reach, so an analysis sees the body of an
+     * override it may run. With it off, the edges follow the selected
+     * callee and the wider set is available through
+     * {@link GlobalCallGraph#candidateCalleesOf} alone. Returns
+     * {@code this}.</p>
+     */
+    public GlobalCallGraphBuilder withCandidateEdges(boolean enable) {
+        this.candidateEdges = enable;
+        return this;
     }
 
     /** R87B: expose the library classifier so callers can extend it
@@ -175,7 +219,7 @@ public final class GlobalCallGraphBuilder {
             nodes = merged;
         }
         // 4. Hand off to the immutable implementation
-        return new ImmutableGlobalCallGraph(store, nodes, sites);
+        return new ImmutableGlobalCallGraph(store, nodes, sites, candidateEdges);
     }
 
     /** Test-visible: collect every function id the store knows about,
@@ -218,6 +262,17 @@ public final class GlobalCallGraphBuilder {
         // {@link #resolveByMangledName}).
         java.util.Map<String, java.util.List<GlobalFunctionId>> mangledIndex
                 = buildMangledIndex();
+        // R261: name -> the ids of every function with that name. The
+        // resolver needs the whole set (a member call can reach an
+        // override), and looking it up per call site would be O(F)
+        // each time. Built once per graph.
+        java.util.Map<String, java.util.List<GlobalFunctionId>> nameIndex =
+                buildNameIndex(nodes);
+        // R261: the merged class hierarchy. Only built when a
+        // resolver is installed; without one there is nothing to
+        // dispatch on and the walk would be wasted work.
+        ClassHierarchyIndex hierarchy = targetResolver == null
+                ? null : ClassHierarchyIndex.of(store);
         List<CallSite> out = new ArrayList<>();
         for (GlobalFunctionId caller : store.allFunctionIds()) {
             TacFunction fn = store.function(caller).orElse(null);
@@ -225,15 +280,18 @@ public final class GlobalCallGraphBuilder {
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (ins instanceof TacInstruction.Call c) {
-                        addCallSite(caller, c.function(), ins, nodeSet, out);
+                        addCallSite(caller, c.function(), ins, nodeSet, nameIndex,
+                                hierarchy, out);
                         if (ins instanceof TacInstruction.Call cc) {
                             addMangledNameFallback(caller, cc, nodeSet,
-                                    mangledIndex, out);
+                                    mangledIndex, nameIndex, hierarchy, out);
                         }
                     } else if (ins instanceof TacInstruction.Invoke iv) {
-                        addCallSite(caller, iv.function(), ins, nodeSet, out);
+                        addCallSite(caller, iv.function(), ins, nodeSet, nameIndex,
+                                hierarchy, out);
                     } else if (ins instanceof TacInstruction.VariadicCall vc) {
-                        addCallSite(caller, vc.function(), ins, nodeSet, out);
+                        addCallSite(caller, vc.function(), ins, nodeSet, nameIndex,
+                                hierarchy, out);
                     }
                 }
             }
@@ -300,6 +358,8 @@ public final class GlobalCallGraphBuilder {
             TacInstruction.Call c,
             Set<GlobalFunctionId> nodeSet,
             java.util.Map<String, java.util.List<GlobalFunctionId>> mangledIndex,
+            java.util.Map<String, java.util.List<GlobalFunctionId>> nameIndex,
+            ClassHierarchyIndex hierarchy,
             List<CallSite> sink) {
         TacOperand calleeOp = c.function();
         if (!(calleeOp instanceof TacOperand.TacConst tc)) return;
@@ -335,9 +395,13 @@ public final class GlobalCallGraphBuilder {
                     // upgrades from DIRECT (with phantom
                     // id) to DIRECT (with real id); the
                     // call instruction is the same.
+                    // R261: the candidate set is rebuilt
+                    // for the resolved callee, so a
+                    // dispatch still sees its overrides.
                     sink.set(sink.size() - 1,
-                            new CallSite(caller, resolved, c,
-                                    CallSite.Kind.DIRECT));
+                            site(caller, resolved, s, c,
+                                    CallSite.Kind.DIRECT,
+                                    nameIndex, hierarchy));
                 }
             }
         }
@@ -376,6 +440,8 @@ public final class GlobalCallGraphBuilder {
                              TacOperand calleeOp,
                              TacInstruction callInsn,
                              Set<GlobalFunctionId> nodeSet,
+                             java.util.Map<String, java.util.List<GlobalFunctionId>> nameIndex,
+                             ClassHierarchyIndex hierarchy,
                              List<CallSite> sink) {
         if (calleeOp instanceof TacOperand.TacConst c) {
             Object v = c.value();
@@ -394,10 +460,10 @@ public final class GlobalCallGraphBuilder {
                 }
                 GlobalFunctionId proposed = new GlobalFunctionId("inline", s);
                 GlobalFunctionId resolved = resolveToRealFunction(s, nodeSet);
-                sink.add(new CallSite(caller,
+                sink.add(site(caller,
                         resolved != null ? resolved : proposed,
-                        callInsn,
-                        CallSite.Kind.DIRECT));
+                        s, callInsn, CallSite.Kind.DIRECT,
+                        nameIndex, hierarchy));
             }
         } else if (calleeOp instanceof TacOperand.TacVar v) {
             // Heuristic: name-based indirect-call resolution. The TAC
@@ -418,7 +484,8 @@ public final class GlobalCallGraphBuilder {
             }
             GlobalFunctionId resolved = resolveToRealFunction(calleeName, nodeSet);
             if (resolved != null) {
-                sink.add(new CallSite(caller, resolved, callInsn, CallSite.Kind.DIRECT));
+                sink.add(site(caller, resolved, calleeName, callInsn,
+                        CallSite.Kind.DIRECT, nameIndex, hierarchy));
             } else {
                 sink.add(new CallSite(caller,
                         new GlobalFunctionId("indirect", calleeName),
@@ -429,6 +496,90 @@ public final class GlobalCallGraphBuilder {
         // any other operand kind is ignored on purpose: the IR may
         // grow new call flavors, and silently dropping unknown callee
         // shapes is safer than synthesising fake ids.
+    }
+
+    /**
+     * R261: build a call site, widening its candidate set when a
+     * resolver is installed.
+     *
+     * <p>Without a resolver this is exactly the old shape: one
+     * callee, one candidate. With one, the resolver may name a
+     * different callee (the builder's leaf-name lookup cannot see
+     * past {@code method} to {@code Base::method}) and may add the
+     * candidates the call can reach.</p>
+     *
+     * <p>The candidate set is always a superset of the callee the
+     * edge points at, so a consumer of the candidate set never sees
+     * a target the edge does not know about.</p>
+     */
+    private CallSite site(GlobalFunctionId caller,
+                          GlobalFunctionId selected,
+                          String calleeName,
+                          TacInstruction callInsn,
+                          CallSite.Kind kind,
+                          java.util.Map<String, java.util.List<GlobalFunctionId>> nameIndex,
+                          ClassHierarchyIndex hierarchy) {
+        if (targetResolver == null || hierarchy == null) {
+            return new CallSite(caller, selected, callInsn, kind);
+        }
+        java.util.List<GlobalFunctionId> sameName =
+                nameIndex.get(calleeName);
+        if (sameName == null || sameName.isEmpty()) {
+            sameName = java.util.List.of(selected);
+        }
+        java.util.List<GlobalFunctionId> candidates;
+        GlobalFunctionId chosen = selected;
+        try {
+            CallTargetResolver.Resolution resolution = targetResolver.resolve(
+                    new CallTargetResolver.Request(
+                            caller, callInsn, calleeName, selected, sameName, hierarchy));
+            if (resolution == null) {
+                return new CallSite(caller, selected, callInsn, kind);
+            }
+            if (resolution.selected() != null) {
+                chosen = resolution.selected();
+            }
+            candidates = resolution.candidates();
+        } catch (RuntimeException e) {
+            // A resolver that trips over one call site must not take
+            // the whole graph down; the single-target site is still a
+            // correct (if narrower) answer.
+            return new CallSite(caller, selected, callInsn, kind);
+        }
+        if (candidates == null || candidates.isEmpty()
+                || !candidates.contains(chosen)) {
+            return new CallSite(caller, chosen, callInsn, kind);
+        }
+        return new CallSite(caller, chosen, candidates, callInsn, kind);
+    }
+
+    /**
+     * R261: index the program by function name. The value is every
+     * function id whose symbol equals the name, in registration order.
+     *
+     * <p>A function is indexed under its qualified symbol
+     * ({@code "C::method"}) <em>and</em> under its bare leaf name
+     * ({@code "method"}), because the IR names a callee by the leaf
+     * only: the call site says {@code method}, and the definition
+     * says {@code C::method}. Without the leaf entry the resolver
+     * would never see the members of a class.</p>
+     */
+    private static java.util.Map<String, java.util.List<GlobalFunctionId>>
+            buildNameIndex(List<GlobalFunctionId> nodes) {
+        java.util.Map<String, java.util.List<GlobalFunctionId>> idx =
+                new java.util.LinkedHashMap<>();
+        for (GlobalFunctionId fid : nodes) {
+            idx.computeIfAbsent(fid.symbol(), k -> new java.util.ArrayList<>())
+                    .add(fid);
+            String symbol = fid.symbol();
+            int lastColon = symbol.lastIndexOf("::");
+            if (lastColon >= 0 && lastColon + 2 < symbol.length()) {
+                String leaf = symbol.substring(lastColon + 2);
+                idx.computeIfAbsent(leaf, k -> new java.util.ArrayList<>())
+                        .add(fid);
+            }
+        }
+        return idx;
     }
 
     /** Look up a real function id by symbol. Returns null if no match. */

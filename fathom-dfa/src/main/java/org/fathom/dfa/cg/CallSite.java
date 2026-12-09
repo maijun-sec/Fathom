@@ -21,6 +21,7 @@
  */
 package org.fathom.dfa.cg;
 
+import java.util.List;
 import java.util.Objects;
 
 import org.fathom.tac.ir.TacInstruction;
@@ -38,12 +39,31 @@ import org.fathom.dfa.store.GlobalFunctionId;
  * separate records, so a caller can attribute findings to the actual
  * instruction (e.g. for source-location reporting).</p>
  *
+ * <h2>R261: the callee and the candidate set</h2>
+ *
+ * <p>A call instruction has exactly one <em>selected</em> callee
+ * ({@link #callee()}) but it may have several <em>possible</em> ones.
+ * The classic case is a virtual call: the IR names the method
+ * statically, and the definition that actually runs depends on the
+ * dynamic type of the receiver, which the TAC does not resolve. A
+ * function-pointer call has the same shape.</p>
+ *
+ * <p>Before R261 the record had room for one callee only, so a
+ * candidate set could not be represented at all: a class-hierarchy
+ * dispatch, a reachability-driven dispatch and a points-to-driven
+ * dispatch all had nowhere to put their result. {@link #candidates()}
+ * is that missing slot. It always contains {@link #callee()} and may
+ * contain more; the graph's <em>edges</em> still follow the selected
+ * callee, so nothing about the existing traversal changes unless a
+ * consumer asks for the candidate set explicitly.</p>
+ *
  * <p>{@code CallSite} is an immutable value; the builder is the sole
  * constructor.</p>
  */
 public record CallSite(
         GlobalFunctionId caller,
         GlobalFunctionId callee,
+        List<GlobalFunctionId> candidates,
         TacInstruction callInstruction,
         Kind kind) {
 
@@ -69,10 +89,31 @@ public record CallSite(
         LIBRARY
     }
 
+    /**
+     * A call site with a single possible callee. The candidate set is
+     * then exactly the callee, which is what every non-polymorphic
+     * call site needs.
+     */
+    public CallSite(GlobalFunctionId caller,
+                    GlobalFunctionId callee,
+                    TacInstruction callInstruction,
+                    Kind kind) {
+        this(caller, callee, List.of(callee), callInstruction, kind);
+    }
+
     public CallSite {
         Objects.requireNonNull(caller, "caller");
         Objects.requireNonNull(callee, "callee");
         Objects.requireNonNull(kind, "kind");
+        candidates = List.copyOf(Objects.requireNonNull(candidates, "candidates"));
+        if (candidates.isEmpty()) {
+            throw new IllegalArgumentException("candidates must not be empty");
+        }
+        if (!candidates.contains(callee)) {
+            throw new IllegalArgumentException(
+                    "the selected callee must be one of the candidates: "
+                            + callee);
+        }
         // Synthetic call sites (e.g. those injected by the test
         // driver to model an external harness calling the TU-internal
         // `bad`/`good` entry points) have no underlying IR

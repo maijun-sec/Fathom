@@ -42,6 +42,8 @@ import org.fathom.dfa.analyze.AnalysisEngine;
 import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.cg.ChaCallTargetResolver;
+import org.fathom.dfa.cg.ClassHierarchyIndex;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.rule.RuleDef;
@@ -279,6 +281,17 @@ public final class ScanRunner {
 
             // ───── 3. Build cross-TU call graph + DFA analysis ─────
             GlobalCallGraphBuilder cgBuilder = new GlobalCallGraphBuilder(store);
+            if (cfg.chaDispatch()) {
+                // R261: resolve a member call to the definition in
+                // the static type of its receiver, keep the overrides
+                // below that type as candidates, and let the analysis
+                // reach them. Off by default; see
+                // docs/R261-CHA-DISPATCH-2026-12-09.md.
+                cgBuilder.withTargetResolver(new ChaCallTargetResolver(
+                                ClassHierarchyIndex.of(store),
+                                ChaCallTargetResolver.indexMembers(store)))
+                        .withCandidateEdges(true);
+            }
             GlobalCallGraph cg = cgBuilder.build();
             if (cfg.logProgress()) {
                 log.println("[fathom-scan] call graph: " + cg.allFunctions().size()

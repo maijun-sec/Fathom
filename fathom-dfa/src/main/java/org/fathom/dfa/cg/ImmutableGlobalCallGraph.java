@@ -60,6 +60,10 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
     private final Map<GlobalFunctionId, List<CallSite>> forwardSites;
     /** Forward: caller → distinct callee set (deduplicated). */
     private final Map<GlobalFunctionId, Set<GlobalFunctionId>> forwardCallees;
+    /** R261: forward: caller → every function a call from it can
+     *  reach (the union of the call sites' candidate sets). Wider than
+     *  {@link #forwardCallees} only when a resolver is installed. */
+    private final Map<GlobalFunctionId, Set<GlobalFunctionId>> forwardCandidates;
 
     /** Reverse: callee → all call sites reaching it. */
     private final Map<GlobalFunctionId, List<CallSite>> reverseSites;
@@ -94,10 +98,34 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
      * {@link GlobalCallGraphBuilder#collectCallSites()}). {@code nodes}
      * is the registration-order list of every function id in the
      * graph (including those that are never called).
+     *
+     * <p>The edges follow the selected callee of each call site.</p>
      */
     public ImmutableGlobalCallGraph(GlobalTACStore store,
                                     List<GlobalFunctionId> nodes,
                                     List<CallSite> sites) {
+        this(store, nodes, sites, false);
+    }
+
+    /**
+     * Build the graph, optionally letting the edges follow the
+     * candidate set.
+     *
+     * <p>R261: with {@code candidateEdges} on, the forward and
+     * reverse edge sets hold every function a call can reach, not only
+     * the one the call site points at. The traversals (the reachable
+     * set, the reverse postorder, the strongly connected components)
+     * then cover the alternatives too, which is what an analysis
+     * needs to see the body of an override it may reach.</p>
+     *
+     * <p>With {@code candidateEdges} off (the default), the edges
+     * follow the selected callee and the candidate set is available
+     * through {@link #candidateCalleesOf} alone.</p>
+     */
+    public ImmutableGlobalCallGraph(GlobalTACStore store,
+                                    List<GlobalFunctionId> nodes,
+                                    List<CallSite> sites,
+                                    boolean candidateEdges) {
         this.store = Objects.requireNonNull(store, "store");
         Objects.requireNonNull(nodes, "nodes");
         Objects.requireNonNull(sites, "sites");
@@ -119,6 +147,8 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
         Map<GlobalFunctionId, List<CallSite>> rvSites = new LinkedHashMap<>();
         Map<GlobalFunctionId, Set<GlobalFunctionId>> fwCallees = new LinkedHashMap<>();
         Map<GlobalFunctionId, Set<GlobalFunctionId>> rvCallers = new LinkedHashMap<>();
+        // R261: the wider "can reach" set, one entry per caller.
+        Map<GlobalFunctionId, Set<GlobalFunctionId>> fwCandidates = new LinkedHashMap<>();
 
         int direct = 0, indirect = 0;
         for (GlobalFunctionId n : nodeList) {
@@ -126,12 +156,26 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
             rvSites.put(n, new ArrayList<>());
             fwCallees.put(n, new LinkedHashSet<>());
             rvCallers.put(n, new LinkedHashSet<>());
+            fwCandidates.put(n, new LinkedHashSet<>());
         }
         for (CallSite s : sites) {
             fwSites.get(s.caller()).add(s);
             rvSites.get(s.callee()).add(s);
-            fwCallees.get(s.caller()).add(s.callee());
-            rvCallers.get(s.callee()).add(s.caller());
+            // R261: with candidate edges on, the edge set holds every
+            // function the call can reach; otherwise it holds the one
+            // the call site points at.
+            if (candidateEdges) {
+                fwCallees.get(s.caller()).addAll(s.candidates());
+                for (GlobalFunctionId candidate : s.candidates()) {
+                    rvCallers.get(candidate).add(s.caller());
+                }
+            } else {
+                fwCallees.get(s.caller()).add(s.callee());
+                rvCallers.get(s.callee()).add(s.caller());
+            }
+            // R261: the candidate set is a superset of the callee, so
+            // the selected callee is always in it.
+            fwCandidates.get(s.caller()).addAll(s.candidates());
             if (s.kind() == CallSite.Kind.DIRECT) direct++;
             else                                  indirect++;
         }
@@ -141,11 +185,13 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
             rvSites.put(n, List.copyOf(rvSites.get(n)));
             fwCallees.put(n, Collections.unmodifiableSet(fwCallees.get(n)));
             rvCallers.put(n, Collections.unmodifiableSet(rvCallers.get(n)));
+            fwCandidates.put(n, Collections.unmodifiableSet(fwCandidates.get(n)));
         }
         this.forwardSites   = Collections.unmodifiableMap(fwSites);
         this.reverseSites   = Collections.unmodifiableMap(rvSites);
         this.forwardCallees = Collections.unmodifiableMap(fwCallees);
         this.reverseCallers = Collections.unmodifiableMap(rvCallers);
+        this.forwardCandidates = Collections.unmodifiableMap(fwCandidates);
 
         this.edgeCount         = sites.size();
         this.directEdgeCount   = direct;
@@ -197,6 +243,12 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
     @Override
     public Set<GlobalFunctionId> calleesOf(GlobalFunctionId caller) {
         Set<GlobalFunctionId> s = forwardCallees.get(caller);
+        return s == null ? Set.of() : s;
+    }
+
+    @Override
+    public Set<GlobalFunctionId> candidateCalleesOf(GlobalFunctionId caller) {
+        Set<GlobalFunctionId> s = forwardCandidates.get(caller);
         return s == null ? Set.of() : s;
     }
 

@@ -78,6 +78,25 @@ public interface GlobalCallGraph {
     /** Direct + indirect callees of {@code caller}, as a set. O(1). */
     Set<GlobalFunctionId> calleesOf(GlobalFunctionId caller);
 
+    /**
+     * R261: every function a call from {@code caller} can reach, as a
+     * set. O(1).
+     *
+     * <p>This is the wider set than {@link #calleesOf} returns: a
+     * call site names one callee, but a polymorphic call can reach
+     * several, and the graph keeps the whole set in
+     * {@link CallSite#candidates()}. Without a resolver installed the
+     * two sets are the same, because every call site has exactly one
+     * candidate.</p>
+     *
+     * <p>The graph's <em>edges</em> still follow the selected callee,
+     * so the traversals ({@link #reachableFrom}, the reverse
+     * postorder, the strongly connected components) are unchanged by
+     * this set. A consumer that wants the wider reach has to ask for
+     * it.</p>
+     */
+    Set<GlobalFunctionId> candidateCalleesOf(GlobalFunctionId caller);
+
     /** Direct + indirect callers of {@code callee}, as a set. O(1). */
     Set<GlobalFunctionId> callersOf(GlobalFunctionId callee);
 

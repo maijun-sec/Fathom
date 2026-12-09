@@ -218,6 +218,9 @@ public final class ScanMain {
                 case "--reverse-validate":
                     pa.config.reverseValidate(true);
                     i++; break;
+                case "--cha-dispatch":
+                    pa.config.chaDispatch(true);
+                    i++; break;
                 case "--dfa-progress":
                     pa.config.dfaProgress(true);
                     i++; break;
@@ -411,6 +414,11 @@ public final class ScanMain {
         out.println("                          in the caller. Pure-Java CFG walk, no Z3 init; runs between the");
         out.println("                          forward DFA and the Z3 solver post-pass. Typical drop: 20-40%");
         out.println("                          of taint paths on real codebases.");
+        out.println("      --cha-dispatch     Enable R261 class-hierarchy dispatch (default: off). A member");
+        out.println("                          call is resolved to the definition in the static type of");
+        out.println("                          its receiver, the overrides below that type are kept as");
+        out.println("                          candidates, and the analysis reaches them too. Widens what");
+        out.println("                          the call graph covers; see docs/R261-CHA-DISPATCH-2026-12-09.md.");
         out.println("                          (curl, etc.) with many recurring (sinkVar, path conditions)");
         out.println("                          patterns. Default: disabled because on small codebases (zlib,");
         out.println("                          2702 findings, 0 cache hits) the cache adds 30-40% overhead.");
