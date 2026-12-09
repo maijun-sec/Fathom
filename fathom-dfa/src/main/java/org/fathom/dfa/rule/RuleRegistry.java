@@ -252,6 +252,25 @@ public final class RuleRegistry {
         public static final UUID HARDCODED_CREDENTIAL       = UUID.fromString("3d4e5f6a-7b8c-9d0e-1f2a-3b4c5d6e7f8a");
         public static final UUID RETURN_STACK_ADDRESS       = UUID.fromString("1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d");
 
+        // ── R259: the rule registry is the scan entry point (the
+        //    scan runner instantiates one checker per registered
+        //    rule), so a checker that has no rule never runs in a
+        //    default scan. These are the checkers whose per-checker
+        //    Juliet measurement justified putting them on that path.
+        //    Measured on their own corpus family, one checker at a
+        //    time (see docs/R259-RULE-WIRING-2026-12-09.md):
+        //      INFINITE_LOOP                 CWE-835  TP 6 / FP 0 / FN 0 / TN 6
+        //      ASSIGNING_INSTEAD_OF_COMPARING CWE-481  TP 18 / FP 0 / FN 0 / TN 18
+        //    The other code-quality / defect checkers (DeadCode,
+        //    UnusedValue, Unreachable, UselessCall, NoEffect,
+        //    SizeofMismatch, UnboundedRecursion, BadAllocStrlen) are
+        //    deliberately NOT registered yet: their measurement shows
+        //    either zero detections on their own family or a false
+        //    positive flood. They get a rule when the capability
+        //    works, not before.
+        public static final UUID INFINITE_LOOP              = UUID.fromString("50718293-a4b5-c6d7-e8f9-0a1b2c3d4e5f");
+        public static final UUID ASSIGNING_INSTEAD_OF_COMPARING = UUID.fromString("83a4b5c6-d7e8-f90a-1b2c-3d4e5f607182");
+
         // R124: TAINTED_SCALAR check capability. Covers
         // CWE-129 (array index from untrusted source) /
         // CWE-805 (incorrect length value buffer access)
@@ -467,8 +486,27 @@ public final class RuleRegistry {
                 .add(def(Builtins.WEAK_CRYPTO,
                         "WEAK_CRYPTO",
                         "org.fathom.dfa.checkers.WeakCryptoChecker",
-                        "Weak cryptographic primitive (CWE-327, CWE-338).",
-                        Finding.Severity.MEDIUM, "cwe-327", "cwe-338"))
+                        "Weak cryptographic primitive (CWE-327, CWE-328, CWE-338).",
+                        Finding.Severity.MEDIUM, "cwe-327", "cwe-328", "cwe-338"))
+                // R259: INFINITE_LOOP (CWE-835). The checker already
+                // existed and was exercised by the Juliet drivers,
+                // but it had no rule, so the scan entry point never
+                // instantiated it. Measured per checker on the
+                // CWE-835 family: TP 6 / FP 0 / FN 0 / TN 6.
+                .add(def(Builtins.INFINITE_LOOP,
+                        "INFINITE_LOOP",
+                        "org.fathom.dfa.checkers.InfiniteLoopChecker",
+                        "Infinite loop (CWE-835).",
+                        Finding.Severity.MEDIUM, "cwe-835"))
+                // R259: ASSIGNING_INSTEAD_OF_COMPARING (CWE-481).
+                // Same situation: a working checker that the scan
+                // entry point could not reach. Measured per checker
+                // on the CWE-481 family: TP 18 / FP 0 / FN 0 / TN 18.
+                .add(def(Builtins.ASSIGNING_INSTEAD_OF_COMPARING,
+                        "ASSIGNING_INSTEAD_OF_COMPARING",
+                        "org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker",
+                        "Assignment used as if-condition (CWE-481).",
+                        Finding.Severity.MEDIUM, "cwe-481"))
                 .add(def(Builtins.FREE_NON_HEAP,
                         "FREE_NON_HEAP",
                         "org.fathom.dfa.checkers.FreeNonHeapChecker",

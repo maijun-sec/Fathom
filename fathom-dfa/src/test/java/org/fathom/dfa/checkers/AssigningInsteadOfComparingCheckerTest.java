@@ -71,7 +71,7 @@ class AssigningInsteadOfComparingCheckerTest {
         engine.run();
         int n = 0;
         for (Finding f : reporter.findings()) {
-            if ("CWE-481".equals(f.ruleId())) n++;
+            if ("fathom:CWE-481".equals(f.ruleId())) n++;
         }
         return n;
     }
@@ -173,7 +173,7 @@ class AssigningInsteadOfComparingCheckerTest {
 
         int badFindings = 0, goodFindings = 0;
         for (Finding f : reporter.findings()) {
-            if (!"CWE-481".equals(f.ruleId())) continue;
+            if (!"fathom:CWE-481".equals(f.ruleId())) continue;
             String fnName = f.function() == null ? "<none>" : f.function().name();
             if (fnName.contains("_bad") || fnName.endsWith("01_bad")) {
                 badFindings++;
@@ -240,7 +240,7 @@ class AssigningInsteadOfComparingCheckerTest {
                 }
                 int bad = 0, good = 0;
                 for (Finding fnd : reporter.findings()) {
-                    if (!"CWE-481".equals(fnd.ruleId())) continue;
+                    if (!"fathom:CWE-481".equals(fnd.ruleId())) continue;
                     String fnName = fnd.function() == null ? "" : fnd.function().name();
                     if (fnName.contains("_bad")) {
                         bad++;

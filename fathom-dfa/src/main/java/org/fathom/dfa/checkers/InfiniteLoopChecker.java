@@ -860,7 +860,13 @@ public final class InfiniteLoopChecker extends DfaChecker {
                     Finding.Kind.INFINITE_LOOP,
                     Finding.Severity.MEDIUM,
                     "Infinite loop: condition is a constant truthy value with no break/return in body",
-                    fs.function(), ins, null, null));
+                    fs.function(), ins, null, null,
+                    // R259: set the rule id on the finding itself.
+                    // The engine's backstop would fill it in, but the
+                    // report layer resolves a "fathom:CWE-NNN" id to a
+                    // registered rule, and a rule-id set at the source
+                    // survives every downstream re-tagging step.
+                    "fathom:CWE-835"));
         }
     }
 

@@ -253,7 +253,12 @@ public final class SizeofMismatchChecker extends DfaChecker {
                     Finding.Kind.SIZEOF_MISMATCH,
                     Finding.Severity.MEDIUM,
                     "Size argument inconsistent with pointer type (likely sizeof(ptr) instead of sizeof(*ptr))",
-                    fs.function(), ins, null, null));
+                    fs.function(), ins, null, null,
+                    // R259: this checker used to emit a null rule id.
+                    // The engine's rule-id backstop has no mapping for
+                    // SIZEOF_MISMATCH, so the finding stayed
+                    // unattributed and never reached a registered rule.
+                    "fathom:CWE-467"));
         }
     }
 

@@ -61,7 +61,7 @@ class UnboundedRecursionCheckerTest {
         engine.run();
         int n = 0;
         for (Finding f : reporter.findings()) {
-            if ("CWE-674".equals(f.ruleId())) n++;
+            if ("fathom:CWE-674".equals(f.ruleId())) n++;
         }
         return n;
     }
@@ -256,7 +256,7 @@ class UnboundedRecursionCheckerTest {
         // with `if (level == 0) return;`, so it must not fire.
         int badFindings = 0, goodFindings = 0;
         for (Finding f : reporter.findings()) {
-            if (!"CWE-674".equals(f.ruleId())) continue;
+            if (!"fathom:CWE-674".equals(f.ruleId())) continue;
             String fnName = f.function() == null ? "<none>" : f.function().name();
             if (fnName.contains("_bad") || fnName.equals("helperBad")) {
                 badFindings++;
@@ -315,7 +315,7 @@ class UnboundedRecursionCheckerTest {
         int helperBadFindings = 0;
         int helperGoodFindings = 0;
         for (Finding f : reporter.findings()) {
-            if (!"CWE-674".equals(f.ruleId())) continue;
+            if (!"fathom:CWE-674".equals(f.ruleId())) continue;
             String fnName = f.function() == null ? "<none>" : f.function().name();
             if (fnName.equals("helperBad")) {
                 helperBadFindings++;

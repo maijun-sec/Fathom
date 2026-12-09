@@ -126,7 +126,13 @@ public final class AssigningInsteadOfComparingChecker extends DfaChecker {
                     Finding.Severity.MEDIUM,
                     "Assignment used as if-condition: probably meant == comparison",
                     fs.function(), ins, null, null,
-                    "CWE-481"));
+                    // R259: the rule id must carry the "fathom:" engine
+                    // prefix. The report layer extracts the CWE token
+                    // from a "fathom:CWE-NNN" rule id and matches it
+                    // against the rule registry; a bare "CWE-481"
+                    // yields no token, so the finding would never be
+                    // attributed to a registered rule.
+                    "fathom:CWE-481"));
         }
     }
 

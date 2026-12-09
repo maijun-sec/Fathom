@@ -1,0 +1,224 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.rule;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import org.fathom.dfa.analyze.AnalysisEngine;
+import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.cg.GlobalCallGraphBuilder;
+import org.fathom.dfa.solver.SymbolicInterpreter;
+import org.fathom.dfa.store.InMemoryGlobalTACStore;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * R259: the rule registry is the scan entry point, so "a checker that
+ * exists" is not the same as "a checker that runs".
+ *
+ * <p>This gate pins three things:</p>
+ * <ol>
+ *   <li>The checkers whose Juliet measurement justifies them are
+ *       registered, with the right checker class and CWE tags.</li>
+ *   <li>A finding produced by a wired checker carries a rule id that
+ *       resolves back to a registered rule &mdash; i.e. the finding is
+ *       attributed, not orphaned.</li>
+ *   <li>The checkers whose measurement does <em>not</em> justify them
+ *       stay unregistered. This is the "measure before wiring"
+ *       invariant made executable: wiring a checker that fires 576
+ *       false positives on its own corpus is a regression, and the
+ *       tripwire says so in code rather than only in a document.</li>
+ * </ol>
+ *
+ * <p>The measured numbers this gate is based on are recorded in
+ * {@code docs/R259-RULE-WIRING-2026-12-09.md}.</p>
+ */
+public class R259WiredRuleTest {
+
+    /** Rule registry under test &mdash; the same factory the scan
+     *  configuration uses when no rule file is supplied. */
+    private static RuleRegistry registry() {
+        return RuleRegistry.withBuiltinDefaults();
+    }
+
+    private static Optional<RuleDef> ruleNamed(String name) {
+        return registry().rules().stream()
+                .filter(d -> d.id().name().equals(name))
+                .findFirst();
+    }
+
+    /** The CWE token a report consumer extracts from a rule id. */
+    private static String cweTokenOf(String ruleId) {
+        if (ruleId == null) return null;
+        if (!ruleId.startsWith("fathom:CWE-")) return null;
+        return "cwe-" + ruleId.substring("fathom:CWE-".length()).toLowerCase();
+    }
+
+    /** Build a checker registry the way the scan runner does: one
+     *  checker instance per registered rule, instantiated from the
+     *  rule's declared class. */
+    private static CheckerRegistry scanRegistry() throws Exception {
+        CheckerRegistry.Builder b = CheckerRegistry.builder();
+        for (RuleDef def : registry().rules()) {
+            Class<?> c = Class.forName(def.javaClass());
+            @SuppressWarnings("unchecked")
+            Class<? extends org.fathom.dfa.analyze.Checker> cc =
+                    (Class<? extends org.fathom.dfa.analyze.Checker>) c;
+            b.addClass(cc);
+        }
+        return b.build();
+    }
+
+    /** Run a C source through the engine with the scan registry. */
+    private static List<Finding> run(String source, String filename) throws Exception {
+        TacProgram prog = new TacBuilder().build(TacDemo.parse(source));
+        InMemoryGlobalTACStore store = new InMemoryGlobalTACStore();
+        store.register(prog, "/test/" + filename);
+        FindingReporter reporter = new FindingReporter();
+        try (AnalysisEngine engine = new AnalysisEngine(store,
+                scanRegistry(),
+                reporter, new SymbolicInterpreter(),
+                new GlobalCallGraphBuilder(store).build())) {
+            engine.run();
+        }
+        return reporter.findings();
+    }
+
+    @Test
+    @DisplayName("R259: INFINITE_LOOP rule is registered with the right class and tags")
+    void infiniteLoopRuleIsRegistered() {
+        RuleDef def = ruleNamed("INFINITE_LOOP").orElse(null);
+        assertNotNull(def, "INFINITE_LOOP must be a registered rule: "
+                + "without it the default scan never runs InfiniteLoopChecker");
+        assertEquals("org.fathom.dfa.checkers.InfiniteLoopChecker",
+                def.javaClass());
+        assertTrue(def.cwe().contains("cwe-835"),
+                "INFINITE_LOOP must be tagged cwe-835, got " + def.cwe());
+    }
+
+    @Test
+    @DisplayName("R259: ASSIGNING_INSTEAD_OF_COMPARING rule is registered")
+    void assigningInsteadOfComparingRuleIsRegistered() {
+        RuleDef def = ruleNamed("ASSIGNING_INSTEAD_OF_COMPARING").orElse(null);
+        assertNotNull(def, "ASSIGNING_INSTEAD_OF_COMPARING must be a registered rule");
+        assertEquals("org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker",
+                def.javaClass());
+        assertTrue(def.cwe().contains("cwe-481"),
+                "must be tagged cwe-481, got " + def.cwe());
+    }
+
+    @Test
+    @DisplayName("R259: WEAK_CRYPTO rule also covers the reversible-hash family")
+    void weakCryptoRuleCoversReversibleHash() {
+        RuleDef def = ruleNamed("WEAK_CRYPTO").orElse(null);
+        assertNotNull(def);
+        assertTrue(def.cwe().contains("cwe-327"),
+                "must keep cwe-327, got " + def.cwe());
+        assertTrue(def.cwe().contains("cwe-328"),
+                "must cover cwe-328, got " + def.cwe());
+        assertTrue(def.cwe().contains("cwe-338"),
+                "must keep cwe-338, got " + def.cwe());
+    }
+
+    @Test
+    @DisplayName("R259: a wired checker's finding resolves to a registered rule")
+    void wiredCheckersProduceAttributedFindings() throws Exception {
+        // One source per wired checker.
+        List<String> sources = List.of(
+                "void t() { for (;;) { } }",
+                "int t(int x, int y) { if (x = y) { return 1; } return 0; }");
+        List<String> names = List.of("infinite_loop_wired.c",
+                "assign_in_cond_wired.c");
+
+        List<Finding> all = new ArrayList<>();
+        for (int i = 0; i < sources.size(); i++) {
+            all.addAll(run(sources.get(i), names.get(i)));
+        }
+
+        List<String> expectedTokens = List.of("cwe-835", "cwe-481");
+        for (String token : expectedTokens) {
+            boolean sawAttributed = false;
+            for (Finding f : all) {
+                String tok = cweTokenOf(f.ruleId());
+                if (tok == null) continue;
+                if (!tok.equals(token)) continue;
+                // The token must resolve to a registered rule, i.e. the
+                // finding is not orphaned in the report.
+                boolean registered = registry().rules().stream()
+                        .anyMatch(d -> d.cwe().contains(tok) || d.tags().contains(tok));
+                assertTrue(registered,
+                        "finding for " + token + " has no registered rule: " + f);
+                sawAttributed = true;
+            }
+            assertTrue(sawAttributed,
+                    "expected at least one finding attributed to " + token
+                            + ", got " + all);
+        }
+    }
+
+    @Test
+    @DisplayName("R259: checkers whose measurement does not justify them stay unwired")
+    void unmeasuredCheckersAreNotWired() {
+        // Measured on the Juliet corpus, one checker at a time:
+        //   UnusedValueChecker      CWE-563  TP 445 / FP 576 / FN 137 / TN 6
+        //   UselessCallChecker      CWE-563  TP   6 / FP  40 / FN 576 / TN 542
+        //   DeadCodeChecker         CWE-561  TP   0 / FP   0 / FN   2 / TN   2
+        //   NoEffectChecker         CWE-561  TP   0 / FP   0 / FN   2 / TN   2
+        //   UnreachableChecker      CWE-561  TP   1 / FP   0 / FN   1 / TN   2
+        //   SizeofMismatchChecker   CWE-467  TP   0 / FP   0 / FN  54 / TN  54
+        //   UnboundedRecursionChecker CWE-674 TP  0 / FP   0 / FN   2 / TN   2
+        //   BadAllocStrlenChecker   (no Juliet family in v1.3)
+        // A checker that detects nothing on its own corpus, or that
+        // floods it with false positives, must not be part of the
+        // default scan until its capability is fixed.
+        List<String> mustStayUnwired = List.of(
+                "org.fathom.dfa.checkers.DeadCodeChecker",
+                "org.fathom.dfa.checkers.UnusedValueChecker",
+                "org.fathom.dfa.checkers.UnreachableChecker",
+                "org.fathom.dfa.checkers.UselessCallChecker",
+                "org.fathom.dfa.checkers.NoEffectChecker",
+                "org.fathom.dfa.checkers.SizeofMismatchChecker",
+                "org.fathom.dfa.checkers.UnboundedRecursionChecker",
+                "org.fathom.dfa.checkers.BadAllocStrlenChecker");
+
+        List<String> registered = registry().rules().stream()
+                .map(RuleDef::javaClass)
+                .toList();
+        for (String cls : mustStayUnwired) {
+            assertFalse(registered.contains(cls),
+                    cls + " is registered but its measurement does not "
+                            + "justify running it in a default scan");
+        }
+    }
+}

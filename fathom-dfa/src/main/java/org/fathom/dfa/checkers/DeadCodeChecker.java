@@ -394,7 +394,12 @@ public final class DeadCodeChecker extends DfaChecker {
                     what,
                     fs.function(),
                     ins,
-                    null, null));
+                    null, null,
+                    // R259: this checker used to emit a null rule id.
+                    // The engine's rule-id backstop has no mapping for
+                    // DEADCODE, so the finding stayed unattributed and
+                    // never reached a registered rule. Set it here.
+                    "fathom:CWE-561"));
         }
     }
 

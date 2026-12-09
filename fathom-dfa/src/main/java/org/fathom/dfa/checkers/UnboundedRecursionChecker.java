@@ -111,7 +111,11 @@ public final class UnboundedRecursionChecker extends DfaChecker {
                     Finding.Severity.MEDIUM,
                     "Uncontrolled recursion: function calls itself without a recognisable base case",
                     fs.function(), ins, null, null,
-                    "CWE-674"));
+                    // R259: same "fathom:" prefix requirement as the
+                    // other checkers — without it the report layer
+                    // cannot extract the CWE token and the finding
+                    // is never attributed to a registered rule.
+                    "fathom:CWE-674"));
         }
     }
 
