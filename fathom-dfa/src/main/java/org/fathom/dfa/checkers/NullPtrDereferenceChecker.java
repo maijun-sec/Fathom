@@ -43,6 +43,7 @@ import org.fathom.tac.ir.TacOperand;
 
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.Condition;
+import org.fathom.dfa.analyze.CopyEquivalence;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
@@ -83,6 +84,13 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
 
     /** Per-function: which var names are <i>definitely null</i>. */
     private final Map<TacFunction, Set<String>> nullVarNames = new LinkedHashMap<>();
+
+    /**
+     * R268: per-function copy equivalence, used to transfer a null check
+     * from one name to the names it was copied to.
+     */
+    private final Map<TacFunction, CopyEquivalence> copyEquivalenceByFunction =
+            new LinkedHashMap<>();
 
     /** Per-function: per-block set of var names known non-null
      *  at the block's entry. Built by {@link #computeSafeByBlock}
@@ -563,6 +571,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         nulls.removeAll(loopAssigned);
 
         nullVarNames.put(fn, nulls);
+
+        // R268: the copy equivalence of this function's names. Two names
+        // that are the same reference share a null check: a guard on `a`
+        // proves `b` non-null when `b` is a copy of `a`. The existing
+        // GEP-base special case at the sink is the narrow version of this
+        // (it only transfers from `x[i]`'s base); the equivalence covers
+        // the general assignment chain. Ported from Plumb's
+        // `org.plumb.dfa.points.CopyEquivalence`.
+        copyEquivalenceByFunction.put(fn, CopyEquivalence.of(List.of(fn)));
 
         // 3) Pre-compute the per-block "safe vars" set via a
         //    single forward pass over the CFG.
@@ -1728,6 +1745,24 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // is in a "p is non-null" path.
             Set<String> safe = safeForBlock(s.functionState().function(), s.instruction());
             if (safe != null && safe.contains(tv.name())) return;
+
+            // R268: a null check on one name proves every name it was
+            // copied to is non-null as well. `char *b = a; if (a != NULL)
+            // { *b = 1; }` - the guard is on `a`, the deref is on `b`, and
+            // the two are the same reference. The GEP-base special case
+            // above is the narrow version of this (it transfers only from
+            // `x[i]`'s base); the copy equivalence covers the general
+            // assignment chain.
+            if (safe != null && !safe.isEmpty()) {
+                CopyEquivalence eq =
+                        copyEquivalenceByFunction.get(s.functionState().function());
+                if (eq != null) {
+                    String sig = s.functionState().function().qualifiedName();
+                    for (TacOperand.TacVar alias : eq.classOf(sig, tv)) {
+                        if (safe.contains(alias.name())) return;
+                    }
+                }
+            }
 
             // v2.5: collect path conditions from the CFG.
             // The sinkVar is the SSA var that is being dereferenced;
