@@ -42,6 +42,7 @@ import org.fathom.dfa.analyze.AnalysisEngine;
 import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.cg.AllocationDispatchResolver;
 import org.fathom.dfa.cg.ChaCallTargetResolver;
 import org.fathom.dfa.cg.ClassHierarchyIndex;
 import org.fathom.dfa.cg.GlobalCallGraph;
@@ -292,6 +293,19 @@ public final class ScanRunner {
                                 hierarchy,
                                 ChaCallTargetResolver.indexMembers(store, hierarchy)))
                         .withCandidateEdges(true);
+            } else if (cfg.memberDispatch()) {
+                // R262: resolve a member call to the definition in the
+                // class its receiver was allocated as - the class the
+                // program actually runs - and fall back to the class
+                // hierarchy when the allocation says nothing. Off by
+                // default; see
+                // docs/R262-MEMBER-DISPATCH-2026-12-09.md.
+                ClassHierarchyIndex hierarchy = ClassHierarchyIndex.of(store);
+                java.util.Map<String, java.util.List<ChaCallTargetResolver.MemberMethod>>
+                        members = ChaCallTargetResolver.indexMembers(store, hierarchy);
+                cgBuilder.withTargetResolver(new AllocationDispatchResolver(
+                                store, hierarchy, members,
+                                new ChaCallTargetResolver(hierarchy, members)));
             }
             GlobalCallGraph cg = cgBuilder.build();
             if (cfg.logProgress()) {

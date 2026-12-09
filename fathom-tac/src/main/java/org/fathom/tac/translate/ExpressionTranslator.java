@@ -1001,6 +1001,9 @@ public final class ExpressionTranslator {
     private TacOperand translateCall(IASTFunctionCallExpression fc) {
         IASTExpression fnExpr = fc.getFunctionNameExpression();
         TacOperand fn;
+        // R262: the object a member call is made on. The channel is
+        // null for an ordinary call.
+        TacOperand receiver = null;
         // R88A-1: when the build option is on, a C++ member call
         // (e.g. `inputFile.open(data)`) is lowered with the method
         // name as the IR callee (TacConst) so the existing
@@ -1013,6 +1016,14 @@ public final class ExpressionTranslator {
                     ? "?" : fr.getFieldName().getRawSignature();
             TacType fnType = typeMapper.fromCDTType(fnExpr.getExpressionType());
             fn = new TacOperand.TacConst(method, fnType);
+            // R262: the same branch is the only place where the
+            // builder knows the call is a member call, so it is
+            // also the only place where the receiver can be
+            // recorded. The receiver is what a dispatch needs: its
+            // type is the static type of the call site, and the
+            // variable it names is the one whose allocation says
+            // which class the call really reaches.
+            receiver = memberReceiver(fr);
         } else {
             fn = translate(fnExpr);
         }
@@ -1032,8 +1043,39 @@ public final class ExpressionTranslator {
         }
         TacType ret = typeMapper.fromCDTType(fc.getExpressionType());
         TacOperand.TacVar dst = ctx.freshVersion("call", ret);
-        ctx.emit(new TacInstruction.Call(dst, fn, args));
+        ctx.emit(new TacInstruction.Call(dst, fn, args, receiver));
         return dst;
+    }
+
+    /**
+     * R262: the object a member call is made on.
+     *
+     * <p>The receiver is the operand the member is selected on, as
+     * the source wrote it: the object for {@code obj.m()}, the
+     * pointer for {@code p->m()}. It is <em>not</em> loaded through
+     * the pointer, because the dispatch side reads the receiver for
+     * two things and neither needs the load:</p>
+     *
+     * <ul>
+     *   <li>the <em>static type</em> of the call site — the type of
+     *       the pointer is the type of the object it points at, and
+     *       the type mapper already follows pointers and
+     *       references;</li>
+     *   <li>the <em>variable</em> the object was allocated into —
+     *       the allocation is recorded on that variable, not on the
+     *       value loaded from it.</li>
+     * </ul>
+     *
+     * <p>Loading would add an instruction to every member call for
+     * no gain, and a load through a pointer is something the null and
+     * uninitialised-read checkers have an opinion about — a member
+     * call would then be able to report a defect the source does
+     * not have.</p>
+     */
+    private TacOperand memberReceiver(IASTFieldReference fr) {
+        IASTExpression owner = fr.getFieldOwner();
+        if (owner == null) return null;
+        return translate(owner);
     }
 
     // ----------------------------------------------------------- arrays --

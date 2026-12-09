@@ -221,6 +221,9 @@ public final class ScanMain {
                 case "--cha-dispatch":
                     pa.config.chaDispatch(true);
                     i++; break;
+                case "--member-dispatch":
+                    pa.config.memberDispatch(true);
+                    i++; break;
                 case "--dfa-progress":
                     pa.config.dfaProgress(true);
                     i++; break;
@@ -419,6 +422,12 @@ public final class ScanMain {
         out.println("                          its receiver, the overrides below that type are kept as");
         out.println("                          candidates, and the analysis reaches them too. Widens what");
         out.println("                          the call graph covers; see docs/R261-CHA-DISPATCH-2026-12-09.md.");
+        out.println("      --member-dispatch Enable R262 allocation-driven member dispatch (default: off).");
+        out.println("                          A member call is resolved to the definition in the class its");
+        out.println("                          receiver was allocated as - the class the program actually");
+        out.println("                          runs - and falls back to the class hierarchy when the");
+        out.println("                          allocation says nothing. Narrows what the call graph covers;");
+        out.println("                          see docs/R262-MEMBER-DISPATCH-2026-12-09.md.");
         out.println("                          (curl, etc.) with many recurring (sinkVar, path conditions)");
         out.println("                          patterns. Default: disabled because on small codebases (zlib,");
         out.println("                          2702 findings, 0 cache hits) the cache adds 30-40% overhead.");

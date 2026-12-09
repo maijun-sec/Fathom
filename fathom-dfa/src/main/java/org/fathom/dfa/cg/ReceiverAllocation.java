@@ -1,0 +1,177 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.cg;
+
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+
+/**
+ * R262: which classes the object behind a receiver was allocated as.
+ *
+ * <p>The TAC records a C++ allocation as
+ * {@link TacInstruction.Alloc} with the class name in its
+ * {@code typeName}, and the assignment of that result into a variable
+ * as {@link TacInstruction.Assign}. So the class an object was
+ * allocated as is recoverable from the variable it lives in, by
+ * walking that chain inside the function that made the call.</p>
+ *
+ * <p>The walk is a small, flow-insensitive points-to over the
+ * function's own instructions:</p>
+ * <ul>
+ *   <li>an {@code Alloc} gives its target the allocated class;</li>
+ *   <li>a <em>constructor call</em> gives its result an object of the
+ *       class the constructor belongs to (R263) — a temporary bound to
+ *       a reference never goes through {@code new}, so without this
+ *       rule the object behind such a receiver has no class at all;</li>
+ *   <li>a variable that was assigned from another variable holds
+ *       whatever that one holds;</li>
+ *   <li>a loaded value holds what the address it was loaded from
+ *       holds;</li>
+ *   <li>a cast holds what its source holds.</li>
+ * </ul>
+ *
+ * <p>The answer is a <em>set</em>, because a variable may be assigned
+ * in several branches and the walk does not know which one runs. An
+ * empty set means the walk reached no allocation: the object came
+ * from a parameter, from a library, or from somewhere the TAC does
+ * not model — and the caller must then not narrow anything.</p>
+ */
+public final class ReceiverAllocation {
+
+    private ReceiverAllocation() { }
+
+    /**
+     * The classes the object named by {@code receiver} was allocated
+     * as, as seen inside {@code fn}.
+     *
+     * @return the class names, or an empty set when the chain does
+     *         not reach an allocation.
+     */
+    public static Set<String> allocatedClasses(TacFunction fn, TacOperand receiver) {
+        return allocatedClasses(fn, receiver, name -> false);
+    }
+
+    /**
+     * The classes the object named by {@code receiver} was allocated
+     * as, as seen inside {@code fn}.
+     *
+     * @param isClassName tells whether a name is a class in the
+     *        program. It is what separates a constructor call from an
+     *        ordinary call: a call to a bare name that is a class in
+     *        the program constructs an object of that class, and a
+     *        call to anything else does not. Without the test, every
+     *        call result would look like an object of the callee's
+     *        name.
+     * @return the class names, or an empty set when the chain does
+     *         not reach an allocation.
+     */
+    public static Set<String> allocatedClasses(TacFunction fn, TacOperand receiver,
+                                               java.util.function.Predicate<String> isClassName) {
+        if (fn == null) return Set.of();
+        if (!(receiver instanceof TacOperand.TacVar rv)) return Set.of();
+        Map<String, Set<String>> allocated = new LinkedHashMap<>();
+        Map<String, Set<String>> constructed = new LinkedHashMap<>();
+        Map<String, Set<String>> flows = new LinkedHashMap<>();
+        for (var block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Alloc al) {
+                    if (al.target() instanceof TacOperand.TacVar at) {
+                        allocated
+                                .computeIfAbsent(at.name(), k -> new LinkedHashSet<>())
+                                .add(al.typeName());
+                    }
+                } else if (ins instanceof TacInstruction.Call c) {
+                    // R263: a constructor call builds an object. The
+                    // TAC names the callee after the class, so the
+                    // result of the call holds an object of that
+                    // class. Only a bare name counts: a qualified name
+                    // ("ns::Class::method") is a call of a function
+                    // that happens to live in a class, not a
+                    // construction.
+                    if (c.target() instanceof TacOperand.TacVar tv
+                            && c.function() instanceof TacOperand.TacVar fv
+                            && fv.name().indexOf("::") < 0
+                            && isClassName.test(fv.name())) {
+                        constructed
+                                .computeIfAbsent(tv.name(), k -> new LinkedHashSet<>())
+                                .add(fv.name());
+                    }
+                } else if (ins instanceof TacInstruction.Assign as) {
+                    edge(flows, as.source(), as.target());
+                } else if (ins instanceof TacInstruction.Load ld) {
+                    edge(flows, ld.address(), ld.target());
+                } else if (ins instanceof TacInstruction.Cast ca) {
+                    edge(flows, ca.source(), ca.target());
+                } else if (ins instanceof TacInstruction.Phi ph) {
+                    for (TacInstruction.Phi.Incoming inc : ph.incoming()) {
+                        edge(flows, inc.source(), ph.target());
+                    }
+                }
+            }
+        }
+        if (allocated.isEmpty() && constructed.isEmpty()) return Set.of();
+        // A fixpoint over the edges: the knowledge of an allocation
+        // flows along every path a value can take to its variable.
+        propagate(allocated, flows);
+        propagate(constructed, flows);
+        // The allocation comes first: when a variable is built both
+        // ways, the explicit allocation is the better answer.
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        Set<String> viaAlloc = allocated.get(rv.name());
+        if (viaAlloc != null) out.addAll(viaAlloc);
+        Set<String> viaCtor = constructed.get(rv.name());
+        if (viaCtor != null) out.addAll(viaCtor);
+        return java.util.Collections.unmodifiableSet(out);
+    }
+
+    /** Flow the class names along the value edges until nothing changes. */
+    private static void propagate(Map<String, Set<String>> classes,
+                                  Map<String, Set<String>> flows) {
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Map.Entry<String, Set<String>> e : flows.entrySet()) {
+                Set<String> from = classes.get(e.getKey());
+                if (from == null || from.isEmpty()) continue;
+                for (String target : e.getValue()) {
+                    Set<String> to = classes
+                            .computeIfAbsent(target, k -> new LinkedHashSet<>());
+                    if (to.addAll(from)) changed = true;
+                }
+            }
+        }
+    }
+
+    /** Record that {@code target} may hold whatever {@code source} holds. */
+    private static void edge(Map<String, Set<String>> flows,
+                             TacOperand source, TacOperand target) {
+        if (!(source instanceof TacOperand.TacVar sv)) return;
+        if (!(target instanceof TacOperand.TacVar tv)) return;
+        flows.computeIfAbsent(sv.name(), k -> new LinkedHashSet<>()).add(tv.name());
+    }
+}

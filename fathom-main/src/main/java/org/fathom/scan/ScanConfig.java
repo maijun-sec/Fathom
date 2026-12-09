@@ -165,6 +165,14 @@ public final class ScanConfig {
      *  that decides the default is in
      *  {@code docs/R261-CHA-DISPATCH-2026-12-09.md}. */
     private final boolean chaDispatch;
+    /** R262: allocation-driven member dispatch enabled (default false).
+     * When on, a member call is resolved to the definition in the
+     * class its receiver was allocated as — the class the program
+     * actually runs — instead of to every override the static type
+     * allows. Off by default because it narrows what the call graph
+     * covers; the measurement that decides the default is in
+     * {@code docs/R262-MEMBER-DISPATCH-2026-12-09.md}. */
+    private final boolean memberDispatch;
     /** R191: per-function DFA progress log enabled (default false; pass
      *  --dfa-progress to enable on big codebases where the DFA
      *  start time is the bottleneck and you need to know which
@@ -242,6 +250,7 @@ public final class ScanConfig {
         this.pathVerdictCache = b.pathVerdictCache;
         this.reverseValidate = b.reverseValidate;
         this.chaDispatch = b.chaDispatch;
+        this.memberDispatch = b.memberDispatch;
         this.dfaProgress = b.dfaProgress;
         this.dfaProgressTopN = b.dfaProgressTopN;
         this.contextK = b.contextK;
@@ -283,6 +292,8 @@ public final class ScanConfig {
     public boolean reverseValidate()     { return reverseValidate; }
     /** R261: class-hierarchy dispatch enabled (default false). */
     public boolean chaDispatch()         { return chaDispatch; }
+    /** R262: allocation-driven member dispatch enabled. */
+    public boolean memberDispatch()      { return memberDispatch; }
     /** R191: per-function DFA progress log enabled (default false). */
     public boolean dfaProgress()         { return dfaProgress; }
     /** R203: top-N slowest functions to print at run end. */
@@ -639,6 +650,8 @@ public final class ScanConfig {
         private boolean reverseValidate = false;
         /** R261: class-hierarchy dispatch enabled (default false). */
         private boolean chaDispatch = false;
+        /** R262: allocation-driven member dispatch enabled (default false). */
+        private boolean memberDispatch = false;
         /** R191: per-function DFA progress log enabled (default false). */
         private boolean dfaProgress = false;
         /** R203: top-N slowest functions to print at run end. */
@@ -694,6 +707,8 @@ public final class ScanConfig {
         public Builder reverseValidate(boolean enabled) { this.reverseValidate = enabled; return this; }
         /** R261: enable / disable class-hierarchy dispatch. */
         public Builder chaDispatch(boolean enabled) { this.chaDispatch = enabled; return this; }
+        /** R262: enable / disable allocation-driven member dispatch. */
+        public Builder memberDispatch(boolean enabled) { this.memberDispatch = enabled; return this; }
         /** R191: enable / disable per-function DFA progress log. */
         public Builder dfaProgress(boolean enabled) { this.dfaProgress = enabled; return this; }
         /** R203: how many of the slowest functions to print

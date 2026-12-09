@@ -32,6 +32,7 @@ import java.util.Set;
 import org.fathom.dfa.context.ContextKey;
 import org.fathom.dfa.context.ContextSensitiveAnalyzer;
 import org.fathom.dfa.context.ContextSensitiveCallGraph;
+import org.fathom.dfa.cg.ReceiverAllocation;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.suppress.SuppressionRegistry;
 import org.fathom.tac.ir.TacBasicBlock;
@@ -166,6 +167,45 @@ public class TaintChecker extends TaintedChecker {
      */
     private static final Map<String, java.util.List<SinkExposure>>
             exposureByName = new HashMap<>();
+    /**
+     * R262: the same exposures, keyed by the function they belong to.
+     *
+     * <p>{@link #exposureByName} is keyed by the function's <em>leaf</em>
+     * name, so two functions that share a name share one entry — the
+     * last one analysed wins. That is harmless for an ordinary call,
+     * whose callee has one name. It is not harmless for a member
+     * call: a base class and its three overrides all define
+     * {@code action}, and the override the program actually runs is
+     * decided by the object, not by the name.</p>
+     *
+     * <p>This map keeps each function's own exposures, so a call that
+     * knows which definition it reaches can ask for that one. Lookups
+     * that do not know fall back to the name-keyed map, whose
+     * behaviour is unchanged.</p>
+     */
+    private static final Map<TacFunction, java.util.List<SinkExposure>>
+            exposureByFunction = new java.util.IdentityHashMap<>();
+    /**
+     * R262: the member function of a class, keyed by
+     * {@code Class::method}. Built once per engine run from the
+     * store, so the receiver-aware lookup does not scan the program
+     * for every call site.
+     */
+    private static final Map<String, TacFunction> memberByQualifiedName =
+            new java.util.HashMap<>();
+    /**
+     * R263: the classes that have at least one member function in the
+     * program, keyed by the class name alone.
+     *
+     * <p>A call to a bare name that is one of these classes is a
+     * constructor call: it builds an object of that class. The TAC
+     * names the callee after the class, so this is what gives a
+     * temporary bound to a reference — a shape that never goes
+     * through {@code new} — the class it needs to resolve a member
+     * call.</p>
+     */
+    private static final java.util.Set<String> memberClassNames =
+            new java.util.HashSet<>();
     /** R5: guard lock so only the first TaintChecker instance in a single
      * engine run clears the static cross-function map. Without this guard,
      * every TaintRuleChecker subclass (SqlInjection, FormatString, ...)
@@ -520,6 +560,9 @@ public class TaintChecker extends TaintedChecker {
         synchronized (exposureByName) {
             if (firstInit) {
                 exposureByName.clear();
+                exposureByFunction.clear();
+                memberByQualifiedName.clear();
+                memberClassNames.clear();
                 deferredCandidates.clear();
                 taintedByTacFunction.clear();
                 r91Propagated.clear();
@@ -602,6 +645,35 @@ public class TaintChecker extends TaintedChecker {
                     for (var id : ctx.store().allFunctionIds()) {
                         var fn = ctx.store().function(id).orElse(null);
                         if (fn != null) {
+                            // R262: index the member functions by their
+                            // qualified name, so a call that knows the
+                            // class the receiver was allocated as can
+                            // find the definition it reaches. The
+                            // "Class::method" form is registered as
+                            // well, because the allocation names the
+                            // class without its namespace.
+                            String qn = fn.qualifiedName();
+                            if (qn != null && qn.contains("::")) {
+                                memberByQualifiedName.putIfAbsent(qn, fn);
+                                int lastColon = qn.lastIndexOf("::");
+                                if (lastColon > 0) {
+                                    String owner = qn.substring(0, lastColon);
+                                    memberByQualifiedName.putIfAbsent(
+                                            qn.substring(lastColon), fn);
+                                    // R263: the class the member belongs
+                                    // to. A call to a bare name that is
+                                    // a class constructs an object of
+                                    // that class, which is how a
+                                    // temporary bound to a reference
+                                    // gets a class at all.
+                                    memberClassNames.add(owner);
+                                    int ownerColon = owner.lastIndexOf("::");
+                                    if (ownerColon > 0) {
+                                        memberClassNames.add(
+                                                owner.substring(ownerColon + 2));
+                                    }
+                                }
+                            }
                             // R23: simple identity wrapper (1 block, 1 return).
                             if (detectIdentityWrapper(fn) == null) {
                                 // R377: data-mutating wrapper (multi-block,
@@ -810,6 +882,9 @@ public class TaintChecker extends TaintedChecker {
     static void resetStaticSummaries() {
         synchronized (exposureByName) {
             exposureByName.clear();
+            exposureByFunction.clear();
+            memberByQualifiedName.clear();
+            memberClassNames.clear();
             deferredCandidates.clear();
             taintedByTacFunction.clear();
             r91Propagated.clear();
@@ -1975,6 +2050,15 @@ public class TaintChecker extends TaintedChecker {
         if (!selfExposures.isEmpty()) {
             exposureByName.put(fn.name(), selfExposures);
         }
+        // R262: keep this function's own exposures under the function
+        // as well, so a member call that knows which definition it
+        // reaches can ask for that one instead of the name-keyed
+        // entry, which belongs to whichever same-named function was
+        // analysed last. The entry is written even when the function
+        // exposes nothing: "analysed, and it exposes nothing" and
+        // "not analysed yet" have to stay distinguishable, or a
+        // function with no exposure would read another override's.
+        exposureByFunction.put(fn, selfExposures);
         // Also store a copy under the short trailing name (e.g.
         // `badVaSink`), so that deferred-candidate call instructions
         // can still resolve when the helper is referenced by its bare
@@ -3162,7 +3246,7 @@ public class TaintChecker extends TaintedChecker {
                 // finds the callee's sink exposures for the
                 // _65-68 Juliet CWE-78 family.
                 java.util.List<SinkExposure> exps =
-                        exposureByName.get(calleeName);
+                        exposuresFor(fn, cc, calleeName);
                 if (exps == null && cc.function() instanceof TacOperand.TacVar) {
                     String resolved = resolveFunctionPointer(
                             fn, (TacOperand.TacVar) cc.function());
@@ -3212,6 +3296,61 @@ public class TaintChecker extends TaintedChecker {
      *  TaintChecker); per-rule subclasses override to return the
      *  rule id. */
     protected String ruleIdForFinding() {
+        return null;
+    }
+
+    /**
+     * R262: the sink exposures of the function a call really reaches.
+     *
+     * <p>For an ordinary call the callee has one name, and the
+     * name-keyed map is the answer — unchanged behaviour.</p>
+     *
+     * <p>For a member call the callee's name is shared by every
+     * override of the method, and the one the program runs is decided
+     * by the object the receiver points at. When that object is known
+     * — the receiver was allocated as a class the program names — the
+     * exposures of <em>that</em> definition are the answer, not the
+     * ones of whichever same-named function happened to be analysed
+     * last.</p>
+     */
+    private java.util.List<SinkExposure> exposuresFor(TacFunction callerFn,
+                                                      TacInstruction.Call call,
+                                                      String calleeName) {
+        java.util.List<SinkExposure> byName = exposureByName.get(calleeName);
+        if (call == null) return byName;
+        TacOperand receiver = call.receiver();
+        if (!(receiver instanceof TacOperand.TacVar)) return byName;
+        TacFunction callee = receiverCallee(callerFn, call, calleeName);
+        if (callee == null) return byName;
+        // The definition the call reaches is known, so its own
+        // exposures are the answer. Falling back to the name-keyed
+        // entry here would read whichever same-named function was
+        // analysed last - which is exactly the override the program
+        // does not run.
+        java.util.List<SinkExposure> byFn = exposureByFunction.get(callee);
+        return byFn == null ? java.util.List.of() : byFn;
+    }
+
+    /**
+     * R262: the definition a member call reaches, or null when the
+     * receiver does not say which one.
+     *
+     * <p>The receiver's allocation says the class of the object; the
+     * definition of the method in that class (or in one of its
+     * ancestors, when the class inherits the method) is the one the
+     * call runs.</p>
+     */
+    private TacFunction receiverCallee(TacFunction callerFn,
+                                       TacInstruction.Call call,
+                                       String calleeName) {
+        if (callerFn == null || calleeName == null) return null;
+        java.util.Set<String> classes = ReceiverAllocation.allocatedClasses(
+                callerFn, call.receiver(), memberClassNames::contains);
+        if (classes.isEmpty()) return null;
+        for (String cls : classes) {
+            TacFunction f = memberByQualifiedName.get(cls + "::" + calleeName);
+            if (f != null) return f;
+        }
         return null;
     }
 
@@ -3313,7 +3452,7 @@ public class TaintChecker extends TaintedChecker {
             String calleeName = calleeOperandName(c.function());
             if (calleeName == null) continue;
             java.util.List<SinkExposure> exps =
-                    exposureByName.get(calleeName);
+                    exposuresFor(fn, c, calleeName);
             // R417: function pointer resolution. The
             // exposureByName is keyed by the actual function
             // name, not the function pointer name.
@@ -3442,7 +3581,7 @@ public class TaintChecker extends TaintedChecker {
         synchronized (deferredCandidates) {
             for (DeferredCandidate dc : deferredCandidates) {
                 java.util.List<SinkExposure> exps =
-                        exposureByName.get(dc.calleeName);
+                        exposuresFor(dc.callerFn, dc.call, dc.calleeName);
                 // R417: function pointer resolution. The
                 // deferred candidate may have been recorded with
                 // the function pointer name (e.g. "funcPtr") but
