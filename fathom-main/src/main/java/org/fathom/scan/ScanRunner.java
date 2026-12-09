@@ -287,9 +287,10 @@ public final class ScanRunner {
                 // below that type as candidates, and let the analysis
                 // reach them. Off by default; see
                 // docs/R261-CHA-DISPATCH-2026-12-09.md.
+                ClassHierarchyIndex hierarchy = ClassHierarchyIndex.of(store);
                 cgBuilder.withTargetResolver(new ChaCallTargetResolver(
-                                ClassHierarchyIndex.of(store),
-                                ChaCallTargetResolver.indexMembers(store)))
+                                hierarchy,
+                                ChaCallTargetResolver.indexMembers(store, hierarchy)))
                         .withCandidateEdges(true);
             }
             GlobalCallGraph cg = cgBuilder.build();

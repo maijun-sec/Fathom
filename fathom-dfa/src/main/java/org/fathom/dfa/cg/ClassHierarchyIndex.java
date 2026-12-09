@@ -173,6 +173,20 @@ public final class ClassHierarchyIndex {
         return descendantsOf(ancestor).contains(child);
     }
 
+    /**
+     * Whether the hierarchy knows this name as a class.
+     *
+     * <p>A class takes part in the hierarchy either as a child (it
+     * derives from something) or as a parent (something derives from
+     * it). A name that appears in neither is not a class here, which
+     * is how a namespace-qualified free function is told apart from a
+     * member function.</p>
+     */
+    public boolean knowsClass(String className) {
+        if (className == null || className.isEmpty()) return false;
+        return parentOf.containsKey(className) || childrenOf.containsKey(className);
+    }
+
     /** How many classes the index knows about (children plus roots). */
     public int classCount() {
         Set<String> all = new LinkedHashSet<>(parentOf.keySet());

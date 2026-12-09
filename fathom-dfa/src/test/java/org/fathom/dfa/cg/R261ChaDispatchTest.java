@@ -280,6 +280,56 @@ class R261ChaDispatchTest {
         assertTrue(g.candidateCalleesOf(CALLER).contains(DERIVED_METHOD));
     }
 
+    @Test
+    void aClassInTheQualifiedNameIsFoundWhenTheEnclosingClassIsNot() {
+        // The translator does not always record the class an
+        // out-of-line member definition lives in - but the qualified
+        // name names it ("C::method"). When the hierarchy knows that
+        // name as a class, the definition is a member after all.
+        InMemoryGlobalTACStore store = new InMemoryGlobalTACStore();
+        TacProgram p = new TacProgram();
+        // No setEnclosingClass: this is the shape the Juliet corpus
+        // produces for an out-of-line definition.
+        TacFunction m = new TacFunction(
+                "method", "C::method", new TacType.Void(), List.of());
+        TacBasicBlock entry = new TacBasicBlock(TacFunction.ENTRY_LABEL);
+        entry.appendInstruction(new TacInstruction.Return(null));
+        m.addBlock(entry);
+        p.addFunction(m);
+        p.registerClassParent("D", "C");
+        store.register(p, "m.cpp");
+
+        ClassHierarchyIndex hierarchy = ClassHierarchyIndex.of(store);
+        assertTrue(hierarchy.knowsClass("C"));
+        assertTrue(hierarchy.knowsClass("D"));
+        assertFalse(hierarchy.knowsClass("some_namespace"));
+
+        var members = ChaCallTargetResolver.indexMembers(store, hierarchy);
+        assertEquals(1, members.get("method").size());
+        assertEquals("C", members.get("method").get(0).enclosingClass());
+    }
+
+    @Test
+    void aNamespaceQualifiedFreeFunctionIsNotAMember() {
+        // "ns::f" has a prefix too, but the prefix is a namespace,
+        // not a class: the hierarchy knows no class by that name, so
+        // the function must not become a dispatch candidate.
+        InMemoryGlobalTACStore store = new InMemoryGlobalTACStore();
+        TacProgram p = new TacProgram();
+        TacFunction f = new TacFunction(
+                "helper", "some_namespace::helper", new TacType.Void(), List.of());
+        TacBasicBlock entry = new TacBasicBlock(TacFunction.ENTRY_LABEL);
+        entry.appendInstruction(new TacInstruction.Return(null));
+        f.addBlock(entry);
+        p.addFunction(f);
+        store.register(p, "n.cpp");
+
+        ClassHierarchyIndex hierarchy = ClassHierarchyIndex.of(store);
+        var members = ChaCallTargetResolver.indexMembers(store, hierarchy);
+        assertFalse(members.containsKey("helper"),
+                "a namespace-qualified free function is not a member");
+    }
+
     // ────────────── the limits ──────────────
 
     /**

@@ -120,13 +120,50 @@ baseObject->action(data);
 门禁 `withoutADispatchEveryCallSiteReachesTheFirstDefinition` 把这个现状钉住了：
 它不是"将来会变好"，而是**现在就是这样**，所以有据可依。
 
+### 4.4 在真实语料上量出来的两个 TAC 侧阻塞点
+
+上面的 4.1–4.3 是从代码读出来的。为了不把"读出来的推断"当成事实，
+拿 Juliet "82" 变体的**真实文件**（头文件 + 三个实现 + 调用方）跑了一遍探针，
+用 CDT 后端解析、注册进同一个 store、然后建 call graph。实测结果：
+
+**能拿到的部分：**
+
+| 项 | 实测 |
+|---|---|
+| 类层次 | `classToParent` 3 条边（base + 三个派生类），`ClassHierarchyIndex{classes=4, edges=3}` |
+| 三个 override 的 store 身份 | 三条不同的 id（分属三个文件），叶名都是 `action` |
+| 限定名 | 正确：`CWE134_..._82_bad::action` |
+
+**拿不到的部分（两个阻塞点）：**
+
+| 阻塞点 | 实测 |
+|---|---|
+| (A) 成员调用根本没进 TAC | `baseObject->action(data)` 降成了 `// limited: field action: ordinal unresolved` —— **一条 Call 指令都没有**。整个 call graph 里没有任何被调者叫 `action` 的调用点 |
+| (B) 外部定义的成员函数没有 `enclosingClass` | 三个 `action` 定义的 `fn.enclosingClass()` 都是 null（它们的限定名里却写着所属类） |
+
+⇒ (B) 这一轮就修掉了：限定名的前缀就是类名，
+**类层次知道这个名字是类**时它就是所属类，命名空间里的自由函数不会混淆
+（命名空间前缀不在类层次里）。修完之后，真实语料上的成员索引是：
+
+```
+action=[MemberMethod{..._82_bad.cpp::action, enclosingClass=..._82_bad},
+        MemberMethod{..._82_goodB2G.cpp::action, enclosingClass=..._82_goodB2G},
+        MemberMethod{..._82_goodG2B.cpp::action, enclosingClass=..._82_goodG2B}]
+```
+
+⇒ (A) 是剩下的唯一阻塞点，也是最深的一个：
+**调用本身不在 IR 里** ⇒ 没有任何分派分析能看到它 ——
+候选集、类层次、解析器都还没轮到上场。
+这需要 TAC 侧改：把 `obj->m(args)` 降成一条 Call，
+被调名是方法名，接收者走 receiver 通道。
+
 ---
 
 ## 5. 门禁
 
-`fathom-dfa/src/test/java/org/fathom/dfa/cg/R261ChaDispatchTest.java`，14 项：
+`fathom-dfa/src/test/java/org/fathom/dfa/cg/R261ChaDispatchTest.java`，16 项：
 
-- 类层次跨 TU 合并；未知类的后代只有它自己；
+- 类层次跨 TU 合并；未知类的后代只有它自己；层次知道哪些名字是类；
 - 候选集包含静态类型的定义与它的 override，不包含无关类；
 - 候选集始终包含 `callee()`；
 - 不装解析器时每个调用点恰好一个候选；
@@ -135,6 +172,8 @@ baseObject->action(data);
 - 打开候选边时遍历能到达 override，不打开时不能；
 - 没有接收者的调用不被放宽；
 - 静态类型是别的类时只到那个类；
+- 限定名里的类在 `enclosingClass` 缺失时能被认出来（第 4.4 节 (B) 的修法）；
+- 命名空间里的自由函数不会因为有前缀就被当成成员；
 - Juliet "82" 形态的复现：现状绑到 `_bad`、分派后三个 override 都在候选里、
   打开候选边后三个都可达。
 
@@ -148,13 +187,16 @@ baseObject->action(data);
 ## 6. 没测的（这一轮没有证据的部分）
 
 1. **没有在 Juliet 全套上做 A/B。** 原因不是省事，是机制上还没有变化：
-   CDT 后端不填 `Call.receiver`（第 4.3 节的前提），静态类型根本到不了分派侧，
+   成员调用压根不在 TAC 里（第 4.4 节 (A)），静态类型与调用点都到不了分派侧，
    打开 `--cha-dispatch` 在今天的语料上不会有可观测差异。要有 A/B，
-   得先把接收者填上（下一轮）。
+   得先把调用降进 IR（下一轮）。
 2. **生产开关默认关。** 打开它会改变分析覆盖到的函数集合，
    在没有 A/B 数字之前不默认打开。
 3. **RTA 与指向分析驱动的分派还没有实现**，但接口已经是它们要用的形状：
    装一个 `CallTargetResolver` 实现即可。
+4. **候选集目前还没有被消费方真正用起来**：图要开 `withCandidateEdges`
+   才会让遍历走到候选。这一轮没有打开，因为第 1 条说的原因 ——
+   在成员调用不进 IR 之前，打开它也走不到任何 override。
 
 ---
 
@@ -162,7 +204,7 @@ baseObject->action(data);
 
 | 轮次 | 事项 | 理由 |
 |---|---|---|
-| R262 | CDT 后端填成员调用的接收者 | 没有它，CHA 在语料上无事可做。**用类名字符串而不是操作数**，避免动 IR 语义（`Mem2Reg` / `UninitializedReadChecker` 都会读 `receiver()`） |
+| R262 | 把 `obj->m(args)` 降成一条 Call（被调名是方法名，接收者走 receiver 通道） | 第 4.4 节 (A)：成员调用现在压根不在 IR 里，这是分派分析的唯一阻塞点 |
 | R263 | store 的函数身份 | 同名成员不再互相覆盖（第 4.1 节）；内容哈希去重也要区分"同体但不同类" |
 | R264 | 1 185 个 "82" 变体上的 A/B | R262 的验收数字：CHA 打开后 FP 应下降（good 变体不再落到 bad 的 sink），TP 不应下降 |
 | R265 | RTA / 指向分析驱动的解析器 | 接口已在，实现是下一件事 |

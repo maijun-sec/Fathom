@@ -89,14 +89,32 @@ public final class ChaCallTargetResolver implements CallTargetResolver {
      * <p>Only functions that declare an enclosing class take part: a
      * free function of the same name is not a candidate for a member
      * call, and a virtual call never reaches one.</p>
+     *
+     * <p>Without a hierarchy, a function counts as a member only when
+     * the translator recorded the class it lives in. With one, a
+     * function whose class was not recorded is still a member when its
+     * qualified name names a class the hierarchy knows: an
+     * out-of-line definition such as {@code C::m} carries the class in
+     * its qualified name even when the enclosing-class field was left
+     * empty.</p>
      */
     public static Map<String, List<MemberMethod>> indexMembers(GlobalTACStore store) {
+        return indexMembers(store, null);
+    }
+
+    /** Index the member functions, using the hierarchy to tell a class
+     *  from a namespace when the enclosing class was not recorded. */
+    public static Map<String, List<MemberMethod>> indexMembers(
+            GlobalTACStore store, ClassHierarchyIndex hierarchy) {
         Map<String, List<MemberMethod>> out = new LinkedHashMap<>();
         if (store == null) return out;
         for (GlobalFunctionId fid : store.allFunctionIds()) {
             TacFunction fn = store.function(fid).orElse(null);
             if (fn == null) continue;
             String cls = fn.enclosingClass();
+            if (cls == null || cls.isEmpty()) {
+                cls = classOfQualifiedName(fn.qualifiedName(), hierarchy);
+            }
             if (cls == null || cls.isEmpty()) continue;
             String name = fn.name();
             if (name == null || name.isEmpty()) continue;
@@ -104,6 +122,26 @@ public final class ChaCallTargetResolver implements CallTargetResolver {
                     .add(new MemberMethod(fid, name, cls));
         }
         return out;
+    }
+
+    /**
+     * The class a qualified name names, or null when it does not name
+     * one.
+     *
+     * <p>A qualified name of a member function is {@code Class::m};
+     * the prefix is the class. A qualified name of a free function in
+     * a namespace is {@code ns::f}, and the prefix is the namespace.
+     * The two are told apart by the hierarchy: only a class takes part
+     * in it.</p>
+     */
+    public static String classOfQualifiedName(String qualifiedName,
+                                              ClassHierarchyIndex hierarchy) {
+        if (qualifiedName == null) return null;
+        int lastColon = qualifiedName.lastIndexOf("::");
+        if (lastColon <= 0 || lastColon + 2 >= qualifiedName.length()) return null;
+        String prefix = qualifiedName.substring(0, lastColon);
+        if (hierarchy == null) return null;
+        return hierarchy.knowsClass(prefix) ? prefix : null;
     }
 
     /** The hierarchy this resolver dispatches on. */
