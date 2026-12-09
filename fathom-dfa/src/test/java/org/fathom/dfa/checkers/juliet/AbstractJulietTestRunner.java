@@ -263,6 +263,89 @@ public abstract class AbstractJulietTestRunner {
                 "(?:static\\s+)?(?:void|int|char|size_t|wchar_t|long|unsigned)\\s+(bad\\w*|good\\w*)\\s*\\(");
     }
 
+    /**
+     * R266: the short names that are the testcase's <em>entry points</em>
+     * rather than its helpers.
+     *
+     * <p>A Juliet file declares two kinds of short-named function. The
+     * entry points are what the testcase calls: {@code bad}, {@code good},
+     * {@code goodG2B}, {@code goodB2G}, and their numbered variants
+     * ({@code goodG2B1}, {@code goodB2G2}, ...). The helpers are the
+     * sink / source wrappers an entry point delegates to: they carry one
+     * of the known helper suffixes ({@code Sink}, {@code VaSink},
+     * {@code ListSink}, {@code Source}, {@code Helper}, {@code Function},
+     * {@code Global}) or Juliet's own {@code _b}..{@code _e} split
+     * markers.</p>
+     *
+     * <p>The distinction matters because a helper is not a testcase
+     * verdict. Making {@code badVaSink} the canonical bad of a bucket
+     * would say "this file is the bad one" when the file is really the
+     * bad sink's <em>implementation</em> - the verdict belongs to
+     * {@code bad} in the sibling file.</p>
+     */
+    private static final java.util.regex.Pattern ENTRY_POINT_NAME =
+            java.util.regex.Pattern.compile("^(?:bad|good)(?:[0-9]+|(?:G2B|B2G)[0-9]*)?$");
+
+    /**
+     * R266: the shape of a CWE-prefixed Juliet function name.
+     *
+     * <p>The name carries the family stem, the flow-variant number
+     * ({@code _NN} plus an optional split letter) and the kind
+     * ({@code bad} / {@code good} / {@code goodG2B} / {@code goodB2G}),
+     * followed by the opening parenthesis of the declaration or the
+     * call.</p>
+     *
+     * <p>Used both to collect the names themselves and - R266 - to ask
+     * whether a bucket contains any of them at all.</p>
+     */
+    private static final java.util.regex.Pattern CWE_PREFIXED_NAME =
+            java.util.regex.Pattern.compile("(CWE\\d+_\\w+?)_(\\d+)([a-z]?)_?(\\w*)\\(");
+
+    /** The short names that are entry points, in the order found. */
+    private static List<String> entryPointNames(List<String> shortNames) {
+        List<String> out = new ArrayList<>();
+        for (String sn : shortNames) {
+            if (ENTRY_POINT_NAME.matcher(sn).matches()) out.add(sn);
+        }
+        return out;
+    }
+
+    /** R266: the canonical bad / good names a file contributes. */
+    record EntryNames(String bad, List<String> goods) {}
+
+    /**
+     * R266: the canonical bad / good names of one file of a family bucket.
+     *
+     * <p>Two rules, and they are the whole of R266:</p>
+     * <ul>
+     *   <li><b>Bucket gate.</b> The short names are only consulted when
+     *       <em>no</em> file in the bucket carries a CWE-prefixed name.
+     *       A bucket that has one keeps it &mdash; otherwise the two
+     *       halves of a testcase could be scored against two different
+     *       canonical bads.</li>
+     *   <li><b>Entry points only.</b> A short name that carries a Juliet
+     *       helper suffix ({@code badVaSink}, {@code goodG2BSink},
+     *       {@code badSource}, ...) is a helper, not a verdict; only
+     *       {@code bad} / {@code good} / {@code goodG2B} / {@code goodB2G}
+     *       and their numbered variants are entry points.</li>
+     * </ul>
+     */
+    static EntryNames canonicalEntryNames(boolean bucketHasPrefixedName,
+                                          List<String> cwePrefixedFns,
+                                          List<String> shortFns) {
+        String bad = null;
+        List<String> goods = new ArrayList<>();
+        if (bucketHasPrefixedName || cwePrefixedFns == null || !cwePrefixedFns.isEmpty()) {
+            return new EntryNames(null, goods);
+        }
+        if (shortFns == null) return new EntryNames(null, goods);
+        for (String sn : entryPointNames(shortFns)) {
+            if (sn.startsWith("bad") && bad == null) bad = sn;
+            else if (sn.startsWith("good")) goods.add(sn);
+        }
+        return new EntryNames(bad, goods);
+    }
+
     // ──────────────────────────── runner hooks ────────────────────────────
 
     /** Optional: build the {@link GlobalCallGraphBuilder} for a
@@ -500,10 +583,7 @@ public abstract class AbstractJulietTestRunner {
         // part BEFORE the first underscore-followed-by-NN).
         List<String> functionNames = new java.util.ArrayList<>();
         List<String> shortNames = new java.util.ArrayList<>();
-        java.util.regex.Pattern sigPat = java.util.regex.Pattern.compile(
-                "(CWE\\d+_\\w+?)_(\\d+)([a-z]?)_?(\\w*)\\("
-        );
-        java.util.regex.Matcher sigM = sigPat.matcher(src);
+        java.util.regex.Matcher sigM = CWE_PREFIXED_NAME.matcher(src);
         while (sigM.find()) {
             String stem = sigM.group(1);
             String nn   = sigM.group(2) + sigM.group(3);
@@ -631,6 +711,15 @@ public abstract class AbstractJulietTestRunner {
         record FamilyFile(String name, String bad, List<String> goods,
                           List<String> shortNames, TacProgram prog) {}
         List<FamilyFile> entries = new ArrayList<>();
+        // R266: read the bucket's sources up front. The short-name
+        // fallback below is only allowed when NO file in the bucket
+        // carries a CWE-prefixed name: a bucket that mixes prefixed
+        // and unprefixed files would otherwise end up with two
+        // different canonical bads - one per file - and the two
+        // halves of the same testcase would be scored against
+        // different verdicts.
+        List<Path> bucketFiles = new ArrayList<>();
+        List<String> bucketSources = new ArrayList<>();
         for (Path f : bucket) {
             long sz;
             try { sz = Files.size(f); }
@@ -639,7 +728,19 @@ public abstract class AbstractJulietTestRunner {
             String src;
             try { src = Files.readString(f); }
             catch (IOException e) { continue; }
-            String name = f.getFileName().toString();
+            bucketFiles.add(f);
+            bucketSources.add(src);
+        }
+        boolean bucketHasPrefixedName = false;
+        for (String src : bucketSources) {
+            if (CWE_PREFIXED_NAME.matcher(src).find()) {
+                bucketHasPrefixedName = true;
+                break;
+            }
+        }
+        for (int srcIdx = 0; srcIdx < bucketSources.size(); srcIdx++) {
+            String src = bucketSources.get(srcIdx);
+            String name = bucketFiles.get(srcIdx).getFileName().toString();
             String bad = null;
             List<String> goods = new ArrayList<>();
             List<String> shortNames = new ArrayList<>();
@@ -650,9 +751,7 @@ public abstract class AbstractJulietTestRunner {
             List<String> all = new java.util.ArrayList<>();
             List<String> cwePrefixedFns = new java.util.ArrayList<>();
             List<String> shortFns = new java.util.ArrayList<>();
-            java.util.regex.Matcher sigM = java.util.regex.Pattern.compile(
-                    "(CWE\\d+_\\w+?)_(\\d+)([a-z]?)_?(\\w*)\\("
-            ).matcher(src);
+            java.util.regex.Matcher sigM = CWE_PREFIXED_NAME.matcher(src);
             while (sigM.find()) {
                 String stem = sigM.group(1);
                 String nn   = sigM.group(2) + sigM.group(3);
@@ -704,6 +803,43 @@ public abstract class AbstractJulietTestRunner {
                     goods.add(fn);
                 }
             }
+            // R266: a file can name its entry points under short names
+            // only. The Juliet C++ families that hand the data to a
+            // virtual method - the "81" (through a reference) and "82"
+            // (through a pointer) flow variants - declare
+            //
+            //     void bad() { ... new ..._82_bad; baseObject->action(data); }
+            //     static void goodG2B() { ... }
+            //     static void goodB2G() { ... }
+            //
+            // inside the family namespace, with no CWE-prefixed name
+            // anywhere in the file. The CWE-prefixed pass finds nothing
+            // there, so the file used to fall into the Unscored bucket
+            // and the whole family never entered the metrics at all -
+            // not "did not improve", "was never measured".
+            //
+            // The short names are used as the canonical bad / good names
+            // ONLY when the CWE-prefixed pass found nothing at all in
+            // the whole bucket. A bucket that has a prefixed name keeps
+            // it: adding the short names on top of the prefixed ones is
+            // what R453 tried and what regressed CWE-78/190/191, and a
+            // bucket that mixes the two forms would end up with two
+            // different canonical bads - one per file - so the two
+            // halves of one testcase would be scored against different
+            // verdicts.
+            //
+            // Among the short names only the entry points are used. A
+            // Juliet helper carries one of the known helper suffixes
+            // (Sink / VaSink / ListSink / Source / Helper / Function /
+            // Global, plus Juliet's own `_b`.. `_e` split markers), while
+            // an entry point is `bad`, `good`, `goodG2B`, `goodB2G`,
+            // `goodG2B1`, ... - a kind marker with no helper suffix.
+            // `badVaSink` is a helper; `bad` is the entry point the
+            // testcase calls.
+            EntryNames entryNames = canonicalEntryNames(
+                    bucketHasPrefixedName, cwePrefixedFns, shortFns);
+            if (entryNames.bad() != null && bad == null) bad = entryNames.bad();
+            if (goods.isEmpty()) goods.addAll(entryNames.goods());
             // Short names (no NN) are kept in `all` purely so
             // that the countFile pass's `expandFamilyNames`
             // can pick up the matching short-tail variants and
@@ -748,7 +884,7 @@ public abstract class AbstractJulietTestRunner {
                 }
                 continue;
             }
-            ok.add(f);
+            ok.add(bucketFiles.get(srcIdx));
             entries.add(new FamilyFile(name, bad, goods, shortNames, prog));
         }
         if (entries.isEmpty()) return new int[]{0, 0, 0, 0, 0};
