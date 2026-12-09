@@ -2254,6 +2254,30 @@ public final class ClangTranslator {
                 // the result type (which is size_t).
                 return new TacOperand.TacConst((long) e.i("value", 0), t);
             }
+            case "PackSize": {
+                // R256: the number of arguments in a parameter pack belongs
+                // to the instantiation, not to the template pattern that is
+                // analysed here, so the value is not computable: it is an
+                // opaque value - the same shape the CDT backend gives it.
+                ctx.emitLimit("sizeof of a parameter pack lowered to an "
+                        + "opaque value");
+                return new TacOperand.TacConst(0L, types.toTac(e.type()));
+            }
+            case "TypeId": {
+                // R256: `typeid(x)` is the type information of the type of
+                // `x`.  The TAC has no object for it, so it is a constant
+                // that names it - the same shape the CDT backend gives it.
+                //
+                // The operand is read only when the type of the operand is
+                // polymorphic; C++ leaves it unevaluated otherwise, so
+                // there is nothing to read.
+                AstNode operand = e.node("operand");
+                if (operand != null) {
+                    expression(operand);
+                }
+                return new TacOperand.TacConst("typeid(...)",
+                        types.toTac(e.type()));
+            }
             case "This":
                 // R236: `this` is the object of the enclosing class, not
                 // the string "this".  It is a value of the class's own

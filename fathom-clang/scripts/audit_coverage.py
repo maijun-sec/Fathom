@@ -49,6 +49,7 @@ Options:
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -215,6 +216,7 @@ def blank_part():
         "failed": 0,
         "fatal": 0,
         "files": [],
+        "failures": [],
     }
 
 
@@ -232,6 +234,7 @@ def part_from_state(state):
     for key in ("visited", "parsed", "failed", "fatal"):
         part[key] = int(state.get(key) or 0)
     part["files"] = list(state.get("files") or [])
+    part["failures"] = list(state.get("failures") or [])
     return part
 
 
@@ -245,7 +248,157 @@ def plain_part(part):
     for key in ("visited", "parsed", "failed", "fatal"):
         out[key] = part[key]
     out["files"] = list(part["files"])
+    out["failures"] = list(part["failures"])
     return out
+
+
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*<([^>]+)>')
+QUOTED_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
+
+# The -std= flag of a standard level, the same mapping the Java side uses
+# (R618FeatureMatrix.stdFlag).
+STD_FLAGS = {
+    "c90": "-std=c90", "c99": "-std=c99", "c11": "-std=c11",
+    "c17": "-std=c17", "c23": "-std=c23",
+    "cpp98": "-std=c++98", "cpp11": "-std=c++11", "cpp14": "-std=c++14",
+    "cpp17": "-std=c++17", "cpp20": "-std=c++20", "cpp23": "-std=c++23",
+}
+
+
+def read_manifest(path):
+    """The standard level of every file of the corpus, from its manifest.
+
+    The corpus of the feature matrix has a manifest that says which
+    standard each file belongs to.  A census that hands every file the
+    same -std= measures the files of the other standards as broken -
+    they are not broken, they were parsed with the wrong dialect.
+    """
+    out = {}
+    if not path or not os.path.isfile(path):
+        return out
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 4:
+                    continue
+                std = parts[1].strip()
+                name = parts[3].strip()
+                if std in STD_FLAGS:
+                    out[name.replace("/", os.sep)] = std
+    except OSError:
+        return {}
+    return out
+
+
+MODELLED_HEADER_RESOURCE = os.path.join(
+    HERE, "..", "..", "fathom-parser", "src", "main", "resources",
+    "org", "fathom", "cdtparser", "project", "modeled_system_headers.h")
+
+
+def rel_key(path, roots):
+    """The path of a file relative to the corpus root it came from."""
+    for root in roots:
+        try:
+            if os.path.isdir(root):
+                return os.path.relpath(path, root)
+        except ValueError:
+            continue
+    return os.path.basename(path)
+
+
+def _includes_of(path):
+    """The headers a file asks for: the system ones and the project ones."""
+    angled = set()
+    quoted = set()
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = INCLUDE_RE.match(line)
+                if m:
+                    angled.add(m.group(1))
+                    continue
+                m = QUOTED_INCLUDE_RE.match(line)
+                if m:
+                    quoted.add(m.group(1))
+    except OSError:
+        pass
+    return angled, quoted
+
+
+def _resolve_include(name, include_dirs, own_dir=None):
+    """Where a quoted include lives, if it is there at all."""
+    candidates = []
+    if own_dir:
+        candidates.append(os.path.join(own_dir, name))
+    for directory in include_dirs:
+        candidates.append(os.path.join(directory, name))
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def materialize_modeled_headers(sources, dest, include_dirs=()):
+    """Write the modelled system headers for the names the sources ask for.
+
+    The census parses the corpus with libclang, and the PyPI libclang ships
+    no builtin headers.  Without a header the parse stops at the
+    ``#include`` and the rest of the file is a fragment - so the census
+    would measure fragments and call them files.
+
+    The modelled header is one file that declares everything, and the
+    Java side writes it under a list of names.  The census does not need
+    the list: it only needs the names the corpus actually asks for, and
+    those are in the ``#include`` lines.
+
+    The project headers count too: a corpus file that includes
+    ``"std_testcase.h"`` reaches ``<stdio.h>`` through it.  So the
+    project headers are followed - but only the ones that are really
+    included, resolved against the include directories.  Scanning the
+    directories themselves would read the whole corpus, which for a
+    hundred thousand files is minutes of work for nothing.
+
+    Returns the directory, or None when the model is not in the tree.
+    """
+    resource = os.path.normpath(MODELLED_HEADER_RESOURCE)
+    if not os.path.isfile(resource):
+        return None
+    names = set()
+    pending = list(sources)
+    seen = set()
+    while pending:
+        path = pending.pop()
+        key = os.path.normcase(os.path.abspath(path))
+        if key in seen:
+            continue
+        seen.add(key)
+        angled, quoted = _includes_of(path)
+        names |= angled
+        own_dir = os.path.dirname(os.path.abspath(path))
+        for name in quoted:
+            resolved = _resolve_include(name, include_dirs, own_dir)
+            if resolved:
+                pending.append(resolved)
+    if not names:
+        return dest
+    try:
+        with open(resource, "r", encoding="utf-8") as fh:
+            body = fh.read()
+    except OSError:
+        return None
+    for name in names:
+        target = os.path.join(dest, name.replace("/", os.sep))
+        parent = os.path.dirname(target)
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent, exist_ok=True)
+        if not os.path.exists(target):
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(body)
+    return dest
 
 
 def language_of(path, forced):
@@ -299,6 +452,7 @@ def audit_chunk(python, files, args, index, state=None, chunk_dir=None):
     parsed = part["parsed"]
     failed = part["failed"]
     fatal = part["fatal"]
+    failures = part["failures"]
     started = time.perf_counter()
     last_report = started
     # The files this chunk has already looked at.  A run that is killed
@@ -321,6 +475,7 @@ def audit_chunk(python, files, args, index, state=None, chunk_dir=None):
         part["parsed"] = parsed
         part["failed"] = failed
         part["fatal"] = fatal
+        part["failures"] = failures
         return plain_part(part)
 
     try:
@@ -328,13 +483,19 @@ def audit_chunk(python, files, args, index, state=None, chunk_dir=None):
             if path in already:
                 continue
             lang = language_of(path, args.lang)
-            std = args.std or ("c99" if lang == "c" else "c++11")
+            std_name = args.std or ("c99" if lang == "c" else "c++11")
+            # The manifest of the corpus knows the standard of every file:
+            # a file of C23 parsed as C99 is not broken, it was parsed with
+            # the wrong dialect.
+            std_name = (args.stds.get(rel_key(path, args.roots))
+                        or std_name)
+            std_flag = STD_FLAGS.get(std_name, "-std=" + std_name)
             req = {
                 "id": path,
                 "file": os.path.abspath(path),
-                "args": ["-x", lang, "-std=" + std],
+                "args": ["-x", lang, std_flag] + list(args.extra_args),
                 "defines": {},
-                "includes": [],
+                "includes": list(args.extra_includes),
                 "language": lang,
                 "census": True,
             }
@@ -381,8 +542,23 @@ def audit_chunk(python, files, args, index, state=None, chunk_dir=None):
             if resp is not None:
                 ast = resp.get("ast") or {}
                 diagnostics = ast.get("diagnostics") or []
-                if any(d.get("severity") == "error" for d in diagnostics):
+                # R256: the sidecar reports the severity under the key
+                # "sev", not "severity" - reading the wrong key made every
+                # file look like it had parsed, and the "did not parse"
+                # column was always zero.  A *fatal* diagnostic counts as
+                # a failure too: it means the parse did not finish, so the
+                # AST is a fragment and the constructs it holds are not
+                # the constructs the file has.
+                if any(d.get("sev") in ("error", "fatal")
+                       for d in diagnostics):
                     failed += 1
+                    if len(failures) < 20:
+                        bad = next(d for d in diagnostics
+                                   if d.get("sev") in ("error", "fatal"))
+                        failures.append("%s: %s: %s"
+                                        % (os.path.basename(path),
+                                           bad.get("sev"),
+                                           str(bad.get("msg") or "")[:70]))
                 else:
                     parsed += 1
                     census = ast.get("census") or {}
@@ -452,6 +628,18 @@ def main(argv):
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--lang", default=None, choices=("c", "c++"))
     ap.add_argument("--std", default=None)
+    ap.add_argument("--include", action="append", default=[],
+                    help="an include directory to hand to the parser; may be "
+                         "given more than once")
+    ap.add_argument("--modeled-headers", action="store_true",
+                    help="parse the corpus the way the product does: the "
+                         "modelled system headers on the include path and "
+                         "-nostdinc, so that a file that includes a header "
+                         "parses instead of stopping at the #include")
+    ap.add_argument("--manifest", default=None,
+                    help="a manifest that says which standard each file of "
+                         "the corpus belongs to, so that a file of a newer "
+                         "standard is not measured with the wrong dialect")
     ap.add_argument("--out", default=None)
     ap.add_argument("--chunk-dir", default=None,
                     help="keep the counters of every chunk in this directory, "
@@ -499,6 +687,28 @@ def main(argv):
     chunk_dir = args.chunk_dir
     if chunk_dir:
         os.makedirs(chunk_dir, exist_ok=True)
+
+    # The standard level of every file, when the corpus says so.
+    args.stds = read_manifest(args.manifest)
+    if args.stds:
+        print("manifest: %d files with a standard level" % len(args.stds))
+
+    # The parse environment.  Without the modelled headers the PyPI
+    # libclang cannot find a single system header, so every file that
+    # includes one stops at the #include and what is measured is a
+    # fragment of the file.
+    args.extra_includes = list(args.include)
+    args.extra_args = []
+    if args.modeled_headers:
+        dest = os.path.join(tempfile.gettempdir(),
+                            "fathom-census-modeled-headers")
+        os.makedirs(dest, exist_ok=True)
+        if materialize_modeled_headers(files, dest, args.include):
+            args.extra_includes.append(dest)
+            args.extra_args += ["-nostdinc", "-ferror-limit=0",
+                                 "-DFATHOM_MODELLED_SKIP_BOOL"]
+        else:
+            print("the modelled headers are not in the tree", file=sys.stderr)
 
     chunks = split_files(files, max(1, args.jobs))
     parts = {}
@@ -556,9 +766,14 @@ def main(argv):
         "parsed": 0,
         "failed": 0,
         "fatal": 0,
+        "failures": [],
     }
     for part in parts:
         merge(totals, part)
+    for part in parts:
+        for line in (part.get("failures") or []):
+            if len(totals["failures"]) < 20 and line not in totals["failures"]:
+                totals["failures"].append(line)
 
     not_recognised = totals["notRecognised"]
     crashed = totals["crashed"]
@@ -576,6 +791,10 @@ def main(argv):
           % (len(files), parsed, failed, fatal))
     print("constructs: %d examined, %d reached the TAC, %d did not "
           "(%.3f%% covered)" % (visited, visited - lost, lost, pct))
+    if totals.get("failures"):
+        print("\ndid not parse (first %d):" % len(totals["failures"]))
+        for line in totals["failures"]:
+            print("  %s" % line)
     if not_recognised:
         print("\nnot recognised (%d):" % sum(not_recognised.values()))
         for kind, count in sorted(not_recognised.items(),

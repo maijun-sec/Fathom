@@ -1128,7 +1128,35 @@ def _is_operator_ref(cursor):
 
 
 def _ctor_name(cursor):
-    """The class name a constructor call constructs."""
+    """The class name a constructor call constructs.
+
+    R256: the class is the one the *constructor* belongs to, and the two
+    are not always the same name.  The type of an object written with a
+    typedef (`typedef struct _twoIntsStruct {...} twoIntsStruct;`) is
+    spelled after the typedef, and the type of an object of a template
+    class is spelled with its template arguments (`Holder<int>`).  Neither
+    is a class name: the class is `_twoIntsStruct` and `Holder`.
+
+    The name has to be the class's, because that is the name the record
+    and the destructor of the class go by - the TAC named the destructor
+    `~_twoIntsStruct` and the record `_twoIntsStruct`, so a constructor
+    called `twoIntsStruct` pointed at a function that does not exist.
+
+    The class of the constructor is the semantic parent of the
+    constructor the call resolves to, so that is where the name comes
+    from.  When the call resolves to nothing - an implicit instantiation
+    of a template of a library - the type spelling is the fallback, with
+    the template arguments cut off.
+    """
+    try:
+        ref = cursor.referenced
+        if ref is not None:
+            parent = ref.semantic_parent
+            name = parent.spelling if parent is not None else ""
+            if name:
+                return name
+    except Exception:
+        pass
     try:
         t = cursor.type
         if t is not None:
@@ -1140,7 +1168,11 @@ def _ctor_name(cursor):
                 # named a function that does not exist.
                 for prefix in ("struct ", "class ", "union "):
                     if sp.startswith(prefix):
-                        return sp[len(prefix):]
+                        sp = sp[len(prefix):]
+                # The template arguments are not part of the class name.
+                cut = sp.find("<")
+                if cut > 0:
+                    sp = sp[:cut]
                 return sp
     except Exception:
         pass
@@ -1330,19 +1362,40 @@ def _sizeof_size(cursor):
 def _is_type_trait(cursor, toks):
     """True for `sizeof` / `alignof` expressions.
 
-    This libclang build reports them under a kind the reduced binding does
-    not name, so the leading token of the expression decides.
+    The kind and the spelling have to agree, and neither of them is
+    enough on its own.
+
+    The kind alone is not enough: this libclang reports `noexcept` under
+    the very same kind as `sizeof`, and the two mean different things.
+
+    The spelling alone is not enough either.  The value of a `sizeof` is
+    a `size_t`, so the compiler wraps it in a conversion to `size_t`, and
+    that wrapper starts with the same word as the `sizeof` it wraps.
+    Taking the wrapper for the type-trait itself swallowed the whole
+    expression: the size that reached the TAC was the size of the
+    *conversion* - `sizeof(size_t)` - instead of the size of the operand.
+    `fgets(buf, sizeof(*buf), stdin)` wrote the size of a `size_t` into
+    the TAC, which is half of the buffer.
+
+    So the cursor has to be the type-trait expression itself, and say so.
     """
+    try:
+        if cursor.kind.value != _KIND_TYPE_TRAIT:
+            return False
+    except Exception:
+        # The kind could not be read, so the spelling has to decide.
+        try:
+            first = toks.first_token(cursor)
+            return first is not None and first in _TYPE_TRAIT_TOKENS
+        except Exception:
+            return False
     try:
         first = toks.first_token(cursor)
         if first is not None:
             return first in _TYPE_TRAIT_TOKENS
     except Exception:
         pass
-    try:
-        return cursor.kind.value == _KIND_TYPE_TRAIT
-    except Exception:
-        return False
+    return True
 
 
 # --------------------------------------------------------------------------
@@ -1365,6 +1418,17 @@ def _value_child(kids):
     silently removed the allocation from every `p = (T *)malloc(n)`
     statement.  The type reference is not a value, so the operand is
     the first child that is not one.
+
+    A cast to a **function pointer** type carries one more thing: the
+    parameters of the function prototype, as declarations.  `SIG_DFL` is
+    `((__sighandler_t)0)` with `__sighandler_t` a pointer to
+    `void(int)`, and libclang reports the prototype's parameter as a
+    child of the cast.  Taking the first child therefore translated a
+    *parameter declaration* as if it were the value - the operand came
+    out as an unhandled expression, and the cast lost its value.
+
+    A declaration is not a value, so the operand is the first child
+    that is an expression.
     """
     if not kids:
         return None
@@ -1374,9 +1438,41 @@ def _value_child(kids):
                 continue
         except Exception:
             pass
+        if not _is_expression(ch):
+            continue
         return ch
-    # Every child was a type reference: the last one is the best guess.
+    # Every child was a declaration: the last one is the best guess.
     return kids[-1]
+
+
+def _operand_is_polymorphic(cursor):
+    """True when the operand of a `typeid` is evaluated.
+
+    C++ evaluates the operand of `typeid(x)` only when the type of `x` is
+    polymorphic - a class with a virtual function.  For every other type
+    the operand is unevaluated, so reading it would put a call into the
+    TAC that never runs at runtime.
+
+    The same rule governs `sizeof`, whose operand is never evaluated at
+    all - which is why the operand of a `sizeof` is not translated
+    either.
+    """
+    try:
+        t = cursor.type
+        if t is None or t.kind not in (_TK.CLASS, _TK.STRUCT, _TK.UNION):
+            return False
+        decl = t.declaration
+        if decl is None:
+            return False
+        for ch in decl.get_children():
+            try:
+                if ch.kind == _CK.CXX_METHOD and ch.is_virtual_method():
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        return False
+    return False
 
 
 def _type_spelling(cursor):
@@ -1861,6 +1957,31 @@ def translate_expr(cursor, toks):
             captures = _lambda_captures(body_cursor, param_names)
             return node("Lambda", cursor, captures=captures, params=params,
                         body=body, retType=_lambda_return_type(body_cursor))
+
+        if k == _CK.SIZE_OF_PACK_EXPR:
+            # R256: `sizeof...(args)` is the number of arguments in the
+            # pack.  That number belongs to the instantiation, not to the
+            # template pattern that is analysed here, so the value is not
+            # computable - it is an opaque value.  The same shape the CDT
+            # backend gives it.
+            return node("PackSize", cursor, type=encode_type(cursor.type))
+
+        if k == _CK.CXX_TYPEID_EXPR:
+            # R256: `typeid(x)` is the type information of the operand's
+            # type.  The TAC has no object for it, so the expression
+            # becomes a constant that names it - the same shape the CDT
+            # backend gives it.
+            #
+            # The operand is read only when the type of the operand is
+            # polymorphic: C++ leaves the operand of a `typeid` unevaluated
+            # otherwise, and translating it would put calls into the TAC
+            # that never run at runtime.
+            kids = list(cursor.get_children())
+            operand = None
+            if kids and _operand_is_polymorphic(kids[0]):
+                operand = translate_expr(kids[0], toks)
+            return node("TypeId", cursor, operand=operand,
+                        type=encode_type(cursor.type))
 
         if _is_type_trait(cursor, toks):
             return node("SizeOf", cursor, value=_sizeof_size(cursor),
@@ -2757,6 +2878,18 @@ def translate_decl(cursor, toks):
                     # the initializer after the bound, so the scan has to
                     # continue instead of breaking out of the loop.
                     array_size = _literal_text(ch)
+                    continue
+                if not _is_expression(ch):
+                    # R256: a child that is not an expression is part of the
+                    # *type* of the declaration, not its value.  The type of
+                    # an object of a template class carries the template
+                    # reference (`list<twoIntsStruct>`), and libclang reports
+                    # it as the first child of the declaration - before the
+                    # constructor call that is the real initialiser.
+                    # Taking it as the initialiser dropped the constructor
+                    # call of every object of a template class: the TAC had
+                    # the object but not the call that built it, and the
+                    # class's own constructor body was unreachable code.
                     continue
                 init = translate_expr(ch, toks)
                 break
