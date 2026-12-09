@@ -186,13 +186,45 @@ public final class IntegerOverflowChecker extends DfaChecker {
     private static volatile long z3CacheMisses = 0;
 
     /** R455 helper: build a canonical cache key for
-     *  a Z3 query. The key is "op|signedness|sorted-path-conditions",
-     *  where sorted-path-conditions is a `;`-separated
-     *  list of "lhs_name_version op rhs" tuples sorted
-     *  lexicographically. Two queries with the same
-     *  op + signedness + set of path conditions
-     *  (regardless of order) produce the same key.
-     *  Returns null on any unexpected shape (so the
+     *  a Z3 query.
+     *
+     *  <p>R458 (2026-12-09): the key used to be
+     *  "op|signedness|sorted-path-conditions". That was
+     *  <em>unsound</em>: the Z3 formula
+     *  {@code confirmOverflowViaZ3Path} builds is
+     *  {@code path-conditions AND NOT(no-overflow(op, lhs, rhs))},
+     *  so the two operands are part of the formula and must
+     *  be part of the key. Two binops with the same op, the
+     *  same signedness and the same path conditions but
+     *  different constant operands (for example
+     *  {@code data * 2} and {@code data * 100000000}) share
+     *  one formula shape but have <em>different</em> verdicts
+     *  &mdash; the first one's verdict was reused for the
+     *  second one, silently suppressing a real overflow
+     *  finding (and, in the other order, manufacturing a false
+     *  positive). Because the cache is static and
+     *  JVM-lifetime, the contamination happened inside a
+     *  single engine run (a Juliet bucket holds many files in
+     *  one run), so the measured TP/FP/FN depended on the
+     *  order the files were visited.</p>
+     *
+     *  <p>The key is now
+     *  "op|signedness|left-key|right-key|sorted-path-conditions",
+     *  where an operand's key mirrors exactly what
+     *  {@code TacToZ3.operand} puts into the formula:</p>
+     *  <ul>
+     *    <li>a constant contributes its numeric value;</li>
+     *    <li>a variable that no path condition constrains is a
+     *        free bit-vector &mdash; the verdict does not depend
+     *        on which one it is, so all free variables collapse
+     *        into one class and the cache keeps its hit rate;</li>
+     *    <li>a variable that a path condition constrains
+     *        contributes its SSA identity, because the
+     *        condition is attached to that specific
+     *        bit-vector.</li>
+     *  </ul>
+     *
+     *  <p>Returns null on any unexpected shape (so the
      *  caller can skip the cache rather than risk an
      *  incorrect verdict). */
     private static String buildZ3CacheKey(TacInstruction.BinaryOp bo,
@@ -202,6 +234,17 @@ public final class IntegerOverflowChecker extends DfaChecker {
         StringBuilder sb = new StringBuilder();
         sb.append(bo.op().name());
         sb.append('|').append(destUnsigned ? "U" : "S");
+        // R458: the operands are part of the formula, so they
+        // are part of the key.
+        java.util.Set<String> constrained = new java.util.HashSet<>();
+        if (pathConds != null) {
+            for (SuspiciousPath.PathCondition pc : pathConds) {
+                if (pc == null || pc.lhs() == null) continue;
+                constrained.add(pc.lhs().toString());
+            }
+        }
+        sb.append('|').append(r458OperandKey(bo.left(), constrained));
+        sb.append('|').append(r458OperandKey(bo.right(), constrained));
         if (pathConds != null && !pathConds.isEmpty()) {
             java.util.List<String> parts = new java.util.ArrayList<>(pathConds.size());
             for (SuspiciousPath.PathCondition pc : pathConds) {
@@ -214,6 +257,31 @@ public final class IntegerOverflowChecker extends DfaChecker {
             for (String p : parts) sb.append('|').append(p);
         }
         return sb.toString();
+    }
+
+    /** R458: the formula-level identity of one operand, used
+     *  by {@link #buildZ3CacheKey}. Mirrors what
+     *  {@code TacToZ3.operand} puts into the Z3 formula: a
+     *  constant contributes its value, a variable contributes
+     *  its SSA identity &mdash; unless no path condition
+     *  constrains it, in which case it is a free bit-vector and
+     *  every free variable is interchangeable. */
+    private static String r458OperandKey(TacOperand op,
+                                         java.util.Set<String> constrained) {
+        if (op instanceof TacOperand.TacVar v) {
+            return constrained.contains(v.toString()) ? ("V:" + v.toString()) : "V:free";
+        }
+        if (op instanceof TacOperand.TacConst c) {
+            Object val = c.value();
+            long n = 0L;
+            if (val instanceof Long l) n = l;
+            else if (val instanceof Integer i) n = i.longValue();
+            else if (val instanceof Boolean b) n = b ? 1L : 0L;
+            else if (val instanceof Character ch) n = (long) ch;
+            return "C:" + n;
+        }
+        // Every other operand shape is translated to mkBV(0, 32).
+        return "C:0";
     }
 
     // ===== R450 Z3 query result cache (2026-08-10) =====
@@ -2292,11 +2360,11 @@ public final class IntegerOverflowChecker extends DfaChecker {
         // recovers 60-80% of the Z3 work. The key
         // captures everything that affects the
         // solver verdict: binop op, signedness
-        // (signed/unsigned), and a canonical
-        // (sorted) string of the path conditions'
-        // (lhs_name_version, op, rhs) tuples. The
-        // cache is JVM-lifetime (static); cleared
-        // in {@link #resetStaticState} between
+        // (signed/unsigned), the two operands (R458)
+        // and a canonical (sorted) string of the
+        // path conditions' (lhs_name_version, op, rhs)
+        // tuples. The cache is JVM-lifetime (static);
+        // cleared in {@link #resetStaticState} between
         // independent test runs. The
         // {@code destUnsigned} and {@code signedness}
         // booleans feed into both the key and the
@@ -2311,11 +2379,13 @@ public final class IntegerOverflowChecker extends DfaChecker {
         final Boolean signedness = destUnsigned ? Boolean.FALSE : Boolean.TRUE;
         // R455: cache key + lookup. The key encodes
         // everything that affects the solver verdict
-        // — binop op, signedness, and the path
-        // conditions' canonical form. Path conditions
-        // are sorted by their string form so two queries
-        // with the same set of conditions in any order
-        // produce the same key.
+        // — binop op, signedness, the two operands
+        // (R458: a constant's value, a free variable's
+        // interchangeability, a constrained variable's SSA
+        // identity) and the path conditions' canonical form.
+        // Path conditions are sorted by their string form so
+        // two queries with the same set of conditions in any
+        // order produce the same key.
         String cacheKey = buildZ3CacheKey(bo, destUnsigned, pathConds);
         if (cacheKey != null) {
             Boolean cached = z3QueryCache.get(cacheKey);

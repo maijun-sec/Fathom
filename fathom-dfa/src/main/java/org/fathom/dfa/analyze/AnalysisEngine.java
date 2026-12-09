@@ -494,6 +494,18 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         // follow-up round.
         Z3Solver.resetZ3QueryCount();
 
+        // R258 (2026-12-09): reset the global Z3 query
+        // budget as well.  The counter was reset per run but
+        // the budget was not, and the budget is a static that
+        // lives as long as the JVM: a run that inherited a
+        // small budget from whatever ran before it would
+        // query Z3 only that many times and then stop
+        // finding anything, so the number of findings would
+        // depend on what else the JVM ran.  The per-
+        // (checker, function) cap is a thread-local and is
+        // set per dispatch, so it is unaffected.
+        Z3Solver.resetZ3QueryBudget();
+
         // R171c.1: if solverParallelism > 1, pre-allocate the
         // Z3 Context pool up front, off the critical path. Each
         // Context init costs 0.5-10s the first time and 0.5-1s

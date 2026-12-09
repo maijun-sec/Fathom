@@ -176,6 +176,23 @@ public final class Z3Solver {
     }
 
     /**
+     * R258 (2026-12-09): reset the global query budget to
+     * its default (no cap). Call this at the start of each
+     * engine run, next to {@link #resetZ3QueryCount()}.
+     *
+     * <p>The budget is a static that lives as long as the
+     * JVM, so a run that inherits a small budget from
+     * whatever ran before it queries Z3 only that many
+     * times and then stops finding anything - the whole run
+     * silently reports fewer findings, and the number depends
+     * on what else the JVM ran. The counter was reset per run
+     * but the budget was not, so the two did not match.</p>
+     */
+    public static void resetZ3QueryBudget() {
+        z3QueryBudget.set(Integer.MAX_VALUE);
+    }
+
+    /**
      * R172e+1: set the per-run Z3 query budget. When the
      * cumulative count exceeds the budget, {@link #freshSolver}
      * returns {@code null} so callers fall through to the
