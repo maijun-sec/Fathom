@@ -27,6 +27,12 @@ Options:
                      file name
     --std STD        the -std= to use (default: c99 for C, c++11 for C++)
     --out FILE       write the per-kind table to FILE as TSV
+    --progress-every N
+                     report the progress every N files of a chunk
+                     (default: 100)
+    --progress-seconds N
+                     report the progress at least every N seconds
+                     (default: 60)
     --quiet          print only the summary
 """
 
@@ -36,6 +42,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -125,6 +132,8 @@ def audit_chunk(python, files, args, index):
     parsed = 0
     failed = 0
     fatal = 0
+    started = time.perf_counter()
+    last_report = started
 
     try:
         for done, path in enumerate(files):
@@ -149,6 +158,25 @@ def audit_chunk(python, files, args, index):
             if not line:
                 fatal += 1
                 break
+            now = time.perf_counter()
+            if not args.quiet and (
+                    (done + 1) % max(1, args.progress_every) == 0
+                    or now - last_report >= args.progress_seconds):
+                # The progress is reported before the file is judged, so a
+                # file that does not parse still moves the counter: the
+                # line says how far the chunk got and how much of it was
+                # usable, which is what a run that takes hours needs.
+                #
+                # It is reported on a clock as well as on a count: the
+                # files of a corpus are not the same size - one of them
+                # can take forty seconds - so a count of files says
+                # nothing about how long the run will take.
+                sys.stderr.write(
+                    "  [%d] %d/%d files (parsed %d, failed %d, %.0f s)\n"
+                    % (index, done + 1, len(files), parsed, failed,
+                       now - started))
+                sys.stderr.flush()
+                last_report = now
             try:
                 resp = json.loads(line)
             except ValueError:
@@ -163,10 +191,6 @@ def audit_chunk(python, files, args, index):
                 failed += 1
                 continue
             parsed += 1
-            if not args.quiet and (done + 1) % 500 == 0:
-                sys.stderr.write("  [%d] %d/%d files\n"
-                                 % (index, done + 1, len(files)))
-                sys.stderr.flush()
             census = ast.get("census") or {}
             visited += int(census.get("visited") or 0)
             for kind, count in (census.get("inFile") or {}).items():
@@ -237,6 +261,10 @@ def main(argv):
     ap.add_argument("--lang", default=None, choices=("c", "c++"))
     ap.add_argument("--std", default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--progress-every", type=int, default=100,
+                    help="report progress every N files per chunk")
+    ap.add_argument("--progress-seconds", type=float, default=60.0,
+                    help="report progress at least every N seconds")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
 

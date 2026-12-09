@@ -680,15 +680,30 @@ def _census_wrap(fn, where):
     return wrapped
 
 
-def _census_raw(tu, path):
-    """Every cursor the main file holds, by kind.
+def _census_walk(tu, path):
+    """Every cursor the main file holds, by kind, and the ones not looked at.
 
-    This is the denominator the translator's own count is compared with:
-    a cursor the translator never even looked at did not reach the TAC
-    either - and unlike the "not recognised" case it did so *silently*.
+    The first answer is the denominator the translator's own count is
+    compared with: a cursor the translator never even looked at did not
+    reach the TAC either - and unlike the "not recognised" case it did
+    so *silently*.
+
+    The second answer says *where* those cursors are: a count says how
+    many, a location says which construct was dropped, and only the
+    second one can be judged.
+
+    Both come out of one walk.  The walk is the expensive part of the
+    census - it visits every cursor of the translation unit, and a unit
+    that includes <windows.h> holds hundreds of thousands of them - so
+    the file a cursor lives in is decided once per file and cached,
+    instead of once per cursor.  Deciding it per cursor cost a
+    `getcwd` syscall each time, and the census was two and a half times
+    as slow as the parse it was measuring.
     """
     counts = {}
+    unvisited = {}
     target = os.path.normcase(os.path.abspath(path))
+    seen = _CENSUS["seen"]
 
     def visit(cur, depth=0):
         if depth > 200:
@@ -701,64 +716,21 @@ def _census_raw(tu, path):
                 for ch in cur.get_children():
                     visit(ch, depth + 1)
                 return
+            if not in_main_file(cur, target):
+                return
             loc = cur.location
-            # A cursor without a file is one of the compiler's own
-            # (a predefined macro, say) - it is not in the source file.
-            if loc is None or loc.file is None:
-                return
-            name = os.path.normcase(os.path.abspath(loc.file.name))
-            if name != target:
-                return
             counts[kind] = counts.get(kind, 0) + 1
-            for ch in cur.get_children():
-                visit(ch, depth + 1)
-        except Exception:
-            pass
-
-    try:
-        visit(tu.cursor)
-    except Exception:
-        pass
-    return counts
-
-
-def _census_unvisited(tu, path):
-    """The cursors of the main file the translator never looked at.
-
-    This one answers with *where* they are: a count says how many, a
-    location says which construct was dropped, and only the second one
-    can be judged.
-    """
-    out = {}
-    target = os.path.normcase(os.path.abspath(path))
-    seen = _CENSUS["seen"]
-
-    def visit(cur, depth=0):
-        if depth > 200:
-            return
-        try:
-            kind = kind_name(cur)
-            if kind.endswith("TRANSLATION_UNIT"):
-                for ch in cur.get_children():
-                    visit(ch, depth + 1)
-                return
-            loc = cur.location
-            if loc is None or loc.file is None:
-                return
-            name = os.path.normcase(os.path.abspath(loc.file.name))
-            if name != target:
-                return
             try:
                 key = cur.hash
             except Exception:
                 key = None
             if key is None or key not in seen:
-                entry = out.get(kind)
+                entry = unvisited.get(kind)
                 if entry is None:
                     entry = {"count": 0, "examples": []}
-                    out[kind] = entry
+                    unvisited[kind] = entry
                 entry["count"] += 1
-                if len(entry["examples"]) < 3:
+                if len(entry["examples"]) < 3 and loc is not None:
                     entry["examples"].append("%d:%d" % (loc.line, loc.column))
             for ch in cur.get_children():
                 visit(ch, depth + 1)
@@ -769,7 +741,7 @@ def _census_unvisited(tu, path):
         visit(tu.cursor)
     except Exception:
         pass
-    return out
+    return counts, unvisited
 
 
 def encode_type(t, seen=None):
@@ -3192,6 +3164,20 @@ def parse_request(req):
     #
     # R246: the census of the constructs this translation unit held.  It is
     # additive in the same way.
+    #
+    # R252: the census walks the translation unit once and answers both
+    # questions from that one walk.  It used to walk it twice - once for
+    # the kinds the file holds and once for the ones the translator never
+    # looked at - and to decide per cursor which file the cursor lives
+    # in, which cost a `getcwd` syscall each time.  On a unit that
+    # includes <windows.h> that made the census two and a half times as
+    # slow as the parse it was measuring.
+    census_in_file = {}
+    census_unvisited = {}
+    _t_census0 = time.perf_counter()
+    if _CENSUS["on"]:
+        census_in_file, census_unvisited = _census_walk(tu, path)
+    _t_census1 = time.perf_counter()
     return {
         "file": path,
         "lang": req.get("language") or "c",
@@ -3203,13 +3189,14 @@ def parse_request(req):
             "visitedByKind": _CENSUS["visitedByKind"],
             "notRecognised": _CENSUS["notRecognised"],
             "crashed": _CENSUS["crashed"],
-            "inFile": _census_raw(tu, path) if _CENSUS["on"] else {},
-            "neverLookedAt": _census_unvisited(tu, path) if _CENSUS["on"] else {},
+            "inFile": census_in_file,
+            "neverLookedAt": census_unvisited,
         },
         "timings": {
             "parse_ms": round((_t_parse1 - _t_parse0) * 1000.0, 3),
             "token_ms": round((_t_tok1 - _t_tok0) * 1000.0, 3),
             "ast_ms": round((_t_ast1 - _t_tok1) * 1000.0, 3),
+            "census_ms": round((_t_census1 - _t_census0) * 1000.0, 3),
         },
     }
 
