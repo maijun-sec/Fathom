@@ -536,7 +536,11 @@ public abstract class AbstractJulietTestRunner {
         System.out.println("=".repeat(72));
         System.out.println("False positives (good flagged): " + fpDetails.size());
         for (String[] row : fpDetails) {
-            System.out.println("  " + row[0] + " ->" + row[1]);
+            // R267: also print the finding's message - it names the sink
+            // the flow reached, which is what tells a real false
+            // positive from a mis-attributed one.
+            System.out.println("  " + row[0] + " ->" + row[1]
+                    + (row.length > 2 && !row[2].isEmpty() ? "   [" + row[2] + "]" : ""));
         }
         System.out.println("=".repeat(72));
         System.out.println("False negatives (bad missed):");
@@ -1044,14 +1048,21 @@ public abstract class AbstractJulietTestRunner {
         }
         if (fp == 1) {
             StringBuilder goodsHit = new StringBuilder();
+            StringBuilder why = new StringBuilder();
             for (Finding f : reporter.findings()) {
                 String fnName = f.function() == null ? "" : f.function().name();
                 if (goodNames.contains(fnName)) {
                     if (goodsHit.length() > 0) goodsHit.append(',');
                     goodsHit.append(fnName);
+                    // R267: the function name alone does not say which
+                    // sink the finding went into, and the sink is what
+                    // tells a real false positive from a mis-attributed
+                    // one. Print the message with it.
+                    if (why.length() > 0) why.append(" | ");
+                    why.append(f.message());
                 }
             }
-            fpDetails.add(new String[]{name, goodsHit.toString()});
+            fpDetails.add(new String[]{name, goodsHit.toString(), why.toString()});
         }
         int[] cat = perCat.computeIfAbsent(category, k -> new int[]{0, 0, 0, 0});
         cat[0] += tp; cat[1] += fp; cat[2] += fn; cat[3] += tn;

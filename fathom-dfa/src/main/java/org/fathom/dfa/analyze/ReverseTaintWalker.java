@@ -209,7 +209,211 @@ public final class ReverseTaintWalker {
                     fn, sinkVar, sourcePatterns);
             if (!viaCallee.isEmpty()) return viaCallee;
         }
+        // R267: the argument may have been filled by a callee that
+        // writes tainted data THROUGH it - the C++ reference-parameter
+        // pattern:
+        //   void badSource(char * &data) {
+        //       recv(sock, (char *)(data + len), ...);   // source
+        //   }
+        //   void bad() {
+        //       char * data = buffer;
+        //       badSource(data);          // the callee fills *data
+        //       vfprintf(stdout, data, args);   // sink
+        //   }
+        // The caller's forward taint already knows `data` is tainted
+        // after `badSource` returns (the R395b reference propagation),
+        // but the reverse walk had no way to see it: the value is not
+        // a call result, and the source lives in another function. The
+        // walker therefore reported "no reachable source" and the
+        // deferred candidate was dropped - a false negative on every
+        // Juliet "62" flow variant (data flows through a C++
+        // reference from one function to another, in a different
+        // source file).
+        if (sinkVar != null) {
+            List<ReversePath> viaWriteThrough = walkThroughWriteThrough(
+                    fn, callSite, sinkVar, sourcePatterns);
+            if (!viaWriteThrough.isEmpty()) return viaWriteThrough;
+        }
         return intra;
+    }
+
+    /**
+     * R267: the argument of {@code callSite} was filled with tainted
+     * data by an earlier call in the same function whose callee writes
+     * through the parameter it was passed.
+     *
+     * <p>The write-through call has to come <em>before</em> the call
+     * site being checked: only then does the value at the argument
+     * carry the taint. The comparison is by position in the
+     * function's block list, which is the order the engine walks the
+     * instructions in.</p>
+     */
+    private static List<ReversePath> walkThroughWriteThrough(TacFunction fn,
+                                                              TacInstruction.Call callSite,
+                                                              TacOperand.TacVar sinkVar,
+                                                              Set<String> sourcePatterns) {
+        if (fn == null || callSite == null || sinkVar == null) return List.of();
+        if (sourcePatterns == null || sourcePatterns.isEmpty()) return List.of();
+        // Position of the call site in the function's instruction
+        // order. The walk below counts positions as it goes, so the
+        // comparison is O(1) per instruction instead of a second
+        // scan of the function per candidate.
+        int sitePos = -1;
+        int pos = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == callSite) { sitePos = pos; }
+                pos++;
+            }
+        }
+        pos = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                int here = pos++;
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                if (c == callSite) continue;
+                if (sitePos >= 0 && here >= sitePos) continue;
+                // Cheap pre-filter: the call has to pass the very
+                // variable the question is about. Without it every
+                // call in the function would cost a callee lookup,
+                // and the callee lookup is the expensive part.
+                boolean passes = false;
+                for (TacOperand arg : c.arguments()) {
+                    if (arg instanceof TacOperand.TacVar av
+                            && av.name().equals(sinkVar.name())) {
+                        passes = true;
+                        break;
+                    }
+                }
+                if (!passes) continue;
+                String nm = calleeName(fn, c);
+                if (nm == null) continue;
+                TacFunction calleeFn = resolveCallee(nm);
+                if (calleeFn == null) continue;
+                for (int i = 0; i < c.arguments().size(); i++) {
+                    TacOperand arg = c.arguments().get(i);
+                    if (!(arg instanceof TacOperand.TacVar av)) continue;
+                    if (!av.name().equals(sinkVar.name())) continue;
+                    if (!calleeWritesTaintedThrough(calleeFn, i, sourcePatterns)) {
+                        continue;
+                    }
+                    return List.of(new ReversePath(
+                            "write-through-" + nm, sinkVar, List.of()));
+                }
+            }
+        }
+        return List.of();
+    }
+
+    /**
+     * R267: does {@code calleeFn} write tainted data through its
+     * parameter at {@code paramIdx}?
+     *
+     * <p>The callee counts as writing tainted data through the
+     * parameter when it calls a taint source whose buffer argument
+     * derives from that parameter - the Juliet shape is
+     * {@code recv(sock, (char *)(data + len), ...)} with {@code data}
+     * the reference parameter. The buffer argument is followed
+     * through the pointer arithmetic the TAC lowering produces
+     * ({@code cast_N} over {@code binop_N}) down to the variable it
+     * names.</p>
+     */
+    static boolean calleeWritesTaintedThrough(TacFunction calleeFn,
+                                              int paramIdx,
+                                              Set<String> sourcePatterns) {
+        if (calleeFn == null || paramIdx < 0) return false;
+        java.util.List<TacOperand.TacVar> params = calleeFn.parameters();
+        if (paramIdx >= params.size()) return false;
+        String paramName = params.get(paramIdx).name();
+        // Collect the source calls once; the pointer-arithmetic walk
+        // below is the expensive part, so it only runs for the
+        // arguments of a call that is a taint source.
+        java.util.List<TacInstruction.Call> sourceCalls = new java.util.ArrayList<>();
+        for (TacBasicBlock block : calleeFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                String nm = calleeName(calleeFn, c);
+                if (nm == null || !matchesAnyPrefix(nm, sourcePatterns)) continue;
+                sourceCalls.add(c);
+            }
+        }
+        for (TacInstruction.Call c : sourceCalls) {
+            for (TacOperand arg : c.arguments()) {
+                for (String root : rootVarsOf(arg, calleeFn, 0)) {
+                    if (root.equals(paramName)
+                            || root.startsWith(paramName + "_")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R267: the variable names an operand ultimately refers to,
+     * following the TAC lowering's pointer arithmetic
+     * ({@code cast_N} / {@code binop_N} / {@code gep_N}) back to the
+     * variables it is built from.
+     */
+    private static java.util.Set<String> rootVarsOf(TacOperand op,
+                                                    TacFunction fn,
+                                                    int depth) {
+        final int MAX_DEPTH = 6;
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (op == null || fn == null || depth > MAX_DEPTH) return out;
+        if (!(op instanceof TacOperand.TacVar tv)) return out;
+        out.add(tv.name());
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                // The pattern variables are named apart on purpose: a
+                // pattern variable of an `if` condition is in scope
+                // in the else branch, so reusing one name across the
+                // branches of the chain only compiles on Java 21 and
+                // later.
+                if (ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar t1
+                        && t1.name().equals(tv.name())) {
+                    out.addAll(rootVarsOf(a.source(), fn, depth + 1));
+                } else if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar t2
+                        && t2.name().equals(tv.name())) {
+                    out.addAll(rootVarsOf(ca.source(), fn, depth + 1));
+                } else if (ins instanceof TacInstruction.BinaryOp bo
+                        && bo.target() instanceof TacOperand.TacVar t3
+                        && t3.name().equals(tv.name())) {
+                    out.addAll(rootVarsOf(bo.left(), fn, depth + 1));
+                    out.addAll(rootVarsOf(bo.right(), fn, depth + 1));
+                } else if (ins instanceof TacInstruction.GetElementPtr gep
+                        && gep.target().name().equals(tv.name())) {
+                    // GetElementPtr.target() is already a TacVar, so
+                    // an instanceof on it would be an unconditional
+                    // pattern - a Java 21 form the module does not
+                    // compile with.
+                    out.addAll(rootVarsOf(gep.base(), fn, depth + 1));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R267: the position of an instruction in the function's block
+     * list, used to tell "the write happened before the call site"
+     * from "the write happens later". Returns -1 when the
+     * instruction is not found.
+     */
+    private static int instructionPosition(TacFunction fn,
+                                           TacInstruction target) {
+        if (fn == null || target == null) return -1;
+        int pos = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == target) return pos;
+                pos++;
+            }
+        }
+        return -1;
     }
 
     /**

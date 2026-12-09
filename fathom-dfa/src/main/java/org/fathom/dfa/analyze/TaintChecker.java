@@ -362,7 +362,7 @@ public class TaintChecker extends TaintedChecker {
      *  {@code paramIdx == -1} means "the return value is tainted iff the same
      *  formal-parameter index is tainted". For an identity wrapper, param0's
      *  taint status is mapped onto the call result. */
-    private static final class SinkExposure {
+    static final class SinkExposure {
         /** The formal-parameter index that drives this exposure. */
         final int paramIdx;
         /** The sink family name (e.g. {@code vsnprintf}). */
@@ -3332,6 +3332,126 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
+     * R267: the sink a chain of exposures finally reaches.
+     *
+     * <p>The exposure summary records, per function, which of its
+     * parameters flow into which of its callees. That is one level
+     * deep, so the name it stores is not necessarily a sink:
+     * {@code goodB2GVaSink} is a helper whose sink call uses a
+     * literal format string, so the flow stops there and never
+     * reaches a sink. Reporting that intermediate name as "the sink"
+     * is what turned the "82" virtual-method families' good half into
+     * a false positive.</p>
+     *
+     * <p>This walks the chain down until it finds a name that belongs
+     * to the sink family and returns that name. A chain that
+     * dead-ends - no summary for the next name, or a cycle - returns
+     * {@code null}: the flow never reaches a sink, so nothing is
+     * reported.</p>
+     *
+     * <p>The parameter index is carried down unchanged. In the
+     * pass-through shape the value leaves a function at the argument
+     * position it entered at, so the index that identified the
+     * parameter in the caller identifies the same parameter in the
+     * callee.</p>
+     */
+    private String resolveTerminalSink(String name, int paramIdx, int depth) {
+        return resolveTerminalSink(exposureByName, sinkNames(), name, paramIdx, depth);
+    }
+
+    /**
+     * R267: the sink a chain of exposures finally reaches.
+     *
+     * <p>Package-visible so the gate test can pin the chain rule
+     * without running a whole engine pass.</p>
+     */
+    static String resolveTerminalSink(
+            java.util.Map<String, java.util.List<SinkExposure>> exposures,
+            Set<String> sinkFamily,
+            String name, int paramIdx, int depth) {
+        final int MAX_CHAIN_DEPTH = 8;
+        if (name == null || depth > MAX_CHAIN_DEPTH) return null;
+        if (matchesAnyPrefix(name, sinkFamily)) return name;
+        java.util.List<SinkExposure> exps = exposures.get(name);
+        if (exps == null || exps.isEmpty()) return null;
+        for (SinkExposure e : exps) {
+            if (e.paramIdx != paramIdx) continue;
+            String r = resolveTerminalSink(
+                    exposures, sinkFamily, e.sinkName, e.paramIdx, depth + 1);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    /**
+     * R267: the names that count as "a sink" when the chain is resolved.
+     *
+     * <p>The exposure summary is deliberately family-independent: R147
+     * removed the per-checker family filter from the exposure
+     * registration, because a checker configured for format strings
+     * still has to record an exposure for a callee that is a valid
+     * sink of a DIFFERENT family ({@code fopen}, {@code malloc},
+     * {@code CreateProcess}). The chain resolution has to be
+     * family-independent for the same reason - otherwise a sink that
+     * belongs to another checker's family is not recognised as a sink
+     * and the finding is dropped.
+     *
+     * <p>That is not hypothetical: {@code CreateFile} is in
+     * {@code file-path.sinks} / {@code resource.alloc} /
+     * {@code handle.alloc} but not in {@code taint.sinks}, and the
+     * path-traversal families lost 240 true positives when the chain
+     * was resolved against {@code taint.sinks} alone.
+     *
+     * <p>So the union of every registered family is used, minus the
+     * source family and minus every name that is a source. A source
+     * is not a sink: {@code recv} sits in {@code taint.sources} and
+     * also in {@code taint.scalar-sinks}, and letting it end a chain
+     * would report "tainted value flows into recv".
+     *
+     * <p>What stays rejected is the case this round set out to fix: a
+     * name that is in no family at all - {@code va_start}, or a
+     * helper like {@code goodB2GVaSink} - is not a sink, so a chain
+     * that dead-ends there reports nothing.</p>
+     */
+    private Set<String> sinkNames() {
+        if (cachedSinkNames != null) return cachedSinkNames;
+        cachedSinkNames = sinkNamesFor(sourceFamilyKey);
+        return cachedSinkNames;
+    }
+
+    /**
+     * R267: the names that count as "a sink" when the chain is
+     * resolved, computed for a given source family.
+     *
+     * <p>Package-visible so the gate test can pin the rule without
+     * running a whole engine pass.</p>
+     */
+    static Set<String> sinkNamesFor(String sourceFamily) {
+        SinkFamilyRegistry reg = SinkFamilyRegistry.defaults();
+        Set<String> sources = reg.family(sourceFamily);
+        Set<String> out = new java.util.LinkedHashSet<>();
+        for (java.util.Map.Entry<String, Set<String>> e : reg.snapshot().entrySet()) {
+            if (e.getKey().equals(sourceFamily)) continue;
+            for (String n : e.getValue()) {
+                if (!sources.contains(n)) out.add(n);
+            }
+        }
+        return out;
+    }
+
+    /** The sink names of the default taint checker - for the gate test. */
+    static Set<String> sinkNamesForTest() {
+        return sinkNamesFor("taint.sources");
+    }
+
+    /**
+     * R267: the names that count as "a sink" when the chain is resolved.
+     * Cached per checker - the registry itself is process-wide and
+     * never changes after load.
+     */
+    private Set<String> cachedSinkNames;
+
+    /**
      * R262: the definition a member call reaches, or null when the
      * receiver does not say which one.
      *
@@ -3440,12 +3560,6 @@ public class TaintChecker extends TaintedChecker {
                                   java.util.Set<TacInstruction.Call> alreadyEmitted,
                                   FindingReporter reporter) {
         if (exposed == null) return;
-        Set<String> fmtFamily = Set.of(
-                "printf", "fprintf", "sprintf", "snprintf",
-                "vprintf", "vfprintf", "vsprintf", "vsnprintf",
-                "syslog", "wprintf", "fwprintf", "swprintf",
-                "vwprintf", "vswprintf", "vfwprintf",
-                "wprintf_s", "_wprintf_l");
         for (TacInstruction.Call c : exposed) {
             if (alreadyEmitted.contains(c)) continue;
             alreadyEmitted.add(c);
@@ -3486,7 +3600,18 @@ public class TaintChecker extends TaintedChecker {
                     if (a instanceof TacOperand.TacVar av
                             && taintSet != null
                             && taintSet.contains(av.toString())) {
-                        sinkName = exp.sinkName;
+                        // R267: the name stored in the exposure is the
+                        // function the value flows INTO, one level
+                        // down - not necessarily a sink. Walk the
+                        // chain to the sink it finally reaches; a
+                        // chain that dead-ends never reaches a sink,
+                        // so nothing is reported. The in-pass path
+                        // already filtered on the sink family, so
+                        // this is a no-op there.
+                        String terminal = resolveTerminalSink(
+                                exp.sinkName, exp.paramIdx, 0);
+                        if (terminal == null) continue;
+                        sinkName = terminal;
                         // R90-4: capture the source var name so
                         // the strict-mode cross-domain filter can
                         // look up the source TaintDomain outside
@@ -3497,7 +3622,7 @@ public class TaintChecker extends TaintedChecker {
                 }
             }
             if (sinkName == null) continue;
-            boolean isFmt = matchesAnyPrefix(sinkName, fmtFamily);
+            boolean isFmt = isFormatFamilySink(sinkName);
             String msg = isFmt
                     ? "Tainted format string flows into " + sinkName + " via " + calleeName
                     : "Tainted value flows into " + sinkName + " via " + calleeName;
@@ -4380,7 +4505,7 @@ public class TaintChecker extends TaintedChecker {
         return false;
     }
 
-    private static boolean isFormatFamilySink(String calleeName) {
+    static boolean isFormatFamilySink(String calleeName) {
         if (calleeName == null) return false;
         String lc = calleeName.toLowerCase(java.util.Locale.ROOT);
         // printf family: format at arg 0
@@ -4389,7 +4514,7 @@ public class TaintChecker extends TaintedChecker {
                 || lc.equals("warn")
                 || lc.equals("wprintf") || lc.equals("vwprintf")
                 || lc.equals("vfwprintf") || lc.equals("wprintf_s")
-                || lc.equals("_wprintf_l")
+                || lc.equals("_wprintf_l") || lc.equals("wprintf_l")
                 || lc.startsWith("wprintf") || lc.startsWith("vwprintf")
                 || lc.startsWith("vfwprintf")) {
             return true;
@@ -4409,7 +4534,22 @@ public class TaintChecker extends TaintedChecker {
                 || lc.equals("_snprintf") || lc.equals("_snwprintf")
                 || lc.equals("_vsnprintf") || lc.equals("_vsnwprintf")
                 || lc.equals("_snwprintf_l") || lc.equals("_vswprintf_l")
-                || lc.equals("_vsnwprintf_l")) {
+                || lc.equals("_vsnwprintf_l")
+                // R267: the callee name arrives here with its leading
+                // underscore already removed (see calleeOperandName),
+                // so the Windows CRT spellings have to be listed in
+                // their stripped form too. Before this, `_vsnwprintf`
+                // arrived as `vsnwprintf`, matched neither list, and
+                // the format-position logic never ran for it: a
+                // variadic forwarder whose sink is
+                // `_vsnwprintf(dest, n, L"%s", args)` - a literal
+                // format string, i.e. the SAFE shape - fell through
+                // to the "register every parameter" fallback and was
+                // reported as a format-string exposure.
+                || lc.equals("vsnprintf") || lc.equals("vsnwprintf")
+                || lc.equals("wvsnprintf")
+                || lc.equals("snwprintf_l") || lc.equals("vswprintf_l")
+                || lc.equals("vsnwprintf_l")) {
             return true;
         }
         return false;
@@ -4421,37 +4561,61 @@ public class TaintChecker extends TaintedChecker {
      * signal "no special position"; the caller should fall back to
      * the full-argument scan.
      */
-    private static int formatArgPosition(String calleeName) {
+    static int formatArgPosition(String calleeName) {
         if (calleeName == null) return -1;
         String lc = calleeName.toLowerCase(java.util.Locale.ROOT);
-        // printf family: format at arg 0
+        // The groups below are ordered by how many arguments come
+        // before the format string, and the longer-prefixed groups
+        // come first: `wprintf_s` starts with `wprintf` and
+        // `vfwprintf` starts with `vwprintf`, so a plain prefix test
+        // would answer 0 for both of them.
+        //
+        // R267: `swprintf` / `vswprintf` / `wprintf_s` take
+        // (buf, size, format, ...) - the format string sits at
+        // argument 2 - and `vfwprintf` takes
+        // (FILE *stream, format, va_list) - argument 1. The old table
+        // answered 1 and 0 for them respectively, so the slot that
+        // was checked never traced back to a formal parameter and the
+        // exposure for the real sink was never registered. A finding
+        // then survived only through some other pseudo-exposure in the
+        // same list (a `va_start` one), and once R267 stops reporting
+        // a chain that never reaches a sink, that pseudo-exposure is
+        // correctly refused - which took the true positive down with
+        // it.
+        //
+        // (buf, size, format, ...)
+        if (lc.equals("snprintf") || lc.equals("snwprintf")
+                || lc.equals("vsnprintf") || lc.equals("vsnwprintf")
+                || lc.equals("wvsnprintf")
+                || lc.equals("swprintf") || lc.equals("vswprintf")
+                || lc.equals("wprintf_s")
+                || lc.equals("_snprintf") || lc.equals("_snwprintf")
+                || lc.equals("_vsnprintf") || lc.equals("_vsnwprintf")
+                || lc.equals("_snwprintf_l") || lc.equals("_vswprintf_l")
+                || lc.equals("_vsnwprintf_l")
+                // R267: the underscore-stripped spellings -- see the
+                // note on isFormatFamilySink.
+                || lc.equals("snwprintf_l") || lc.equals("vswprintf_l")
+                || lc.equals("vsnwprintf_l")) {
+            return 2;
+        }
+        // (FILE *stream, format, ...)
+        if (lc.startsWith("fprintf") || lc.startsWith("vfprintf")
+                || lc.startsWith("fwprintf") || lc.startsWith("vfwprintf")) {
+            return 1;
+        }
+        // (format, ...)
         if (lc.equals("printf") || lc.equals("vprintf")
                 || lc.equals("syslog") || lc.equals("err")
                 || lc.equals("warn")
                 || lc.equals("wprintf") || lc.equals("vwprintf")
-                || lc.equals("vfwprintf") || lc.equals("wprintf_s")
-                || lc.equals("_wprintf_l")
-                || lc.startsWith("wprintf") || lc.startsWith("vwprintf")
-                || lc.startsWith("vfwprintf")) {
+                || lc.equals("_wprintf_l") || lc.equals("wprintf_l")
+                || lc.startsWith("wprintf") || lc.startsWith("vwprintf")) {
             return 0;
         }
-        // FILE*-taking: format at arg 1 (after the FILE* handle)
-        if (lc.startsWith("fprintf") || lc.startsWith("vfprintf")
-                || lc.startsWith("fwprintf")) {
+        // (buf, format, ...)
+        if (lc.equals("sprintf") || lc.equals("vsprintf")) {
             return 1;
-        }
-        // sprintf family: format at arg 1 (after buf)
-        if (lc.equals("sprintf") || lc.equals("vsprintf")
-                || lc.equals("swprintf") || lc.equals("vswprintf")) {
-            return 1;
-        }
-        // snprintf family: format at arg 2 (after buf, size)
-        if (lc.equals("snprintf") || lc.equals("snwprintf")
-                || lc.equals("_snprintf") || lc.equals("_snwprintf")
-                || lc.equals("_vsnprintf") || lc.equals("_vsnwprintf")
-                || lc.equals("_snwprintf_l") || lc.equals("_vswprintf_l")
-                || lc.equals("_vsnwprintf_l")) {
-            return 2;
         }
         return -1;
     }
