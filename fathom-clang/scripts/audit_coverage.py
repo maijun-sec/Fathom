@@ -22,6 +22,8 @@ Usage:
 
 Options:
     --limit N        audit at most N files (0 = no limit, the default)
+    --per-family N   take N files out of every family of the corpus
+                     instead of a spread over the whole corpus
     --jobs N         audit with N sidecar processes (default: 1)
     --lang c|c++     force the language instead of deriving it from the
                      file name
@@ -84,6 +86,47 @@ def collect_files(roots, limit):
         if len(out) > limit:
             step = len(out) // limit
             out = out[::step][:limit]
+    return out
+
+
+def _family_of(path):
+    """The family a file belongs to: the CWE directory above it.
+
+    The Juliet corpus keeps every family of test cases in its own
+    directory - ``CWE190_Integer_Overflow`` and so on - and the C++ and
+    the C variants of a family sit side by side in it.
+    """
+    parts = os.path.normpath(path).split(os.sep)
+    for i, part in enumerate(parts):
+        if part.upper().startswith("CWE") and i + 1 < len(parts):
+            return part
+    return ""
+
+
+def sample_per_family(files, per_family):
+    """N files out of every family of the corpus.
+
+    A sample spread evenly over the corpus says how much of the
+    *typical* code reaches the TAC.  It says nothing about the families
+    it never touches - and a family is exactly where a rare construct
+    lives, because a rare construct is rare in the corpus but is the
+    whole point of its family.  So the census can also walk the
+    families one by one and take a few files out of each.
+
+    Within a family the files are spread as well, so the sample of a
+    family is not all of one sub-directory.
+    """
+    families = defaultdict(list)
+    for path in files:
+        families[_family_of(path)].append(path)
+    out = []
+    for family in sorted(families):
+        group = families[family]
+        if len(group) <= per_family:
+            out.extend(group)
+            continue
+        step = len(group) // per_family
+        out.extend(group[::step][:per_family])
     return out
 
 
@@ -257,6 +300,9 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("roots", nargs="+")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--per-family", type=int, default=0,
+                    help="take N files out of every family of the corpus "
+                         "instead of a spread over the whole corpus")
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--lang", default=None, choices=("c", "c++"))
     ap.add_argument("--std", default=None)
@@ -274,6 +320,8 @@ def main(argv):
         return 2
 
     files = collect_files(args.roots, args.limit)
+    if args.per_family:
+        files = sample_per_family(files, args.per_family)
     if not files:
         print("no source files found", file=sys.stderr)
         return 2
