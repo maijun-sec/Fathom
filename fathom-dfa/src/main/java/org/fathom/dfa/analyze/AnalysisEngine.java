@@ -599,7 +599,7 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         //    findings directly via the 7-arg `Finding` ctor
         //    and therefore do not pass a ruleId. The pipeline
         //    observer — end-to-end tests, the reporter, and
-        //    SonarQube importers — all rely on a non-null
+        //    the external importers — all rely on a non-null
         //    ruleId so they can attribute the issue to a
         //    rule definition. We fill in the missing ruleIds
         //    here from a deterministic Kind → CWE table so
