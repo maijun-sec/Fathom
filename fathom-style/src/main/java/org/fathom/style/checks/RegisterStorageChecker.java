@@ -19,49 +19,37 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-        /**
-         * Content-derived rule id: "register-storage".
-         *
-         * <p>Detects: register storage-class specifier (deprecated).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class RegisterStorageChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public RegisterStorageChecker() {
-                super("register-storage", "register storage-class specifier (deprecated)");
-            }
+/**
+ * Content-derived rule id: "register-storage".
+ *
+ * <p>Detects: the {@code register} storage-class specifier.</p>
+ *
+ * <p>{@code register} is obsolete. Compilers are free to ignore it, so it
+ * buys no optimization, while it forbids taking the address of the object and
+ * therefore breaks any interface that needs it.</p>
+ */
+public final class RegisterStorageChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "register storage-class specifier (deprecated)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public RegisterStorageChecker() {
+        super("register-storage", "register storage-class specifier",
+              REQUIRED, IASTSimpleDeclaration.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return;
+        if (spec.getStorageClass() != IASTDeclSpecifier.sc_register) return;
+        flag(ctx, decl, "register storage-class specifier");
+    }
+}

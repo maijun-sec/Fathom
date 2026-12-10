@@ -19,35 +19,83 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import java.util.Set;
 
-            /**
-             * Content-derived rule id: "macro-hiding-control-flow".
-             *
-             * <p>Detects: #define that hides control flow (if/while/for).</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class MacroHidingControlFlowChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorFunctionStyleMacroDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorMacroDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorObjectStyleMacroDefinition;
 
-                public MacroHidingControlFlowChecker() {
-                    super("macro-hiding-control-flow", "#define that hides control flow (if/while/for)");
-                }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "#define that hides control flow (if/while/for)");
-}
+/**
+ * Content-derived rule id: "macro-hiding-control-flow".
+ *
+ * <p>Detects: a macro whose body hides control flow - a replacement list
+ * that holds a branching or a jump keyword.</p>
+ *
+ * <p>A macro that expands to a statement sequence changes the shape of
+ * the code around it: the reader sees a name where the branches are, and
+ * the branch that is live depends on the argument the caller passed. A
+ * debugger, a coverage report and a reader all have to expand the macro
+ * before they can say which path the code takes.</p>
+ */
+public final class MacroHidingControlFlowChecker extends AbstractStyleCheck {
+
+    /** The keywords that steer the execution through the code. */
+    private static final Set<String> CONTROL_FLOW = Set.of(
+            "if", "else", "for", "while", "do", "switch", "case", "default",
+            "break", "continue", "goto", "return", "try", "catch", "throw");
+
+    public MacroHidingControlFlowChecker() {
+        super("macro-hiding-control-flow", "macro whose body hides control flow",
+              REQUIRED,
+              IASTPreprocessorFunctionStyleMacroDefinition.class,
+              IASTPreprocessorObjectStyleMacroDefinition.class);
     }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorMacroDefinition macro)) return;
+        String body = bodyOf(macro);
+        if (body.isBlank()) return;
+        String keyword = keywordIn(body);
+        if (keyword == null) return;
+        flag(ctx, node, "macro hides control flow (the body holds '" + keyword
+                + "')");
+    }
+
+    /** The replacement list of the macro. */
+    private static String bodyOf(IASTPreprocessorMacroDefinition macro) {
+        try {
+            String expansion = macro.getExpansion();
+            return expansion == null ? "" : expansion;
+        } catch (RuntimeException ex) {
+            return "";
+        }
+    }
+
+    /** The first control-flow keyword in the body, or {@code null}. */
+    private static String keywordIn(String body) {
+        int i = 0;
+        int n = body.length();
+        while (i < n) {
+            char c = body.charAt(i);
+            if (!Character.isLetter(c) && c != '_') {
+                i++;
+                continue;
             }
+            int start = i;
+            while (i < n && (Character.isLetterOrDigit(body.charAt(i))
+                    || body.charAt(i) == '_')) {
+                i++;
+            }
+            String word = body.substring(start, i);
+            if (CONTROL_FLOW.contains(word)) return word;
+        }
+        return null;
+    }
+}

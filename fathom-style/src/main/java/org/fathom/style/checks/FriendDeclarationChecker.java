@@ -19,49 +19,38 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTDeclSpecifier;
 
-        /**
-         * Content-derived rule id: "friend-declaration".
-         *
-         * <p>Detects: friend declaration inside a class.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class FriendDeclarationChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public FriendDeclarationChecker() {
-                super("friend-declaration", "friend declaration inside a class");
-            }
+/**
+ * Content-derived rule id: "friend-declaration".
+ *
+ * <p>Detects: a {@code friend} declaration.</p>
+ *
+ * <p>A {@code friend} declaration grants a class member access to the
+ * private part of another class. It weakens encapsulation and makes the
+ * coupling between the two classes invisible at the point of use.</p>
+ */
+public final class FriendDeclarationChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "friend declaration inside a class");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public FriendDeclarationChecker() {
+        super("friend-declaration", "friend declaration",
+              REQUIRED, IASTSimpleDeclaration.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (!(spec instanceof ICPPASTDeclSpecifier cpp)) return;
+        if (!cpp.isFriend()) return;
+        flag(ctx, decl, "friend declaration");
+    }
+}

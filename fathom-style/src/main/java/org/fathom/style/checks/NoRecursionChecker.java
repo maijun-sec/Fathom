@@ -21,239 +21,158 @@
  */
 package org.fathom.style.checks;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
-import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTName;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
-
-import org.fathom.reporter.FindingReporter;
 import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * MISRA C++:2023 Rule 8.2.10 (Required) — Functions shall not
- * call themselves (no recursion).
+ * Content-derived rule id: "no-recursion".
  *
- * <p>Detects both direct recursion (a function calls itself
- * by name) and indirect recursion (a → b → a cycle
- * reachable through the function call graph).</p>
+ * <p>Detects: a function that calls itself, either directly or through a
+ * two-function cycle whose members are both defined in the same translation
+ * unit.</p>
  *
- * <h2>Algorithm</h2>
+ * <p>Covers MISRA C++:2023 rule 8.2.10 (Required): a function shall not call
+ * itself.</p>
  *
- * <ol>
- *   <li>Walk the translation unit and index every
- *       function definition by its name.</li>
- *   <li>For each defined function f, run a DFS over the
- *       "calls" relation starting from f. If f is
- *       re-encountered, f is recursive (directly or
- *       indirectly).</li>
- *   <li>For each recursive function, find the first call
- *       site in its body that participates in the cycle
- *       and emit a finding.</li>
- * </ol>
+ * <h2>Scope</h2>
  *
- * <h2>Limitations</h2>
+ * <p>The rule is deliberately syntactic. Direct recursion is decided from the
+ * call sites inside the function's own body. Mutual recursion is only
+ * reported when the two functions are defined in this translation unit and
+ * each one calls the other; longer cycles need a call graph, which belongs to
+ * the data-flow layer of the engine rather than to this AST-only layer.</p>
  *
- * <p>The call graph is built from statically-resolvable
- * names only. Calls through function pointers, virtual
- * dispatches, or template instantiations are ignored.</p>
+ * <p>Calls through a function pointer, a virtual dispatch or a qualified
+ * name are not resolved and are therefore not reported.</p>
  */
 public final class NoRecursionChecker extends AbstractStyleCheck {
 
+    /** The function definitions of the translation unit, in source order. */
+    private List<IASTFunctionDefinition> definitions = List.of();
+
     public NoRecursionChecker() {
-        super("no-recursion",
-                "function calls itself (recursion)");
+        super("no-recursion", "function calls itself (recursion)",
+                REQUIRED, IASTFunctionDefinition.class);
     }
 
     @Override
-    protected void checkImpl(IASTTranslationUnit tu, FindingReporter reporter) {
-        // 1. Index all function definitions by name.
-        Map<String, IASTFunctionDefinition> definitions =
-                new HashMap<>();
-        tu.accept(new ASTVisitor() {
+    public void init(StyleContext ctx) {
+        List<IASTFunctionDefinition> found = new ArrayList<>();
+        ctx.unit().accept(new ASTVisitor() {
             {
                 shouldVisitDeclarations = true;
             }
             @Override
-            public int visit(org.eclipse.cdt.core.dom.ast.IASTDeclaration decl) {
-                if (decl instanceof IASTFunctionDefinition fn) {
-                    String name = functionName(fn);
-                    if (name != null) {
-                        definitions.putIfAbsent(name, fn);
-                    }
-                }
+            public int visit(IASTDeclaration decl) {
+                if (decl instanceof IASTFunctionDefinition fn) found.add(fn);
                 return super.visit(decl);
             }
         });
+        definitions = List.copyOf(found);
+    }
 
-        // 2. For each defined function, DFS through the
-        //    call graph. If the start function is
-        //    re-encountered, mark the start as
-        //    recursive. After the DFS, we emit one
-        //    finding per function in the cycle (for
-        //    indirect cycles, the call to itself is in
-        //    the body of the LAST function in the cycle,
-        //    not the first; but every function in the
-        //    cycle is recursive).
-        Set<String> recursiveNames = new HashSet<>();
-        for (Map.Entry<String, IASTFunctionDefinition> e
-                : definitions.entrySet()) {
-            String startName = e.getKey();
-            Set<String> visited = new HashSet<>();
-            Deque<String> stack = new ArrayDeque<>();
-            stack.push(startName);
-            visited.add(startName);
-            // Track the full path of the DFS so we can
-            // identify every function in the cycle.
-            Deque<String> path = new ArrayDeque<>();
-            path.push(startName);
-            while (!stack.isEmpty()) {
-                String cur = stack.pop();
-                // Pop the path to match the stack
-                // (note: this is a best-effort match
-                // — the order of children iterated
-                // doesn't always match LIFO).
-                if (!path.isEmpty() && !path.peek().equals(cur)) {
-                    while (!path.isEmpty() && !path.peek().equals(cur)) {
-                        path.pop();
-                    }
-                }
-                IASTFunctionDefinition curDef = definitions.get(cur);
-                if (curDef == null) continue;
-                for (String callee : collectCallees(curDef)) {
-                    if (callee.equals(startName)) {
-                        // The start function is recursive.
-                        recursiveNames.add(startName);
-                        // Also mark every function in
-                        // the current path as recursive
-                        // (they all participate in the
-                        // cycle that returns to startName).
-                        recursiveNames.addAll(path);
-                        break;
-                    }
-                    if (visited.add(callee)) {
-                        stack.push(callee);
-                    }
-                }
-            }
+    @Override
+    public void finish(StyleContext ctx) {
+        definitions = List.of();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionDefinition fn)) return;
+        String name = functionName(fn);
+        if (name == null || name.isEmpty()) return;
+
+        // Direct recursion: the function calls itself.
+        IASTNode selfCall = firstCallTo(fn.getBody(), name);
+        if (selfCall != null) {
+            flag(ctx, selfCall, "function '" + name + "' calls itself (recursion)");
+            return;
         }
 
-        // 3. Emit one finding per recursive function,
-        //    on the first recursive call site in its
-        //    body (or the function name if no direct
-        //    call to itself exists, e.g. indirect cycle).
-        for (String name : recursiveNames) {
-            IASTFunctionDefinition fn = definitions.get(name);
-            if (fn == null) continue;
-            flagFirstRecursiveCallSite(fn, name, reporter);
+        // Mutual recursion: this function calls a function defined later in
+        // the unit, and that function calls back. The finding is placed on the
+        // call that closes the cycle.
+        int index = indexOf(fn);
+        for (int i = index + 1; i < definitions.size(); i++) {
+            IASTFunctionDefinition other = definitions.get(i);
+            String otherName = functionName(other);
+            if (otherName == null || otherName.equals(name)) continue;
+            if (firstCallTo(fn.getBody(), otherName) == null) continue;
+            IASTNode back = firstCallTo(other.getBody(), name);
+            if (back != null) {
+                flag(ctx, back, "function '" + name + "' and '" + otherName
+                        + "' call each other (recursion)");
+                return;
+            }
         }
     }
 
+    // ─────────────────────────── helpers ───────────────────────────
+
+    /** The name of a function definition, or {@code null}. */
     private static String functionName(IASTFunctionDefinition fn) {
-        IASTDeclarator d = fn.getDeclarator();
-        if (d instanceof IASTFunctionDeclarator fd) {
-            IASTName n = fd.getName();
-            if (n != null) {
-                String s = n.getRawSignature();
-                if (s != null && !s.isEmpty()) return s;
-            }
-        }
-        if (d != null) {
-            IASTName n = d.getName();
-            if (n != null) {
-                String s = n.getRawSignature();
-                if (s != null && !s.isEmpty()) return s;
-            }
-        }
-        return null;
+        if (fn.getDeclarator() == null) return null;
+        IASTName name = fn.getDeclarator().getName();
+        if (name == null) return null;
+        String raw = name.getRawSignature();
+        return (raw == null || raw.isEmpty()) ? null : raw;
     }
 
-    /** Collect the set of function names that
-     *  {@code fn} calls (statically resolvable, no function
-     *  pointers, no virtual dispatch). */
-    private static Set<String> collectCallees(IASTFunctionDefinition fn) {
-        Set<String> callees = new HashSet<>();
-        fn.getBody().accept(new ASTVisitor() {
+    /** The position of a definition in the source-ordered list. */
+    private int indexOf(IASTFunctionDefinition fn) {
+        for (int i = 0; i < definitions.size(); i++) {
+            if (definitions.get(i) == fn) return i;
+        }
+        return -1;
+    }
+
+    /**
+     * The first call inside {@code body} whose callee is {@code name},
+     * or {@code null} when there is none.
+     */
+    private static IASTNode firstCallTo(IASTNode body, String name) {
+        if (body == null) return null;
+        final IASTNode[] found = { null };
+        body.accept(new ASTVisitor() {
             {
                 shouldVisitExpressions = true;
             }
             @Override
             public int visit(IASTExpression expr) {
-                if (expr instanceof IASTFunctionCallExpression call) {
-                    String name = calleeName(call);
-                    if (name != null) callees.add(name);
+                if (found[0] != null) return PROCESS_SKIP;
+                if (expr instanceof IASTFunctionCallExpression call
+                        && name.equals(calleeName(call))) {
+                    found[0] = call;
+                    return PROCESS_SKIP;
                 }
                 return super.visit(expr);
             }
         });
-        return callees;
+        return found[0];
     }
 
+    /**
+     * The name a call resolves to, or {@code null} when the callee is not a
+     * plain (unqualified) function name.
+     */
     private static String calleeName(IASTFunctionCallExpression call) {
-        var fnExpr = call.getFunctionNameExpression();
-        if (fnExpr instanceof IASTIdExpression id) {
-            IASTName n = id.getName();
-            if (n != null) {
-                String s = n.getRawSignature();
-                if (s != null && !s.isEmpty()) return s;
-            }
-        }
-        return null;
-    }
-
-    /** Find the first call site in {@code fn} that calls
-     *  {@code fn} directly (self-recursion), or — if
-     *  there is no direct self-call — fall back to
-     *  flagging the function's name. Used for both
-     *  direct and indirect recursion. */
-    private void flagFirstRecursiveCallSite(IASTFunctionDefinition fn,
-                                            String name,
-                                            FindingReporter reporter) {
-        final boolean[] found = { false };
-        fn.getBody().accept(new ASTVisitor() {
-            {
-                shouldVisitExpressions = true;
-            }
-            @Override
-            public int visit(IASTExpression expr) {
-                if (found[0]) return PROCESS_SKIP;
-                if (expr instanceof IASTFunctionCallExpression call) {
-                    if (name.equals(calleeName(call))) {
-                        flag(reporter, call,
-                                "function '" + name
-                                        + "' calls '" + name
-                                        + "' recursively");
-                        found[0] = true;
-                    }
-                }
-                return super.visit(expr);
-            }
-        });
-        if (!found[0]) {
-            // No direct self-call — this is part of an
-            // indirect cycle. Flag the function's name
-            // (or body if no name) with a more
-            // descriptive message.
-            org.eclipse.cdt.core.dom.ast.IASTNode anchor =
-                    fn.getDeclarator() != null
-                            ? fn.getDeclarator().getName() : null;
-            if (anchor == null) anchor = fn.getBody();
-            if (anchor != null) {
-                flag(reporter, anchor,
-                        "function '" + name
-                                + "' is part of a recursive call cycle");
-            }
-        }
+        IASTExpression fnExpr = call.getFunctionNameExpression();
+        if (!(fnExpr instanceof IASTIdExpression id)) return null;
+        IASTName name = id.getName();
+        if (name == null || name.isQualified()) return null;
+        String raw = name.getRawSignature();
+        return (raw == null || raw.isEmpty()) ? null : raw;
     }
 }

@@ -19,49 +19,62 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-        /**
-         * Content-derived rule id: "static-at-namespace-scope".
-         *
-         * <p>Detects: static at namespace scope (unnamed namespace is preferred).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class StaticAtNamespaceScopeChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public StaticAtNamespaceScopeChecker() {
-                super("static-at-namespace-scope", "static at namespace scope (unnamed namespace is preferred)");
-            }
+/**
+ * Content-derived rule id: "static-at-namespace-scope".
+ *
+ * <p>Detects: a {@code static} declaration at namespace scope.</p>
+ *
+ * <p>A file-scope {@code static} gives the object internal linkage, which
+ * hides it from every other translation unit and makes the name a
+ * per-file secret. It is the C way of saying "private to this file" and is
+ * replaced in C++ by an unnamed namespace, which states the intent without
+ * changing the name lookup rules for overloads.</p>
+ *
+ * <p>Only namespace-scope declarations are reported: a {@code static} data
+ * member is a class member and a {@code static} local is a local object, so
+ * neither is in scope here.</p>
+ */
+public final class StaticAtNamespaceScopeChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "static at namespace scope (unnamed namespace is preferred)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public StaticAtNamespaceScopeChecker() {
+        super("static-at-namespace-scope", "static at namespace scope",
+              REQUIRED, IASTSimpleDeclaration.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return;
+        if (spec.getStorageClass() != IASTDeclSpecifier.sc_static) return;
+        if (!atNamespaceScope(decl)) return;
+        flag(ctx, decl, "static declaration at namespace scope");
+    }
+
+    /**
+     * Whether the node sits directly in a namespace (or translation unit)
+     * scope - that is, outside every block, function and class body.
+     */
+    private static boolean atNamespaceScope(IASTNode node) {
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompoundStatement
+                    || cur instanceof IASTFunctionDefinition
+                    || cur instanceof IASTCompositeTypeSpecifier) {
+                return false;
             }
         }
+        return true;
+    }
+}

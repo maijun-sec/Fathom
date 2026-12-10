@@ -19,54 +19,92 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "multi-char-literal".
-         *
-         * <p>Detects: multi-character literal (implementation-defined value).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class MultiCharLiteralChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public MultiCharLiteralChecker() {
-                super("multi-char-literal", "multi-character literal (implementation-defined value)");
-            }
+/**
+ * Content-derived rule id: "multi-char-literal".
+ *
+ * <p>Detects: a character constant that holds more than one character, for
+ * example {@code 'ab'}. Such a constant has an implementation-defined
+ * value, so the code that uses it means something the reader cannot see.</p>
+ *
+ * <p>An escape sequence counts as one character, so {@code '\n'} and
+ * {@code '\x41'} are single-character constants and are not reported.</p>
+ */
+public final class MultiCharLiteralChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTLiteralExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTLiteralExpression lit = (IASTLiteralExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, lit, "multi-character literal (implementation-defined value)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public MultiCharLiteralChecker() {
+        super("multi-char-literal", "multi-character character constant",
+              REQUIRED, IASTLiteralExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTLiteralExpression lit)) return;
+        if (lit.getKind() != IASTLiteralExpression.lk_char_constant) return;
+        String raw = lit.getRawSignature();
+        if (raw == null) return;
+        String body = characterBody(raw);
+        if (body == null) return;
+        if (countCharacters(body) < 2) return;
+        flag(ctx, lit, "multi-character constant: " + raw);
+    }
+
+    /** The text between the quotes of a character literal, without its prefix. */
+    private static String characterBody(String raw) {
+        int start = 0;
+        if (raw.startsWith("u8")) {
+            start = 2;
+        } else if (raw.startsWith("u") || raw.startsWith("U") || raw.startsWith("L")) {
+            start = 1;
         }
+        if (start >= raw.length() || raw.charAt(start) != '\'') return null;
+        if (raw.length() < start + 2) return null;
+        if (raw.charAt(raw.length() - 1) != '\'') return null;
+        return raw.substring(start + 1, raw.length() - 1);
+    }
+
+    /** The number of characters a literal body denotes; an escape counts as one. */
+    private static int countCharacters(String body) {
+        int count = 0;
+        int i = 0;
+        while (i < body.length()) {
+            if (body.charAt(i) != '\\' || i + 1 >= body.length()) {
+                i++;
+                count++;
+                continue;
+            }
+            char escape = body.charAt(i + 1);
+            i += 2;
+            if (escape == 'x') {
+                while (i < body.length() && isHexDigit(body.charAt(i))) i++;
+            } else if (escape == 'u' || escape == 'U') {
+                int wanted = escape == 'u' ? 4 : 8;
+                int digits = 0;
+                while (i < body.length() && digits < wanted && isHexDigit(body.charAt(i))) {
+                    i++;
+                    digits++;
+                }
+            } else if (escape >= '0' && escape <= '7') {
+                int digits = 1;
+                while (i < body.length() && digits < 3
+                        && body.charAt(i) >= '0' && body.charAt(i) <= '7') {
+                    i++;
+                    digits++;
+                }
+            }
+            count++;
+        }
+        return count;
+    }
+
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+}

@@ -19,49 +19,91 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTForStatement;
+import org.eclipse.cdt.core.dom.ast.IASTIfStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
 
-        /**
-         * Content-derived rule id: "increment-in-condition".
-         *
-         * <p>Detects: ++ or -- operator in if/while/for condition.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class IncrementInConditionChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public IncrementInConditionChecker() {
-                super("increment-in-condition", "++ or -- operator in if/while/for condition");
-            }
+/**
+ * Content-derived rule id: "increment-in-condition".
+ *
+ * <p>Detects: an increment or a decrement used as a controlling
+ * expression.</p>
+ *
+ * <p>The controlling expression of an {@code if}, {@code while},
+ * {@code do}, {@code for} or {@code switch} decides the branch; an
+ * increment inside it hides the change of the counter behind the test.
+ * The rule looks for such an operator anywhere inside the controlling
+ * expression and reports the expression itself.</p>
+ */
+public final class IncrementInConditionChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "++ or -- operator in if/while/for condition");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public IncrementInConditionChecker() {
+        super("increment-in-condition", "increment or decrement used as a controlling expression",
+              REQUIRED, IASTExpression.class);
     }
-                });
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTExpression expr)) return;
+        if (!isControllingExpression(expr)) return;
+        if (!containsIncrement(expr)) return;
+        flag(ctx, expr, "increment or decrement used as a controlling expression");
+    }
+
+    /** True when the expression is the controlling expression of a statement. */
+    private static boolean isControllingExpression(IASTExpression expr) {
+        IASTNode parent = expr.getParent();
+        if (parent instanceof IASTIfStatement s) {
+            return s.getConditionExpression() == expr;
+        }
+        if (parent instanceof IASTWhileStatement s) {
+            return s.getCondition() == expr;
+        }
+        if (parent instanceof IASTDoStatement s) {
+            return s.getCondition() == expr;
+        }
+        if (parent instanceof IASTForStatement s) {
+            return s.getConditionExpression() == expr;
+        }
+        if (parent instanceof IASTSwitchStatement s) {
+            return s.getControllerExpression() == expr;
+        }
+        return false;
+    }
+
+    /** True when the expression tree contains an increment or a decrement. */
+    private static boolean containsIncrement(IASTExpression expr) {
+        if (expr instanceof IASTUnaryExpression un && isIncrement(un.getOperator())) {
+            return true;
+        }
+        for (IASTNode kid : expr.getChildren()) {
+            if (kid instanceof IASTExpression sub && containsIncrement(sub)) {
+                return true;
             }
         }
+        return false;
+    }
+
+    private static boolean isIncrement(int operator) {
+        return operator == IASTUnaryExpression.op_prefixIncr
+                || operator == IASTUnaryExpression.op_postFixIncr
+                || operator == IASTUnaryExpression.op_prefixDecr
+                || operator == IASTUnaryExpression.op_postFixDecr;
+    }
+}

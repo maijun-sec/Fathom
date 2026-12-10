@@ -19,49 +19,39 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTGotoStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "goto-statement".
-         *
-         * <p>Detects: goto statement.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class GotoStatementChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public GotoStatementChecker() {
-                super("goto-statement", "goto statement");
-            }
+/**
+ * Content-derived rule id: "goto-statement".
+ *
+ * <p>Detects: a goto statement.</p>
+ *
+ * <p>The construct itself is what the rule is about: a goto breaks the
+ * structured flow of the code, so the reader has to search for the label
+ * to learn what happens next. Every goto is reported.</p>
+ */
+public final class GotoStatementChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "goto statement");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public GotoStatementChecker() {
+        super("goto-statement", "goto statement",
+              REQUIRED, IASTGotoStatement.class);
     }
-                });
-            }
-        }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTGotoStatement stmt)) return;
+        flag(ctx, stmt, "goto statement used");
+    }
+}

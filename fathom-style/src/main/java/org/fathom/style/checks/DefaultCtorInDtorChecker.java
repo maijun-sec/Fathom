@@ -19,49 +19,113 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarationStatement;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTOperatorName;
 
-        /**
-         * Content-derived rule id: "default-ctor-in-dtor".
-         *
-         * <p>Detects: default-constructed object used in destructor.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class DefaultCtorInDtorChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public DefaultCtorInDtorChecker() {
-                super("default-ctor-in-dtor", "default-constructed object used in destructor");
-            }
+/**
+ * Content-derived rule id: "default-ctor-in-dtor".
+ *
+ * <p>Detects: a destructor that default-constructs an object of its own
+ * class.</p>
+ *
+ * <p>The default constructor of the class runs while the class is being
+ * destroyed, so the object that is being torn down is built again inside
+ * its own destructor. Everything the constructor acquires is acquired again
+ * and released again immediately, and a constructor that can throw turns
+ * the destructor into a second source of exceptions during an unwind.</p>
+ */
+public final class DefaultCtorInDtorChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "default-constructed object used in destructor");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public DefaultCtorInDtorChecker() {
+        super("default-ctor-in-dtor", "default constructor called from a destructor",
+              ADVISORY, IASTFunctionDefinition.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionDefinition fn)) return;
+        IASTCompositeTypeSpecifier owner = enclosingType(fn);
+        if (owner == null) return;
+        String name = functionName(fn);
+        if (name == null || !name.startsWith("~")) return;
+        IASTStatement body = fn.getBody();
+        if (body == null) return;
+        if (!defaultConstructsOwner(body, className(owner))) return;
+        flag(ctx, fn, "destructor default-constructs an object of its own class");
+    }
+
+    /** Whether the subtree declares an object of the class type. */
+    private static boolean defaultConstructsOwner(IASTNode node, String className) {
+        if (className.isEmpty()) return false;
+        for (IASTNode child : node.getChildren()) {
+            if (child instanceof IASTDeclarationStatement statement) {
+                IASTDeclaration declaration = statement.getDeclaration();
+                if (declaration instanceof IASTSimpleDeclaration simple) {
+                    IASTDeclSpecifier spec = simple.getDeclSpecifier();
+                    if (spec != null
+                            && className.equals(spec.getRawSignature().trim())) {
+                        return true;
+                    }
+                }
             }
+            if (defaultConstructsOwner(child, className)) return true;
         }
+        return false;
+    }
+
+    /** The class or struct the function belongs to. */
+    private static IASTCompositeTypeSpecifier enclosingType(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier spec) return spec;
+        }
+        return null;
+    }
+
+    /** The name of the class. */
+    private static String className(IASTCompositeTypeSpecifier spec) {
+        IASTName name = spec.getName();
+        if (name == null) return "";
+        char[] chars = name.toCharArray();
+        return chars == null ? "" : new String(chars);
+    }
+
+    /** The name of a function, without the class qualifier. */
+    private static String functionName(IASTFunctionDefinition fn) {
+        if (fn.getDeclarator() == null) return null;
+        ICPPASTOperatorName op = findOperatorName(fn.getDeclarator());
+        if (op != null) {
+            char[] chars = op.toCharArray();
+            return chars == null ? "" : new String(chars);
+        }
+        IASTName name = fn.getDeclarator().getName();
+        if (name == null) return null;
+        char[] chars = name.toCharArray();
+        if (chars == null) return null;
+        String text = new String(chars);
+        int colon = text.lastIndexOf("::");
+        return colon < 0 ? text : text.substring(colon + 2);
+    }
+
+    /** The operator name of a declarator, when it has one. */
+    private static ICPPASTOperatorName findOperatorName(IASTNode node) {
+        for (IASTNode child : node.getChildren()) {
+            if (child instanceof ICPPASTOperatorName op) return op;
+            ICPPASTOperatorName nested = findOperatorName(child);
+            if (nested != null) return nested;
+        }
+        return null;
+    }
+}

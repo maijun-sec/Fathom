@@ -19,49 +19,152 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 
-        /**
-         * Content-derived rule id: "unused-variable".
-         *
-         * <p>Detects: local variable declared but never used.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UnusedVariableChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public UnusedVariableChecker() {
-                super("unused-variable", "local variable declared but never used");
-            }
+/**
+ * Content-derived rule id: "unused-variable".
+ *
+ * <p>Detects: a local variable that is declared inside a function and never
+ * read.</p>
+ *
+ * <p>The rule covers MISRA C++:2023 rule 0.2.1 - a variable with limited
+ * visibility should be used at least once.</p>
+ *
+ * <h2>What counts as a use</h2>
+ * <p>A reference to the variable is a use when the value is read. One
+ * reference is deliberately <em>not</em> a use: the left-hand side of a
+ * plain assignment - a write, not a read. A variable that is only ever
+ * written is therefore reported.</p>
+ * <p>A compound assignment ({@code x += 1}) and an increment read the
+ * variable as well, so they count as uses. Taking the address of the
+ * variable counts as a use as well, and a parameter is never reported (a
+ * parameter is not a simple declaration). A {@code static} local and a
+ * local type declaration are skipped as well.</p>
+ *
+ * <p>The search for references covers the whole enclosing function, so a
+ * variable of the same name in another function does not hide the defect.
+ * The search also covers the handlers of a function try block, which the
+ * parser hangs off the function rather than off its body.</p>
+ */
+public final class UnusedVariableChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "local variable declared but never used");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public UnusedVariableChecker() {
+        super("unused-variable", "local variable declared but never used",
+              ADVISORY, IASTSimpleDeclaration.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        IASTFunctionDefinition function = enclosingFunction(decl);
+        if (function == null) return;
+        if (isLocalType(decl)) return;
+        if (isStaticOrExtern(decl)) return;
+        for (IASTDeclarator declarator : decl.getDeclarators()) {
+            if (declarator == null) continue;
+            IASTName name = declarator.getName();
+            if (name == null) continue;
+            String variable = name.getRawSignature();
+            if (variable == null || variable.isEmpty()) continue;
+            if (isUsed(function, variable)) continue;
+            flag(ctx, declarator, "unused local variable: " + variable);
         }
+    }
+
+    /** The nearest enclosing function definition, or {@code null}. */
+    private static IASTFunctionDefinition enclosingFunction(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTFunctionDefinition fn) return fn;
+        }
+        return null;
+    }
+
+    /** True when the declaration introduces a type rather than a variable. */
+    private static boolean isLocalType(IASTSimpleDeclaration decl) {
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return false;
+        if (spec instanceof IASTCompositeTypeSpecifier) return true;
+        if (spec instanceof IASTEnumerationSpecifier) return true;
+        return spec.getStorageClass() == IASTDeclSpecifier.sc_typedef;
+    }
+
+    /** True for a static or extern local, which lives beyond the function. */
+    private static boolean isStaticOrExtern(IASTSimpleDeclaration decl) {
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return false;
+        int storage = spec.getStorageClass();
+        return storage == IASTDeclSpecifier.sc_static
+                || storage == IASTDeclSpecifier.sc_extern;
+    }
+
+    /** True when the function reads the variable at least once. */
+    private static boolean isUsed(IASTFunctionDefinition function, String variable) {
+        Deque<IASTNode> stack = new ArrayDeque<>();
+        push(function, stack);
+        while (!stack.isEmpty()) {
+            IASTNode node = stack.pop();
+            if (node instanceof IASTIdExpression id) {
+                IASTName name = id.getName();
+                if (name != null && variable.equals(name.getRawSignature())
+                        && isRead(id)) {
+                    return true;
+                }
+                continue;
+            }
+            push(node, stack);
+        }
+        return false;
+    }
+
+    /** True when the reference reads the value of the variable. */
+    private static boolean isRead(IASTIdExpression id) {
+        IASTNode parent = id.getParent();
+        if (parent instanceof IASTBinaryExpression binary) {
+            if (binary.getOperator() == IASTBinaryExpression.op_assign) {
+                // the left-hand side of a plain assignment is only written
+                return binary.getOperand1() != id;
+            }
+            return true;
+        }
+        if (parent instanceof IASTUnaryExpression unary) {
+            int operator = unary.getOperator();
+            if (operator == IASTUnaryExpression.op_amper) return true;
+            return true;
+        }
+        return true;
+    }
+
+    /** Push the children of a node onto the work stack. */
+    private static void push(IASTNode node, Deque<IASTNode> stack) {
+        if (node == null) return;
+        IASTNode[] children;
+        try {
+            children = node.getChildren();
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (children == null) return;
+        for (IASTNode child : children) {
+            if (child != null) stack.push(child);
+        }
+    }
+}

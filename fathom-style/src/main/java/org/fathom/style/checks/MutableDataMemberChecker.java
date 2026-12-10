@@ -19,49 +19,86 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFieldDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-        /**
-         * Content-derived rule id: "mutable-data-member".
-         *
-         * <p>Detects: mutable data member.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class MutableDataMemberChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public MutableDataMemberChecker() {
-                super("mutable-data-member", "mutable data member");
-            }
+/**
+ * Content-derived rule id: "mutable-data-member".
+ *
+ * <p>Detects: a data member declared {@code mutable}.</p>
+ *
+ * <p>A {@code mutable} data member may be changed through a const handle:
+ * the const-ness of the object does not reach it. The member therefore
+ * escapes the contract the rest of the class keeps, and a reader who sees
+ * {@code const} on the object has to know which members are exempt.</p>
+ *
+ * <p>The usual reason for a mutable member is a cache or a lazily computed
+ * value; such a member belongs in a separate helper object rather than in
+ * the class whose value it caches.</p>
+ */
+public final class MutableDataMemberChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "mutable data member");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public MutableDataMemberChecker() {
+        super("mutable-data-member", "mutable data member",
+              ADVISORY, IASTFieldDeclarator.class, IASTSimpleDeclaration.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFieldDeclarator field) {
+            // A bit-field member is also the declarator of a simple
+            // declaration, and the declaration reports it.
+            if (belongsToDeclaration(field)) return;
+            check(field, ctx);
+            return;
         }
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        for (IASTDeclarator declarator : decl.getDeclarators()) {
+            check(declarator, ctx);
+        }
+    }
+
+    /** Reports the declarator when it declares a mutable member. */
+    private void check(IASTDeclarator declarator, StyleContext ctx) {
+        IASTSimpleDeclaration decl = enclosingDeclaration(declarator);
+        if (decl == null) return;
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return;
+        if (spec.getStorageClass() != IASTDeclSpecifier.sc_mutable) return;
+        if (enclosingType(decl) == null) return;
+        flag(ctx, declarator, "mutable data member");
+    }
+
+    /** Whether the field declarator belongs to a simple declaration. */
+    private static boolean belongsToDeclaration(IASTFieldDeclarator field) {
+        for (IASTNode cur = field.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTSimpleDeclaration) return true;
+        }
+        return false;
+    }
+
+    /** The declaration the declarator belongs to. */
+    private static IASTSimpleDeclaration enclosingDeclaration(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTSimpleDeclaration decl) return decl;
+        }
+        return null;
+    }
+
+    /** The class or struct the declaration belongs to. */
+    private static IASTCompositeTypeSpecifier enclosingType(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier spec) return spec;
+        }
+        return null;
+    }
+}

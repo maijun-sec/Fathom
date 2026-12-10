@@ -19,49 +19,40 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTRangeBasedForStatement;
 
-        /**
-         * Content-derived rule id: "range-based-for".
-         *
-         * <p>Detects: range-based for in a codebase that targets C++03.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class RangeBasedForChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public RangeBasedForChecker() {
-                super("range-based-for", "range-based for in a codebase that targets C++03");
-            }
+/**
+ * Content-derived rule id: "range-based-for".
+ *
+ * <p>Detects: a range-based for statement.</p>
+ *
+ * <p>The construct itself is what the rule is about: the loop hides the
+ * iterator behind a declaration, so the copy of every element and the
+ * lifetime of the range are invisible at the call site. Every range-based
+ * for is reported.</p>
+ */
+public final class RangeBasedForChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "range-based for in a codebase that targets C++03");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public RangeBasedForChecker() {
+        super("range-based-for", "range-based for statement",
+              REQUIRED, ICPPASTRangeBasedForStatement.class);
     }
-                });
-            }
-        }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTRangeBasedForStatement stmt)) return;
+        flag(ctx, stmt, "range-based for statement used");
+    }
+}

@@ -19,49 +19,47 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTypeId;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTConversionName;
 
-        /**
-         * Content-derived rule id: "conversion-to-bool".
-         *
-         * <p>Detects: conversion operator to bool (use explicit bool() instead).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ConversionToBoolChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ConversionToBoolChecker() {
-                super("conversion-to-bool", "conversion operator to bool (use explicit bool() instead)");
-            }
+/**
+ * Content-derived rule id: "conversion-to-bool".
+ *
+ * <p>Detects: a conversion operator to {@code bool}.</p>
+ *
+ * <p>A conversion to {@code bool} makes the class usable wherever a
+ * condition is expected, and then the question of what the conversion
+ * means is asked at every use: is the object true because it holds
+ * something, because it is in a valid state, because the operation on it
+ * succeeded? The reader of the calling code cannot answer it, and the
+ * class quietly decides for every one of its uses.</p>
+ *
+ * <p>Writing the comparison out at the call site keeps the question where
+ * it is asked.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 7.0.2 asks for: there shall be
+ * no conversion to type {@code bool}.</p>
+ */
+public final class ConversionToBoolChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "conversion operator to bool (use explicit bool() instead)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ConversionToBoolChecker() {
+        super("conversion-to-bool", "conversion operator to bool",
+              REQUIRED, ICPPASTConversionName.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTConversionName conversion)) return;
+        IASTTypeId typeId = conversion.getTypeId();
+        if (typeId == null) return;
+        String type = typeId.getRawSignature().trim();
+        if (!"bool".equals(type)) return;
+        flag(ctx, node, "conversion operator to bool");
+    }
+}

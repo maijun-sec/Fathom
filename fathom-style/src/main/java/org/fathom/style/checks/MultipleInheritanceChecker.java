@@ -19,49 +19,43 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "multiple-inheritance".
-         *
-         * <p>Detects: class inherits from more than one base class.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class MultipleInheritanceChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public MultipleInheritanceChecker() {
-                super("multiple-inheritance", "class inherits from more than one base class");
-            }
+/**
+ * Content-derived rule id: "multiple-inheritance".
+ *
+ * <p>Detects: a class that derives from more than one base class.</p>
+ *
+ * <p>Multiple inheritance makes the base sub-objects ambiguous: a conversion
+ * from the derived class to one of the bases needs an explicit cast, and a
+ * member with the same name in two bases is ambiguous unless it is hidden
+ * again. The rule reports the class declaration, not the individual bases.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The rule is dispatched on the composite type specifier of a class and
+ * fires when the class lists more than one base specifier.</p>
+ */
+public final class MultipleInheritanceChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "class inherits from more than one base class");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public MultipleInheritanceChecker() {
+        super("multiple-inheritance", "class with more than one base class",
+                ADVISORY, IASTCompositeTypeSpecifier.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier spec)) {
+            return;
         }
+        org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier.ICPPASTBaseSpecifier[] bases =
+                spec.getBaseSpecifiers();
+        if (bases == null || bases.length <= 1) return;
+        flag(ctx, spec, "class with " + bases.length + " base classes");
+    }
+}

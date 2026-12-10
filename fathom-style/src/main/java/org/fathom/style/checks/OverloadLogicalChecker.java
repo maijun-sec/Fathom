@@ -19,49 +19,51 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTOperatorName;
 
-        /**
-         * Content-derived rule id: "overload-logical".
-         *
-         * <p>Detects: overload of operator&& or operator||.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class OverloadLogicalChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public OverloadLogicalChecker() {
-                super("overload-logical", "overload of operator&& or operator||");
-            }
+/**
+ * Content-derived rule id: "overload-logical".
+ *
+ * <p>Detects: an overload of {@code operator&amp;&amp;} or
+ * {@code operator||}.</p>
+ *
+ * <p>The logical operators are the one place in the language where the
+ * right operand may not be evaluated at all, and the overload cannot keep
+ * that promise: the operands are values by the time the operator is
+ * called. An expression that reads like a short circuit then behaves like
+ * an ordinary call, and the difference is invisible at the call site.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 16.5.1 asks for:
+ * {@code operator&amp;&amp;} and {@code operator||} shall not be
+ * overloaded.</p>
+ */
+public final class OverloadLogicalChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "overload of operator&& or operator||");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public OverloadLogicalChecker() {
+        super("overload-logical", "overload of operator&& or operator||",
+              REQUIRED, ICPPASTOperatorName.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTOperatorName op)) return;
+        if (!isLogicalOperator(op)) return;
+        flag(ctx, node, "operator&& or operator|| shall not be overloaded");
+    }
+
+    /** Whether the operator is the logical and or the logical or. */
+    private static boolean isLogicalOperator(ICPPASTOperatorName op) {
+        char[] chars = op.toCharArray();
+        if (chars == null) return false;
+        String identifier = new String(chars).trim();
+        if (!identifier.startsWith("operator")) return false;
+        String symbol = identifier.substring("operator".length()).trim();
+        return "&&".equals(symbol) || "||".equals(symbol);
+    }
+}

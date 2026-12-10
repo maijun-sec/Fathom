@@ -19,49 +19,59 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCatchHandler;
 
-        /**
-         * Content-derived rule id: "catch-by-value".
-         *
-         * <p>Detects: catch by value (slices the exception object).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class CatchByValueChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public CatchByValueChecker() {
-                super("catch-by-value", "catch by value (slices the exception object)");
-            }
+/**
+ * Content-derived rule id: "catch-by-value".
+ *
+ * <p>Detects: an exception that is caught by value.</p>
+ *
+ * <p>Catching by value copies the exception object, and the copy is
+ * sliced: the handler sees the static type of the exception, so the parts
+ * of the exception a derived class added are cut off. It also costs a copy
+ * of an object that the language offers to catch by reference.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The catalogue names the compound statement as the node type, but the
+ * construct is the handler itself - the compound statement is only the
+ * body of a handler, and there is one compound statement for every
+ * statement a handler may hold. The rule is therefore dispatched on the
+ * catch handler.</p>
+ *
+ * <p>A handler is reported when it declares the exception by value. A
+ * handler that catches a pointer, a reference, or the ellipsis does not
+ * declare a type at all and is not reported.</p>
+ */
+public final class CatchByValueChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "catch by value (slices the exception object)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public CatchByValueChecker() {
+        super("catch-by-value", "exception caught by value",
+                ADVISORY, ICPPASTCatchHandler.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTCatchHandler handler)) return;
+        IASTDeclaration decl = handler.getDeclaration();
+        if (!(decl instanceof IASTSimpleDeclaration sd)) return;
+        IASTDeclarator[] declarators = sd.getDeclarators();
+        if (declarators == null || declarators.length == 0) return;
+        IASTDeclarator declarator = declarators[0];
+        if (declarator == null) return;
+        String raw = declarator.getRawSignature();
+        if (raw == null) return;
+        raw = raw.trim();
+        if (raw.startsWith("*")) return;      // caught by pointer
+        if (raw.startsWith("&")) return;      // caught by reference
+        flag(ctx, handler, "exception caught by value");
+    }
+}

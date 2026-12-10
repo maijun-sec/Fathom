@@ -19,54 +19,85 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression;
 
-        /**
-         * Content-derived rule id: "reinterpret-cast".
-         *
-         * <p>Detects: reinterpret_cast outside of byte-level reinterpretation.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ReinterpretCastChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ReinterpretCastChecker() {
-                super("reinterpret-cast", "reinterpret_cast outside of byte-level reinterpretation");
-            }
+/**
+ * Content-derived rule id: "reinterpret-cast".
+ *
+ * <p>Detects: a reinterpret_cast outside byte-level reinterpretation.</p>
+ *
+ * <p>A {@code reinterpret_cast} is acceptable when it is used to look at the
+ * raw bytes of an object - that is, when the target type is a character type
+ * or a pointer to a character type. Every other use reinterprets a value in a
+ * way the type system cannot check, and is reported here.</p>
+ */
+public final class ReinterpretCastChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "reinterpret_cast outside of byte-level reinterpretation");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ReinterpretCastChecker() {
+        super("reinterpret-cast", "reinterpret_cast outside byte-level reinterpretation",
+                REQUIRED, IASTCastExpression.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCastExpression cast)) return;
+        if (cast.getOperator() != ICPPASTCastExpression.op_reinterpret_cast) return;
+        IType target = targetType(cast);
+        if (target == null) return;
+        if (isByteLevel(target)) return;
+        flag(ctx, cast, "reinterpret_cast outside byte-level reinterpretation");
+    }
+
+    private static IType targetType(IASTCastExpression cast) {
+        try {
+            return cast.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * True when the type is a character type or a pointer to one, which is
+     * the shape a byte-level reinterpretation has.
+     */
+    private static boolean isByteLevel(IType type) {
+        IType resolved = resolve(type);
+        if (resolved == null) return false;
+        if (resolved instanceof org.eclipse.cdt.core.dom.ast.IBasicType basic) {
+            return isCharacterKind(basic);
+        }
+        if (resolved instanceof org.eclipse.cdt.core.dom.ast.IPointerType pointer) {
+            IType pointee = pointer.getType();
+            if (pointee instanceof org.eclipse.cdt.core.dom.ast.IBasicType basic) {
+                return isCharacterKind(basic);
             }
         }
+        return false;
+    }
+
+    private static boolean isCharacterKind(org.eclipse.cdt.core.dom.ast.IBasicType basic) {
+        org.eclipse.cdt.core.dom.ast.IBasicType.Kind kind = basic.getKind();
+        return kind == org.eclipse.cdt.core.dom.ast.IBasicType.Kind.eChar
+                || kind == org.eclipse.cdt.core.dom.ast.IBasicType.Kind.eChar8;
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

@@ -21,83 +21,57 @@
  */
 package org.fathom.style;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
-import org.eclipse.cdt.core.dom.ast.IASTDefaultStatement;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
-import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
-import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 
 /**
- * CWE-478: missing default case in a switch statement.
+ * Legacy entry point for the {@code missing-default-case} rule: a switch statement without a {@code default} label.
  *
- * <p>Walks every {@code IASTSwitchStatement} and checks whether
- * its body contains an {@code IASTDefaultStatement}. Switches
- * without a default branch silently fall through when no
- * case matches, which is a common source of bugs in
- * control-flow-heavy code (parsers, state machines, protocol
- * stacks).</p>
+ * <p>The rule itself lives in
+ * {@link org.fathom.style.checks.MissingDefaultCaseChecker} - that is the implementation the
+ * rule registry picks up, the one the rule catalogue lists and the one the
+ * corpus baseline measures. This class only keeps the old call shape alive,
+ * for a caller that holds a single rule and wants to run it over one
+ * translation unit.</p>
  *
- * <p>Excludes enums (where the C standard requires the
- * compiler to handle every value, so the missing-default
- * case is usually caught by the enum-exhaustiveness checker
- * in another pass).</p>
+ * <p>It deliberately does <em>not</em> implement
+ * {@link org.fathom.style.ast.AstChecker}: the registry scans the whole
+ * {@code org.fathom.style} tree, and a second implementation of the same
+ * rule would be registered under the same simple name and would report the
+ * same findings a second time.</p>
  */
-public final class MissingDefaultCaseChecker extends StyleChecker {
+public final class MissingDefaultCaseChecker {
 
-    public MissingDefaultCaseChecker() {
-        super("fathom:CWE-478", "Missing default case in switch");
+    /** The rule this facade delegates to. */
+    private final org.fathom.style.checks.MissingDefaultCaseChecker rule =
+            new org.fathom.style.checks.MissingDefaultCaseChecker();
+
+    /** The rule id the delegated rule reports under. */
+    public String ruleId() {
+        return rule.ruleId();
     }
 
-    @Override
-    public void check(IASTTranslationUnit tu, FindingReporter reporter) {
-        tu.accept(new ASTVisitor() {
-            {
-                shouldVisitStatements = true;
-            }
-            @Override
-            public int visit(IASTStatement stmt) {
-                if (!(stmt instanceof IASTSwitchStatement sw)) {
-                    return super.visit(stmt);
-                }
-                IASTStatement body = sw.getBody();
-                boolean hasDefault = bodyHasDefault(body);
-                if (hasDefault) return super.visit(sw);
-
-                String ctrl = safeName(sw.getControllerExpression());
-                reporter.report(new Finding(
-                        Finding.Kind.MISSING_DEFAULT_CASE,
-                        Finding.Severity.MEDIUM,
-                        "Switch on '" + ctrl
-                                + "' has no default branch (CWE-478).",
-                        /* function */ null,
-                        /* atInstruction */ null,
-                        DangerousFunctionChecker.locationOf(sw),
-                        /* counterexample */ null));
-                return super.visit(sw);
-            }
-        });
+    /**
+     * Run the rule over one translation unit.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @return the number of findings produced
+     */
+    public int check(IASTTranslationUnit tu, FindingReporter reporter) {
+        return rule.run(tu, reporter);
     }
 
-    private static boolean bodyHasDefault(IASTStatement body) {
-        if (body == null) return false;
-        if (body instanceof IASTDefaultStatement) return true;
-        if (body instanceof IASTCompoundStatement cs) {
-            for (IASTStatement s : cs.getStatements()) {
-                if (s instanceof IASTDefaultStatement) return true;
-            }
-        }
-        return false;
-    }
-
-    /** Best-effort textual render of the switch
-     *  controller expression. Used only for the message. */
-    private static String safeName(org.eclipse.cdt.core.dom.ast.IASTExpression e) {
-        if (e == null) return "<expr>";
-        String raw = e.getRawSignature();
-        return raw == null ? "<expr>" : raw;
+    /**
+     * Run the rule over one translation unit, with the source text.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @param source   the source text, or {@code null} when it is not available
+     * @return the number of findings produced
+     */
+    public int check(IASTTranslationUnit tu, FindingReporter reporter, String source) {
+        return rule.run(tu, reporter, source);
     }
 }

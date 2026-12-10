@@ -19,49 +19,76 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionDeclarator;
 
-        /**
-         * Content-derived rule id: "final-method-non-final".
-         *
-         * <p>Detects: final method on a non-final class.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class FinalMethodInNonFinalClassChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public FinalMethodInNonFinalClassChecker() {
-                super("final-method-non-final", "final method on a non-final class");
-            }
+/**
+ * Content-derived rule id: "final-method-non-final".
+ *
+ * <p>Detects: a member function marked {@code final} in a class that is not
+ * itself final.</p>
+ *
+ * <p>The {@code final} keyword on a method says "no class derived from this
+ * one may replace this method". It is a statement about the family of
+ * classes below this one, so it is only meaningful while the class can still
+ * be derived from. In a class that is final the method cannot be replaced
+ * anyway, and the keyword documents an intention that the class itself has
+ * already settled.</p>
+ *
+ * <p>The finding is placed on the class rather than on the method: what is
+ * inconsistent is the class, which asks for a guarantee that it has already
+ * taken away.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 13.3.1 asks for.</p>
+ */
+public final class FinalMethodInNonFinalClassChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "final method on a non-final class");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public FinalMethodInNonFinalClassChecker() {
+        super("final-method-non-final", "final method in a class that is not final",
+              REQUIRED, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFunctionDefinition fn) {
+            check(fn.getDeclarator(), ctx);
+            return;
         }
+        if (node instanceof IASTFunctionDeclarator declarator) {
+            // A member function that has a body is reported through its
+            // function definition, not twice.
+            if (declarator.getParent() instanceof IASTFunctionDefinition) return;
+            check(declarator, ctx);
+        }
+    }
+
+    /** Reports the class of a final method that sits in a class that is not final. */
+    private void check(IASTFunctionDeclarator declarator, StyleContext ctx) {
+        if (declarator == null) return;
+        if (!(declarator instanceof ICPPASTFunctionDeclarator cpp)) return;
+        if (!cpp.isFinal()) return;
+        IASTCompositeTypeSpecifier owner = enclosingType(declarator);
+        if (owner == null) return;
+        if (owner instanceof ICPPASTCompositeTypeSpecifier cppOwner && cppOwner.isFinal()) {
+            return;
+        }
+        flag(ctx, owner, "class declares a final method but the class itself is not final");
+    }
+
+    /** The class or struct the function belongs to. */
+    private static IASTCompositeTypeSpecifier enclosingType(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier spec) return spec;
+        }
+        return null;
+    }
+}

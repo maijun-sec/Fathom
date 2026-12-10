@@ -19,49 +19,55 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "nested-class".
-         *
-         * <p>Detects: class declared inside a class or function.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class NestedClassChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public NestedClassChecker() {
-                super("nested-class", "class declared inside a class or function");
-            }
+/**
+ * Content-derived rule id: "nested-class".
+ *
+ * <p>Detects: a class declared inside another class or inside a
+ * function.</p>
+ *
+ * <p>A nested class is part of the enclosing class's interface: it is
+ * declared, defined and used together with it, and its name is scoped to
+ * the enclosing class. A class declared inside a function is even worse -
+ * its type cannot be named from anywhere else, so it can only be used
+ * through the function's own interface.</p>
+ */
+public final class NestedClassChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "class declared inside a class or function");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public NestedClassChecker() {
+        super("nested-class", "class declared inside another class or a function",
+              REQUIRED, IASTCompositeTypeSpecifier.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCompositeTypeSpecifier spec)) return;
+        boolean inClass = false;
+        boolean inFunction = false;
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier) {
+                inClass = true;
+                break;
+            }
+            if (cur instanceof IASTFunctionDefinition
+                    || cur instanceof IASTCompoundStatement) {
+                inFunction = true;
+                break;
             }
         }
+        if (inClass) {
+            flag(ctx, node, "class declared inside another class");
+        } else if (inFunction) {
+            flag(ctx, node, "class declared inside a function");
+        }
+    }
+}

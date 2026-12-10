@@ -19,49 +19,35 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTFieldDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "bit-field".
-         *
-         * <p>Detects: bit-field (portable layout is implementation-defined).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class BitFieldChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public BitFieldChecker() {
-                super("bit-field", "bit-field (portable layout is implementation-defined)");
-            }
+/**
+ * Content-derived rule id: "bit-field".
+ *
+ * <p>Detects: a bit-field member.</p>
+ *
+ * <p>The layout of a bit-field - which bits it occupies, whether it shares
+ * a storage unit with its neighbours - is implementation-defined, so a
+ * structure that contains one has a layout that cannot be ported and cannot
+ * be written down in a file format without an explicit conversion.</p>
+ */
+public final class BitFieldChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "bit-field (portable layout is implementation-defined)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public BitFieldChecker() {
+        super("bit-field", "bit-field member",
+              REQUIRED, IASTFieldDeclarator.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFieldDeclarator declarator)) return;
+        if (declarator.getBitFieldSize() == null) return;
+        flag(ctx, node, "bit-field member");
+    }
+}

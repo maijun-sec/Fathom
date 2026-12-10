@@ -1,0 +1,877 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.style.checks;
+
+import static org.fathom.style.RuleTestSupport.count;
+import static org.fathom.style.RuleTestSupport.parseC;
+import static org.fathom.style.RuleTestSupport.run;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+
+import org.fathom.reporter.Finding;
+import org.fathom.style.ast.AstParser;
+import org.fathom.tac.ir.SourceLocation;
+
+/**
+ * Tests for the function rules.
+ *
+ * <p>Every rule gets a positive test - a snippet that must produce exactly
+ * the expected number of findings - and a negative test - a snippet that
+ * looks similar but must produce none.</p>
+ *
+ * <p>The rules that a MISRA C++:2023 example file covers are checked
+ * against that file as well. The example file marks the non-compliant
+ * instances with a "Non-compliant" comment and the compliant ones with a
+ * "Compliant" comment; no finding may land on a line that is marked
+ * compliant only.</p>
+ *
+ * <p>Four of the counts differ from the number of non-compliant instances
+ * of the example file, because the file exercises a construct that the rule
+ * does not detect. Each of those tests says why.</p>
+ */
+class FunctionRulesTest {
+
+    /** The directory that holds the MISRA C++:2023 example files. */
+    private static final Path EXAMPLES = Paths.get(
+            "D:\\work\\workspace\\idea\\engine\\Fathom",
+            "fathom-rules", "docs", "misra-cpp-2023", "testcases");
+
+    private static String example(String section) throws IOException {
+        return Files.readString(EXAMPLES.resolve(section + ".cpp"));
+    }
+
+    // ─────────────────────── recursion ───────────────────────
+
+    @Test
+    void noRecursion_flagsSelfCall() {
+        String src = """
+                int fact(int n) {
+                    if (n <= 1) { return 1; }
+                    return n * fact(n - 1);
+                }
+                """;
+        assertEquals(1, count(new NoRecursionChecker(), src));
+    }
+
+    @Test
+    void noRecursion_flagsMutualCall() {
+        String src = """
+                int ping(int);
+                int pong(int x) { return ping(x); }
+                int ping(int x) { return pong(x); }
+                """;
+        assertEquals(1, count(new NoRecursionChecker(), src));
+    }
+
+    @Test
+    void noRecursion_silentOnPlainCall() {
+        String src = """
+                int twice(int n) { return n * 2; }
+                """;
+        assertEquals(0, count(new NoRecursionChecker(), src));
+    }
+
+    @Test
+    void noRecursion_matchesMisraExample() throws IOException {
+        String src = example("8.2.10");
+        List<Finding> findings = run(new NoRecursionChecker(), src);
+        assertEquals(2, findings.size(),
+                "the file holds one direct and one mutual recursion ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── shadowing ───────────────────────
+
+    @Test
+    void parameterShadowing_flagsLocalThatHidesAParameter() {
+        String src = """
+                void f(int value) {
+                    int value = 1;
+                    (void)value;
+                }
+                """;
+        assertEquals(1, count(new ParameterShadowingChecker(), src));
+    }
+
+    @Test
+    void parameterShadowing_silentOnDistinctName() {
+        String src = """
+                void f(int value) {
+                    int other = value;
+                    (void)other;
+                }
+                """;
+        assertEquals(0, count(new ParameterShadowingChecker(), src));
+    }
+
+    @Test
+    void parameterShadowing_matchesMisraExample() throws IOException {
+        String src = example("6.4.1");
+        List<Finding> findings = run(new ParameterShadowingChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one declaration that hides an outer scope name ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── references to temporaries ───────────────────────
+
+    @Test
+    void nonConstRefToTemporary_flagsTemporaryPassedToNonConstReference() {
+        String src = """
+                struct S { int v; };
+                void takes(S& s);
+                void f() { takes(S()); }
+                """;
+        assertEquals(1, count(new NonConstRefToTemporaryChecker(), src));
+    }
+
+    @Test
+    void nonConstRefToTemporary_silentOnLvalueArgument() {
+        String src = """
+                struct S { int v; };
+                void takes(S& s);
+                void f(S s) { takes(s); }
+                """;
+        assertEquals(0, count(new NonConstRefToTemporaryChecker(), src));
+    }
+
+    @Test
+    void nonConstRefToTemporary_silentOnConstReferenceParameter() {
+        String src = """
+                struct S { int v; };
+                void takes(const S& s);
+                void f() { takes(S()); }
+                """;
+        assertEquals(0, count(new NonConstRefToTemporaryChecker(), src));
+    }
+
+    @Test
+    void nonConstRefToTemporary_flagsReferenceInitialisedWithATemporary() {
+        String src = """
+                void f() { int& r = 42; (void)r; }
+                """;
+        assertEquals(1, count(new NonConstRefToTemporaryChecker(), src));
+    }
+
+    @Test
+    void nonConstRefToTemporary_silentOnReferenceInitialisedWithALocal() {
+        String src = """
+                void f() { int local = 1; int& r = local; (void)r; }
+                """;
+        assertEquals(0, count(new NonConstRefToTemporaryChecker(), src));
+    }
+
+    // ─────────────────────── array parameters ───────────────────────
+
+    @Test
+    void arrayParameterStatic_flagsStaticInsideTheBrackets() {
+        String src = "void f(int a[static 10]);";
+        assertEquals(1, count(new ArrayParameterStaticChecker(), parseC(src)));
+    }
+
+    @Test
+    void arrayParameterStatic_silentOnPlainArrayParameter() {
+        String src = "void f(int a[10]);";
+        assertEquals(0, count(new ArrayParameterStaticChecker(), parseC(src)));
+    }
+
+    @Test
+    void arrayParameterSize_flagsArrayParameterWithoutSize() {
+        String src = "void f(int a[]);";
+        assertEquals(1, count(new ArrayParameterSizeChecker(), src));
+    }
+
+    @Test
+    void arrayParameterSize_silentOnArrayParameterWithSize() {
+        String src = "void f(int a[10]);";
+        assertEquals(0, count(new ArrayParameterSizeChecker(), src));
+    }
+
+    @Test
+    void arrayParameterSize_matchesMisraExample() throws IOException {
+        String src = example("11.3.1");
+        List<Finding> findings = run(new ArrayParameterSizeChecker(), src);
+        assertEquals(0, findings.size(),
+                "the file declares a local array variable, not an array "
+                        + "parameter, so this rule has nothing to report ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── discarded return value ───────────────────────
+
+    @Test
+    void returnValueUnused_flagsDiscardedResult() {
+        String src = """
+                int compute();
+                void f() { compute(); }
+                """;
+        assertEquals(1, count(new ReturnValueUnusedChecker(), src));
+    }
+
+    @Test
+    void returnValueUnused_silentOnCapturedResult() {
+        String src = """
+                int compute();
+                void f() { int v = compute(); (void)v; }
+                """;
+        assertEquals(0, count(new ReturnValueUnusedChecker(), src));
+    }
+
+    @Test
+    void returnValueUnused_silentOnCastToVoid() {
+        String src = """
+                int compute();
+                void f() { (void)compute(); }
+                """;
+        assertEquals(0, count(new ReturnValueUnusedChecker(), src));
+    }
+
+    @Test
+    void returnValueUnused_silentOnVoidCall() {
+        String src = """
+                void nothing();
+                void f() { nothing(); }
+                """;
+        assertEquals(0, count(new ReturnValueUnusedChecker(), src));
+    }
+
+    @Test
+    void returnValueUnused_matchesMisraExample() throws IOException {
+        String src = example("0.1.2");
+        List<Finding> findings = run(new ReturnValueUnusedChecker(), src);
+        assertEquals(2, findings.size(),
+                "the file discards two results ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── modified parameter ───────────────────────
+
+    @Test
+    void parameterModified_flagsAssignmentToAParameter() {
+        String src = """
+                void f(int x) { x = 1; }
+                """;
+        assertEquals(1, count(new ParameterModifiedChecker(), src));
+    }
+
+    @Test
+    void parameterModified_flagsIncrementOfAParameter() {
+        String src = """
+                void f(int x) { x++; }
+                """;
+        assertEquals(1, count(new ParameterModifiedChecker(), src));
+    }
+
+    @Test
+    void parameterModified_silentOnReadOfAParameter() {
+        String src = """
+                void f(int x) { int y = x; (void)y; }
+                """;
+        assertEquals(0, count(new ParameterModifiedChecker(), src));
+    }
+
+    // ─────────────────────── variadic arguments ───────────────────────
+
+    @Test
+    void variadicArgsUsed_flagsCallToAVariadicFunction() {
+        String src = """
+                extern void vaf(int n, ...);
+                void f() { vaf(1, 2); }
+                """;
+        assertEquals(1, count(new VariadicArgsUsedChecker(), src));
+    }
+
+    @Test
+    void variadicArgsUsed_silentOnCallToAFixedFunction() {
+        String src = """
+                extern void plain(int n);
+                void f() { plain(1); }
+                """;
+        assertEquals(0, count(new VariadicArgsUsedChecker(), src));
+    }
+
+    @Test
+    void variadicArgsUsed_matchesMisraExample() throws IOException {
+        String src = example("21.10.1");
+        List<Finding> findings = run(new VariadicArgsUsedChecker(), src);
+        assertEquals(0, findings.size(),
+                "the file uses the stdarg.h macros, and the variadic function it "
+                        + "declares is never called, so no variadic argument list "
+                        + "is used (" + markerCount(src) + " \"Non-compliant\" "
+                        + "markers, one of which is the section header) :: "
+                        + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── use before declaration ───────────────────────
+
+    @Test
+    void functionDeclaredAfterUse_flagsCallBeforeTheDeclaration() {
+        String src = """
+                void f() { g(); }
+                void g();
+                """;
+        assertEquals(1, count(new FunctionDeclaredAfterUseChecker(), src));
+    }
+
+    @Test
+    void functionDeclaredAfterUse_silentOnCallAfterTheDeclaration() {
+        String src = """
+                void g();
+                void f() { g(); }
+                """;
+        assertEquals(0, count(new FunctionDeclaredAfterUseChecker(), src));
+    }
+
+    // ─────────────────────── missing return ───────────────────────
+
+    @Test
+    void exitPathNoReturn_flagsPathThatFallsOffTheEnd() {
+        String src = """
+                int f(int x) {
+                    if (x < 0) { return -x; }
+                }
+                """;
+        assertEquals(1, count(new ExitPathNoReturnChecker(), src));
+    }
+
+    @Test
+    void exitPathNoReturn_silentOnBothBranchesReturning() {
+        String src = """
+                int f(int x) {
+                    if (x < 0) { return -x; } else { return x; }
+                }
+                """;
+        assertEquals(0, count(new ExitPathNoReturnChecker(), src));
+    }
+
+    @Test
+    void exitPathNoReturn_silentOnVoidFunction() {
+        String src = """
+                void f(int x) {
+                    if (x < 0) { return; }
+                }
+                """;
+        assertEquals(0, count(new ExitPathNoReturnChecker(), src));
+    }
+
+    @Test
+    void exitPathNoReturn_silentOnConstructor() {
+        String src = """
+                struct S {
+                    S(int x) { (void)x; }
+                };
+                """;
+        assertEquals(0, count(new ExitPathNoReturnChecker(), src));
+    }
+
+    @Test
+    void exitPathNoReturn_matchesMisraExample() throws IOException {
+        String src = example("9.6.5");
+        List<Finding> findings = run(new ExitPathNoReturnChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one function that misses a return ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── empty body ───────────────────────
+
+    @Test
+    void emptyFunctionBody_flagsEmptyBody() {
+        String src = """
+                void f() { }
+                """;
+        assertEquals(1, count(new EmptyFunctionBodyChecker(), src));
+    }
+
+    @Test
+    void emptyFunctionBody_silentOnBodyWithAStatement() {
+        String src = """
+                void f() { int x = 1; (void)x; }
+                """;
+        assertEquals(0, count(new EmptyFunctionBodyChecker(), src));
+    }
+
+    @Test
+    void emptyFunctionBody_silentOnEmptyConstructor() {
+        String src = """
+                struct S {
+                    S() { }
+                    int v;
+                };
+                """;
+        assertEquals(0, count(new EmptyFunctionBodyChecker(), src));
+    }
+
+    // ─────────────────────── unused function ───────────────────────
+
+    @Test
+    void unusedFunction_flagsStaticFunctionThatIsNeverCalled() {
+        String src = """
+                static void helper() { }
+                """;
+        assertEquals(1, count(new UnusedFunctionChecker(), src));
+    }
+
+    @Test
+    void unusedFunction_silentOnStaticFunctionThatIsCalled() {
+        String src = """
+                static void helper() { }
+                void caller() { helper(); }
+                """;
+        assertEquals(0, count(new UnusedFunctionChecker(), src));
+    }
+
+    @Test
+    void unusedFunction_matchesMisraExample() throws IOException {
+        String src = example("0.2.4");
+        List<Finding> findings = run(new UnusedFunctionChecker(), src);
+        assertEquals(0, findings.size(),
+                "the only static function of the file is called, and the helper "
+                        + "that is never called lives in an anonymous namespace "
+                        + "rather than behind the static keyword, so this rule "
+                        + "has nothing to report (" + markerCount(src) + " "
+                        + "\"Non-compliant\" markers, one of which is the section "
+                        + "header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── unused parameter ───────────────────────
+
+    @Test
+    void unusedParameter_flagsParameterThatIsNeverUsed() {
+        String src = """
+                int f(int a, int b) { return b + 1; }
+                """;
+        assertEquals(1, count(new UnusedParameterChecker(), src));
+    }
+
+    @Test
+    void unusedParameter_silentOnParametersThatAreUsed() {
+        String src = """
+                int f(int a, int b) { return a + b; }
+                """;
+        assertEquals(0, count(new UnusedParameterChecker(), src));
+    }
+
+    @Test
+    void unusedParameter_matchesMisraExample() throws IOException {
+        String src = example("0.2.2");
+        List<Finding> findings = run(new UnusedParameterChecker(), src);
+        assertEquals(2, findings.size(),
+                "the file holds two unused parameters ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── long parameter list ───────────────────────
+
+    @Test
+    void functionTooManyParams_flagsLongParameterList() {
+        String src = """
+                void f(int a, int b, int c, int d, int e, int g) { }
+                """;
+        assertEquals(1, count(new FunctionTooManyParamsChecker(), src));
+    }
+
+    @Test
+    void functionTooManyParams_silentOnShortParameterList() {
+        String src = """
+                void f(int a, int b, int c, int d, int e) { }
+                """;
+        assertEquals(0, count(new FunctionTooManyParamsChecker(), src));
+    }
+
+    // ─────────────────────── definition in a header ───────────────────────
+
+    @Test
+    void functionDefinedInHeader_flagsNonInlineDefinitionInAHeader() {
+        String src = """
+                int f() { return 1; }
+                """;
+        IASTTranslationUnit tu = AstParser.parse(src, true, List.of(), "widget.h");
+        assertEquals(1, count(new FunctionDefinedInHeaderChecker(), tu));
+    }
+
+    @Test
+    void functionDefinedInHeader_silentOnInlineDefinitionInAHeader() {
+        String src = """
+                inline int f() { return 1; }
+                """;
+        IASTTranslationUnit tu = AstParser.parse(src, true, List.of(), "widget.h");
+        assertEquals(0, count(new FunctionDefinedInHeaderChecker(), tu));
+    }
+
+    @Test
+    void functionDefinedInHeader_silentOnDefinitionInASourceFile() {
+        String src = """
+                int f() { return 1; }
+                """;
+        IASTTranslationUnit tu = AstParser.parse(src, true, List.of(), "widget.cpp");
+        assertEquals(0, count(new FunctionDefinedInHeaderChecker(), tu));
+    }
+
+    @Test
+    void functionDefinedInHeader_matchesMisraExample() throws IOException {
+        String src = example("6.2.4");
+        List<Finding> findings = run(new FunctionDefinedInHeaderChecker(), src);
+        assertEquals(0, findings.size(),
+                "the example file stands in for a header, but it is a .cpp file, "
+                        + "so this rule - which looks at the file name - has "
+                        + "nothing to report (" + markerCount(src) + " "
+                        + "\"Non-compliant\" markers, one of which is the section "
+                        + "header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── return type mismatch ───────────────────────
+
+    @Test
+    void inconsistentReturnType_flagsValueOfTheWrongType() {
+        String src = """
+                struct S { int v; };
+                int f() { return S(); }
+                """;
+        assertEquals(1, count(new InconsistentReturnTypeChecker(), src));
+    }
+
+    @Test
+    void inconsistentReturnType_silentOnMatchingType() {
+        String src = """
+                struct S { int v; };
+                S f() { return S(); }
+                """;
+        assertEquals(0, count(new InconsistentReturnTypeChecker(), src));
+    }
+
+    @Test
+    void inconsistentReturnType_matchesMisraExample() throws IOException {
+        String src = example("9.6.5");
+        List<Finding> findings = run(new InconsistentReturnTypeChecker(), src);
+        assertEquals(0, findings.size(),
+                "the non-compliant instance of the file is a missing return, "
+                        + "which the exit-path rule reports, not a value of the "
+                        + "wrong type (" + markerCount(src) + " \"Non-compliant\" "
+                        + "markers, one of which is the section header) :: "
+                        + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── wrong number of arguments ───────────────────────
+
+    @Test
+    void incorrectNumberOfArguments_flagsTooFewArguments() {
+        String src = """
+                void f(int a);
+                void caller() { f(); }
+                """;
+        assertEquals(1, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_flagsTooManyArguments() {
+        String src = """
+                void f(int a);
+                void caller() { f(1, 2); }
+                """;
+        assertEquals(1, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_silentOnMatchingArgumentCount() {
+        String src = """
+                void f(int a);
+                void caller() { f(1); }
+                """;
+        assertEquals(0, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_matchesMisraExample() throws IOException {
+        String src = example("8.2.11");
+        List<Finding> findings = run(new IncorrectNumberOfArgumentsChecker(), src);
+        assertEquals(0, findings.size(),
+                "the file calls a variadic function, and the number of arguments "
+                        + "of such a call is not constrained by the declaration ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── argument type mismatch ───────────────────────
+
+    @Test
+    void variableAsArgument_flagsClassPassedToAVariadicParameter() {
+        String src = """
+                struct S { int x; };
+                extern void vaf(int n, ...);
+                void f(S s) { vaf(1, s); }
+                """;
+        assertEquals(1, count(new VariableAsArgumentChecker(), src));
+    }
+
+    @Test
+    void variableAsArgument_silentOnBuiltInPassedToAVariadicParameter() {
+        String src = """
+                extern void vaf(int n, ...);
+                void f(int x, double d) { vaf(2, x, d); }
+                """;
+        assertEquals(0, count(new VariableAsArgumentChecker(), src));
+    }
+
+    @Test
+    void variableAsArgument_matchesMisraExample() throws IOException {
+        String src = example("8.2.11");
+        List<Finding> findings = run(new VariableAsArgumentChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file passes a class type to a variadic parameter ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── local reference ───────────────────────
+
+    @Test
+    void returnLocalReference_flagsReferenceToALocal() {
+        String src = """
+                int& f() {
+                    int x = 42;
+                    return x;
+                }
+                """;
+        assertEquals(1, count(new ReturnLocalReferenceChecker(), src));
+    }
+
+    @Test
+    void returnLocalReference_silentOnReferenceToAStatic() {
+        String src = """
+                static int persistent = 0;
+                int& f() { return persistent; }
+                """;
+        assertEquals(0, count(new ReturnLocalReferenceChecker(), src));
+    }
+
+    @Test
+    void returnLocalReference_silentOnReferenceToAParameter() {
+        String src = """
+                int& f(int& in) { return in; }
+                """;
+        assertEquals(0, count(new ReturnLocalReferenceChecker(), src));
+    }
+
+    @Test
+    void returnLocalReference_matchesMisraExample() throws IOException {
+        String src = example("6.8.2");
+        List<Finding> findings = run(new ReturnLocalReferenceChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant instance for this rule - the "
+                        + "reference to a local - and one for the pointer rule ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── local pointer ───────────────────────
+
+    @Test
+    void returnLocalPointer_flagsPointerToALocal() {
+        String src = """
+                int* f() {
+                    int y = 1;
+                    return &y;
+                }
+                """;
+        assertEquals(1, count(new ReturnLocalPointerChecker(), src));
+    }
+
+    @Test
+    void returnLocalPointer_silentOnPointerToAStatic() {
+        String src = """
+                static int persistent = 0;
+                int* f() { return &persistent; }
+                """;
+        assertEquals(0, count(new ReturnLocalPointerChecker(), src));
+    }
+
+    @Test
+    void returnLocalPointer_matchesMisraExample() throws IOException {
+        String src = example("6.8.2");
+        List<Finding> findings = run(new ReturnLocalPointerChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant instance for this rule - the "
+                        + "pointer to a local - and one for the reference rule ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── address of a local stored for longer ───────────────────────
+
+    @Test
+    void initializerLocalReference_flagsAddressStoredInAFileScopeVariable() {
+        String src = """
+                int* g_long_lived = nullptr;
+                void f() {
+                    int local = 42;
+                    g_long_lived = &local;
+                }
+                """;
+        assertEquals(1, count(new InitializerLocalReferenceChecker(), src));
+    }
+
+    @Test
+    void initializerLocalReference_silentOnPointerThatStaysLocal() {
+        String src = """
+                int* g_long_lived = nullptr;
+                void f() {
+                    int local = 42;
+                    int* p = &local;
+                    (void)p;
+                }
+                """;
+        assertEquals(0, count(new InitializerLocalReferenceChecker(), src));
+    }
+
+    @Test
+    void initializerLocalReference_silentOnValueStoredInAFileScopeVariable() {
+        String src = """
+                int shared = 0;
+                void f() {
+                    int local = 42;
+                    shared = local;
+                }
+                """;
+        assertEquals(0, count(new InitializerLocalReferenceChecker(), src));
+    }
+
+    @Test
+    void initializerLocalReference_matchesMisraExample() throws IOException {
+        String src = example("6.8.3");
+        List<Finding> findings = run(new InitializerLocalReferenceChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file stores the address of a local in a file scope variable ("
+                        + markerCount(src) + " \"Non-compliant\" markers, one of "
+                        + "which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── dynamic exception specification ───────────────────────
+
+    @Test
+    void dynamicExceptionSpec_flagsThrowSpecification() {
+        String src = """
+                void f() throw(int);
+                """;
+        assertEquals(1, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_flagsThrowSpecificationOnADefinition() {
+        String src = """
+                void f() throw(int) { }
+                """;
+        assertEquals(1, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_silentOnNoexcept() {
+        String src = """
+                void f() noexcept;
+                """;
+        assertEquals(0, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_matchesMisraExample() throws IOException {
+        String src = example("18.4.1");
+        List<Finding> findings = run(new DynamicExceptionSpecChecker(), src);
+        assertEquals(0, findings.size(),
+                "the file holds a function that is not marked noexcept, not a "
+                        + "dynamic exception specification (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the section "
+                        + "header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── helpers ───────────────────────
+
+    /** The number of "Non-compliant" markers in a source. */
+    private static int markerCount(String source) {
+        int count = 0;
+        for (String line : source.split("\n", -1)) {
+            if (line.contains("Non-compliant")) count++;
+        }
+        return count;
+    }
+
+    /**
+     * Assert that no finding landed on a line that the example file marks
+     * as compliant.
+     */
+    private static void assertNoFindingOnCompliantLine(List<Finding> findings, String source) {
+        String[] lines = source.split("\n", -1);
+        for (Finding finding : findings) {
+            SourceLocation location = finding.location();
+            assertNotNull(location, "finding without a location: " + finding);
+            int line = location.startLine();
+            String text = line >= 1 && line <= lines.length ? lines[line - 1] : "";
+            boolean nonCompliant = text.contains("Non-compliant");
+            boolean compliant = text.contains("Compliant");
+            if (compliant && !nonCompliant) {
+                throw new AssertionError("finding on a compliant-only line " + line
+                        + ": " + text.trim() + " :: " + finding.message());
+            }
+        }
+    }
+
+    /** The messages of the findings, for a failure message. */
+    private static String messages(List<Finding> findings) {
+        StringBuilder sb = new StringBuilder();
+        for (Finding finding : findings) {
+            sb.append('[').append(finding.message()).append("] ");
+        }
+        return sb.toString().trim();
+    }
+}

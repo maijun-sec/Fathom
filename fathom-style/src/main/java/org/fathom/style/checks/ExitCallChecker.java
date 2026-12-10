@@ -19,49 +19,40 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "exit-call".
-         *
-         * <p>Detects: call to std::exit / exit.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ExitCallChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ExitCallChecker() {
-                super("exit-call", "call to std::exit / exit");
-            }
+/**
+ * Content-derived rule id: "exit-call".
+ *
+ * <p>Detects: a call to the program-terminating function {@code exit}
+ * ({@code exit}, {@code std::exit} or {@code ::exit}).</p>
+ *
+ * <p>Covered by MISRA C++:2023 rule 18.5.2 (Advisory): a program-terminating
+ * function ends the process without unwinding the stack, so the destructors
+ * of the live objects never run.</p>
+ *
+ * <p>The predicate is the callee's name, so a member function called
+ * {@code exit} on some object of the program is not reported: only a call to
+ * a free function of that name is.</p>
+ */
+public final class ExitCallChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "call to std::exit / exit");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ExitCallChecker() {
+        super("exit-call", "call to exit / std::exit",
+              ADVISORY, IASTFunctionCallExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        if (!LibraryRuleSupport.calls(call, "exit")) return;
+        flag(ctx, call, "call to exit(): the program terminates without "
+                + "unwinding the stack");
+    }
+}

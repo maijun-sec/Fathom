@@ -19,49 +19,37 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTEnumerationSpecifier;
 
-        /**
-         * Content-derived rule id: "enum-forward-declaration".
-         *
-         * <p>Detects: enum forward declaration without an explicit underlying type.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class EnumForwardDeclarationChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public EnumForwardDeclarationChecker() {
-                super("enum-forward-declaration", "enum forward declaration without an explicit underlying type");
-            }
+/**
+ * Content-derived rule id: "enum-forward-declaration".
+ *
+ * <p>Detects: an opaque enumeration declaration.</p>
+ *
+ * <p>An opaque enumeration declaration - {@code enum E : int;} - names an
+ * enumeration without defining it. It exists so that two headers can refer
+ * to the same enumeration, but it splits the type over two places, and the
+ * definition and the declaration can drift apart.</p>
+ */
+public final class EnumForwardDeclarationChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "enum forward declaration without an explicit underlying type");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public EnumForwardDeclarationChecker() {
+        super("enum-forward-declaration", "opaque enum declaration",
+              REQUIRED, IASTEnumerationSpecifier.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTEnumerationSpecifier spec)) return;
+        if (!(spec instanceof ICPPASTEnumerationSpecifier cpp)) return;
+        if (!cpp.isOpaque()) return;
+        flag(ctx, node, "opaque enum declaration");
+    }
+}

@@ -19,54 +19,60 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "floating-suffix-mixing".
-         *
-         * <p>Detects: floating literal mixes f/F and l/L suffixes.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class FloatingSuffixMixingChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public FloatingSuffixMixingChecker() {
-                super("floating-suffix-mixing", "floating literal mixes f/F and l/L suffixes");
-            }
+/**
+ * Content-derived rule id: "floating-suffix-mixing".
+ *
+ * <p>Detects: a floating constant whose suffix mixes the {@code f} and the
+ * {@code l} suffix, for example {@code 1.5lf}.</p>
+ *
+ * <p>{@code f} selects the {@code float} type and {@code l} the
+ * {@code long double} type; the two cannot be combined, so such a literal
+ * is either rejected by the compiler or means something the author did not
+ * intend.</p>
+ */
+public final class FloatingSuffixMixingChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTLiteralExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTLiteralExpression lit = (IASTLiteralExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, lit, "floating literal mixes f/F and l/L suffixes");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public FloatingSuffixMixingChecker() {
+        super("floating-suffix-mixing", "floating constant with a mixed f and l suffix",
+              REQUIRED, IASTLiteralExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTLiteralExpression lit)) return;
+        if (lit.getKind() != IASTLiteralExpression.lk_float_constant) return;
+        String raw = lit.getRawSignature();
+        if (raw == null) return;
+        String suffix = suffix(raw);
+        boolean floatSuffix = suffix.indexOf('f') >= 0 || suffix.indexOf('F') >= 0;
+        boolean longSuffix = suffix.indexOf('l') >= 0 || suffix.indexOf('L') >= 0;
+        if (!floatSuffix || !longSuffix) return;
+        flag(ctx, lit, "mixed floating suffix: " + raw);
+    }
+
+    /**
+     * The suffix of a floating literal: the trailing {@code f}, {@code F},
+     * {@code l}, {@code L}.
+     *
+     * <p>No other character can end a floating literal, so the exponent of
+     * {@code 1.5e3} is not mistaken for a suffix.</p>
+     */
+    private static String suffix(String raw) {
+        int end = raw.length();
+        int start = end;
+        while (start > 0 && isSuffixCharacter(raw.charAt(start - 1))) start--;
+        return raw.substring(start, end);
+    }
+
+    private static boolean isSuffixCharacter(char c) {
+        return c == 'f' || c == 'F' || c == 'l' || c == 'L';
+    }
+}

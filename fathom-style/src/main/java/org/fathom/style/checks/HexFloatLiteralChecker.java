@@ -19,54 +19,38 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "hex-float-literal".
-         *
-         * <p>Detects: hexadecimal floating-point literal.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class HexFloatLiteralChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public HexFloatLiteralChecker() {
-                super("hex-float-literal", "hexadecimal floating-point literal");
-            }
+/**
+ * Content-derived rule id: "hex-float-literal".
+ *
+ * <p>Detects: a floating constant written in hexadecimal, for example
+ * {@code 0x1p3}.</p>
+ *
+ * <p>A hexadecimal floating constant is rare and hard to read; it is
+ * usually a bit pattern that was meant to be written in decimal or in a
+ * comment that explains what the bits stand for.</p>
+ */
+public final class HexFloatLiteralChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTLiteralExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTLiteralExpression lit = (IASTLiteralExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, lit, "hexadecimal floating-point literal");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public HexFloatLiteralChecker() {
+        super("hex-float-literal", "hexadecimal floating constant",
+              REQUIRED, IASTLiteralExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTLiteralExpression lit)) return;
+        if (lit.getKind() != IASTLiteralExpression.lk_float_constant) return;
+        String raw = lit.getRawSignature();
+        if (raw == null || raw.length() < 2) return;
+        if (!raw.startsWith("0x") && !raw.startsWith("0X")) return;
+        flag(ctx, lit, "hexadecimal floating constant: " + raw);
+    }
+}

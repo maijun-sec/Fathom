@@ -19,49 +19,44 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTEnumerationSpecifier;
 
-        /**
-         * Content-derived rule id: "unscoped-enum".
-         *
-         * <p>Detects: unscoped enum (use enum class instead).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UnscopedEnumChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public UnscopedEnumChecker() {
-                super("unscoped-enum", "unscoped enum (use enum class instead)");
-            }
+/**
+ * Content-derived rule id: "unscoped-enum".
+ *
+ * <p>Detects: an enumeration without an explicit fixed underlying type.</p>
+ *
+ * <p>Without a fixed underlying type the size and the signedness of the
+ * enumeration are chosen by the implementation, so the same source can
+ * produce a different layout on another compiler. Writing the underlying
+ * type down makes the layout part of the declaration.</p>
+ *
+ * <p>A scoped enumeration is not reported: its enumerators are already
+ * confined to the enumeration, which is what the rule is about. A C
+ * enumeration is always reported, because C has no way to write a fixed
+ * underlying type down.</p>
+ */
+public final class UnscopedEnumChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "unscoped enum (use enum class instead)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public UnscopedEnumChecker() {
+        super("unscoped-enum", "enum without a fixed underlying type",
+              REQUIRED, IASTEnumerationSpecifier.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTEnumerationSpecifier spec)) return;
+        if (spec instanceof ICPPASTEnumerationSpecifier cpp) {
+            if (cpp.isScoped()) return;
+            if (cpp.getBaseType() != null) return;
         }
+        flag(ctx, node, "enum without an explicit fixed underlying type");
+    }
+}

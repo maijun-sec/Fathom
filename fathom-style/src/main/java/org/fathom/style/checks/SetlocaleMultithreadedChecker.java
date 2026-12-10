@@ -19,49 +19,39 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "setlocale-multithreaded".
-         *
-         * <p>Detects: setlocale called in a multi-threaded program.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class SetlocaleMultithreadedChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public SetlocaleMultithreadedChecker() {
-                super("setlocale-multithreaded", "setlocale called in a multi-threaded program");
-            }
+/**
+ * Content-derived rule id: "setlocale-multithreaded".
+ *
+ * <p>Detects: a call to {@code setlocale} ({@code setlocale} or
+ * {@code std::setlocale}).</p>
+ *
+ * <p>Covered by MISRA C++:2023 rule 25.5.1 (Required): the function changes
+ * a locale that belongs to the whole process, so a program that runs more
+ * than one thread changes the locale under the other threads.</p>
+ *
+ * <p>The predicate is the callee's name, so a member function called
+ * {@code setlocale} on some object of the program is not reported.</p>
+ */
+public final class SetlocaleMultithreadedChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "setlocale called in a multi-threaded program");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public SetlocaleMultithreadedChecker() {
+        super("setlocale-multithreaded", "call to setlocale / std::setlocale",
+              REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        if (!LibraryRuleSupport.calls(call, "setlocale")) return;
+        flag(ctx, call, "call to setlocale(): the locale belongs to the whole "
+                + "process and is not thread safe");
+    }
+}

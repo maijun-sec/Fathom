@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.style.checks;
+
+import org.eclipse.cdt.core.dom.ast.IASTComment;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
+
+/**
+ * Content-derived rule id: "line-splice-in-comment".
+ *
+ * <p>Detects: a line splice inside a line comment, that is a backslash at
+ * the end of a line that continues a line comment onto the next line.</p>
+ *
+ * <p>The splice happens before the comment is removed, so the next line
+ * is part of the comment as well. The code that follows is commented out
+ * without the reader seeing it.</p>
+ *
+ * <p>Comments are not part of the AST tree, so the rule reads them from
+ * the translation unit when it is visited.</p>
+ */
+public final class LineSpliceInCommentChecker extends AbstractStyleCheck {
+
+    public LineSpliceInCommentChecker() {
+        super("line-splice-in-comment", "line splicing inside a line comment",
+              REQUIRED, IASTNode.class);
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTTranslationUnit unit)) return;
+        IASTComment[] comments = unit.getComments();
+        if (comments == null) return;
+        for (IASTComment comment : comments) {
+            if (comment == null || comment.isBlockComment()) continue;
+            if (!hasSplice(new String(comment.getComment()))) continue;
+            flag(ctx, comment, "line splicing inside a line comment");
+        }
+    }
+
+    /** Whether the text holds a backslash that ends a line. */
+    private static boolean hasSplice(String text) {
+        for (int i = 0; i + 1 < text.length(); i++) {
+            if (text.charAt(i) != '\\') continue;
+            char next = text.charAt(i + 1);
+            if (next == '\n' || next == '\r') return true;
+        }
+        return false;
+    }
+}

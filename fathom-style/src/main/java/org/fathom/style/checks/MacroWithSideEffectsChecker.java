@@ -19,35 +19,150 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import java.util.Set;
 
-            /**
-             * Content-derived rule id: "macro-with-side-effects".
-             *
-             * <p>Detects: #define with side effects (e.g. MAX(a++, b)).</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class MacroWithSideEffectsChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorFunctionStyleMacroDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorObjectStyleMacroDefinition;
 
-                public MacroWithSideEffectsChecker() {
-                    super("macro-with-side-effects", "#define with side effects (e.g. MAX(a++, b))");
-                }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "#define with side effects (e.g. MAX(a++, b))");
-}
+/**
+ * Content-derived rule id: "macro-with-side-effects".
+ *
+ * <p>Detects: an object-like macro whose body has a side effect - a call,
+ * an assignment or an increment in the replacement list.</p>
+ *
+ * <p>The body of an object-like macro is pasted wherever the macro is
+ * named, and the name says nothing about what the paste does. A macro
+ * whose body calls a function or writes a variable therefore hides an
+ * effect in what the reader reads as a constant.</p>
+ */
+public final class MacroWithSideEffectsChecker extends AbstractStyleCheck {
+
+    /** The keywords that look like a call but do not have one. */
+    private static final Set<String> NOT_A_CALL = Set.of(
+            "sizeof", "alignof", "decltype", "typeid", "new", "delete",
+            "throw", "static_cast", "dynamic_cast", "const_cast",
+            "reinterpret_cast", "if", "else", "for", "while", "do", "switch",
+            "return", "case", "default", "break", "continue", "goto", "defined");
+
+    public MacroWithSideEffectsChecker() {
+        super("macro-with-side-effects",
+              "object-like macro whose body has a side effect",
+              REQUIRED, IASTPreprocessorObjectStyleMacroDefinition.class);
     }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorObjectStyleMacroDefinition macro)) return;
+        // The parser's class for a function-like macro extends the class
+        // for an object-like one, so the node reaches this rule as well.
+        // Only the object-like macros belong here.
+        if (node instanceof IASTPreprocessorFunctionStyleMacroDefinition) return;
+        String body = bodyOf(macro);
+        if (body.isBlank()) return;
+        String text = bodyWithoutLiterals(body);
+        if (hasCall(text, Set.of())) {
+            flag(ctx, node, "object-like macro with a side effect (a call): "
+                    + macro.getName());
+            return;
+        }
+        if (hasAssignment(text)) {
+            flag(ctx, node, "object-like macro with a side effect (an "
+                    + "assignment): " + macro.getName());
+        }
+    }
+
+    /** The replacement list of the macro. */
+    private static String bodyOf(IASTPreprocessorObjectStyleMacroDefinition macro) {
+        try {
+            String expansion = macro.getExpansion();
+            return expansion == null ? "" : expansion;
+        } catch (RuntimeException ex) {
+            return "";
+        }
+    }
+
+    /**
+     * The body with the string and character literals blanked out.
+     *
+     * <p>The literals are replaced by spaces of the same length, so the
+     * positions of the remaining text do not change.</p>
+     */
+    private static String bodyWithoutLiterals(String body) {
+        char[] out = body.toCharArray();
+        int i = 0;
+        int n = out.length;
+        while (i < n) {
+            char c = out[i];
+            if (c != '"' && c != '\'') {
+                i++;
+                continue;
             }
+            char quote = c;
+            out[i] = ' ';
+            i++;
+            while (i < n) {
+                char d = out[i];
+                if (d == '\\' && i + 1 < n) {
+                    out[i] = ' ';
+                    out[i + 1] = ' ';
+                    i += 2;
+                    continue;
+                }
+                out[i] = ' ';
+                i++;
+                if (d == quote) break;
+            }
+        }
+        return new String(out);
+    }
+
+    /** Whether the body calls a function. */
+    private static boolean hasCall(String body, Set<String> excluded) {
+        int i = 0;
+        int n = body.length();
+        while (i < n) {
+            char c = body.charAt(i);
+            if (!Character.isLetter(c) && c != '_') {
+                i++;
+                continue;
+            }
+            int start = i;
+            while (i < n && (Character.isLetterOrDigit(body.charAt(i))
+                    || body.charAt(i) == '_')) {
+                i++;
+            }
+            String word = body.substring(start, i);
+            if (excluded.contains(word) || NOT_A_CALL.contains(word)) continue;
+            int j = i;
+            while (j < n && Character.isWhitespace(body.charAt(j))) j++;
+            if (j < n && body.charAt(j) == '(') return true;
+        }
+        return false;
+    }
+
+    /** Whether the body assigns or increments. */
+    private static boolean hasAssignment(String body) {
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (c == '+' || c == '-') {
+                if (i + 1 < body.length() && body.charAt(i + 1) == c) return true;
+                continue;
+            }
+            if (c != '=') continue;
+            char previous = i > 0 ? body.charAt(i - 1) : ' ';
+            char next = i + 1 < body.length() ? body.charAt(i + 1) : ' ';
+            if (previous == '=' || previous == '!' || previous == '<' || previous == '>') {
+                continue;
+            }
+            if (next == '=') continue;
+            return true;
+        }
+        return false;
+    }
+}

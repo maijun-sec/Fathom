@@ -27,49 +27,49 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Curated lists of dangerous and obsolete C / C++ library
- * function names. The data lives in code (not a properties
- * file) so it survives even when the test classpath doesn't
- * include the resources directory.
+ * The catalogue of function names the module's rules care about.
  *
- * <p>The lists are deliberately conservative — a function is
- * listed only when its replacement is universally available
- * and the safety win is unambiguous (buffer overrun, format
- * string, race condition, etc.). Functions that are
- * context-dependent (e.g. {@code fopen} is only safe when the
- * result is null-checked) are NOT listed here; they are caught
- * by {@link UncheckedMallocChecker} (a sibling style check
- * for CWE-690).</p>
+ * <p>The lists live with the rules that own them: the
+ * {@code dangerous-function} rule decides which callee names it reports and
+ * the {@code obsolete-function} rule decides which withdrawn names it
+ * reports. This class reads them from there instead of keeping a second
+ * copy that could drift away from the rules.</p>
+ *
+ * <p>The data lives in code (not a properties file) so it survives even when
+ * the test classpath doesn't include the resources directory.</p>
  */
 public final class FunctionNames {
 
     private FunctionNames() {}
 
     /**
-     * CWE-676: function names whose use is inherently
-     * dangerous because they cannot be made safe in portable
-     * code. Names match the {@code dangerous.functions}
-     * family in {@code sink-families.properties} so the
-     * existing data-flow checkers agree.
+     * The callee names the {@code dangerous-function} rule reports.
+     *
+     * <p>A function is listed only when its replacement is universally
+     * available and the safety win is unambiguous (buffer overrun, format
+     * string, race condition, etc.). Functions that are context-dependent
+     * (e.g. {@code fopen} is only safe when the result is null-checked) are
+     * not listed here.</p>
      */
-    public static final Set<String> DANGEROUS = unmod(
-            "gets", "strcpy", "strcat", "sprintf", "vsprintf",
-            "scanf", "vscanf", "strlen", "wcscpy", "wcscat", "alloca");
+    public static final Set<String> DANGEROUS =
+            org.fathom.style.checks.DangerousFunctionChecker.DANGEROUS;
 
     /**
-     * CWE-477: function names that have been deprecated or
-     * removed from modern C / POSIX. The replacement is
-     * universally available and at least as fast.
+     * The names the {@code obsolete-function} rule reports.
+     *
+     * <p>These have been deprecated or removed from modern C / C++; the
+     * replacement is universally available.</p>
      */
-    public static final Set<String> OBSOLETE = unmod(
-            "bcopy", "bzero");
+    public static final Set<String> OBSOLETE =
+            org.fathom.style.checks.ObsoleteFunctionChecker.OBSOLETE_CALLS;
 
     /**
-     * CWE-835: function names whose identifier is so common
-     * in an infinite-loop context that we treat them as
-     * "loop-marker" names. Used by
-     * {@link InfiniteLoopChecker} to detect
-     * {@code for(;;)} / {@code while(1)} patterns.
+     * Legacy data: identifiers that mark an intentional endless loop.
+     *
+     * <p>No rule reads this list: the {@code infinite-loop} rule works on
+     * the shape of the loop rather than on the name of a function. The
+     * constant is kept because it is part of this class's published
+     * surface.</p>
      */
     public static final Set<String> LOOP_MARKERS = unmod(
             "loop_forever", "infinite_loop", "spin_loop");

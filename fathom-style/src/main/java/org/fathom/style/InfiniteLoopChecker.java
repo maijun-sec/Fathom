@@ -21,175 +21,57 @@
  */
 package org.fathom.style;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
-import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
-import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
-import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTForStatement;
-import org.eclipse.cdt.core.dom.ast.IASTIfStatement;
-import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
-import org.eclipse.cdt.core.dom.ast.IASTNullStatement;
-import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
-import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
 
-import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 
 /**
- * CWE-835: infinite loop.
+ * Legacy entry point for the {@code infinite-loop} rule: a loop whose body holds no way out.
  *
- * <p>Detects three patterns:</p>
- * <ol>
- *   <li>{@code for (;;)} / {@code for (; 1;)} /
- *       {@code for (; true;)} — the C / C++ idiom for an
- *       infinite loop. Flagged when the body has no
- *       {@code break} or {@code return} that can break out of
- *       the loop.</li>
- *   <li>{@code while (1)} / {@code while (true)} / {@code while (0 == 0)}
- *       — same check, same flagging rule.</li>
- *   <li>{@code do { ... } while (1)} / {@code do { ... } while (true)}
- *       — same check, same flagging rule.</li>
- * </ol>
+ * <p>The rule itself lives in
+ * {@link org.fathom.style.checks.InfiniteLoopChecker} - that is the implementation the
+ * rule registry picks up, the one the rule catalogue lists and the one the
+ * corpus baseline measures. This class only keeps the old call shape alive,
+ * for a caller that holds a single rule and wants to run it over one
+ * translation unit.</p>
  *
- * <p>Heuristic (intentionally conservative): we don't model
- * control flow precisely — any {@code break} or {@code return}
- * in the body suppresses the warning. If the loop reads
- * {@code setjmp} / {@code longjmp} / {@code exit()} the loop
- * exit is implicit; we don't analyse those.</p>
+ * <p>It deliberately does <em>not</em> implement
+ * {@link org.fathom.style.ast.AstChecker}: the registry scans the whole
+ * {@code org.fathom.style} tree, and a second implementation of the same
+ * rule would be registered under the same simple name and would report the
+ * same findings a second time.</p>
  */
-public final class InfiniteLoopChecker extends StyleChecker {
+public final class InfiniteLoopChecker {
 
-    public InfiniteLoopChecker() {
-        super("fathom:CWE-835", "Infinite loop");
+    /** The rule this facade delegates to. */
+    private final org.fathom.style.checks.InfiniteLoopChecker rule =
+            new org.fathom.style.checks.InfiniteLoopChecker();
+
+    /** The rule id the delegated rule reports under. */
+    public String ruleId() {
+        return rule.ruleId();
     }
 
-    @Override
-    public void check(IASTTranslationUnit tu, FindingReporter reporter) {
-        tu.accept(new ASTVisitor() {
-            {
-                shouldVisitStatements = true;
-            }
-            @Override
-public int visit(IASTStatement stmt) {
-                  if (stmt instanceof IASTForStatement fors) {
-                      if (isInfiniteFor(fors) && !hasBreakOrReturn(fors.getBody())) {
-                        flag(reporter, stmt, "for (;;)");
-                    }
-                } else if (stmt instanceof IASTWhileStatement wh) {
-                    if (isInfiniteWhile(wh.getCondition())
-                            && !hasBreakOrReturn(wh.getBody())) {
-                        flag(reporter, stmt, "while (true)");
-                    }
-                } else if (stmt instanceof IASTDoStatement ds) {
-                    if (isInfiniteWhile(ds.getCondition())
-                            && !hasBreakOrReturn(ds.getBody())) {
-                        flag(reporter, stmt, "do { ... } while (true)");
-                    }
-                }
-                return super.visit(stmt);
-            }
-        });
+    /**
+     * Run the rule over one translation unit.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @return the number of findings produced
+     */
+    public int check(IASTTranslationUnit tu, FindingReporter reporter) {
+        return rule.run(tu, reporter);
     }
 
-    // ─────────────────────── helpers ───────────────────────
-
-    /** {@code for (init; cond; iter)} is infinite when
-     *  {@code init} and {@code iter} are empty and
-     *  {@code cond} is absent, "1", or "true". */
-private static boolean isInfiniteFor(IASTForStatement fors) {
-          // For `for (;;)` the parser exposes the empty slots as
-          // IASTNullStatement rather than null. Treat NullStatement
-          // (and missing) as "no clause".
-          IASTStatement init = fors.getInitializerStatement();
-          if (init != null && !(init instanceof IASTNullStatement)) return false;
-          IASTExpression iter = fors.getIterationExpression();
-          if (iter != null) return false;
-          return isInfiniteCond(fors.getConditionExpression());
-      }
-
-    private static boolean isInfiniteWhile(IASTExpression cond) {
-        return isInfiniteCond(cond);
-    }
-
-    /** A condition is infinite when it is absent, the
-     *  literal "1" or "true" (or the negation of those, but
-     *  we keep it simple and only accept the positive form). */
-    private static boolean isInfiniteCond(IASTExpression e) {
-        if (e == null) return true;
-        if (e instanceof IASTLiteralExpression lit) {
-            String v = lit.getRawSignature();
-            return "1".equals(v) || "true".equals(v);
-        }
-        // !(0) — boolean true via double negation
-        if (e instanceof IASTUnaryExpression ue
-                && ue.getOperator() == IASTUnaryExpression.op_not
-                && ue.getOperand() instanceof IASTUnaryExpression inn
-                && inn.getOperator() == IASTUnaryExpression.op_not) {
-            return isInfiniteCond(inn.getOperand());
-        }
-        // (0 == 0)
-        if (e instanceof IASTBinaryExpression be
-                && be.getOperator() == IASTBinaryExpression.op_equals) {
-            return isZero(be.getOperand1())
-                    && isZero(be.getOperand2());
-        }
-        return false;
-    }
-
-    private static boolean isZero(IASTExpression e) {
-        if (e instanceof IASTLiteralExpression lit) {
-            String v = lit.getRawSignature();
-            return "0".equals(v);
-        }
-        return false;
-    }
-
-    /** Does the body contain a {@code break} or {@code return}
-     *  that breaks out of the immediate loop? Conservative: we
-     *  only look for a top-level break / return, not breaks
-     *  inside nested control flow. */
-    private static boolean hasBreakOrReturn(IASTStatement body) {
-        if (body == null) return false;
-        if (body instanceof IASTBreakStatement) return true;
-        if (body instanceof IASTReturnStatement) return true;
-        if (body instanceof IASTCompoundStatement cs) {
-            IASTStatement[] stmts = cs.getStatements();
-            for (IASTStatement s : stmts) {
-                if (hasBreakOrReturn(s)) return true;
-            }
-        }
-        if (body instanceof IASTIfStatement ifs) {
-            // `if (cond) break;` — the if as a whole may or may not
-            // break out of the loop, but the conservative answer
-            // for "do we definitely break?" is no. However, if the
-            // then-branch is a compound of just break/return, treat
-            // the whole if as a definite break. This is the pattern
-            // the CWE-835 guarded-loop test exercises.
-            if (hasBreakOrReturn(ifs.getThenClause())) {
-                IASTStatement elseClause = ifs.getElseClause();
-                if (elseClause == null || hasBreakOrReturn(elseClause)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private void flag(FindingReporter reporter, IASTStatement stmt,
-                       String pattern) {
-        reporter.report(new Finding(
-                Finding.Kind.INFINITE_LOOP,
-                Finding.Severity.LOW,
-                "Infinite loop ('" + pattern + "') with no break / return "
-                        + "in the body (CWE-835).",
-                /* function */ null,
-                /* atInstruction */ null,
-                DangerousFunctionChecker.locationOf(stmt),
-                /* counterexample */ null));
+    /**
+     * Run the rule over one translation unit, with the source text.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @param source   the source text, or {@code null} when it is not available
+     * @return the number of findings produced
+     */
+    public int check(IASTTranslationUnit tu, FindingReporter reporter, String source) {
+        return rule.run(tu, reporter, source);
     }
 }

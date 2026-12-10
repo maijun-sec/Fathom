@@ -19,49 +19,36 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-        /**
-         * Content-derived rule id: "multiple-declaration".
-         *
-         * <p>Detects: multiple declarations in a single statement.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class MultipleDeclarationChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public MultipleDeclarationChecker() {
-                super("multiple-declaration", "multiple declarations in a single statement");
-            }
+/**
+ * Content-derived rule id: "multiple-declaration".
+ *
+ * <p>Detects: a declaration that introduces more than one declarator.</p>
+ *
+ * <p>{@code int a, b, c;} declares three objects in one statement, which
+ * makes the declaration harder to read and lets the declarators drift apart
+ * in the declaration list. One declarator per declaration keeps every
+ * declaration independently readable.</p>
+ */
+public final class MultipleDeclarationChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "multiple declarations in a single statement");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public MultipleDeclarationChecker() {
+        super("multiple-declaration", "more than one declarator in a declaration",
+              REQUIRED, IASTSimpleDeclaration.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        int count = decl.getDeclarators().length;
+        if (count <= 1) return;
+        flag(ctx, decl, "declaration declares " + count + " declarators");
+    }
+}

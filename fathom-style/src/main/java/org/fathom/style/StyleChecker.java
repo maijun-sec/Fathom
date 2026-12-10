@@ -21,51 +21,88 @@
  */
 package org.fathom.style;
 
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
+import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
+import org.fathom.style.ast.AbstractAstChecker;
+import org.fathom.style.ast.AstChecker;
+import org.fathom.style.ast.AstDispatcher;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * Contract for a single AST-only style check.
+ * The base class every AST rule implementation extends.
  *
- * <p>Each implementation is responsible for one CWE rule
- * (or a small family of closely related ones). The check
- * inspects an {@link IASTTranslationUnit} and pushes zero or
- * more findings into the shared {@link FindingReporter}.</p>
+ * <p><b>Ported from</b> {@code plumb-style/src/main/java/org/plumb/style/AstChecker.java},
+ * adapted to the Eclipse CDT AST: the Plumb original dispatches on the
+ * concrete JavaParser node class, the Fathom port dispatches on the public
+ * CDT interface a rule declares interest in.</p>
  *
- * <p>Implementations are stateless and thread-safe: the same
- * instance can be reused across many translation units. They
- * are intended to be loaded once and dispatched by
- * {@link StyleCheckRunner}.</p>
+ * <p>The class lives in this package (rather than in
+ * {@code org.fathom.style.ast}) so the rule implementations keep the package
+ * and the file names the rule catalogue already refers to.</p>
+ *
+ * <h2>Rule id convention</h2>
+ * <p>Rule ids are content-derived, lowercase and dash-separated
+ * ({@code "octal-constant"}). They are stable across versions and carry no
+ * standards classification: the mapping from a content id to the standards
+ * it belongs to lives in an external configuration file and is applied by the
+ * rule set's enrichment step, so adding a standard never touches a rule's
+ * source.</p>
  */
-public abstract class StyleChecker {
-
-    private final String ruleId;
-    private final String ruleName;
+public abstract class StyleChecker extends AbstractAstChecker {
 
     protected StyleChecker(String ruleId, String ruleName) {
-        if (ruleId == null || ruleId.isBlank()) {
-            throw new IllegalArgumentException("ruleId is required");
-        }
-        if (ruleName == null || ruleName.isBlank()) {
-            throw new IllegalArgumentException("ruleName is required");
-        }
-        this.ruleId = ruleId;
-        this.ruleName = ruleName;
+        this(ruleId, ruleName, REQUIRED);
     }
 
-    /** Stable, machine-parseable rule id (e.g. {@code "fathom:CWE-676"}). */
-    public final String ruleId() { return ruleId; }
+    protected StyleChecker(String ruleId, String ruleName, Finding.Severity severity) {
+        super(ruleId, ruleName, severity);
+    }
 
-    /** Human-readable rule name (e.g. {@code "Dangerous function"}). */
-    public final String ruleName() { return ruleName; }
+    protected StyleChecker(String ruleId, String ruleName, Finding.Severity severity,
+                           Class<? extends IASTNode>... nodeTypes) {
+        super(ruleId, ruleName, severity, nodeTypes);
+    }
 
     /**
-     * Inspect {@code tu} and emit findings through
-     * {@code reporter}. Implementations are encouraged to
-     * filter at the AST-node level (skip irrelevant
-     * subtrees) rather than walking the whole tree.
+     * The rule's own view of a node.
+     *
+     * <p>Each implementation narrows the node itself (with {@code instanceof}
+     * or a cast) and reports through {@link #flag}.</p>
      */
-    public abstract void check(IASTTranslationUnit tu,
-                               FindingReporter reporter);
+    @Override
+    public abstract void visit(IASTNode node, StyleContext ctx);
+
+    /**
+     * The legacy single-checker entry point: run this one rule over a
+     * translation unit and report the findings.
+     *
+     * <p>Kept so a caller that holds a single rule does not have to build a
+     * dispatcher. The rule set ({@code AstRuleSet}) is the normal path.</p>
+     */
+    public final void check(IASTTranslationUnit tu, FindingReporter reporter) {
+        check(tu, reporter, null);
+    }
+
+    /**
+     * The legacy single-checker entry point, with the source text.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @param source   the source text, or {@code null} when it is not available
+     */
+    public final void check(IASTTranslationUnit tu, FindingReporter reporter, String source) {
+        if (tu == null) throw new IllegalArgumentException("tu is null");
+        if (reporter == null) throw new IllegalArgumentException("reporter is null");
+        StyleContext ctx = new StyleContext(tu, "<inline>", source);
+        new AstDispatcher().register(this).run(ctx);
+        for (Finding f : ctx.findings()) {
+            reporter.report(f);
+        }
+    }
+
+    /** The checker this rule is, as the interface the registry sees. */
+    public final AstChecker asChecker() { return this; }
 }

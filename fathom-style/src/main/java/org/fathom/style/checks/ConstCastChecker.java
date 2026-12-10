@@ -19,54 +19,36 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "const-cast".
-         *
-         * <p>Detects: const_cast (use mutable instead).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ConstCastChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ConstCastChecker() {
-                super("const-cast", "const_cast (use mutable instead)");
-            }
+/**
+ * Content-derived rule id: "const-cast".
+ *
+ * <p>Detects: a const_cast expression.</p>
+ *
+ * <p>A {@code const_cast} removes a qualifier from a value the program is
+ * not allowed to modify. The rule fires on the cast itself; the narrower
+ * question of whether the cast actually drops a {@code const} is covered by
+ * the {@code const-cast-removal} rule.</p>
+ */
+public final class ConstCastChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "const_cast (use mutable instead)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ConstCastChecker() {
+        super("const-cast", "const_cast used", REQUIRED, IASTCastExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCastExpression cast)) return;
+        if (cast.getOperator() != org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression.op_const_cast) {
+            return;
         }
+        flag(ctx, cast, "const_cast used");
+    }
+}

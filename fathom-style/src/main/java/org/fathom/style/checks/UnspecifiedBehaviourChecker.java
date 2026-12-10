@@ -19,49 +19,63 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.Set;
+
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "unspecified-behaviour".
-         *
-         * <p>Detects: use of unspecified behaviour.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UnspecifiedBehaviourChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public UnspecifiedBehaviourChecker() {
-                super("unspecified-behaviour", "use of unspecified behaviour");
-            }
+/**
+ * Content-derived rule id: "unspecified-behaviour".
+ *
+ * <p>Detects: a call to a function whose behaviour is unspecified.</p>
+ *
+ * <p>The library functions the rule names are the ones the standard allows
+ * to behave in more than one way without saying which way: the call may
+ * succeed or fail, may or may not remove a file, may reorder equivalent
+ * elements. A program that depends on the outcome is not portable, and the
+ * rule reports the call.</p>
+ */
+public final class UnspecifiedBehaviourChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "use of unspecified behaviour");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The functions whose behaviour the standard leaves unspecified. */
+    private static final Set<String> UNSPECIFIED = Set.of(
+            "remove",
+            "realloc",
+            "qsort",
+            "ungetc",
+            "strerror");
+
+    public UnspecifiedBehaviourChecker() {
+        super("unspecified-behaviour", "call to a function with unspecified behaviour",
+                REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        String name = calleeName(call);
+        if (name.isEmpty()) return;
+        if (!UNSPECIFIED.contains(name)) return;
+        flag(ctx, call, "call to a function with unspecified behaviour");
+    }
+
+    /** The plain name of the function a call refers to. */
+    private static String calleeName(IASTFunctionCallExpression call) {
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (!(callee instanceof IASTIdExpression id)) return "";
+        IASTName name = id.getName();
+        if (name == null) return "";
+        String raw = name.getRawSignature();
+        if (raw == null) return "";
+        int scope = raw.lastIndexOf("::");
+        return (scope >= 0 ? raw.substring(scope + 2) : raw).trim();
+    }
+}

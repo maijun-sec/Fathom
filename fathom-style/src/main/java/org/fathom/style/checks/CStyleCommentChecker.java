@@ -19,35 +19,44 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import org.eclipse.cdt.core.dom.ast.IASTComment;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
-            /**
-             * Content-derived rule id: "c-style-comment".
-             *
-             * <p>Detects: C-style comment (use // or / * ... * / uniformly).</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class CStyleCommentChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                public CStyleCommentChecker() {
-                    super("c-style-comment", "C-style comment (use // or / * ... * / uniformly)");
-                }
+/**
+ * Content-derived rule id: "c-style-comment".
+ *
+ * <p>Detects: a C-style block comment, that is a comment that starts with
+ * the slash-star delimiter instead of the double slash of a line
+ * comment.</p>
+ *
+ * <p>The rule is a style rule: a line comment ends at the end of the line
+ * and cannot swallow the code that follows it, so it is the form to
+ * prefer.</p>
+ *
+ * <p>Comments are not part of the AST tree, so the rule reads them from
+ * the translation unit when it is visited.</p>
+ */
+public final class CStyleCommentChecker extends AbstractStyleCheck {
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "C-style comment (use // or / * ... * / uniformly)");
-}
+    public CStyleCommentChecker() {
+        super("c-style-comment", "C-style block comment",
+              ADVISORY, IASTNode.class);
     }
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTTranslationUnit unit)) return;
+        IASTComment[] comments = unit.getComments();
+        if (comments == null) return;
+        for (IASTComment comment : comments) {
+            if (comment == null || !comment.isBlockComment()) continue;
+            flag(ctx, comment, "C-style block comment");
+        }
+    }
+}

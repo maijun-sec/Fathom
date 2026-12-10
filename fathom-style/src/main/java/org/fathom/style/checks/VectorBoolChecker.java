@@ -19,49 +19,48 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTypeId;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateId;
 
-        /**
-         * Content-derived rule id: "vector-bool".
-         *
-         * <p>Detects: use of std::vector<bool> (use std::bitset or deque<bool>).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class VectorBoolChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public VectorBoolChecker() {
-                super("vector-bool", "use of std::vector<bool> (use std::bitset or deque<bool>)");
-            }
+/**
+ * Content-derived rule id: "vector-bool".
+ *
+ * <p>Detects: the use of {@code std::vector<bool>} - a template
+ * instantiation of {@code vector} whose element type is {@code bool}.</p>
+ *
+ * <p>Covered by MISRA C++:2023 rule 26.3.1 (Advisory): the container
+ * adaptor packs its elements into bits, so the elements are not addressable
+ * and the proxy the subscript returns is a temporary, which makes the
+ * container behave unlike every other vector.</p>
+ *
+ * <p>The finding is reported on the template instantiation; a type
+ * identifier that only names the element type of that instantiation is not
+ * a second finding.</p>
+ */
+public final class VectorBoolChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "use of std::vector<bool> (use std::bitset or deque<bool>)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public VectorBoolChecker() {
+        super("vector-bool", "std::vector<bool> used",
+              ADVISORY, ICPPASTTemplateId.class, IASTTypeId.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTTemplateId templateId)) return;
+        if (!"vector".equals(LibraryRuleSupport.simpleName(
+                LibraryRuleSupport.rawName(templateId.getTemplateName())))) return;
+        IASTNode[] arguments = templateId.getTemplateArguments();
+        if (arguments == null || arguments.length != 1) return;
+        String element = arguments[0].getRawSignature();
+        if (element == null) return;
+        if (!"bool".equals(element.replaceAll("\\s+", ""))) return;
+        flag(ctx, node, "std::vector<bool> used: the elements are packed into "
+                + "bits and are not addressable");
+    }
+}

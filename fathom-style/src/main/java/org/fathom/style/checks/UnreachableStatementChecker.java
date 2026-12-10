@@ -19,49 +19,78 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCaseStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTContinueStatement;
+import org.eclipse.cdt.core.dom.ast.IASTDefaultStatement;
+import org.eclipse.cdt.core.dom.ast.IASTGotoStatement;
+import org.eclipse.cdt.core.dom.ast.IASTLabelStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
 
-        /**
-         * Content-derived rule id: "unreachable-statement".
-         *
-         * <p>Detects: unreachable statement after return/throw/break.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UnreachableStatementChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public UnreachableStatementChecker() {
-                super("unreachable-statement", "unreachable statement after return/throw/break");
-            }
+/**
+ * Content-derived rule id: "unreachable-statement".
+ *
+ * <p>Detects: a statement that can never be reached.</p>
+ *
+ * <p>A statement that directly follows a return, a break, a continue or
+ * a goto in the same block is unreachable: the exit has already left the
+ * block. The rule reports the unreachable statement itself. A label or a
+ * case label behind the exit is a jump target and stays reachable.</p>
+ */
+public final class UnreachableStatementChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "unreachable statement after return/throw/break");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public UnreachableStatementChecker() {
+        super("unreachable-statement", "statement that can never be reached",
+              REQUIRED, IASTStatement.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTStatement statement)) return;
+        if (isJumpTarget(statement)) return;
+        IASTNode parent = statement.getParent();
+        if (!(parent instanceof IASTCompoundStatement block)) return;
+        IASTStatement[] statements = block.getStatements();
+        int index = indexOf(statements, statement);
+        if (index <= 0) return;
+        if (!isExit(statements[index - 1])) return;
+        flag(ctx, statement, "statement can never be reached");
+    }
+
+    /** The index of the node in the array, or -1. */
+    private static int indexOf(IASTStatement[] statements, IASTStatement statement) {
+        for (int i = 0; i < statements.length; i++) {
+            if (statements[i] == statement) return i;
         }
+        return -1;
+    }
+
+    /** True when the statement leaves the block unconditionally. */
+    private static boolean isExit(IASTStatement statement) {
+        return statement instanceof IASTReturnStatement
+                || statement instanceof IASTBreakStatement
+                || statement instanceof IASTContinueStatement
+                || statement instanceof IASTGotoStatement;
+    }
+
+    /** A label or a case label is a jump target and stays reachable. */
+    private static boolean isJumpTarget(IASTStatement statement) {
+        return statement instanceof IASTLabelStatement
+                || statement instanceof IASTCaseStatement
+                || statement instanceof IASTDefaultStatement;
+    }
+}

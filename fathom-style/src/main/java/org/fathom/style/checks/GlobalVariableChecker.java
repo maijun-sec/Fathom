@@ -19,49 +19,101 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTDeclSpecifier;
 
-        /**
-         * Content-derived rule id: "global-variable".
-         *
-         * <p>Detects: non-const global variable at namespace scope.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class GlobalVariableChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public GlobalVariableChecker() {
-                super("global-variable", "non-const global variable at namespace scope");
-            }
+/**
+ * Content-derived rule id: "global-variable".
+ *
+ * <p>Detects: a mutable variable with global storage duration.</p>
+ *
+ * <p>Two shapes are reported:</p>
+ * <ul>
+ *   <li>a variable declared at namespace scope whose type is not
+ *       const-qualified - it can be changed by any translation unit that
+ *       sees the declaration;</li>
+ *   <li>a {@code static} local variable - it has static storage duration, so
+ *       it is global state that lives under a local name and survives
+ *       across calls.</li>
+ * </ul>
+ *
+ * <p>Const-qualified variables, constants and function declarations are not
+ * reported: they are not mutable state.</p>
+ */
+public final class GlobalVariableChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "non-const global variable at namespace scope");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public GlobalVariableChecker() {
+        super("global-variable", "mutable global variable",
+              REQUIRED, IASTSimpleDeclaration.class, IASTFunctionDefinition.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTSimpleDeclaration decl) {
+            if (!atNamespaceScope(decl)) return;
+            if (isMutableVariable(decl)) {
+                flag(ctx, decl, "mutable global variable");
+            }
+        } else if (node instanceof IASTFunctionDefinition fn) {
+            IASTNode body = fn.getBody();
+            if (body != null) {
+                reportStaticLocals(body, ctx);
             }
         }
+    }
+
+    /**
+     * Reports every {@code static} local variable in the subtree: it has
+     * static storage duration even though it is written like a local.
+     */
+    private void reportStaticLocals(IASTNode node, StyleContext ctx) {
+        for (IASTNode child : node.getChildren()) {
+            if (child instanceof IASTSimpleDeclaration decl) {
+                IASTDeclSpecifier spec = decl.getDeclSpecifier();
+                if (spec != null
+                        && spec.getStorageClass() == IASTDeclSpecifier.sc_static
+                        && isMutableVariable(decl)) {
+                    flag(ctx, decl, "mutable global variable (static storage duration)");
+                }
+            }
+            reportStaticLocals(child, ctx);
+        }
+    }
+
+    /** Whether the declaration introduces a variable that can be modified. */
+    private static boolean isMutableVariable(IASTSimpleDeclaration decl) {
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return false;
+        if (spec.getStorageClass() == IASTDeclSpecifier.sc_typedef) return false;
+        if (spec.isConst()) return false;
+        if (spec instanceof ICPPASTDeclSpecifier cpp && cpp.isConstexpr()) return false;
+        IASTDeclarator[] declarators = decl.getDeclarators();
+        if (declarators.length == 0) return false;
+        for (IASTDeclarator d : declarators) {
+            if (d instanceof IASTFunctionDeclarator) return false;
+        }
+        return true;
+    }
+
+    /** Whether the node sits directly in a namespace (or translation unit) scope. */
+    private static boolean atNamespaceScope(IASTNode node) {
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof org.eclipse.cdt.core.dom.ast.IASTCompoundStatement
+                    || cur instanceof IASTFunctionDefinition
+                    || cur instanceof org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

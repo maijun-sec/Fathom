@@ -19,49 +19,62 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
 
-        /**
-         * Content-derived rule id: "return-in-void".
-         *
-         * <p>Detects: return statement in a void function.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ReturnInVoidFunctionChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ReturnInVoidFunctionChecker() {
-                super("return-in-void", "return statement in a void function");
-            }
+/**
+ * Content-derived rule id: "return-in-void".
+ *
+ * <p>Detects: a return statement with a value in a void function.</p>
+ *
+ * <p>The value of such a return is thrown away, so the expression that
+ * produces it is evaluated for its side effects only - which is a code
+ * path the reader does not expect. The rule looks at every return
+ * statement and asks the enclosing function for its return type.</p>
+ */
+public final class ReturnInVoidFunctionChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "return statement in a void function");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ReturnInVoidFunctionChecker() {
+        super("return-in-void", "return with a value in a void function",
+              REQUIRED, IASTReturnStatement.class, IASTFunctionDefinition.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTReturnStatement ret) {
+            if (ret.getReturnValue() == null && ret.getReturnArgument() == null) return;
+            IASTNode function = StyleContext.enclosingFunction(ret);
+            if (function == null) return;
+            if (!isVoid(function)) return;
+            flag(ctx, ret, "return with a value in a void function");
+            return;
         }
+        if (node instanceof IASTFunctionDefinition) {
+            // The function definition is reached through the enclosing
+            // function of every return statement, so nothing is reported
+            // here: reporting from both sides would double count.
+            return;
+        }
+    }
+
+    /** True when the function returns nothing. */
+    private static boolean isVoid(IASTNode function) {
+        if (!(function instanceof IASTFunctionDefinition definition)) return false;
+        IASTNode specifier = definition.getDeclSpecifier();
+        if (specifier == null) return false;
+        String name = specifier.getRawSignature();
+        return name != null && "void".equals(name.trim());
+    }
+}

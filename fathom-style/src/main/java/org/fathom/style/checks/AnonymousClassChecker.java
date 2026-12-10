@@ -19,49 +19,46 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier;
 
-        /**
-         * Content-derived rule id: "anonymous-class".
-         *
-         * <p>Detects: anonymous struct/class (no tag).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class AnonymousClassChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public AnonymousClassChecker() {
-                super("anonymous-class", "anonymous struct/class (no tag)");
-            }
+/**
+ * Content-derived rule id: "anonymous-class".
+ *
+ * <p>Detects: a class or a struct without a name.</p>
+ *
+ * <p>An unnamed type cannot be referred to, so it can only be used through
+ * the object it declares, and every such declaration introduces a distinct
+ * type that no other declaration can name. A named type keeps the two
+ * interchangeable.</p>
+ *
+ * <p>Unions are not reported here: they have a rule of their own.</p>
+ */
+public final class AnonymousClassChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "anonymous struct/class (no tag)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public AnonymousClassChecker() {
+        super("anonymous-class", "class or struct without a name",
+              REQUIRED, IASTCompositeTypeSpecifier.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCompositeTypeSpecifier spec)) return;
+        int key = spec.getKey();
+        boolean isClassOrStruct =
+                key == IASTCompositeTypeSpecifier.k_struct
+                        || key == ICPPASTCompositeTypeSpecifier.k_class;
+        if (!isClassOrStruct) return;
+        if (spec.getName() != null) {
+            String text = spec.getName().toString();
+            if (text != null && !text.trim().isEmpty()) return;
         }
+        flag(ctx, node, "class or struct without a name");
+    }
+}

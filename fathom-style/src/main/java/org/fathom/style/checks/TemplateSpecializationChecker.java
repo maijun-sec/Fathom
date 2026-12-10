@@ -19,49 +19,38 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateSpecialization;
 
-        /**
-         * Content-derived rule id: "template-specialization".
-         *
-         * <p>Detects: template specialization in a different translation unit.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class TemplateSpecializationChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public TemplateSpecializationChecker() {
-                super("template-specialization", "template specialization in a different translation unit");
-            }
+/**
+ * Content-derived rule id: "template-specialization".
+ *
+ * <p>Detects: an explicit template specialization.</p>
+ *
+ * <p>An explicit specialization ({@code template<> class Vec<int> {...}})
+ * takes the behaviour of an instantiation away from the primary template,
+ * so the primary template no longer describes what the class does for that
+ * argument. The rule reports the specialization.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The rule is dispatched on the template specialization node itself: every
+ * explicit specialization of a class or a function template is reported.</p>
+ */
+public final class TemplateSpecializationChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "template specialization in a different translation unit");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public TemplateSpecializationChecker() {
+        super("template-specialization", "explicit template specialization",
+                ADVISORY, ICPPASTTemplateSpecialization.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTTemplateSpecialization spec)) return;
+        flag(ctx, spec, "explicit template specialization");
+    }
+}

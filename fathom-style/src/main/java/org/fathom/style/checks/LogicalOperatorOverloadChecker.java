@@ -19,49 +19,53 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTOperatorName;
 
-        /**
-         * Content-derived rule id: "logical-operator-overload".
-         *
-         * <p>Detects: operator&& or operator|| overloading (short-circuits can't fire).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class LogicalOperatorOverloadChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public LogicalOperatorOverloadChecker() {
-                super("logical-operator-overload", "operator&& or operator|| overloading (short-circuits can't fire)");
-            }
+/**
+ * Content-derived rule id: "logical-operator-overload".
+ *
+ * <p>Detects: an overload of {@code operator&amp;&amp;} or
+ * {@code operator||}.</p>
+ *
+ * <p>The logical operators short-circuit: the right operand is not
+ * evaluated when the left one already decides the result. An overload
+ * cannot short-circuit, because the operands are values by the time the
+ * operator is called. Code that reads
+ * {@code a &amp;&amp; b} therefore no longer says "b is only looked at when
+ * a holds", and the difference between the two is invisible at the call
+ * site.</p>
+ *
+ * <p>The safe form is a named member function, which keeps the question
+ * "is b evaluated" out of the expression.</p>
+ */
+public final class LogicalOperatorOverloadChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "operator&& or operator|| overloading (short-circuits can't fire)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public LogicalOperatorOverloadChecker() {
+        super("logical-operator-overload",
+              "operator&& or operator|| overloading (short-circuits cannot fire)",
+              REQUIRED, ICPPASTOperatorName.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTOperatorName op)) return;
+        if (!isLogicalOperator(op)) return;
+        flag(ctx, node, "operator&& or operator|| overload: the short circuit cannot fire");
+    }
+
+    /** Whether the operator is the logical and or the logical or. */
+    private static boolean isLogicalOperator(ICPPASTOperatorName op) {
+        char[] chars = op.toCharArray();
+        if (chars == null) return false;
+        String identifier = new String(chars).trim();
+        if (!identifier.startsWith("operator")) return false;
+        String symbol = identifier.substring("operator".length()).trim();
+        return "&&".equals(symbol) || "||".equals(symbol);
+    }
+}

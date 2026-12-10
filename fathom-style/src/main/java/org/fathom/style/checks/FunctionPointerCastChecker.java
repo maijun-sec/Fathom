@@ -19,54 +19,80 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IFunctionType;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
 
-        /**
-         * Content-derived rule id: "function-pointer-cast".
-         *
-         * <p>Detects: cast between function pointer types.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class FunctionPointerCastChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public FunctionPointerCastChecker() {
-                super("function-pointer-cast", "cast between function pointer types");
-            }
+/**
+ * Content-derived rule id: "function-pointer-cast".
+ *
+ * <p>Detects: a cast between function pointer types.</p>
+ *
+ * <p>Two function pointer types are compatible only when their signatures
+ * match exactly. Casting between them anyway hides a call through a
+ * signature the callee does not have, which is how the classic
+ * "wrong argument count at run time" defect is written.</p>
+ */
+public final class FunctionPointerCastChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "cast between function pointer types");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public FunctionPointerCastChecker() {
+        super("function-pointer-cast", "cast between function pointer types",
+                REQUIRED, IASTCastExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCastExpression cast)) return;
+        IType from = operandType(cast);
+        IType to = targetType(cast);
+        if (from == null || to == null) return;
+        if (!isFunctionPointer(from) || !isFunctionPointer(to)) return;
+        flag(ctx, cast, "cast between function pointer types");
+    }
+
+    private static IType operandType(IASTCastExpression cast) {
+        IASTExpression operand = cast.getOperand();
+        if (operand == null) return null;
+        try {
+            return operand.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
         }
+    }
+
+    private static IType targetType(IASTCastExpression cast) {
+        try {
+            return cast.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** True when the type is a pointer to a function. */
+    private static boolean isFunctionPointer(IType type) {
+        IType resolved = resolve(type);
+        if (!(resolved instanceof IPointerType pointer)) return false;
+        IType pointee = resolve(pointer.getType());
+        return pointee instanceof IFunctionType;
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

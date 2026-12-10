@@ -19,49 +19,67 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.Set;
+
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "implementation-defined".
-         *
-         * <p>Detects: use of implementation-defined behaviour.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ImplementationDefinedBehaviourChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ImplementationDefinedBehaviourChecker() {
-                super("implementation-defined", "use of implementation-defined behaviour");
-            }
+/**
+ * Content-derived rule id: "implementation-defined".
+ *
+ * <p>Detects: a call to a function whose behaviour is implementation
+ * defined.</p>
+ *
+ * <p>The library functions the rule names are the ones the standard leaves
+ * to the implementation: the value they return on failure, the string they
+ * produce, or the way they interpret their arguments is not fixed by the
+ * standard. A program that depends on that behaviour works on one platform
+ * only, and the rule reports the call.</p>
+ */
+public final class ImplementationDefinedBehaviourChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "use of implementation-defined behaviour");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The functions whose behaviour the standard leaves to the implementation. */
+    private static final Set<String> IMPLEMENTATION_DEFINED = Set.of(
+            "setlocale",
+            "localtime",
+            "gmtime",
+            "ctime",
+            "asctime",
+            "atexit",
+            "getenv",
+            "tmpnam");
+
+    public ImplementationDefinedBehaviourChecker() {
+        super("implementation-defined", "call to a function with implementation-defined behaviour",
+                REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        String name = calleeName(call);
+        if (name.isEmpty()) return;
+        if (!IMPLEMENTATION_DEFINED.contains(name)) return;
+        flag(ctx, call, "call to a function with implementation-defined behaviour");
+    }
+
+    /** The plain name of the function a call refers to. */
+    private static String calleeName(IASTFunctionCallExpression call) {
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (!(callee instanceof IASTIdExpression id)) return "";
+        IASTName name = id.getName();
+        if (name == null) return "";
+        String raw = name.getRawSignature();
+        if (raw == null) return "";
+        int scope = raw.lastIndexOf("::");
+        return (scope >= 0 ? raw.substring(scope + 2) : raw).trim();
+    }
+}

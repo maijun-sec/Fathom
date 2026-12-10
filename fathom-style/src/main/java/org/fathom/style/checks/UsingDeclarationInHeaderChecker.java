@@ -19,49 +19,55 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamespaceDefinition;
+import java.util.Locale;
 
-        /**
-         * Content-derived rule id: "using-declaration-in-header".
-         *
-         * <p>Detects: using-declaration in header file (leaks into includers).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UsingDeclarationInHeaderChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTUsingDeclaration;
 
-            public UsingDeclarationInHeaderChecker() {
-                super("using-declaration-in-header", "using-declaration in header file (leaks into includers)");
-            }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = true;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(ICPPASTNamespaceDefinition node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "using-declaration in header file (leaks into includers)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+/**
+ * Content-derived rule id: "using-declaration-in-header".
+ *
+ * <p>Detects: a using-declaration in a header file.</p>
+ *
+ * <p>A using-declaration in a header brings a name into the scope of every
+ * user of the header, so two headers that use the same name for different
+ * things collide. The name should be written out, or qualified, at the
+ * point of use.</p>
+ */
+public final class UsingDeclarationInHeaderChecker extends AbstractStyleCheck {
+
+    public UsingDeclarationInHeaderChecker() {
+        super("using-declaration-in-header", "using-declaration in a header file",
+              REQUIRED, ICPPASTUsingDeclaration.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTUsingDeclaration declaration)) return;
+        String file = fileNameOf(node);
+        if (file == null || !isHeaderFile(file)) return;
+        flag(ctx, node, "using-declaration in a header file");
+    }
+
+    /** The file the node was parsed from, or {@code null} when unknown. */
+    private static String fileNameOf(IASTNode node) {
+        try {
+            if (node.getFileLocation() == null) return null;
+            return node.getFileLocation().getFileName();
+        } catch (UnsupportedOperationException ex) {
+            return null;
         }
+    }
+
+    /** Whether the file name has the extension of a header file. */
+    private static boolean isHeaderFile(String fileName) {
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".h") || lower.endsWith(".hpp") || lower.endsWith(".hh")
+                || lower.endsWith(".hxx") || lower.endsWith(".h++");
+    }
+}

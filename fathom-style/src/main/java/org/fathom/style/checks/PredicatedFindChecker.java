@@ -19,49 +19,43 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "predicated-find".
-         *
-         * <p>Detects: find / find_if with a custom predicate (consider ranges).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class PredicatedFindChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public PredicatedFindChecker() {
-                super("predicated-find", "find / find_if with a custom predicate (consider ranges)");
-            }
+/**
+ * Content-derived rule id: "predicated-find".
+ *
+ * <p>Detects: a call to {@code std::find_if} whose predicate is a lambda
+ * that returns a constant {@code true}.</p>
+ *
+ * <p>Such a predicate does not discriminate: the call always returns the
+ * first element of the range, so the code says "find the element that
+ * matches" while it means "take the first one".</p>
+ *
+ * <p>The predicate is the shape of the lambda: its body has to be a single
+ * return of the literal {@code true}. A lambda that returns the value of a
+ * variable, or that has more than one statement, is not reported.</p>
+ *
+ * <p>The finding is reported on the call.</p>
+ */
+public final class PredicatedFindChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "find / find_if with a custom predicate (consider ranges)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public PredicatedFindChecker() {
+        super("predicated-find", "find_if with a predicate that always returns true",
+              REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        if (!LibraryRuleSupport.callsStd(call, "find_if")) return;
+        if (!LibraryRuleSupport.hasConstantTruePredicate(call)) return;
+        flag(ctx, call, "std::find_if() with a predicate that always returns "
+                + "true: the call always finds the first element");
+    }
+}

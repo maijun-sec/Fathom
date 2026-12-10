@@ -19,49 +19,56 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IType;
 
-        /**
-         * Content-derived rule id: "plain-char-arithmetic".
-         *
-         * <p>Detects: arithmetic on plain char (sign is implementation-defined).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class PlainCharArithmeticChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public PlainCharArithmeticChecker() {
-                super("plain-char-arithmetic", "arithmetic on plain char (sign is implementation-defined)");
-            }
+/**
+ * Content-derived rule id: "plain-char-arithmetic".
+ *
+ * <p>Detects: arithmetic that uses a plain {@code char} operand.</p>
+ *
+ * <p>A plain char is promoted to int before the arithmetic, so the
+ * result silently depends on whether the char holds a signed or an
+ * unsigned value. Converting the character to a wider type first says
+ * what was meant.</p>
+ */
+public final class PlainCharArithmeticChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "arithmetic on plain char (sign is implementation-defined)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public PlainCharArithmeticChecker() {
+        super("plain-char-arithmetic", "arithmetic on a plain char operand",
+              REQUIRED, IASTBinaryExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTBinaryExpression bin)) return;
+        if (!isArithmetic(bin.getOperator())) return;
+        if (!isPlainChar(bin.getOperand1()) && !isPlainChar(bin.getOperand2())) return;
+        flag(ctx, bin, "arithmetic on a plain char operand: " + bin.getRawSignature());
+    }
+
+    /** Whether the operator is an arithmetic operator. */
+    private static boolean isArithmetic(int operator) {
+        return operator == IASTBinaryExpression.op_plus
+                || operator == IASTBinaryExpression.op_minus
+                || operator == IASTBinaryExpression.op_multiply
+                || operator == IASTBinaryExpression.op_divide
+                || operator == IASTBinaryExpression.op_modulo;
+    }
+
+    /** Whether the expression has the type plain {@code char}. */
+    private static boolean isPlainChar(IASTExpression expression) {
+        if (expression == null) return false;
+        IType type = expression.getExpressionType();
+        if (type == null) return false;
+        String text = type.toString();
+        return "char".equals(text);
+    }
+}

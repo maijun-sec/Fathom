@@ -19,49 +19,71 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCaseStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTContinueStatement;
+import org.eclipse.cdt.core.dom.ast.IASTDefaultStatement;
+import org.eclipse.cdt.core.dom.ast.IASTGotoStatement;
+import org.eclipse.cdt.core.dom.ast.IASTLabelStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
 
-        /**
-         * Content-derived rule id: "unreachable-code-after-exit".
-         *
-         * <p>Detects: unreachable code after early exit (return/throw/break/continue/goto).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UnreachableCodeAfterExitChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public UnreachableCodeAfterExitChecker() {
-                super("unreachable-code-after-exit", "unreachable code after early exit (return/throw/break/continue/goto)");
-            }
+/**
+ * Content-derived rule id: "unreachable-code-after-exit".
+ *
+ * <p>Detects: a block that holds code after an unconditional exit.</p>
+ *
+ * <p>An unconditional exit - a return, a break, a continue or a goto -
+ * leaves the block, so the statement behind it can only run when control
+ * arrives from somewhere else. The rule reports the block that holds the
+ * dead code, once per block; a label or a case label behind the exit is a
+ * jump target and stays reachable.</p>
+ */
+public final class UnreachableCodeAfterExitChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "unreachable code after early exit (return/throw/break/continue/goto)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public UnreachableCodeAfterExitChecker() {
+        super("unreachable-code-after-exit", "code after an unconditional exit",
+              REQUIRED, IASTCompoundStatement.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCompoundStatement block)) return;
+        IASTStatement[] statements = block.getStatements();
+        for (int i = 0; i + 1 < statements.length; i++) {
+            if (!isExit(statements[i])) continue;
+            IASTStatement next = statements[i + 1];
+            if (isJumpTarget(next)) continue;
+            flag(ctx, block, "code after an unconditional exit can never be reached");
+            return;
         }
+    }
+
+    /** True when the statement leaves the block unconditionally. */
+    private static boolean isExit(IASTStatement statement) {
+        return statement instanceof IASTReturnStatement
+                || statement instanceof IASTBreakStatement
+                || statement instanceof IASTContinueStatement
+                || statement instanceof IASTGotoStatement;
+    }
+
+    /** A label or a case label is a jump target and stays reachable. */
+    private static boolean isJumpTarget(IASTStatement statement) {
+        return statement instanceof IASTLabelStatement
+                || statement instanceof IASTCaseStatement
+                || statement instanceof IASTDefaultStatement;
+    }
+}

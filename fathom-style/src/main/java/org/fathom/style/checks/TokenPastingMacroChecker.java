@@ -19,35 +19,61 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorFunctionStyleMacroDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorMacroDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorObjectStyleMacroDefinition;
 
-            /**
-             * Content-derived rule id: "token-pasting-macro".
-             *
-             * <p>Detects: #define that uses token-pasting (##) operator.</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class TokenPastingMacroChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                public TokenPastingMacroChecker() {
-                    super("token-pasting-macro", "#define that uses token-pasting (##) operator");
-                }
+/**
+ * Content-derived rule id: "token-pasting-macro".
+ *
+ * <p>Detects: the token pasting operator in a macro - a replacement list
+ * that uses {@code ##}.</p>
+ *
+ * <p>Covers MISRA C++:2023 rule 19.3.1: the {@code #} and {@code ##}
+ * operators should not be used. A pasted token is not a token of the
+ * source, so the reader cannot tell what the macro expands to without
+ * running the preprocessor over it, and the compiler reports the
+ * pasting only where the macro is used.</p>
+ */
+public final class TokenPastingMacroChecker extends AbstractStyleCheck {
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "#define that uses token-pasting (##) operator");
-}
+    public TokenPastingMacroChecker() {
+        super("token-pasting-macro", "token pasting operator in a macro",
+              ADVISORY,
+              IASTPreprocessorFunctionStyleMacroDefinition.class,
+              IASTPreprocessorObjectStyleMacroDefinition.class);
     }
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorMacroDefinition macro)) return;
+        String body = bodyOf(macro);
+        if (!body.contains("##")) return;
+        flag(ctx, node, "macro uses the token pasting operator: " + nameOf(macro));
+    }
+
+    /** The replacement list of the macro. */
+    private static String bodyOf(IASTPreprocessorMacroDefinition macro) {
+        try {
+            String expansion = macro.getExpansion();
+            return expansion == null ? "" : expansion;
+        } catch (RuntimeException ex) {
+            return "";
+        }
+    }
+
+    /** The name of the macro. */
+    private static String nameOf(IASTPreprocessorMacroDefinition macro) {
+        try {
+            return macro.getName() == null ? "" : macro.getName().toString();
+        } catch (RuntimeException ex) {
+            return "";
+        }
+    }
+}

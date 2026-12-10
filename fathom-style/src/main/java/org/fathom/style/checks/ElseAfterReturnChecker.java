@@ -19,49 +19,56 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTIfStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
 
-        /**
-         * Content-derived rule id: "else-after-return".
-         *
-         * <p>Detects: if/else where the if-branch ends with return (redundant else).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ElseAfterReturnChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ElseAfterReturnChecker() {
-                super("else-after-return", "if/else where the if-branch ends with return (redundant else)");
-            }
+/**
+ * Content-derived rule id: "else-after-return".
+ *
+ * <p>Detects: the else branch of an if statement whose then branch
+ * returns.</p>
+ *
+ * <p>When the then branch returns, the else branch is the only way out of
+ * the if, so the two branches are not symmetric and the else is better
+ * written as a statement that follows the if.</p>
+ */
+public final class ElseAfterReturnChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "if/else where the if-branch ends with return (redundant else)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ElseAfterReturnChecker() {
+        super("else-after-return", "else branch after a returning then branch",
+              REQUIRED, IASTIfStatement.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTIfStatement stmt)) return;
+        if (stmt.getElseClause() == null) return;
+        if (!endsWithReturn(stmt.getThenClause())) return;
+        flag(ctx, stmt, "else branch of an if whose then branch returns");
+    }
+
+    /** True when the statement cannot fall through to its successor. */
+    private static boolean endsWithReturn(IASTStatement statement) {
+        if (statement == null) return false;
+        if (statement instanceof IASTReturnStatement) return true;
+        if (statement instanceof IASTCompoundStatement block) {
+            IASTStatement[] statements = block.getStatements();
+            return statements.length > 0 && endsWithReturn(statements[statements.length - 1]);
         }
+        return false;
+    }
+}

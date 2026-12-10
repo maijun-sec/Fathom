@@ -19,54 +19,96 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import java.util.regex.Pattern;
+
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTTypeId;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionDeclarator;
 
-        /**
-         * Content-derived rule id: "exception-spec".
-         *
-         * <p>Detects: dynamic exception specification (throw() clause).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ExceptionSpecChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ExceptionSpecChecker() {
-                super("exception-spec", "dynamic exception specification (throw() clause)");
-            }
+/**
+ * Content-derived rule id: "exception-spec".
+ *
+ * <p>Detects: a function that carries a dynamic exception specification
+ * ({@code throw(int, char)}).</p>
+ *
+ * <p>The dynamic exception specification was removed from the language: it
+ * promised a set of exceptions that a function may throw, a promise no
+ * compiler checks. Code that still uses it reads as if it were a contract
+ * that nothing enforces.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The rule is dispatched on the function definition and on the function
+ * declarator, because the specification is often only declared. It fires
+ * when the function declarator carries at least one exception specification
+ * type id, or when the declarator's printed form contains a {@code throw(}
+ * clause - the latter covers the empty form {@code throw()}, which the type
+ * id list does not record. A {@code noexcept} specification is not a dynamic
+ * exception specification and is not reported.</p>
+ */
+public final class ExceptionSpecChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        if (!(node instanceof IASTFunctionDefinition)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTFunctionDefinition fn = (IASTFunctionDefinition) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, fn, "dynamic exception specification (throw() clause)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /**
+     * The printed form of a dynamic exception specification.
+     *
+     * <p>The word has to stand on its own: the name of a function such as
+     * {@code no_throw} ends in the same letters and must not be mistaken for
+     * a specification.</p>
+     */
+    private static final Pattern THROW_CLAUSE = Pattern.compile("(?<![\\w])throw\\s*\\(");
+
+    public ExceptionSpecChecker() {
+        super("exception-spec", "dynamic exception specification",
+                ADVISORY, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFunctionDefinition fn) {
+            check(fn.getDeclarator(), ctx);
+            return;
         }
+        if (node instanceof IASTFunctionDeclarator decl) {
+            // A declarator that belongs to a definition is visited as well;
+            // only a declarator that stands on its own is a declaration.
+            if (!(decl.getParent() instanceof IASTSimpleDeclaration)) return;
+            check(decl, ctx);
+        }
+    }
+
+    /** Checks one function declaration. */
+    private void check(IASTFunctionDeclarator decl, StyleContext ctx) {
+        if (decl == null) return;
+        if (declaredTypes(decl) > 0) {
+            flag(ctx, decl, "dynamic exception specification on '" + nameOf(decl) + "'");
+            return;
+        }
+        String raw = decl.getRawSignature();
+        if (raw != null && THROW_CLAUSE.matcher(raw).find()) {
+            flag(ctx, decl, "dynamic exception specification on '" + nameOf(decl) + "'");
+        }
+    }
+
+    /** The number of exception specification type ids the declarator carries. */
+    private static int declaredTypes(IASTFunctionDeclarator decl) {
+        if (!(decl instanceof ICPPASTFunctionDeclarator cpp)) return 0;
+        IASTTypeId[] types = cpp.getExceptionSpecification();
+        return types == null ? 0 : types.length;
+    }
+
+    /** The printed name of the function. */
+    private static String nameOf(IASTFunctionDeclarator decl) {
+        IASTName name = decl.getName();
+        if (name == null) return "";
+        String raw = name.getRawSignature();
+        return raw == null ? "" : raw.trim();
+    }
+}

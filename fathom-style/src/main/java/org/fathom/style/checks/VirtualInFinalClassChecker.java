@@ -19,49 +19,79 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTDeclSpecifier;
 
-        /**
-         * Content-derived rule id: "virtual-in-final-class".
-         *
-         * <p>Detects: virtual function declared in a final class (use non-virtual + override).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class VirtualInFinalClassChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public VirtualInFinalClassChecker() {
-                super("virtual-in-final-class", "virtual function declared in a final class (use non-virtual + override)");
-            }
+/**
+ * Content-derived rule id: "virtual-in-final-class".
+ *
+ * <p>Detects: a virtual member function declared in a final class.</p>
+ *
+ * <p>A final class cannot be derived from, so no object of a derived type
+ * can exist and no call can reach the function through a pointer to a
+ * derived class. The {@code virtual} keyword buys nothing and asks the
+ * reader to look for a polymorphic use that cannot exist.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 13.3.1 asks for.</p>
+ */
+public final class VirtualInFinalClassChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "virtual function declared in a final class (use non-virtual + override)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public VirtualInFinalClassChecker() {
+        super("virtual-in-final-class", "virtual function in a final class",
+              REQUIRED, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFunctionDefinition fn) {
+            check(fn.getDeclarator(), fn, ctx);
+            return;
         }
+        if (node instanceof IASTFunctionDeclarator declarator) {
+            // A member function that has a body is reported through its
+            // function definition, not twice.
+            if (declarator.getParent() instanceof IASTFunctionDefinition) return;
+            check(declarator, declarator, ctx);
+        }
+    }
+
+    /** Reports a virtual function that sits in a final class. */
+    private void check(IASTFunctionDeclarator declarator, IASTNode reported, StyleContext ctx) {
+        if (declarator == null || reported == null) return;
+        IASTDeclSpecifier spec = declSpecifierOf(declarator);
+        if (!(spec instanceof ICPPASTDeclSpecifier cpp)) return;
+        if (!cpp.isVirtual()) return;
+        IASTCompositeTypeSpecifier owner = enclosingType(declarator);
+        if (!(owner instanceof ICPPASTCompositeTypeSpecifier cppOwner)) return;
+        if (!cppOwner.isFinal()) return;
+        flag(ctx, reported, "virtual function in a final class");
+    }
+
+    /** The declaration specifier a function declarator belongs to. */
+    private static IASTDeclSpecifier declSpecifierOf(IASTFunctionDeclarator declarator) {
+        for (IASTNode cur = declarator.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTFunctionDefinition fn) return fn.getDeclSpecifier();
+            if (cur instanceof IASTSimpleDeclaration decl) return decl.getDeclSpecifier();
+        }
+        return null;
+    }
+
+    /** The class or struct the function belongs to. */
+    private static IASTCompositeTypeSpecifier enclosingType(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier spec) return spec;
+        }
+        return null;
+    }
+}

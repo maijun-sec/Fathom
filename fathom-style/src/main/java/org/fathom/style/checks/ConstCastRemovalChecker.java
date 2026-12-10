@@ -19,54 +19,78 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IType;
 
-        /**
-         * Content-derived rule id: "const-cast-removal".
-         *
-         * <p>Detects: const_cast that removes const qualifier.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ConstCastRemovalChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ConstCastRemovalChecker() {
-                super("const-cast-removal", "const_cast that removes const qualifier");
-            }
+/**
+ * Content-derived rule id: "const-cast-removal".
+ *
+ * <p>Detects: a const_cast that removes a const qualifier.</p>
+ *
+ * <p>The cast must be a {@code const_cast} and the operand must be
+ * const-qualified while the target type is not: that is the case where the
+ * cast actually takes away a guarantee the type system gave the program. A
+ * {@code const_cast} that only adds a qualifier is not reported here.</p>
+ */
+public final class ConstCastRemovalChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "const_cast that removes const qualifier");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ConstCastRemovalChecker() {
+        super("const-cast-removal", "const_cast removes a const qualifier",
+                REQUIRED, IASTCastExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCastExpression cast)) return;
+        if (cast.getOperator() != org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression.op_const_cast) {
+            return;
         }
+        IType from = operandType(cast);
+        IType to = targetType(cast);
+        if (from == null || to == null) return;
+        if (!isConstQualified(from)) return;
+        if (isConstQualified(to)) return;
+        flag(ctx, cast, "const_cast removes a const qualifier");
+    }
+
+    private static IType operandType(IASTCastExpression cast) {
+        IASTExpression operand = cast.getOperand();
+        if (operand == null) return null;
+        try {
+            return operand.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static IType targetType(IASTCastExpression cast) {
+        try {
+            return cast.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** True when the printed type carries a {@code const} qualifier. */
+    private static boolean isConstQualified(IType type) {
+        String text = printed(type);
+        return text != null && text.contains("const");
+    }
+
+    /** The printed form of a type, or {@code null} when it is unknown. */
+    private static String printed(IType type) {
+        if (type == null) return null;
+        try {
+            return type.toString();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+}

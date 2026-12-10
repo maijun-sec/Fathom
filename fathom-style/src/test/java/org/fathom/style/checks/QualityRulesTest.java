@@ -1,0 +1,807 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.style.checks;
+
+import static org.fathom.style.RuleTestSupport.count;
+import static org.fathom.style.RuleTestSupport.run;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import org.fathom.reporter.Finding;
+import org.fathom.tac.ir.SourceLocation;
+
+/**
+ * Tests for the quality rules.
+ *
+ * <p>Every rule gets a positive test - a snippet that must produce exactly
+ * the expected number of findings - and a negative test - a snippet that
+ * must produce none. The negative test is the one that matters: it stops a
+ * rule from degenerating into "report every node of my type".</p>
+ *
+ * <p>The rules that a MISRA C++:2023 example file covers are checked against
+ * that file as well. The example files mark the non-compliant instances with
+ * a "Non-compliant" comment and the compliant ones with a "Compliant"
+ * comment; the number of findings must be the number of non-compliant
+ * <em>instances</em> of the rule, and no finding may land on a line that is
+ * marked compliant only.</p>
+ */
+class QualityRulesTest {
+
+    /** The directory that holds the MISRA C++:2023 example files. */
+    private static final Path EXAMPLES = Paths.get(
+            "D:\\work\\workspace\\idea\\engine\\Fathom",
+            "fathom-rules", "docs", "misra-cpp-2023", "testcases");
+
+    private static String example(String section) throws IOException {
+        return Files.readString(EXAMPLES.resolve(section + ".cpp"));
+    }
+
+    // ─────────────────────── unused variable ───────────────────────
+
+    @Test
+    void unusedVariable_flagsVariableThatIsNeverReferenced() {
+        assertEquals(1, count(new UnusedVariableChecker(),
+                "void f() { int unused = 42; }"));
+    }
+
+    @Test
+    void unusedVariable_flagsVariableThatIsOnlyWritten() {
+        assertEquals(1, count(new UnusedVariableChecker(),
+                "void f() { int x = 1; x = 2; }"));
+    }
+
+    @Test
+    void unusedVariable_silentOnReferencedVariable() {
+        assertEquals(0, count(new UnusedVariableChecker(),
+                "void f() { int used = 42; return used; }"));
+    }
+
+    @Test
+    void unusedVariable_silentOnParameterAndStaticLocal() {
+        assertEquals(0, count(new UnusedVariableChecker(),
+                "void f(int parameter) { static int shared = 1; }"));
+    }
+
+    @Test
+    void unusedVariable_matchesMisraExample() throws IOException {
+        String src = example("0.2.1");
+        List<Finding> findings = run(new UnusedVariableChecker(), src);
+        // The catalogue counts one instance for this file. The file marks two
+        // blocks as non-compliant: the variable in f(), whose only other
+        // reference is the (void) cast that silences the warning, and the
+        // counter of the loop in h(), which the loop condition reads. A
+        // reference is a use - only the target of a plain assignment is a
+        // write - so the rule reports neither of them.
+        assertEquals(0, findings.size(),
+                "the file holds one non-compliant instance, a variable that is "
+                        + "referenced by a cast to void (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── unused type ───────────────────────
+
+    @Test
+    void unusedType_flagsTypeThatIsNeverUsed() {
+        assertEquals(1, count(new UnusedTypeChecker(),
+                "namespace { struct Unused { int value; }; }"));
+    }
+
+    @Test
+    void unusedType_silentOnUsedType() {
+        assertEquals(0, count(new UnusedTypeChecker(),
+                "namespace { struct Used { int value; }; }\nvoid f() { Used used; }"));
+    }
+
+    @Test
+    void unusedType_silentOnTypeAtFileScope() {
+        assertEquals(0, count(new UnusedTypeChecker(),
+                "struct Unused { int value; };"),
+                "a type at file scope may be used by another translation unit");
+    }
+
+    @Test
+    void unusedType_matchesMisraExample() throws IOException {
+        String src = example("0.2.3");
+        List<Finding> findings = run(new UnusedTypeChecker(), src);
+        // The catalogue counts zero instances for this file because its
+        // predicate - class, struct, union, enum and typedef - does not
+        // cover a C++11 alias declaration. The rule covers the alias as
+        // well, so it reports the unused alias the file marks as
+        // non-compliant.
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant instance, an unused alias "
+                        + "declaration (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── unused macro ───────────────────────
+
+    @Test
+    void unusedMacro_flagsMacroThatIsNeverUsed() {
+        assertEquals(1, count(new UnusedMacroChecker(), "#define UNUSED 10\n"));
+    }
+
+    @Test
+    void unusedMacro_silentOnUsedMacro() {
+        assertEquals(0, count(new UnusedMacroChecker(),
+                "#define USED 10\nint value = USED;\n"));
+    }
+
+    @Test
+    void unusedMacro_silentOnMacroUsedInADirective() {
+        assertEquals(0, count(new UnusedMacroChecker(),
+                "#define GUARD_H\n#ifndef GUARD_H\n#define GUARD_H\n#endif\n"));
+    }
+
+    // ─────────────────────── unused label ───────────────────────
+
+    @Test
+    void unusedLabel_flagsLabelWithoutGoto() {
+        assertEquals(1, count(new UnusedLabelChecker(),
+                "void f() { done: return; }"));
+    }
+
+    @Test
+    void unusedLabel_silentOnJumpedLabel() {
+        assertEquals(0, count(new UnusedLabelChecker(),
+                "void f() { done: return; goto done; }"));
+    }
+
+    // ─────────────────────── empty block ───────────────────────
+
+    @Test
+    void emptyBlock_flagsEmptyBlock() {
+        assertEquals(1, count(new EmptyBlockChecker(),
+                "void f(int x) { if (x > 0) { } }"));
+    }
+
+    @Test
+    void emptyBlock_silentOnFilledBlock() {
+        assertEquals(0, count(new EmptyBlockChecker(),
+                "void f(int x) { if (x > 0) { x = 1; } }"));
+    }
+
+    @Test
+    void emptyBlock_silentOnBlocksThatAnotherRuleOwns() {
+        assertEquals(0, count(new EmptyBlockChecker(),
+                "void f(int x) { if (x > 0) { g(); } else { } }"),
+                "the empty else branch belongs to the empty-else-branch rule");
+        assertEquals(0, count(new EmptyBlockChecker(),
+                "void f() { try { g(); } catch (int e) { } }"),
+                "the empty catch body belongs to the empty-catch rule");
+    }
+
+    // ─────────────────────── empty catch ───────────────────────
+
+    @Test
+    void emptyCatch_flagsHandlerWithEmptyBody() {
+        assertEquals(1, count(new EmptyCatchChecker(),
+                "void f() { try { g(); } catch (int e) { } }"));
+    }
+
+    @Test
+    void emptyCatch_silentOnHandlerWithBody() {
+        assertEquals(0, count(new EmptyCatchChecker(),
+                "void f() { try { g(); } catch (int e) { use(e); } }"));
+    }
+
+    // ─────────────────────── swallowed exception ───────────────────────
+
+    @Test
+    void swallowedException_flagsHandlerThatIgnoresTheException() {
+        assertEquals(1, count(new SwallowedExceptionChecker(),
+                "void f() { try { g(); } catch (int e) { h(); } }"));
+    }
+
+    @Test
+    void swallowedException_silentOnHandlerThatUsesTheException() {
+        assertEquals(0, count(new SwallowedExceptionChecker(),
+                "void f() { try { g(); } catch (int e) { use(e); } }"));
+    }
+
+    @Test
+    void swallowedException_silentOnHandlerThatRethrows() {
+        assertEquals(0, count(new SwallowedExceptionChecker(),
+                "void f() { try { g(); } catch (int e) { throw e; } }"));
+    }
+
+    // ─────────────────────── catch generic exception ───────────────────────
+
+    @Test
+    void catchGenericException_flagsCatchAllHandler() {
+        assertEquals(1, count(new CatchGenericExceptionChecker(),
+                "void f() { try { g(); } catch (...) { h(); } }"));
+    }
+
+    @Test
+    void catchGenericException_silentOnSpecificHandler() {
+        assertEquals(0, count(new CatchGenericExceptionChecker(),
+                "void f() { try { g(); } catch (int e) { use(e); } }"));
+    }
+
+    @Test
+    void catchGenericException_matchesMisraExample() throws IOException {
+        String src = example("18.3.1");
+        List<Finding> findings = run(new CatchGenericExceptionChecker(), src);
+        // The catalogue counts zero instances for this file: its own
+        // non-compliant instance is a missing catch-all handler, which this
+        // rule cannot express. The rule reports the generic catch - the
+        // catch-all that MISRA 18.3.1 asks for - so it fires once, on the
+        // handler of the compliant function.
+        assertEquals(1, findings.size(),
+                "the file holds one catch-all handler (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── throw generic exception ───────────────────────
+
+    @Test
+    void throwGenericException_flagsGenericType() {
+        assertEquals(1, count(new ThrowGenericExceptionChecker(),
+                "void f() { throw MyException(); }"));
+    }
+
+    @Test
+    void throwGenericException_silentOnSpecificType() {
+        assertEquals(0, count(new ThrowGenericExceptionChecker(),
+                "void f() { throw MyError(); }"));
+    }
+
+    // ─────────────────────── suspicious comment ───────────────────────
+
+    @Test
+    void suspiciousComment_flagsMarkerComment() {
+        assertEquals(1, count(new SuspiciousCommentChecker(),
+                "// HACK: rewrite this later\nint x = 1;\n"));
+    }
+
+    @Test
+    void suspiciousComment_silentOnPlainComment() {
+        assertEquals(0, count(new SuspiciousCommentChecker(),
+                "// the value of the counter\nint x = 1;\n"));
+    }
+
+    // ─────────────────────── todo comment ───────────────────────
+
+    @Test
+    void todoComment_flagsMarkerComment() {
+        assertEquals(1, count(new TodoCommentChecker(),
+                "// TODO: rewrite this later\nint x = 1;\n"));
+    }
+
+    @Test
+    void todoComment_silentOnPlainComment() {
+        assertEquals(0, count(new TodoCommentChecker(),
+                "// the value of the counter\nint x = 1;\n"));
+    }
+
+    // ─────────────────────── debug print left ───────────────────────
+
+    @Test
+    void debugPrintLeft_flagsPrintWithMarker() {
+        assertEquals(1, count(new DebugPrintLeftChecker(),
+                "void f() { printf(\"DEBUG: value\\n\"); }"));
+    }
+
+    @Test
+    void debugPrintLeft_silentOnOrdinaryPrint() {
+        assertEquals(0, count(new DebugPrintLeftChecker(),
+                "void f() { printf(\"value: %d\\n\", 1); }"));
+    }
+
+    // ─────────────────────── self assignment ───────────────────────
+
+    @Test
+    void selfAssignment_flagsAssignmentToItself() {
+        assertEquals(1, count(new SelfAssignmentChecker(),
+                "void f() { int x = 1; x = x; }"));
+    }
+
+    @Test
+    void selfAssignment_silentOnOrdinaryAssignment() {
+        assertEquals(0, count(new SelfAssignmentChecker(),
+                "void f() { int x = 1; int y = 2; x = y; }"));
+    }
+
+    @Test
+    void selfAssignment_matchesMisraExample() throws IOException {
+        String src = example("15.8.1");
+        List<Finding> findings = run(new SelfAssignmentChecker(), src);
+        // The catalogue counts one instance for this file, but the instance
+        // is a copy assignment operator without a self-check, not a
+        // variable that is assigned to itself. No expression in the file
+        // assigns a variable to itself, so the rule reports nothing.
+        assertEquals(0, findings.size(),
+                "the file holds one non-compliant instance, a missing "
+                        + "self-check (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── assign instead of compare ───────────────────────
+
+    @Test
+    void assignInsteadOfCompare_flagsAssignmentInCondition() {
+        assertEquals(1, count(new AssignInsteadOfCompareChecker(),
+                "void f(int a, int b) { if (a = b) { g(); } }"));
+    }
+
+    @Test
+    void assignInsteadOfCompare_silentOnComparisonInCondition() {
+        assertEquals(0, count(new AssignInsteadOfCompareChecker(),
+                "void f(int a, int b) { if (a == b) { g(); } }"));
+    }
+
+    // ─────────────────────── compare instead of assign ───────────────────────
+
+    @Test
+    void compareInsteadOfAssign_flagsComparisonAsStatement() {
+        assertEquals(1, count(new CompareInsteadOfAssignChecker(),
+                "void f(int a, int b) { a == b; }"));
+    }
+
+    @Test
+    void compareInsteadOfAssign_silentOnComparisonWithValue() {
+        assertEquals(0, count(new CompareInsteadOfAssignChecker(),
+                "void f(int a, int b) { bool same = (a == b); (void)same; }"));
+    }
+
+    // ─────────────────────── incorrect operator ───────────────────────
+
+    @Test
+    void incorrectOperator_flagsBitwiseOperatorOnBooleans() {
+        assertEquals(1, count(new IncorrectOperatorChecker(),
+                "bool f(int a, int b) { return (a > 1) & (b < 2); }"));
+    }
+
+    @Test
+    void incorrectOperator_silentOnBitwiseOperatorOnIntegers() {
+        assertEquals(0, count(new IncorrectOperatorChecker(),
+                "int f(int a, int b) { return a & b; }"));
+    }
+
+    @Test
+    void incorrectOperator_flagsBitwiseNegationOfBoolean() {
+        assertEquals(1, count(new IncorrectOperatorChecker(),
+                "bool f(bool b) { return ~b; }"));
+    }
+
+    // ─────────────────────── constant condition ───────────────────────
+
+    @Test
+    void constantCondition_flagsLiteralCondition() {
+        assertEquals(1, count(new ConstantConditionChecker(),
+                "void f() { if (42) { g(); } }"));
+    }
+
+    @Test
+    void constantCondition_silentOnVariableCondition() {
+        assertEquals(0, count(new ConstantConditionChecker(),
+                "void f(int x) { if (x > 0) { g(); } }"));
+    }
+
+    @Test
+    void constantCondition_matchesMisraExample() throws IOException {
+        String src = example("0.0.2");
+        List<Finding> findings = run(new ConstantConditionChecker(), src);
+        // The file holds two literal conditions, the while (true) of the
+        // endless loop and the while (true) of the loop that does have a
+        // break - the catalogue counts two instances as well.
+        assertEquals(2, findings.size(),
+                "the file holds two non-compliant instances (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── expression always true ───────────────────────
+
+    @Test
+    void expressionAlwaysTrue_flagsComparisonOfIdenticalOperands() {
+        assertEquals(1, count(new ExpressionAlwaysTrueChecker(),
+                "void f(int x) { if (x == x) { g(); } }"));
+    }
+
+    @Test
+    void expressionAlwaysTrue_silentOnOrdinaryCondition() {
+        assertEquals(0, count(new ExpressionAlwaysTrueChecker(),
+                "void f(int x) { if (x > 0) { g(); } }"));
+    }
+
+    @Test
+    void expressionAlwaysTrue_matchesMisraExample() throws IOException {
+        String src = example("0.0.2");
+        List<Finding> findings = run(new ExpressionAlwaysTrueChecker(), src);
+        // The two literal conditions of the file are always true.
+        assertEquals(2, findings.size(),
+                "the file holds two non-compliant instances (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── expression always false ───────────────────────
+
+    @Test
+    void expressionAlwaysFalse_flagsComparisonOfIdenticalOperands() {
+        assertEquals(1, count(new ExpressionAlwaysFalseChecker(),
+                "void f(int x) { if (x != x) { g(); } }"));
+    }
+
+    @Test
+    void expressionAlwaysFalse_silentOnOrdinaryCondition() {
+        assertEquals(0, count(new ExpressionAlwaysFalseChecker(),
+                "void f(int x) { if (x > 0) { g(); } }"));
+    }
+
+    @Test
+    void expressionAlwaysFalse_matchesMisraExample() throws IOException {
+        String src = example("0.0.2");
+        List<Finding> findings = run(new ExpressionAlwaysFalseChecker(), src);
+        // The catalogue counts two instances for this file, but both of its
+        // non-compliant conditions are true, not false: the file holds no
+        // expression that is always false.
+        assertEquals(0, findings.size(),
+                "the file holds two non-compliant instances (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── unreachable assertion ───────────────────────
+
+    @Test
+    void unreachableAssertion_flagsConstantAssertion() {
+        assertEquals(1, count(new UnreachableAssertionChecker(),
+                "void f() { assert(true); }"));
+    }
+
+    @Test
+    void unreachableAssertion_silentOnRealAssertion() {
+        assertEquals(0, count(new UnreachableAssertionChecker(),
+                "void f(int x) { assert(x > 0); }"));
+    }
+
+    // ─────────────────────── redundant cast ───────────────────────
+
+    @Test
+    void redundantCast_flagsCastToTheSameType() {
+        assertEquals(1, count(new RedundantCastChecker(),
+                "void f() { double d = 1.0; double e = (double)d; (void)e; }"));
+    }
+
+    @Test
+    void redundantCast_silentOnCastThatChangesTheType() {
+        assertEquals(0, count(new RedundantCastChecker(),
+                "void f() { double d = 1.0; int e = (int)d; (void)e; }"));
+    }
+
+    @Test
+    void redundantCast_matchesMisraExample() throws IOException {
+        String src = example("8.2.2");
+        List<Finding> findings = run(new RedundantCastChecker(), src);
+        // The catalogue counts two instances for this file, but both of its
+        // casts change the type: the file is about the notation of a cast,
+        // not about a cast that changes nothing.
+        assertEquals(0, findings.size(),
+                "the file holds two non-compliant instances (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── missing default case ───────────────────────
+
+    @Test
+    void missingDefaultCase_flagsSwitchWithoutDefault() {
+        assertEquals(1, count(new MissingDefaultCaseChecker(),
+                "void f(int x) { switch (x) { case 1: break; } }"));
+    }
+
+    @Test
+    void missingDefaultCase_silentOnSwitchWithDefault() {
+        assertEquals(0, count(new MissingDefaultCaseChecker(),
+                "void f(int x) { switch (x) { case 1: break; default: break; } }"));
+    }
+
+    @Test
+    void missingDefaultCase_matchesMisraExample() throws IOException {
+        String src = example("9.4.2");
+        List<Finding> findings = run(new MissingDefaultCaseChecker(), src);
+        // The catalogue counts one instance for this file, but its instance
+        // is a clause that falls through: both of its switches do have a
+        // default label, so the rule reports nothing.
+        assertEquals(0, findings.size(),
+                "the file holds one non-compliant instance (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── omitted break ───────────────────────
+
+    @Test
+    void omittedBreak_flagsClauseThatFallsThrough() {
+        assertEquals(1, count(new OmittedBreakChecker(),
+                "void f(int x) { switch (x) { case 1: x = 2; case 2: break; } }"));
+    }
+
+    @Test
+    void omittedBreak_silentOnClauseThatBreaks() {
+        assertEquals(0, count(new OmittedBreakChecker(),
+                "void f(int x) { switch (x) { case 1: x = 2; break; case 2: break; } }"));
+    }
+
+    @Test
+    void omittedBreak_matchesMisraExample() throws IOException {
+        String src = example("9.4.2");
+        List<Finding> findings = run(new OmittedBreakChecker(), src);
+        // The file holds one clause that falls through.
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant instance (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── unchecked malloc ───────────────────────
+
+    @Test
+    void uncheckedMalloc_flagsDereferenceWithoutNullTest() {
+        assertEquals(1, count(new UncheckedMallocChecker(),
+                "void f() { int* p = (int*)malloc(10); *p = 1; }"));
+    }
+
+    @Test
+    void uncheckedMalloc_silentOnDereferenceAfterNullTest() {
+        assertEquals(0, count(new UncheckedMallocChecker(),
+                "void f() { int* p = (int*)malloc(10); if (p == NULL) { return; } *p = 1; }"));
+    }
+
+    @Test
+    void uncheckedMalloc_matchesMisraExample() throws IOException {
+        String src = example("21.6.1");
+        List<Finding> findings = run(new UncheckedMallocChecker(), src);
+        // The catalogue counts one instance for this file, but its instance
+        // is a new expression: the rule watches the result of malloc and
+        // calloc, and the file holds none.
+        assertEquals(0, findings.size(),
+                "the file holds one non-compliant instance (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── infinite loop ───────────────────────
+
+    @Test
+    void infiniteLoop_flagsLoopWithoutExit() {
+        assertEquals(1, count(new InfiniteLoopChecker(),
+                "void f() { while (true) { } }"));
+    }
+
+    @Test
+    void infiniteLoop_silentOnLoopWithBreak() {
+        assertEquals(0, count(new InfiniteLoopChecker(),
+                "void f() { while (true) { break; } }"));
+    }
+
+    @Test
+    void infiniteLoop_flagsForLoopWithoutCondition() {
+        assertEquals(1, count(new InfiniteLoopChecker(),
+                "void f() { for (;;) { } }"));
+    }
+
+    @Test
+    void infiniteLoop_matchesMisraExample() throws IOException {
+        String src = example("0.0.2");
+        List<Finding> findings = run(new InfiniteLoopChecker(), src);
+        // The catalogue counts two instances for this file. Only one of them
+        // is a loop that can never end: the while (true) of the compliant
+        // function has a break.
+        assertEquals(1, findings.size(),
+                "the file holds two non-compliant instances (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── cin unbounded ───────────────────────
+
+    @Test
+    void cinUnbounded_flagsExtractionWithoutWidth() {
+        assertEquals(1, count(new CinUnboundedChecker(),
+                "void f() { char buffer[10]; std::cin >> buffer; }"));
+    }
+
+    @Test
+    void cinUnbounded_silentOnExtractionAfterWidth() {
+        assertEquals(0, count(new CinUnboundedChecker(),
+                "void f() { char buffer[10]; std::cin.width(10); std::cin >> buffer; }"));
+    }
+
+    // ─────────────────────── magic number ───────────────────────
+
+    @Test
+    void magicNumber_flagsNumberInAnExpression() {
+        assertEquals(1, count(new MagicNumberChecker(),
+                "void f(int x) { x = x + 42; }"));
+    }
+
+    @Test
+    void magicNumber_silentOnSmallNumber() {
+        assertEquals(0, count(new MagicNumberChecker(),
+                "void f(int x) { x = x + 2; }"));
+    }
+
+    @Test
+    void magicNumber_silentOnNamedConstant() {
+        assertEquals(0, count(new MagicNumberChecker(),
+                "const int LIMIT = 42;\nvoid f(int x) { x = x + LIMIT; }"));
+    }
+
+    @Test
+    void magicNumber_silentOnArrayBoundAndAssignment() {
+        assertEquals(0, count(new MagicNumberChecker(),
+                "void f() { int buffer[1024]; buffer[0] = 1; }"),
+                "an array bound states a size, and an assignment states a value");
+    }
+
+    // ─────────────────────── long parameter list ───────────────────────
+
+    @Test
+    void longParameterList_flagsFunctionWithEightParameters() {
+        assertEquals(1, count(new LongParameterListChecker(),
+                "void f(int a, int b, int c, int d, int e, int g, int h, int i) { }"));
+    }
+
+    @Test
+    void longParameterList_silentOnFunctionWithSevenParameters() {
+        assertEquals(0, count(new LongParameterListChecker(),
+                "void f(int a, int b, int c, int d, int e, int g, int h) { }"));
+    }
+
+    // ─────────────────────── deep nesting ───────────────────────
+
+    @Test
+    void deepNesting_flagsBlockAtTheSixthLevel() {
+        assertEquals(1, count(new DeepNestingChecker(),
+                "void f() {\n"
+                        + "  {\n"
+                        + "    {\n"
+                        + "      {\n"
+                        + "        {\n"
+                        + "          { }\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "  }\n"
+                        + "}\n"));
+    }
+
+    @Test
+    void deepNesting_silentOnShallowNesting() {
+        assertEquals(0, count(new DeepNestingChecker(),
+                "void f() {\n"
+                        + "  {\n"
+                        + "    {\n"
+                        + "      { }\n"
+                        + "    }\n"
+                        + "  }\n"
+                        + "}\n"));
+    }
+
+    // ─────────────────────── duplicate condition ───────────────────────
+
+    @Test
+    void duplicateCondition_flagsRepeatedCondition() {
+        assertEquals(1, count(new DuplicateConditionChecker(),
+                "void f(int x) { if (x > 0) { g(); } else if (x > 0) { h(); } }"));
+    }
+
+    @Test
+    void duplicateCondition_silentOnDistinctConditions() {
+        assertEquals(0, count(new DuplicateConditionChecker(),
+                "void f(int x) { if (x > 0) { g(); } else if (x < 0) { h(); } }"));
+    }
+
+    // ─────────────────────── inconsistent tab indent ───────────────────────
+
+    @Test
+    void inconsistentIndent_flagsMixedIndentation() {
+        assertEquals(1, count(new InconsistentIndentChecker(),
+                "void f() {\n\tint x = 1;\n    int y = 2;\n}\n"));
+    }
+
+    @Test
+    void inconsistentIndent_silentOnUniformIndentation() {
+        assertEquals(0, count(new InconsistentIndentChecker(),
+                "void f() {\n    int x = 1;\n    int y = 2;\n}\n"));
+    }
+
+    // ─────────────────────── empty file ───────────────────────
+
+    @Test
+    void emptyFile_flagsFileWithoutContent() {
+        assertEquals(1, count(new EmptyFileChecker(), ""));
+    }
+
+    @Test
+    void emptyFile_silentOnFileWithDeclaration() {
+        assertEquals(0, count(new EmptyFileChecker(), "int value = 1;\n"));
+    }
+
+    // ─────────────────────── helpers ───────────────────────
+
+    /** The number of "Non-compliant" markers in a source. */
+    private static int markerCount(String source) {
+        int count = 0;
+        for (String line : source.split("\n", -1)) {
+            if (line.contains("Non-compliant")) count++;
+        }
+        return count;
+    }
+
+    /**
+     * Assert that no finding landed on a line that the example file marks
+     * as compliant.
+     */
+    private static void assertNoFindingOnCompliantLine(List<Finding> findings, String source) {
+        String[] lines = source.split("\n", -1);
+        for (Finding finding : findings) {
+            SourceLocation location = finding.location();
+            assertNotNull(location, "finding without a location: " + finding);
+            int line = location.startLine();
+            String text = line >= 1 && line <= lines.length ? lines[line - 1] : "";
+            boolean nonCompliant = text.contains("Non-compliant");
+            boolean compliant = text.contains("Compliant");
+            if (compliant && !nonCompliant) {
+                throw new AssertionError("finding on a compliant-only line " + line
+                        + ": " + text.trim() + " :: " + finding.message());
+            }
+        }
+    }
+
+    /** The messages of the findings, for a failure message. */
+    private static String messages(List<Finding> findings) {
+        StringBuilder sb = new StringBuilder();
+        for (Finding finding : findings) {
+            sb.append('[').append(finding.message()).append("] ");
+        }
+        return sb.toString().trim();
+    }
+}

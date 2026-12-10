@@ -19,54 +19,41 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "octal-constant".
-         *
-         * <p>Detects: octal constant (leading 0).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class OctalConstantChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public OctalConstantChecker() {
-                super("octal-constant", "octal constant (leading 0)");
-            }
+/**
+ * Content-derived rule id: "octal-constant".
+ *
+ * <p>Detects: an octal integer constant - an integer literal that starts
+ * with a zero and is neither the plain number {@code 0} nor a hexadecimal
+ * literal.</p>
+ *
+ * <p>The C and C++ grammars make {@code 0u}, {@code 0L} and {@code 00}
+ * octal literals, so they are reported as well. A bare {@code 0} is left
+ * alone: it reads as the number zero rather than as an octal form.</p>
+ */
+public final class OctalConstantChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTLiteralExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTLiteralExpression lit = (IASTLiteralExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, lit, "octal constant (leading 0)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public OctalConstantChecker() {
+        super("octal-constant", "octal integer constant (leading zero)",
+              REQUIRED, IASTLiteralExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTLiteralExpression lit)) return;
+        if (lit.getKind() != IASTLiteralExpression.lk_integer_constant) return;
+        String raw = lit.getRawSignature();
+        if (raw == null || raw.length() < 2) return;
+        if (raw.charAt(0) != '0') return;
+        char second = raw.charAt(1);
+        if (second == 'x' || second == 'X') return;   // hexadecimal
+        flag(ctx, lit, "octal integer constant: " + raw);
+    }
+}

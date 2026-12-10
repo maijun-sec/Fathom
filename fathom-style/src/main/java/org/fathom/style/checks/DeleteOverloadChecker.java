@@ -19,49 +19,67 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-        /**
-         * Content-derived rule id: "delete-overload".
-         *
-         * <p>Detects: operator delete overloading.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class DeleteOverloadChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public DeleteOverloadChecker() {
-                super("delete-overload", "operator delete overloading");
-            }
+/**
+ * Content-derived rule id: "delete-overload".
+ *
+ * <p>Detects: a declaration of an overloaded {@code operator delete}.</p>
+ *
+ * <p>A replacement deallocation function has to be paired with the
+ * replacement allocation function of the same class, otherwise objects
+ * allocated by one overload are released by another and the pairing is
+ * undefined. The rule reports the declaration of the overload.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The rule is dispatched on the function definition and on the function
+ * declarator, because the overload is often only declared in the class and
+ * defined elsewhere. It fires when the name of the function is an operator
+ * name that starts with {@code operator delete}; that covers
+ * {@code operator delete} and the array form {@code operator delete[]}.</p>
+ */
+public final class DeleteOverloadChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "operator delete overloading");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The prefix of the operator name that marks a deallocation overload. */
+    private static final String DELETE_OPERATOR = "operator delete";
+
+    public DeleteOverloadChecker() {
+        super("delete-overload", "overloaded operator delete",
+                ADVISORY, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFunctionDefinition fn) {
+            check(fn.getDeclarator(), ctx);
+            return;
         }
+        if (node instanceof IASTFunctionDeclarator decl) {
+            // A declarator that belongs to a definition is visited as well;
+            // only a declarator that stands on its own is a declaration.
+            if (!(decl.getParent() instanceof IASTSimpleDeclaration)) return;
+            check(decl, ctx);
+        }
+    }
+
+    /** Checks one function declaration. */
+    private void check(IASTFunctionDeclarator decl, StyleContext ctx) {
+        if (decl == null) return;
+        IASTName name = decl.getName();
+        if (name == null) return;
+        String raw = name.getRawSignature();
+        if (raw == null) return;
+        raw = raw.trim();
+        if (!raw.startsWith(DELETE_OPERATOR)) return;
+        flag(ctx, decl, "overloaded operator delete: '" + raw + "'");
+    }
+}

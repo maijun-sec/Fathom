@@ -19,49 +19,41 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier;
 
-        /**
-         * Content-derived rule id: "virtual-base-class".
-         *
-         * <p>Detects: virtual base class (diamond inheritance is fragile).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class VirtualBaseClassChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public VirtualBaseClassChecker() {
-                super("virtual-base-class", "virtual base class (diamond inheritance is fragile)");
-            }
+/**
+ * Content-derived rule id: "virtual-base-class".
+ *
+ * <p>Detects: a class that names a virtual base class.</p>
+ *
+ * <p>A virtual base class is shared by every class in the diamond, so the
+ * subobject lives in one place and the classes that share it have to agree
+ * on how it is initialised. The constructor of the most derived class then
+ * has to know the whole diamond, and a change to one branch of it breaks
+ * the others.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 13.1.1 asks for: a class should
+ * not be inherited virtually.</p>
+ */
+public final class VirtualBaseClassChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "virtual base class (diamond inheritance is fragile)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public VirtualBaseClassChecker() {
+        super("virtual-base-class", "virtual base class",
+              ADVISORY, ICPPASTCompositeTypeSpecifier.ICPPASTBaseSpecifier.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTCompositeTypeSpecifier.ICPPASTBaseSpecifier base)) {
+            return;
         }
+        if (!base.isVirtual()) return;
+        flag(ctx, node, "virtual base class");
+    }
+}

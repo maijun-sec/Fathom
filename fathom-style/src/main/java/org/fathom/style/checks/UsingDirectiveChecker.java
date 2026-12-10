@@ -19,49 +19,52 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamespaceDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTUsingDirective;
 
-        /**
-         * Content-derived rule id: "using-directive".
-         *
-         * <p>Detects: using-directive (use using-declaration instead).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UsingDirectiveChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public UsingDirectiveChecker() {
-                super("using-directive", "using-directive (use using-declaration instead)");
-            }
+/**
+ * Content-derived rule id: "using-directive".
+ *
+ * <p>Detects: a using-directive at namespace scope.</p>
+ *
+ * <p>A using-directive makes the names of the named namespace visible in
+ * the enclosing namespace, so an unqualified name can resolve to something
+ * the reader does not see at the point of use. The rule reports the
+ * using-directive that sits at namespace scope, which is the one that
+ * changes the meaning of names in the whole namespace.</p>
+ *
+ * <p>A using-directive inside a function body is confined to that block
+ * and is not reported.</p>
+ */
+public final class UsingDirectiveChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = true;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(ICPPASTNamespaceDefinition node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "using-directive (use using-declaration instead)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public UsingDirectiveChecker() {
+        super("using-directive", "using-directive",
+              REQUIRED, ICPPASTUsingDirective.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTUsingDirective directive)) return;
+        if (!atNamespaceScope(node)) return;
+        flag(ctx, node, "using-directive at namespace scope");
+    }
+
+    /** Whether the node sits directly in a namespace (or translation unit) scope. */
+    private static boolean atNamespaceScope(IASTNode node) {
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompoundStatement
+                    || cur instanceof IASTFunctionDefinition) {
+                return false;
             }
         }
+        return true;
+    }
+}

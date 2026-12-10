@@ -17,8 +17,15 @@
         Static, AST-only CWE style / structural rule checks for C / C++.
         Walks a CDT IASTTranslationUnit directly (no TAC required) and
         emits Finding objects through the standard
-        fathom-dfa FindingReporter pipeline. The rule set covers
-        CWE-676, CWE-477, CWE-478, CWE-484, CWE-690, CWE-835.
+        fathom-dfa FindingReporter pipeline.
+
+        The rule set has 348 rules in ten packages (lexical, declaration,
+        statement, expression, class, function, preprocessor, library,
+        quality, security). Each rule names a content-derived id and
+        declares the CDT node interfaces it cares about; the standards a
+        rule belongs to (MISRA C:2012, MISRA C++:2008/2023, Juliet
+        C/C++ v1.3 families, CWE) are resolved from an external mapping
+        at run time, so a rule's source never names a standard.
 
         By design this module does NOT run any data-flow analysis
         — every check is a single- or two-pass AST walk. Checks
@@ -38,6 +45,13 @@
         <dependency>
             <groupId>org.fathom</groupId>
             <artifactId>fathom-dfa</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Rule ids, standards registry and the standards enrichment step. -->
+        <dependency>
+            <groupId>org.fathom</groupId>
+            <artifactId>fathom-rules</artifactId>
             <version>${project.version}</version>
         </dependency>
 

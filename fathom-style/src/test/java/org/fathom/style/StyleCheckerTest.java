@@ -23,42 +23,81 @@ package org.fathom.style;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 import org.junit.jupiter.api.Test;
 
-import org.fathom.tac.TacDemo;
-
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
-import org.fathom.reporter.Finding.Kind;
+import org.fathom.style.ast.AstCheckerRegistry;
+import org.fathom.style.checks.CinUnboundedChecker;
 
 /**
- * End-to-end tests for the six style / structural checkers.
- * Each test parses a minimal C program via {@link TacDemo},
- * runs the checker on the resulting {@link IASTTranslationUnit},
- * and checks the emitted findings.
+ * End-to-end tests for the six style / structural rules that the legacy
+ * entry points in this package expose.
+ *
+ * <p>Each test parses a minimal C program, runs one rule over the parsed
+ * translation unit, and checks the findings. The findings are attributed by
+ * rule id: the rule id is the content-derived name of the rule
+ * ({@code "dangerous-function"}), and the rule kind no longer says which
+ * rule produced a finding - one kind covers every AST rule.</p>
+ *
+ * <p>The rules themselves live in {@code org.fathom.style.checks}; the
+ * classes in this package are the legacy entry points, and the tests go
+ * through them on purpose: that is the shape a caller of the old API
+ * still uses.</p>
  */
 class StyleCheckerTest {
 
-    private static IASTTranslationUnit parse(String src) {
-        return TacDemo.parse(src);
+    /** A rule that can be run over one translation unit. */
+    @FunctionalInterface
+    private interface RuleRunner {
+        int run(IASTTranslationUnit tu, FindingReporter reporter);
     }
 
-    private static List<Finding> run(StyleChecker c, String src) {
+    private static IASTTranslationUnit parse(String src) {
+        return RuleTestSupport.parse(src);
+    }
+
+    private static List<Finding> run(RuleRunner rule, String src) {
         FindingReporter rep = new FindingReporter();
-        c.check(parse(src), rep);
+        rule.run(parse(src), rep);
         return rep.findings();
     }
 
-    // ─────────────────────── CWE-676 ───────────────────────
+    private static List<Finding> run(DangerousFunctionChecker rule, String src) {
+        return run(rule::check, src);
+    }
+
+    private static List<Finding> run(ObsoleteFunctionChecker rule, String src) {
+        return run(rule::check, src);
+    }
+
+    private static List<Finding> run(MissingDefaultCaseChecker rule, String src) {
+        return run(rule::check, src);
+    }
+
+    private static List<Finding> run(OmittedBreakChecker rule, String src) {
+        return run(rule::check, src);
+    }
+
+    private static List<Finding> run(UncheckedMallocChecker rule, String src) {
+        return run(rule::check, src);
+    }
+
+    private static List<Finding> run(InfiniteLoopChecker rule, String src) {
+        return run(rule::check, src);
+    }
+
+    // ─────────────────────── dangerous-function ───────────────────────
 
     @Test
-    void cwe676_flagsStrcpy() {
+    void dangerousFunction_flagsStrcpy() {
         String src = """
                 #include <string.h>
                 void bad(char *dst, const char *src) {
@@ -67,12 +106,12 @@ class StyleCheckerTest {
                 """;
         List<Finding> f = run(new DangerousFunctionChecker(), src);
         assertEquals(1, f.size());
-        assertEquals(Kind.DANGEROUS_FUNCTION, f.get(0).kind());
+        assertEquals("dangerous-function", f.get(0).ruleId());
         assertTrue(f.get(0).message().contains("strcpy"));
     }
 
     @Test
-    void cwe676_flagsGets() {
+    void dangerousFunction_flagsGets() {
         String src = """
                 #include <stdio.h>
                 void bad(void) { gets((char *){0}); }
@@ -83,7 +122,7 @@ class StyleCheckerTest {
     }
 
     @Test
-    void cwe676_silentOnSafeFunction() {
+    void dangerousFunction_silentOnSafeFunction() {
         String src = """
                 #include <string.h>
                 void good(char *dst, const char *src, size_t n) {
@@ -93,31 +132,32 @@ class StyleCheckerTest {
         assertTrue(run(new DangerousFunctionChecker(), src).isEmpty());
     }
 
-    // ─────────────────────── CWE-676 cin >> ───────────────────────
+    // ─────────────────────── cin-unbounded ───────────────────────
 
     @Test
-    void cwe676_flagsUnboundedCinExtract() {
+    void cinUnbounded_flagsUnboundedExtraction() {
         String src = """
                 #include <iostream>
                 using namespace std;
-                namespace CWE676_Use_of_Potentially_Dangerous_Function__basic_01 {
+                namespace Example {
                 void bad() {
                     char buf[10];
                     cin >> buf;
                 }
                 }
                 """;
-        List<Finding> f = run(new org.fathom.style.checks.CinUnboundedChecker(), src);
+        List<Finding> f = RuleTestSupport.run(new CinUnboundedChecker(), src);
         assertEquals(1, f.size());
+        assertEquals("cin-unbounded", f.get(0).ruleId());
         assertTrue(f.get(0).message().contains("cin.width"));
     }
 
     @Test
-    void cwe676_silentOnWidthBoundedCinExtract() {
+    void cinUnbounded_silentOnWidthBoundedExtraction() {
         String src = """
                 #include <iostream>
                 using namespace std;
-                namespace CWE676_Use_of_Potentially_Dangerous_Function__basic_01 {
+                namespace Example {
                 void good() {
                     char buf[10];
                     cin.width(10);
@@ -125,25 +165,25 @@ class StyleCheckerTest {
                 }
                 }
                 """;
-        assertTrue(run(new org.fathom.style.checks.CinUnboundedChecker(), src).isEmpty());
+        assertTrue(RuleTestSupport.run(new CinUnboundedChecker(), src).isEmpty());
     }
 
-    // ─────────────────────── CWE-477 ───────────────────────
+    // ─────────────────────── obsolete-function ───────────────────────
 
     @Test
-    void cwe477_flagsBzero() {
+    void obsoleteFunction_flagsBzero() {
         String src = """
                 #include <string.h>
                 void bad(void *p, size_t n) { bzero(p, n); }
                 """;
         List<Finding> f = run(new ObsoleteFunctionChecker(), src);
         assertEquals(1, f.size());
-        assertEquals(Kind.OBSOLETE_FUNCTION, f.get(0).kind());
+        assertEquals("obsolete-function", f.get(0).ruleId());
         assertTrue(f.get(0).message().contains("bzero"));
     }
 
     @Test
-    void cwe477_silentOnMemset() {
+    void obsoleteFunction_silentOnMemset() {
         String src = """
                 #include <string.h>
                 void good(void *p, size_t n) { memset(p, 0, n); }
@@ -151,10 +191,10 @@ class StyleCheckerTest {
         assertTrue(run(new ObsoleteFunctionChecker(), src).isEmpty());
     }
 
-    // ─────────────────────── CWE-478 ───────────────────────
+    // ─────────────────────── missing-default-case ───────────────────────
 
     @Test
-    void cwe478_flagsSwitchWithoutDefault() {
+    void missingDefaultCase_flagsSwitchWithoutDefault() {
         String src = """
                 void bad(int x) {
                     switch (x) {
@@ -165,11 +205,11 @@ class StyleCheckerTest {
                 """;
         List<Finding> f = run(new MissingDefaultCaseChecker(), src);
         assertEquals(1, f.size());
-        assertEquals(Kind.MISSING_DEFAULT_CASE, f.get(0).kind());
+        assertEquals("missing-default-case", f.get(0).ruleId());
     }
 
     @Test
-    void cwe478_silentWhenDefaultPresent() {
+    void missingDefaultCase_silentWhenDefaultPresent() {
         String src = """
                 void good(int x) {
                     switch (x) {
@@ -181,10 +221,10 @@ class StyleCheckerTest {
         assertTrue(run(new MissingDefaultCaseChecker(), src).isEmpty());
     }
 
-    // ─────────────────────── CWE-484 ───────────────────────
+    // ─────────────────────── omitted-break ───────────────────────
 
     @Test
-    void cwe484_flagsFallThrough() {
+    void omittedBreak_flagsFallThrough() {
         String src = """
                 void bad(int x) {
                     switch (x) {
@@ -196,11 +236,11 @@ class StyleCheckerTest {
                 """;
         List<Finding> f = run(new OmittedBreakChecker(), src);
         assertEquals(1, f.size());
-        assertEquals(Kind.OMITTED_BREAK, f.get(0).kind());
+        assertEquals("omitted-break", f.get(0).ruleId());
     }
 
     @Test
-    void cwe484_silentWhenCaseEndsWithBreak() {
+    void omittedBreak_silentWhenCaseEndsWithBreak() {
         String src = """
                 void good(int x) {
                     switch (x) {
@@ -214,7 +254,7 @@ class StyleCheckerTest {
     }
 
     @Test
-    void cwe484_silentOnIntentionalEmptyFallThrough() {
+    void omittedBreak_silentOnIntentionalEmptyFallThrough() {
         String src = """
                 void good(int x) {
                     switch (x) {
@@ -226,10 +266,10 @@ class StyleCheckerTest {
         assertTrue(run(new OmittedBreakChecker(), src).isEmpty());
     }
 
-    // ─────────────────────── CWE-690 ───────────────────────
+    // ─────────────────────── unchecked-malloc ───────────────────────
 
     @Test
-    void cwe690_flagsUncheckedMalloc() {
+    void uncheckedMalloc_flagsUncheckedMalloc() {
         String src = """
                 #include <stdlib.h>
                 void bad(void) {
@@ -239,11 +279,11 @@ class StyleCheckerTest {
                 """;
         List<Finding> f = run(new UncheckedMallocChecker(), src);
         assertEquals(1, f.size());
-        assertEquals(Kind.UNCHECKED_MALLOC, f.get(0).kind());
+        assertEquals("unchecked-malloc", f.get(0).ruleId());
     }
 
     @Test
-    void cwe690_silentOnCheckedMalloc() {
+    void uncheckedMalloc_silentOnCheckedMalloc() {
         String src = """
                 #include <stdlib.h>
                 void good(void) {
@@ -255,10 +295,10 @@ class StyleCheckerTest {
         assertTrue(run(new UncheckedMallocChecker(), src).isEmpty());
     }
 
-    // ─────────────────────── CWE-835 ───────────────────────
+    // ─────────────────────── infinite-loop ───────────────────────
 
     @Test
-    void cwe835_flagsForTrueWithNoBreak() {
+    void infiniteLoop_flagsForEverWithNoBreak() {
         String src = """
                 void bad(void) {
                     for (;;) { foo(); }
@@ -267,11 +307,11 @@ class StyleCheckerTest {
                 """;
         List<Finding> f = run(new InfiniteLoopChecker(), src);
         assertEquals(1, f.size());
-        assertEquals(Kind.INFINITE_LOOP, f.get(0).kind());
+        assertEquals("infinite-loop", f.get(0).ruleId());
     }
 
     @Test
-    void cwe835_silentWhenLoopHasBreak() {
+    void infiniteLoop_silentWhenLoopHasBreak() {
         String src = """
                 void good(int x) {
                     for (;;) {
@@ -282,6 +322,33 @@ class StyleCheckerTest {
                 void foo(void) {}
                 """;
         assertTrue(run(new InfiniteLoopChecker(), src).isEmpty());
+    }
+
+    // ─────────────────────── registry ───────────────────────
+
+    /**
+     * The legacy entry points must not be registered as rules.
+     *
+     * <p>The registry scans the whole {@code org.fathom.style} tree and keys
+     * the rules it finds by their simple class name. A legacy entry point
+     * that implemented the rule interface would therefore shadow the real
+     * rule of the same name, and the findings would be reported twice.</p>
+     */
+    @Test
+    void legacyEntryPointsAreNotRegisteredAsRules() {
+        Set<String> registered = new AstCheckerRegistry().builtins().all().stream()
+                .map(rule -> rule.getClass().getName())
+                .collect(Collectors.toSet());
+        for (String facade : List.of(
+                "org.fathom.style.DangerousFunctionChecker",
+                "org.fathom.style.ObsoleteFunctionChecker",
+                "org.fathom.style.MissingDefaultCaseChecker",
+                "org.fathom.style.OmittedBreakChecker",
+                "org.fathom.style.UncheckedMallocChecker",
+                "org.fathom.style.InfiniteLoopChecker")) {
+            assertFalse(registered.contains(facade),
+                    facade + " is registered as a rule and would double-report");
+        }
     }
 
     // ─────────────────────── runner ───────────────────────
@@ -305,17 +372,18 @@ class StyleCheckerTest {
                 .withDefaultCheckers()
                 .run(parse(src), rep);
         // We expect at least 2 findings: the unchecked malloc
-        // (CWE-690) and the omitted break (CWE-484). The for(;;)
-        // is missing here so CWE-835 shouldn't fire.
+        // and the omitted break. The for(;;) is missing here so
+        // the infinite-loop rule shouldn't fire.
         List<Finding> f = rep.findings();
         assertTrue(f.size() >= 2,
                 "expected at least 2 findings, got " + f.size());
-        boolean has690 = f.stream()
-                .anyMatch(x -> x.kind() == Kind.UNCHECKED_MALLOC);
-        boolean has484 = f.stream()
-                .anyMatch(x -> x.kind() == Kind.OMITTED_BREAK);
-        assertTrue(has690, "expected an UNCHECKED_MALLOC finding");
-        assertTrue(has484, "expected an OMITTED_BREAK finding");
+        Set<String> ruleIds = f.stream()
+                .map(Finding::ruleId)
+                .collect(Collectors.toSet());
+        assertTrue(ruleIds.contains("unchecked-malloc"),
+                "expected an unchecked-malloc finding, got " + ruleIds);
+        assertTrue(ruleIds.contains("omitted-break"),
+                "expected an omitted-break finding, got " + ruleIds);
     }
 
     @Test

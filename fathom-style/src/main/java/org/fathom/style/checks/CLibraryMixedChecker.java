@@ -19,49 +19,65 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import java.util.Map;
 
-        /**
-         * Content-derived rule id: "c-library-mixed".
-         *
-         * <p>Detects: C library function called from C++ code that mixes C and C++.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class CLibraryMixedChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIncludeStatement;
 
-            public CLibraryMixedChecker() {
-                super("c-library-mixed", "C library function called from C++ code that mixes C and C++");
-            }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "C library function called from C++ code that mixes C and C++");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+/**
+ * Content-derived rule id: "c-library-mixed".
+ *
+ * <p>Detects: a translation unit that includes both a C library header
+ * ({@code <stdio.h>}, {@code <stdlib.h>}, {@code <string.h>}, {@code <math.h>},
+ * {@code <time.h>}) and a C++ library header ({@code <iostream>},
+ * {@code <vector>}, {@code <string>}, {@code <algorithm>}, {@code <memory>},
+ * {@code <map>}, {@code <set>}).</p>
+ *
+ * <p>The finding is reported on the first C++ library header of the file:
+ * that is the include that pulls the C++ library into a translation unit that
+ * already uses the C library.</p>
+ */
+public final class CLibraryMixedChecker extends AbstractStyleCheck {
+
+    public CLibraryMixedChecker() {
+        super("c-library-mixed", "C library and C++ library used in the same file",
+              ADVISORY, IASTPreprocessorIncludeStatement.class);
     }
-                });
+
+    /** The C++ library include that completes the mix, {@code null} when there is none. */
+    private IASTPreprocessorIncludeStatement mixedInclude;
+
+    @Override
+    public void init(StyleContext ctx) {
+        mixedInclude = null;
+        Map<String, IASTPreprocessorIncludeStatement> headers =
+                LibraryRuleSupport.includedHeaders(ctx.unit());
+        boolean hasC = false;
+        for (String name : headers.keySet()) {
+            if (LibraryRuleSupport.C_LIBRARY_HEADERS.contains(name)) {
+                hasC = true;
+                break;
             }
         }
+        if (!hasC) return;
+        for (Map.Entry<String, IASTPreprocessorIncludeStatement> entry : headers.entrySet()) {
+            if (LibraryRuleSupport.CPP_LIBRARY_HEADERS.contains(entry.getKey())) {
+                mixedInclude = entry.getValue();
+                return;
+            }
+        }
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorIncludeStatement inc)) return;
+        if (inc != mixedInclude) return;
+        flag(ctx, inc, "C++ library header mixed with a C library header "
+                + "in the same translation unit");
+    }
+}

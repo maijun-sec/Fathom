@@ -19,35 +19,42 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorPragmaStatement;
 
-            /**
-             * Content-derived rule id: "pragma-directive".
-             *
-             * <p>Detects: #pragma directive.</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class PragmaDirectiveChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                public PragmaDirectiveChecker() {
-                    super("pragma-directive", "#pragma directive");
-                }
+/**
+ * Content-derived rule id: "pragma-directive".
+ *
+ * <p>Detects: a {@code #pragma} directive and the {@code _Pragma}
+ * operator.</p>
+ *
+ * <p>Covers MISRA C++:2023 rule 19.6.1: the {@code #pragma} directive
+ * should not be used. A pragma is an instruction to the compiler that
+ * the language does not define, so what it does depends on the compiler
+ * that reads it - and the source says nothing about which one that
+ * should be.</p>
+ *
+ * <p>The presence of the pragma is the defect here, so every pragma is
+ * reported. The message says which form it is, so the reader can tell
+ * the {@code _Pragma} operator from the directive.</p>
+ */
+public final class PragmaDirectiveChecker extends AbstractStyleCheck {
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "#pragma directive");
-}
+    public PragmaDirectiveChecker() {
+        super("pragma-directive", "pragma directive",
+              ADVISORY, IASTPreprocessorPragmaStatement.class);
     }
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorPragmaStatement pragma)) return;
+        flag(ctx, node, pragma.isPragmaOperator()
+                ? "_Pragma operator"
+                : "pragma directive: " + StyleContext.textOf(node));
+    }
+}

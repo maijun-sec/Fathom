@@ -19,49 +19,45 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "assert-side-effects".
-         *
-         * <p>Detects: assert macro with arguments that have side effects.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class AssertSideEffectsChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public AssertSideEffectsChecker() {
-                super("assert-side-effects", "assert macro with arguments that have side effects");
-            }
+/**
+ * Content-derived rule id: "assert-side-effects".
+ *
+ * <p>Detects: an {@code assert(...)} call whose argument contains a function
+ * call - the classic {@code assert(p = next())}, where the assignment and the
+ * call only happen when the assertion holds.</p>
+ *
+ * <p>The predicate is the argument's shape: a call inside the argument means
+ * the assertion has a side effect, and the side effect disappears together
+ * with the assertion in a build that defines {@code NDEBUG}.</p>
+ *
+ * <p>The finding is reported on the assertion call.</p>
+ */
+public final class AssertSideEffectsChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "assert macro with arguments that have side effects");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public AssertSideEffectsChecker() {
+        super("assert-side-effects", "assert whose argument has a side effect",
+              REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        if (!LibraryRuleSupport.calls(call, "assert")) return;
+        for (IASTExpression argument : LibraryRuleSupport.callArguments(call)) {
+            if (LibraryRuleSupport.containsCall(argument)) {
+                flag(ctx, call, "assert() argument contains a function call: "
+                        + "the side effect disappears with the assertion");
+                return;
             }
         }
+    }
+}

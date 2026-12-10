@@ -19,54 +19,69 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "numeric-literal".
-         *
-         * <p>Detects: non-trivial numeric literal embedded in source.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class NumericLiteralChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public NumericLiteralChecker() {
-                super("numeric-literal", "non-trivial numeric literal embedded in source");
-            }
+/**
+ * Content-derived rule id: "numeric-literal".
+ *
+ * <p>Detects: a magic number - an integer constant whose value is large
+ * enough that it should have been given a name.</p>
+ *
+ * <p>The threshold is the value below which a number reads as a plain
+ * count rather than as a named quantity; a constant at or above it is
+ * expected to be written as a named constant instead of inlined at the
+ * point of use.</p>
+ */
+public final class NumericLiteralChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTLiteralExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTLiteralExpression lit = (IASTLiteralExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, lit, "non-trivial numeric literal embedded in source");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The smallest absolute value that is reported as a magic number. */
+    private static final long MAGIC_THRESHOLD = 10L;
+
+    public NumericLiteralChecker() {
+        super("numeric-literal", "magic number in the source",
+              ADVISORY, IASTLiteralExpression.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTLiteralExpression lit)) return;
+        if (lit.getKind() != IASTLiteralExpression.lk_integer_constant) return;
+        String raw = lit.getRawSignature();
+        Long value = valueOf(raw);
+        if (value == null) return;
+        if (value < MAGIC_THRESHOLD && value > -MAGIC_THRESHOLD) return;
+        flag(ctx, lit, "magic number: " + raw);
+    }
+
+    /** The value of an integer literal, or {@code null} when it cannot be read. */
+    private static Long valueOf(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        int end = raw.length();
+        int start = end;
+        while (start > 0 && isSuffixCharacter(raw.charAt(start - 1))) start--;
+        String digits = raw.substring(0, start);
+        if (digits.isEmpty()) return null;
+        try {
+            if (digits.length() > 1 && (digits.charAt(0) == '0')
+                    && (digits.charAt(1) == 'x' || digits.charAt(1) == 'X')) {
+                return Long.parseLong(digits.substring(2), 16);
             }
+            if (digits.length() > 1 && digits.charAt(0) == '0') {
+                return Long.parseLong(digits.substring(1), 8);
+            }
+            return Long.parseLong(digits);
+        } catch (NumberFormatException ex) {
+            return null;
         }
+    }
+
+    private static boolean isSuffixCharacter(char c) {
+        return c == 'u' || c == 'U' || c == 'l' || c == 'L';
+    }
+}

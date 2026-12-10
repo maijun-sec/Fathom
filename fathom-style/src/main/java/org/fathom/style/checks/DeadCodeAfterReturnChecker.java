@@ -19,49 +19,59 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCaseStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTDefaultStatement;
+import org.eclipse.cdt.core.dom.ast.IASTLabelStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
 
-        /**
-         * Content-derived rule id: "dead-code-after-return".
-         *
-         * <p>Detects: dead statement after return.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class DeadCodeAfterReturnChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public DeadCodeAfterReturnChecker() {
-                super("dead-code-after-return", "dead statement after return");
-            }
+/**
+ * Content-derived rule id: "dead-code-after-return".
+ *
+ * <p>Detects: a statement that follows a return statement in the same
+ * block.</p>
+ *
+ * <p>The return leaves the function, so the statement behind it can never
+ * run. The rule reports the block that holds the dead statement, once per
+ * block.</p>
+ */
+public final class DeadCodeAfterReturnChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "dead statement after return");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public DeadCodeAfterReturnChecker() {
+        super("dead-code-after-return", "statement after a return",
+              REQUIRED, IASTCompoundStatement.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCompoundStatement block)) return;
+        IASTStatement[] statements = block.getStatements();
+        for (int i = 0; i + 1 < statements.length; i++) {
+            if (!(statements[i] instanceof IASTReturnStatement)) continue;
+            IASTStatement next = statements[i + 1];
+            if (isJumpTarget(next)) continue;
+            flag(ctx, block, "statement after a return can never be reached");
+            return;
         }
+    }
+
+    /** A label or a case label is a jump target and stays reachable. */
+    private static boolean isJumpTarget(IASTStatement statement) {
+        return statement instanceof IASTLabelStatement
+                || statement instanceof IASTCaseStatement
+                || statement instanceof IASTDefaultStatement;
+    }
+}

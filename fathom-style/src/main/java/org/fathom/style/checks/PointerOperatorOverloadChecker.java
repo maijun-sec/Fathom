@@ -19,49 +19,82 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IParameter;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTOperatorName;
 
-        /**
-         * Content-derived rule id: "pointer-operator-overload".
-         *
-         * <p>Detects: operator overloading on pointer types.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class PointerOperatorOverloadChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public PointerOperatorOverloadChecker() {
-                super("pointer-operator-overload", "operator overloading on pointer types");
-            }
+/**
+ * Content-derived rule id: "pointer-operator-overload".
+ *
+ * <p>Detects: an operator overload that takes a pointer type as an
+ * argument.</p>
+ *
+ * <p>A pointer in an operator call says that the operation works on an
+ * address, and the caller has to know what the operator does with it: does
+ * it follow the pointer, does it compare the addresses, does it treat a
+ * null pointer as an empty range? None of that is in the signature, and
+ * the answer differs from one operator to the next.</p>
+ *
+ * <p>A class that works on addresses is better off saying so in the name
+ * of its own member function, where the argument can be taken by
+ * reference.</p>
+ */
+public final class PointerOperatorOverloadChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "operator overloading on pointer types");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public PointerOperatorOverloadChecker() {
+        super("pointer-operator-overload", "operator overloading on a pointer type",
+              ADVISORY, ICPPASTOperatorName.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTOperatorName op)) return;
+        IASTFunctionDeclarator declarator = enclosingDeclarator(op);
+        if (declarator == null) return;
+        if (!(declarator instanceof ICPPASTFunctionDeclarator cpp)) return;
+        for (IASTParameterDeclaration parameter : cpp.getParameters()) {
+            if (!isPointerType(parameter)) continue;
+            flag(ctx, op, "operator overload takes a pointer type");
+            return;
+        }
+    }
+
+    /** Whether the parameter has a pointer type. */
+    private static boolean isPointerType(IASTParameterDeclaration parameter) {
+        if (parameter.getDeclarator() != null) {
+            IASTName name = parameter.getDeclarator().getName();
+            if (name != null) {
+                IBinding binding = name.resolveBinding();
+                if (binding instanceof IParameter bound) {
+                    IType type = bound.getType();
+                    if (type instanceof IPointerType) return true;
+                    if (type != null) return false;
+                }
             }
         }
+        IASTDeclSpecifier spec = parameter.getDeclSpecifier();
+        if (spec == null) return false;
+        return spec.getRawSignature().contains("*");
+    }
+
+    /** The function declarator the operator belongs to. */
+    private static IASTFunctionDeclarator enclosingDeclarator(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTFunctionDeclarator declarator) return declarator;
+        }
+        return null;
+    }
+}

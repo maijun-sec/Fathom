@@ -19,49 +19,49 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "enum-non-namespace-scope".
-         *
-         * <p>Detects: enum declared at non-namespace scope.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class EnumAtNonNamespaceScopeChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public EnumAtNonNamespaceScopeChecker() {
-                super("enum-non-namespace-scope", "enum declared at non-namespace scope");
-            }
+/**
+ * Content-derived rule id: "enum-non-namespace-scope".
+ *
+ * <p>Detects: an enumeration declared at a scope other than namespace
+ * scope.</p>
+ *
+ * <p>An enumeration declared inside a class becomes a member of that class
+ * and an enumeration declared inside a function cannot be named from
+ * outside it. Both break the promise of an enumeration type - a named type
+ * that can be passed around - and they make the enumerators visible in
+ * places where they do not belong.</p>
+ */
+public final class EnumAtNonNamespaceScopeChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "enum declared at non-namespace scope");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public EnumAtNonNamespaceScopeChecker() {
+        super("enum-non-namespace-scope", "enum declared outside namespace scope",
+              REQUIRED, IASTEnumerationSpecifier.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTEnumerationSpecifier spec)) return;
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier) {
+                flag(ctx, node, "enum declared at class scope");
+                return;
+            }
+            if (cur instanceof IASTFunctionDefinition
+                    || cur instanceof IASTCompoundStatement) {
+                flag(ctx, node, "enum declared at block scope");
+                return;
             }
         }
+    }
+}

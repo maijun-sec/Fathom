@@ -21,279 +21,302 @@
  */
 package org.fathom.style.checks;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
 import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTExpressionStatement;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
-import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.IVariable;
 
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
-import org.fathom.reporter.FindingReporter;
 import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * MISRA C++:2023 Rule 4.6.1 (Required) — Operations on a
- * memory location shall be sequenced appropriately.
+ * Content-derived rule id: "data-race".
  *
- * <p>Detects unsynchronised reads and writes of
- * non-atomic, non-const variables that are visible
- * outside the function (globals, static locals,
- * function parameters that are pointers). The
- * conservative heuristic:</p>
+ * <p>Detects: an access to a shared variable that another function of the
+ * same translation unit writes.</p>
  *
- * <ol>
- *   <li>Collect every variable declared at namespace
- *       scope (globals). Function declarations and
- *       function-local variables are excluded.</li>
- *   <li>For every function, walk the body in source
- *       order. Track the current "lock depth" — the
- *       number of unmatched {@code lock()} calls.</li>
- *   <li>For each non-compound statement, check whether
- *       it accesses a shared variable at depth 0. If
- *       so, emit a finding.</li>
- * </ol>
+ * <p>A variable with static storage duration is one object that every
+ * function of the program shares. When one function writes it and another
+ * function reaches it, the two functions have to be ordered by the caller
+ * for the result to be defined; nothing in the code says that they are, so
+ * the rule reports the variable.</p>
  *
- * <p>This is a structural, name-based check. It flags
- * candidates that warrant review; the precise
- * happens-before relationship requires the full DFA
- * engine and is not what this rule does.</p>
+ * <h2>Predicate</h2>
+ * <p>A real race needs a thread model, which one translation unit does not
+ * carry. The rule therefore uses the shape that is decidable from a single
+ * translation unit: a variable is shared when it is declared at namespace
+ * scope or has static storage, it qualifies when it is neither
+ * {@code volatile}, {@code const} nor an atomic type, and it is reported
+ * when it is reached from more than one function of the translation unit and
+ * one of those functions writes it.</p>
+ *
+ * <p>A write is an assignment, a compound assignment or an increment or
+ * decrement of the variable. A variable that is passed to a function by a
+ * non-const reference is not recognised as a write.</p>
+ *
+ * <p>The finding is anchored at the write that changes the shared state,
+ * because that is the place where the defect is, and one write yields one
+ * finding: two functions that write the same variable are two separate
+ * defects. A write that a function performs while it holds a lock is not
+ * counted: the lock synchronises it.</p>
  */
 public final class DataRaceChecker extends AbstractStyleCheck {
 
-    /** Function names that mark a critical-section
-     *  entry. Override or extend if your codebase uses
-     *  different names. */
-    private static final Set<String> LOCK_FUNCTIONS = Set.of(
-            "lock", "mutex_lock", "pthread_mutex_lock",
-            "enter_critical_section", "AcquireSRWLockExclusive",
-            "AcquireCriticalSection");
+    /** What the declaration of a variable says about it. */
+    private record DeclInfo(boolean shared,
+                            boolean volatileQualified,
+                            boolean constQualified,
+                            boolean atomic) {}
 
-    private static final Set<String> UNLOCK_FUNCTIONS = Set.of(
-            "unlock", "mutex_unlock", "pthread_mutex_unlock",
-            "leave_critical_section", "ReleaseSRWLockExclusive",
-            "LeaveCriticalSection");
+    /** One access to a shared variable. */
+    private record Access(String variable,
+                          IASTFunctionDefinition function,
+                          IASTNode node,
+                          boolean write) {}
+
+    /** The declarations of the translation unit, keyed by variable. */
+    private Map<String, DeclInfo> declarations = Map.of();
+
+    /** The accesses seen in the translation unit. */
+    private final List<Access> accesses = new ArrayList<>();
+
+    /** The functions that hold a lock, cached per translation unit. */
+    private final Map<IASTFunctionDefinition, Boolean> guarded = new HashMap<>();
 
     public DataRaceChecker() {
-        super("data-race",
-                "non-atomic access to a shared variable outside a critical section");
+        super("data-race", "access to a shared variable outside a critical section",
+                REQUIRED, IASTExpression.class);
     }
 
     @Override
-    protected void checkImpl(IASTTranslationUnit tu, FindingReporter reporter) {
-        // 1. Collect every variable declared at namespace
-        //    scope (globals). We only walk the top-level
-        //    declaration list — not nested function-local
-        //    declarations — and we skip function declarators
-        //    (e.g. `extern void lock();` is not a variable).
-        Set<String> sharedNames = new HashSet<>();
-        for (IASTDeclaration decl : tu.getDeclarations()) {
-            if (decl instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration sd) {
-                IASTDeclarator[] ds = sd.getDeclarators();
-                for (IASTDeclarator d : ds) {
-                    if (d instanceof IASTFunctionDeclarator) {
-                        continue;
-                    }
-                    String name = declaratorName(d);
-                    if (name != null) sharedNames.add(name);
-                }
+    public void init(StyleContext ctx) {
+        Map<String, DeclInfo> found = new HashMap<>();
+        collectDeclarations(ctx.unit(), found);
+        declarations = found;
+        accesses.clear();
+        guarded.clear();
+    }
+
+    @Override
+    public void finish(StyleContext ctx) {
+        Map<String, List<Access>> byVariable = new LinkedHashMap<>();
+        for (Access access : accesses) {
+            byVariable.computeIfAbsent(access.variable(), key -> new ArrayList<>())
+                    .add(access);
+        }
+        for (Map.Entry<String, List<Access>> entry : byVariable.entrySet()) {
+            List<Access> variableAccesses = entry.getValue();
+            Set<IASTFunctionDefinition> functions = new LinkedHashSet<>();
+            for (Access access : variableAccesses) {
+                functions.add(access.function());
+            }
+            if (functions.size() < 2) continue;      // reached from one function only
+            // One finding per write that is not synchronised: the write is
+            // the place where the shared state changes, and two functions
+            // that write the same variable are two separate defects.
+            for (Access access : variableAccesses) {
+                if (!access.write()) continue;
+                if (isGuarded(access.function())) continue;
+                flag(ctx, access.node(), "shared variable '" + entry.getKey()
+                        + "' is written here and reached from another function"
+                        + " of this translation unit");
             }
         }
+        declarations = Map.of();
+        accesses.clear();
+        guarded.clear();
+    }
 
-        // 2. For every function, walk the body in source
-        //    order and find accesses to shared names
-        //    that aren't inside a lock() ... unlock()
-        //    region.
-        for (IASTDeclaration decl : tu.getDeclarations()) {
-            if (decl instanceof IASTFunctionDefinition fn) {
-                checkFunction(fn, sharedNames, reporter);
-            }
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTIdExpression id)) return;
+        IASTName name = id.getName();
+        if (name == null) return;
+        IBinding binding = bindingOf(name);
+        if (!(binding instanceof IVariable)) return;
+        String key = keyOf(binding);
+        if (key == null) return;
+        DeclInfo info = declarations.get(key);
+        if (info == null || !info.shared()) return;
+        if (info.volatileQualified() || info.constQualified() || info.atomic()) return;
+        IASTFunctionDefinition fn = enclosingFunction(id);
+        if (fn == null) return;            // a namespace-scope initialiser
+        accesses.add(new Access(key, fn, id, isWrite(id)));
+    }
+
+    // ─────────────────────────── helpers ───────────────────────────
+
+    /**
+     * Whether a function performs its accesses while it holds a lock.
+     *
+     * <p>The test is syntactic: the function calls a locking primitive. A
+     * function that takes a lock synchronises the accesses it makes, so they
+     * do not race with the accesses of another function.</p>
+     */
+    private boolean isGuarded(IASTFunctionDefinition fn) {
+        Boolean cached = guarded.get(fn);
+        if (cached != null) return cached;
+        boolean result = hasLockCall(fn);
+        guarded.put(fn, result);
+        return result;
+    }
+
+    /** Whether a subtree contains a call to a locking primitive. */
+    private static boolean hasLockCall(IASTNode node) {
+        if (node instanceof IASTFunctionCallExpression call) {
+            String name = calledName(call);
+            if (name != null && isLockName(name)) return true;
+        }
+        for (IASTNode kid : node.getChildren()) {
+            if (kid == null) continue;
+            if (hasLockCall(kid)) return true;
+        }
+        return false;
+    }
+
+    /** The name of the function a call names. */
+    private static String calledName(IASTFunctionCallExpression call) {
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (callee == null) return null;
+        if (callee instanceof IASTIdExpression id && id.getName() != null) {
+            return id.getName().getRawSignature();
+        }
+        return callee.getRawSignature();
+    }
+
+    /** Whether a called name is a locking primitive. */
+    private static boolean isLockName(String name) {
+        String lower = name.trim().toLowerCase(Locale.ROOT);
+        return lower.equals("lock")
+                || lower.equals("unlock")
+                || lower.equals("lock_guard")
+                || lower.equals("scoped_lock")
+                || lower.equals("unique_lock")
+                || lower.endsWith(".lock")
+                || lower.endsWith(".unlock");
+    }
+
+    /** Collects the declarations of the translation unit. */
+    private static void collectDeclarations(IASTNode node, Map<String, DeclInfo> out) {
+        if (node instanceof IASTSimpleDeclaration sd) {
+            recordDeclaration(sd, out);
+        }
+        for (IASTNode kid : node.getChildren()) {
+            if (kid == null) continue;
+            collectDeclarations(kid, out);
         }
     }
 
-    private void checkFunction(IASTFunctionDefinition fn,
-                                Set<String> sharedNames,
-                                FindingReporter reporter) {
-        IASTStatement body = fn.getBody();
-        if (body == null) return;
-        // Walk the body in source order, tracking the
-        // current "lock depth" (number of unmatched
-        // lock() calls). A shared-variable access with
-        // lock depth 0 is reported.
-        int[] lockDepth = { 0 };
-        Set<String> reported = new HashSet<>();
-        walkStatement(body, sharedNames, lockDepth, reported, reporter);
-    }
-
-    /** Recursive walker: visit each statement in
-     *  source order, update the lock depth for any
-     *  lock()/unlock() call, and flag any non-compound
-     *  statement that accesses a shared variable at
-     *  depth 0. */
-    private void walkStatement(IASTStatement s,
-                                Set<String> sharedNames,
-                                int[] lockDepth,
-                                Set<String> reported,
-                                FindingReporter reporter) {
-        if (s == null) return;
-        // 1. Update lock depth if this statement is
-        //    a lock()/unlock() call.
-        String name = calledFunctionName(s);
-        if (name != null) {
-            if (LOCK_FUNCTIONS.contains(name)) lockDepth[0]++;
-            else if (UNLOCK_FUNCTIONS.contains(name)
-                    && lockDepth[0] > 0) lockDepth[0]--;
+    /** Records what one declaration says about the variable it declares. */
+    private static void recordDeclaration(IASTSimpleDeclaration sd, Map<String, DeclInfo> out) {
+        IASTDeclSpecifier spec = sd.getDeclSpecifier();
+        boolean isStatic = spec != null && spec.getStorageClass() == IASTDeclSpecifier.sc_static;
+        boolean isVolatile = spec != null && spec.isVolatile();
+        boolean isConst = spec != null && spec.isConst();
+        boolean atomic = false;
+        if (spec != null && spec.getRawSignature() != null) {
+            atomic = spec.getRawSignature().toLowerCase(Locale.ROOT).contains("atomic");
         }
-        // 2. If we're at depth 0, check this statement
-        //    for shared reads/writes. Skip compound
-        //    statements (they don't access variables
-        //    themselves; the access is in the leaves).
-        if (lockDepth[0] == 0
-                && !(s instanceof org.eclipse.cdt.core.dom.ast.IASTCompoundStatement)) {
-            checkSharedAccess(s, sharedNames, reported, reporter);
-        }
-        // 3. Recurse into compound / control-flow
-        //    statements to visit their children.
-        if (s instanceof org.eclipse.cdt.core.dom.ast.IASTCompoundStatement cs) {
-            for (IASTStatement child : cs.getStatements()) {
-                walkStatement(child, sharedNames, lockDepth,
-                        reported, reporter);
-            }
-        } else if (s instanceof org.eclipse.cdt.core.dom.ast.IASTIfStatement ifs) {
-            walkStatement(ifs.getThenClause(), sharedNames, lockDepth,
-                    reported, reporter);
-            walkStatement(ifs.getElseClause(), sharedNames, lockDepth,
-                    reported, reporter);
-        } else if (s instanceof org.eclipse.cdt.core.dom.ast.IASTWhileStatement ws) {
-            walkStatement(ws.getBody(), sharedNames, lockDepth,
-                    reported, reporter);
-        } else if (s instanceof org.eclipse.cdt.core.dom.ast.IASTForStatement fs) {
-            walkStatement(fs.getBody(), sharedNames, lockDepth,
-                    reported, reporter);
-        } else if (s instanceof org.eclipse.cdt.core.dom.ast.IASTDoStatement ds) {
-            walkStatement(ds.getBody(), sharedNames, lockDepth,
-                    reported, reporter);
-        } else if (s instanceof org.eclipse.cdt.core.dom.ast.IASTSwitchStatement sw) {
-            walkStatement(sw.getBody(), sharedNames, lockDepth,
-                    reported, reporter);
-        } else if (s instanceof org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTryBlockStatement tryStmt) {
-            walkStatement(tryStmt.getTryBody(), sharedNames, lockDepth,
-                    reported, reporter);
-            for (var h : tryStmt.getCatchHandlers()) {
-                walkStatement(h.getCatchBody(), sharedNames, lockDepth,
-                        reported, reporter);
-            }
+        boolean inFunction = enclosingFunction(sd) != null;
+        boolean inClass = enclosingClassSpecifier(sd) != null;
+        boolean shared = isStatic || (!inFunction && !inClass);
+        for (IASTDeclarator d : sd.getDeclarators()) {
+            if (d == null || d.getName() == null) continue;
+            IBinding binding = bindingOf(d.getName());
+            if (!(binding instanceof IVariable)) continue;
+            String key = keyOf(binding);
+            if (key == null) continue;
+            out.put(key, new DeclInfo(shared, isVolatile, isConst, atomic));
         }
     }
 
-    private void checkSharedAccess(IASTStatement stmt,
-                                   Set<String> sharedNames,
-                                   Set<String> reported,
-                                   FindingReporter reporter) {
-        // 1. Detect read-modify-write forms: ++x, x++,
-        //    --x, x--. We flag the RMW once and skip
-        //    into the operand to avoid flagging the
-        //    plain id reference separately.
-        final boolean[] foundRmw = { false };
-        stmt.accept(new ASTVisitor() {
-            {
-                shouldVisitExpressions = true;
-            }
-            @Override
-            public int visit(IASTExpression e) {
-                if (e instanceof IASTUnaryExpression) {
-                    int op = ((IASTUnaryExpression) e).getOperator();
-                    if (op == IASTUnaryExpression.op_prefixIncr
-                            || op == IASTUnaryExpression.op_prefixDecr
-                            || op == IASTUnaryExpression.op_postFixIncr
-                            || op == IASTUnaryExpression.op_postFixDecr) {
-                        IASTExpression operand =
-                                ((IASTUnaryExpression) e).getOperand();
-                        if (operand instanceof IASTIdExpression) {
-                            IASTName n =
-                                    ((IASTIdExpression) operand).getName();
-                            if (n != null) {
-                                String varName = n.getRawSignature();
-                                if (sharedNames.contains(varName)
-                                        && reported.add(varName)) {
-                                    flag(reporter, e,
-                                            "non-synchronised read-modify-write "
-                                                    + "of shared variable '"
-                                                    + varName + "'");
-                                    foundRmw[0] = true;
-                                }
-                            }
-                        }
-                        return PROCESS_SKIP; // do not
-                                            // re-flag the
-                                            // inner id
-                    }
-                }
-                if (e instanceof IASTIdExpression) {
-                    IASTName n = ((IASTIdExpression) e).getName();
-                    if (n != null) {
-                        String varName = n.getRawSignature();
-                        if (sharedNames.contains(varName)
-                                && reported.add(varName)) {
-                            flag(reporter, e,
-                                    "non-synchronised access to shared "
-                                            + "variable '" + varName + "'");
-                        }
-                    }
-                }
-                if (e instanceof IASTBinaryExpression be
-                        && be.getOperator() == IASTBinaryExpression.op_assign) {
-                    // The LHS of an assignment is a write.
-                    // We don't need to flag the LHS — the
-                    // plain id visitor will. But the RHS
-                    // is a read; recurse only into the
-                    // RHS.
-                    IASTExpression rhs = be.getOperand2();
-                    if (rhs != null) rhs.accept(this);
-                    return PROCESS_SKIP;
-                }
-                return super.visit(e);
-            }
-        });
+    /** Whether an access writes the variable. */
+    private static boolean isWrite(IASTIdExpression id) {
+        IASTNode parent = id.getParent();
+        if (parent instanceof IASTBinaryExpression binary) {
+            if (binary.getOperand1() != id) return false;
+            int op = binary.getOperator();
+            return op == IASTBinaryExpression.op_assign
+                    || op == IASTBinaryExpression.op_plusAssign
+                    || op == IASTBinaryExpression.op_minusAssign
+                    || op == IASTBinaryExpression.op_multiplyAssign
+                    || op == IASTBinaryExpression.op_divideAssign
+                    || op == IASTBinaryExpression.op_moduloAssign
+                    || op == IASTBinaryExpression.op_shiftLeftAssign
+                    || op == IASTBinaryExpression.op_shiftRightAssign
+                    || op == IASTBinaryExpression.op_binaryAndAssign
+                    || op == IASTBinaryExpression.op_binaryOrAssign
+                    || op == IASTBinaryExpression.op_binaryXorAssign;
+        }
+        if (parent instanceof IASTUnaryExpression unary) {
+            int op = unary.getOperator();
+            return op == IASTUnaryExpression.op_prefixIncr
+                    || op == IASTUnaryExpression.op_prefixDecr
+                    || op == IASTUnaryExpression.op_postFixIncr
+                    || op == IASTUnaryExpression.op_postFixDecr;
+        }
+        return false;
     }
 
-    private static String calledFunctionName(IASTStatement s) {
-        if (!(s instanceof IASTExpressionStatement es)) {
+    /** The binding a name resolves to, or {@code null}. */
+    private static IBinding bindingOf(IASTName name) {
+        try {
+            return name.resolveBinding();
+        } catch (RuntimeException ex) {
             return null;
         }
-        IASTExpression e = es.getExpression();
-        if (e instanceof IASTFunctionCallExpression call) {
-            IASTExpression fn = call.getFunctionNameExpression();
-            if (fn instanceof IASTIdExpression id) {
-                IASTName n = id.getName();
-                if (n != null) return n.getRawSignature();
+    }
+
+    /**
+     * The key of a variable: its name, prefixed with the name of the scope
+     * that owns it. The key is the same for the declaration of a variable
+     * and for every use of it, however the use is written.
+     */
+    private static String keyOf(IBinding binding) {
+        String name = binding.getName();
+        if (name == null || name.isEmpty()) return null;
+        String owner = null;
+        try {
+            IBinding ownerBinding = binding.getOwner();
+            if (ownerBinding != null) owner = ownerBinding.getName();
+        } catch (RuntimeException ex) {
+            owner = null;
+        }
+        if (owner == null || owner.isEmpty()) return name;
+        return owner + "::" + name;
+    }
+
+    /** The class a node is a member of, or {@code null} at namespace scope. */
+    private static org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier
+            enclosingClassSpecifier(IASTNode node) {
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier spec) {
+                return spec;
             }
         }
         return null;
     }
-
-    private static String declaratorName(IASTDeclarator d) {
-        if (d == null) return null;
-        IASTName n = d.getName();
-        if (n == null) return null;
-        return n.getRawSignature();
-    }
-
-    @SuppressWarnings("unused")
-    private static List<Map.Entry<String, IASTNode>> unused() {
-        return List.of();
+    /** The function definition a node is inside, or {@code null}. */
+    private static IASTFunctionDefinition enclosingFunction(IASTNode node) {
+        IASTNode enclosing = StyleContext.enclosingFunction(node);
+        return enclosing instanceof IASTFunctionDefinition definition ? definition : null;
     }
 }

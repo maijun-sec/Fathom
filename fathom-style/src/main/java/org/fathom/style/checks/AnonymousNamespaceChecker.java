@@ -19,49 +19,38 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamespaceDefinition;
 
-        /**
-         * Content-derived rule id: "anonymous-namespace".
-         *
-         * <p>Detects: anonymous namespace.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class AnonymousNamespaceChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public AnonymousNamespaceChecker() {
-                super("anonymous-namespace", "anonymous namespace");
-            }
+/**
+ * Content-derived rule id: "anonymous-namespace".
+ *
+ * <p>Detects: an unnamed namespace.</p>
+ *
+ * <p>An unnamed namespace gives its members internal linkage, which is
+ * what an implementation file usually wants. It is written with a
+ * namespace whose name is not written down, so the reader has to know the
+ * rule to know that the name is unique in the file.</p>
+ */
+public final class AnonymousNamespaceChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = true;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(ICPPASTNamespaceDefinition node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "anonymous namespace");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public AnonymousNamespaceChecker() {
+        super("anonymous-namespace", "unnamed namespace",
+              REQUIRED, ICPPASTNamespaceDefinition.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTNamespaceDefinition ns)) return;
+        IASTName name = ns.getName();
+        String text = name == null ? "" : name.toString();
+        if (text == null || !text.trim().isEmpty()) return;
+        flag(ctx, node, "unnamed namespace");
+    }
+}

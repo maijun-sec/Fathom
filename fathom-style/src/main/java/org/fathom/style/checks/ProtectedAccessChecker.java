@@ -19,49 +19,111 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import java.util.HashSet;
+import java.util.Set;
 
-        /**
-         * Content-derived rule id: "protected-access".
-         *
-         * <p>Detects: protected member access (use private + protected accessor).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ProtectedAccessChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFieldReference;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPBase;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPClassType;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPMember;
 
-            public ProtectedAccessChecker() {
-                super("protected-access", "protected member access (use private + protected accessor)");
-            }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "protected member access (use private + protected accessor)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+/**
+ * Content-derived rule id: "protected-access".
+ *
+ * <p>Detects: a read or write of a protected member from a place that is
+ * not inside the class hierarchy that owns the member.</p>
+ *
+ * <p>A protected member may only be reached from the class that declares it
+ * and from the classes derived from it. Everywhere else the access does not
+ * compile, and the way it is usually written to make it compile - by
+ * adding a public function that forwards to the protected member - pushes
+ * the access one level further away from the place where the state is
+ * actually used.</p>
+ *
+ * <p>A friend of the class may reach the member as well, so a friend class
+ * is not reported.</p>
+ */
+public final class ProtectedAccessChecker extends AbstractStyleCheck {
+
+    public ProtectedAccessChecker() {
+        super("protected-access",
+              "access to a protected member from outside the class hierarchy",
+              ADVISORY, IASTFieldReference.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFieldReference ref)) return;
+        IASTName name = ref.getFieldName();
+        if (name == null) return;
+        IBinding binding = name.resolveBinding();
+        if (!(binding instanceof ICPPMember member)) return;
+        if (member.getVisibility() != ICPPMember.v_protected) return;
+        ICPPClassType owner = member.getClassOwner();
+        if (owner == null) return;
+        IASTCompositeTypeSpecifier context = enclosingType(ref);
+        if (context != null && insideHierarchy(context, owner)) return;
+        flag(ctx, ref,
+                "protected member '" + member.getName() + "' accessed from outside the class hierarchy");
+    }
+
+    /** Whether the place of the access is inside the hierarchy of the owner. */
+    private static boolean insideHierarchy(IASTCompositeTypeSpecifier context,
+                                           ICPPClassType owner) {
+        String ownerName = owner.getName();
+        if (ownerName == null) return false;
+        IASTName contextName = context.getName();
+        if (contextName != null) {
+            char[] chars = contextName.toCharArray();
+            if (chars != null && ownerName.equals(new String(chars))) return true;
+        }
+        if (derivesFrom(owner, ownerName, new HashSet<>())) return true;
+        return isFriend(owner, contextName);
+    }
+
+    /** Whether the class derives from the class that owns the member. */
+    private static boolean derivesFrom(ICPPClassType type, String ownerName, Set<String> seen) {
+        for (ICPPBase base : type.getBases()) {
+            IType baseType = base.getBaseClassType();
+            if (!(baseType instanceof ICPPClassType baseClass)) continue;
+            String baseName = baseClass.getName();
+            if (baseName == null) continue;
+            if (ownerName.equals(baseName)) return true;
+            if (!seen.add(baseName)) continue;
+            if (derivesFrom(baseClass, ownerName, seen)) return true;
+        }
+        return false;
+    }
+
+    /** Whether the class is a friend of the class that owns the member. */
+    private static boolean isFriend(ICPPClassType owner, IASTName contextName) {
+        if (contextName == null) return false;
+        char[] chars = contextName.toCharArray();
+        if (chars == null) return false;
+        String contextNameText = new String(chars);
+        for (IBinding friend : owner.getFriends()) {
+            if (friend instanceof ICPPClassType friendClass) {
+                if (contextNameText.equals(friendClass.getName())) return true;
             }
         }
+        return false;
+    }
+
+    /** The class or struct the node belongs to. */
+    private static IASTCompositeTypeSpecifier enclosingType(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier spec) return spec;
+        }
+        return null;
+    }
+}

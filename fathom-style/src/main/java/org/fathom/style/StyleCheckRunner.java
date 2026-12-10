@@ -21,89 +21,84 @@
  */
 package org.fathom.style;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
-
-import java.util.ArrayList;
-import java.util.List;
+import org.fathom.style.ast.AstChecker;
+import org.fathom.style.ast.AstCheckerRegistry;
+import org.fathom.style.ast.AstDispatcher;
 
 /**
- * Entry point for the fathom-style pipeline. Holds an ordered
- * list of {@link StyleChecker}s and dispatches a translation
- * unit to each of them in turn.
+ * Entry point for the fathom-style pipeline.
+ *
+ * <p><b>Ported from</b> {@code plumb-style/src/main/java/org/plumb/style/AstDispatcher.java}:
+ * the runner keeps the ordered list of rules and dispatches a translation
+ * unit to each of them, but the dispatch is now a <em>single</em> walk - one
+ * traversal of the AST feeds every rule, instead of one traversal per rule.
+ * For a rule set of three hundred rules over a file of a thousand nodes,
+ * that is the difference between three hundred thousand node visits and one
+ * thousand.</p>
  *
  * <p>Usage:</p>
  * <pre>
- *   IASTTranslationUnit tu = TacDemo.parse(source);
+ *   IASTTranslationUnit tu = AstParser.parse(source);
  *   FindingReporter reporter = new FindingReporter();
  *   new StyleCheckRunner()
  *       .withDefaultCheckers()
  *       .run(tu, reporter);
  * </pre>
  *
- * <p>The runner is stateless after construction; it is safe
- * to share a single instance across threads.</p>
- *
- * <p><b>Rule id enrichment (R75):</b> style checkers that
- * pre-date the canonical ruleId convention may emit findings
- * with a {@code null} ruleId. The runner post-processes
- * every finding to copy the originating checker's ruleId
- * onto the finding (if the finding didn't already set
- * one), so the reporter can attribute the issue to a
- * rule definition regardless of which style check API
- * the implementation used.</p>
+ * <p>The runner is stateless after construction; it is safe to share a
+ * single instance across threads.</p>
  */
 public final class StyleCheckRunner {
 
-    private final List<StyleChecker> checkers;
+    private final List<AstChecker> checkers;
 
     public StyleCheckRunner() {
         this.checkers = new ArrayList<>();
     }
 
-    public StyleCheckRunner(List<StyleChecker> checkers) {
+    public StyleCheckRunner(List<? extends AstChecker> checkers) {
         this.checkers = new ArrayList<>(checkers);
     }
 
-    /** Append a single checker. Returns {@code this} for
-     *  fluent chaining. */
-    public StyleCheckRunner with(StyleChecker checker) {
+    /** Append a single rule. Returns {@code this} for fluent chaining. */
+    public StyleCheckRunner with(AstChecker checker) {
         this.checkers.add(checker);
         return this;
     }
 
-    /** Register the full default set: CWE-676, CWE-477,
-     *  CWE-478, CWE-484, CWE-690, CWE-835. Returns {@code this}. */
+    /**
+     * Register the full default set: every rule implementation on the
+     * classpath. Returns {@code this}.
+     */
     public StyleCheckRunner withDefaultCheckers() {
-        return with(new DangerousFunctionChecker())
-                .with(new ObsoleteFunctionChecker())
-                .with(new MissingDefaultCaseChecker())
-                .with(new OmittedBreakChecker())
-                .with(new UncheckedMallocChecker())
-                .with(new InfiniteLoopChecker())
-                .with(new org.fathom.style.checks.CinUnboundedChecker());
+        for (AstChecker c : new AstCheckerRegistry().builtins().enabledList()) {
+            this.checkers.add(c);
+        }
+        return this;
     }
 
-    /** Number of registered checkers. */
+    /** Number of registered rules. */
     public int size() { return checkers.size(); }
 
-    /** The registered checkers, in registration order. */
-    public List<StyleChecker> checkers() {
+    /** The registered rules, in registration order. */
+    public List<AstChecker> checkers() {
         return List.copyOf(checkers);
     }
 
     /**
-     * Run every registered checker against {@code tu} and
-     * collect findings through {@code reporter}.
+     * Run every registered rule against {@code tu} and collect the findings
+     * through {@code reporter}.
      *
-     * <p>Each checker runs in a fresh finding buffer, then
-     * its findings are post-processed (ruleId enrichment)
-     * and forwarded to the caller's reporter. The
-     * post-processing happens in the runner so individual
-     * style checkers do not have to be aware of the
-     * ruleId convention.</p>
+     * <p>One AST walk feeds every rule; the findings of each rule keep the
+     * rule's own id, so the reporter can attribute each one to the rule that
+     * produced it.</p>
      */
     public void run(IASTTranslationUnit tu, FindingReporter reporter) {
         if (tu == null) {
@@ -112,21 +107,16 @@ public final class StyleCheckRunner {
         if (reporter == null) {
             throw new IllegalArgumentException("reporter is null");
         }
-        for (StyleChecker c : checkers) {
-            FindingReporter perChecker = new FindingReporter();
-            c.check(tu, perChecker);
-            for (Finding f : perChecker.findings()) {
-                if (f.ruleId() == null) {
-                    reporter.report(new Finding(
-                            f.kind(), f.severity(), f.message(),
-                            f.function(), f.atInstruction(), f.location(),
-                            f.counterexample(),
-                            c.ruleId(),
-                            f.standards()));
-                } else {
-                    reporter.report(f);
-                }
-            }
+        if (checkers.isEmpty()) return;
+        AstDispatcher dispatcher = new AstDispatcher();
+        for (AstChecker c : checkers) {
+            dispatcher.register(c);
+        }
+        org.fathom.style.ast.StyleContext ctx =
+                new org.fathom.style.ast.StyleContext(tu, "<inline>");
+        dispatcher.run(ctx);
+        for (Finding f : ctx.findings()) {
+            reporter.report(f);
         }
     }
 }

@@ -19,35 +19,63 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import java.util.Locale;
 
-            /**
-             * Content-derived rule id: "include-in-source".
-             *
-             * <p>Detects: #include inside a function body (slow, fragile).</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class IncludeInSourceChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIncludeStatement;
 
-                public IncludeInSourceChecker() {
-                    super("include-in-source", "#include inside a function body (slow, fragile)");
-                }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "#include inside a function body (slow, fragile)");
-}
+/**
+ * Content-derived rule id: "include-in-source".
+ *
+ * <p>Detects: an include directive that pulls a source file into another
+ * translation unit - {@code #include "helper.c"}.</p>
+ *
+ * <p>Including a source file compiles its definitions a second time, in
+ * the translation unit that includes it. The result is a second copy of
+ * every global the file defines, and the link fails on the duplicated
+ * symbols, or - worse - the two copies of a state variable end up
+ * separate.</p>
+ */
+public final class IncludeInSourceChecker extends AbstractStyleCheck {
+
+    /** The extensions of an implementation file. */
+    private static final String[] SOURCE_EXTENSIONS = {
+            ".c", ".cc", ".cpp", ".cxx", ".c++", ".i", ".ii"};
+
+    public IncludeInSourceChecker() {
+        super("include-in-source", "include of a source file",
+              REQUIRED, IASTPreprocessorIncludeStatement.class);
     }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorIncludeStatement include)) return;
+        String path = pathOf(include);
+        if (path == null) return;
+        String lower = path.toLowerCase(Locale.ROOT);
+        for (String extension : SOURCE_EXTENSIONS) {
+            if (lower.endsWith(extension)) {
+                flag(ctx, node, "include of the source file " + path
+                        + ": a source file must not be included in another"
+                        + " translation unit");
+                return;
             }
+        }
+    }
+
+    /** The path the include names, or {@code null} when it names none. */
+    private static String pathOf(IASTPreprocessorIncludeStatement include) {
+        try {
+            String path = include.getName() == null
+                    ? null : include.getName().toString();
+            return path == null || path.isBlank() ? null : path;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+}

@@ -19,54 +19,120 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTConditionalExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTForStatement;
+import org.eclipse.cdt.core.dom.ast.IASTIfStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTypeIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
+import org.eclipse.cdt.core.dom.ast.IBasicType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
 
-        /**
-         * Content-derived rule id: "implicit-bool".
-         *
-         * <p>Detects: implicit conversion to bool in condition/return.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ImplicitBoolConversionChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ImplicitBoolConversionChecker() {
-                super("implicit-bool", "implicit conversion to bool in condition/return");
-            }
+/**
+ * Content-derived rule id: "implicit-bool".
+ *
+ * <p>Detects: an implicit conversion to bool.</p>
+ *
+ * <p>A value used where a boolean is expected is converted implicitly. The
+ * conversion is harmless for a value that already is a boolean, but for an
+ * integer or a pointer it hides the intent: the reader cannot tell whether
+ * the author meant a truth test or a numeric value. The rule reports every
+ * operand of a boolean context whose type is not boolean.</p>
+ */
+public final class ImplicitBoolConversionChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "implicit conversion to bool in condition/return");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ImplicitBoolConversionChecker() {
+        super("implicit-bool", "implicit conversion to bool",
+                REQUIRED, IASTExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTExpression expr)) return;
+        if (!isBooleanContext(expr)) return;
+        IType type = typeOf(expr);
+        if (type == null) return;
+        if (!isResolved(type)) return;
+        if (isBoolean(type)) return;
+        flag(ctx, expr, "implicit conversion to bool");
+    }
+
+    /** True when the expression sits in a context that requires a boolean. */
+    private static boolean isBooleanContext(IASTExpression expr) {
+        IASTNode parent = expr.getParent();
+        if (parent instanceof IASTIfStatement statement) {
+            return statement.getConditionExpression() == expr;
         }
+        if (parent instanceof IASTWhileStatement statement) {
+            return statement.getCondition() == expr;
+        }
+        if (parent instanceof IASTDoStatement statement) {
+            return statement.getCondition() == expr;
+        }
+        if (parent instanceof IASTForStatement statement) {
+            return statement.getConditionExpression() == expr;
+        }
+        if (parent instanceof IASTConditionalExpression expression) {
+            return expression.getLogicalConditionExpression() == expr;
+        }
+        if (parent instanceof IASTUnaryExpression unary) {
+            return unary.getOperator() == IASTUnaryExpression.op_not
+                    && unary.getOperand() == expr;
+        }
+        if (parent instanceof IASTBinaryExpression binary) {
+            int operator = binary.getOperator();
+            boolean logical = operator == IASTBinaryExpression.op_logicalAnd
+                    || operator == IASTBinaryExpression.op_logicalOr;
+            return logical && (binary.getOperand1() == expr || binary.getOperand2() == expr);
+        }
+        return false;
+    }
+
+    private static IType typeOf(IASTExpression expr) {
+        if (expr == null) return null;
+        try {
+            return expr.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isBoolean(IType type) {
+        IType resolved = resolve(type);
+        if (!(resolved instanceof IBasicType basic)) return false;
+        return basic.getKind() == IBasicType.Kind.eBoolean;
+    }
+
+    /**
+     * True when the type is known well enough to judge. A type that stays
+     * a typedef after the typedefs are resolved, and a type the parser could
+     * not work out at all, are both unknown and are left alone.
+     */
+    private static boolean isResolved(IType type) {
+        IType resolved = resolve(type);
+        if (resolved == null) return false;
+        if (resolved instanceof ITypedef) return false;
+        return !resolved.getClass().getSimpleName().startsWith("Problem");
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

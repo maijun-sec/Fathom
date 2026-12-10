@@ -19,49 +19,72 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
+import org.eclipse.cdt.core.dom.ast.IASTForStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNewExpression;
 
-        /**
-         * Content-derived rule id: "new-in-loop".
-         *
-         * <p>Detects: raw new inside a loop (use std::vector / reserve).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class NewInLoopChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public NewInLoopChecker() {
-                super("new-in-loop", "raw new inside a loop (use std::vector / reserve)");
-            }
+/**
+ * Content-derived rule id: "new-in-loop".
+ *
+ * <p>Detects: an allocation inside the body of a loop.</p>
+ *
+ * <p>Each iteration allocates again, so the memory of the previous iteration
+ * is only released when the loop ends or when the pointer is overwritten.
+ * The allocation belongs outside the loop, where one object serves every
+ * iteration.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The catalogue lists the allocation and the two loop statements as the
+ * node types; the rule is dispatched on the allocation and inspects the
+ * loops that enclose it, which also covers the do-while loop.</p>
+ *
+ * <p>An allocation is reported when one of the loops that enclose it has the
+ * allocation in its body - not in its condition and not in the header of a
+ * for statement. An allocation inside nested loops is reported once, at the
+ * allocation itself.</p>
+ */
+public final class NewInLoopChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "raw new inside a loop (use std::vector / reserve)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public NewInLoopChecker() {
+        super("new-in-loop", "allocation inside a loop",
+                ADVISORY, ICPPASTNewExpression.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTNewExpression alloc)) return;
+        for (IASTNode cur = alloc.getParent(); cur != null; cur = cur.getParent()) {
+            IASTStatement body = bodyOf(cur);
+            if (body != null && contains(body, alloc)) {
+                flag(ctx, alloc, "allocation inside a loop");
+                return;
             }
+            if (cur instanceof org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition) return;
         }
+    }
+
+    /** The body of a loop statement, or {@code null} for anything else. */
+    private static IASTStatement bodyOf(IASTNode node) {
+        if (node instanceof IASTForStatement loop) return loop.getBody();
+        if (node instanceof IASTWhileStatement loop) return loop.getBody();
+        if (node instanceof IASTDoStatement loop) return loop.getBody();
+        return null;
+    }
+
+    /** Whether a node lies in the subtree of another node. */
+    private static boolean contains(IASTNode container, IASTNode node) {
+        try {
+            return container.contains(node);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+}

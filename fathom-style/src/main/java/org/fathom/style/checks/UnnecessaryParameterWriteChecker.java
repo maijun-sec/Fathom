@@ -19,49 +19,138 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import java.util.ArrayList;
+import java.util.List;
 
-        /**
-         * Content-derived rule id: "unnecessary-parameter-write".
-         *
-         * <p>Detects: value written to a parameter but never subsequently used.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class UnnecessaryParameterWriteChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 
-            public UnnecessaryParameterWriteChecker() {
-                super("unnecessary-parameter-write", "value written to a parameter but never subsequently used");
-            }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "value written to a parameter but never subsequently used");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+/**
+ * Content-derived rule id: "unnecessary-parameter-write".
+ *
+ * <p>Detects: a parameter that is written but never read.</p>
+ *
+ * <p>The rule looks at every parameter of a function definition. A
+ * parameter that is only assigned and never used afterwards carries no
+ * information for the function: either the assignment is dead, or the
+ * parameter should have been a local of the code that reads it. A use in
+ * any other role than the target of an assignment counts as a read, so a
+ * value that is passed on, printed or dereferenced is never reported.</p>
+ */
+public final class UnnecessaryParameterWriteChecker extends AbstractStyleCheck {
+
+    public UnnecessaryParameterWriteChecker() {
+        super("unnecessary-parameter-write", "parameter written but never read",
+              REQUIRED, IASTFunctionDefinition.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionDefinition function)) return;
+        if (!(function.getDeclarator() instanceof IASTStandardFunctionDeclarator declarator)) {
+            return;
         }
+        for (IASTParameterDeclaration parameter : declarator.getParameters()) {
+            IASTDeclarator parameterDeclarator = parameter.getDeclarator();
+            if (parameterDeclarator == null) continue;
+            IASTName name = parameterDeclarator.getName();
+            if (name == null) continue;
+            String identifier = identifierOf(name);
+            int reads = 0;
+            int writes = 0;
+            for (IASTName use : usesOf(function, identifier)) {
+                if (isDeclarationSite(use)) continue;
+                if (isWrite(use)) {
+                    writes++;
+                } else {
+                    reads++;
+                }
+            }
+            if (writes == 0 || reads > 0) continue;
+            flag(ctx, parameter, "parameter is written but never read");
+        }
+    }
+
+    /** Every name in the function that carries the given identifier. */
+    private static List<IASTName> usesOf(IASTNode scope, String identifier) {
+        List<IASTName> out = new ArrayList<>();
+        collectNames(scope, identifier, out);
+        return out;
+    }
+
+    private static void collectNames(IASTNode node, String identifier, List<IASTName> out) {
+        if (node == null) return;
+        if (node instanceof IASTName name && identifier.equals(identifierOf(name))) {
+            out.add(name);
+        }
+        for (IASTNode kid : node.getChildren()) {
+            collectNames(kid, identifier, out);
+        }
+    }
+
+    /** True when the name is the one of a declaration and not a use. */
+    private static boolean isDeclarationSite(IASTName name) {
+        IASTNode holder = name.getParent();
+        return holder instanceof IASTDeclarator;
+    }
+
+    /** True when the name is the target of an assignment or an increment. */
+    private static boolean isWrite(IASTName name) {
+        IASTNode holder = name.getParent();
+        if (holder == null) return false;
+        IASTNode parent = holder.getParent();
+        if (parent instanceof IASTBinaryExpression bin) {
+            return bin.getOperand1() == holder && isAssignment(bin.getOperator());
+        }
+        if (parent instanceof IASTUnaryExpression unary) {
+            return unary.getOperand() == holder && isIncrement(unary.getOperator());
+        }
+        return false;
+    }
+
+    private static boolean isAssignment(int operator) {
+        return operator == IASTBinaryExpression.op_assign
+                || operator == IASTBinaryExpression.op_plusAssign
+                || operator == IASTBinaryExpression.op_minusAssign
+                || operator == IASTBinaryExpression.op_multiplyAssign
+                || operator == IASTBinaryExpression.op_divideAssign
+                || operator == IASTBinaryExpression.op_moduloAssign
+                || operator == IASTBinaryExpression.op_shiftLeftAssign
+                || operator == IASTBinaryExpression.op_shiftRightAssign
+                || operator == IASTBinaryExpression.op_binaryAndAssign
+                || operator == IASTBinaryExpression.op_binaryXorAssign
+                || operator == IASTBinaryExpression.op_binaryOrAssign;
+    }
+
+    private static boolean isIncrement(int operator) {
+        return operator == IASTUnaryExpression.op_prefixIncr
+                || operator == IASTUnaryExpression.op_postFixIncr
+                || operator == IASTUnaryExpression.op_prefixDecr
+                || operator == IASTUnaryExpression.op_postFixDecr;
+    }
+
+    /** The identifier of a name. */
+    private static String identifierOf(IASTName name) {
+        char[] id = name.getSimpleID();
+        if (id != null && id.length > 0) return new String(id);
+        String text = name.toString();
+        return text == null ? "" : text;
+    }
+}

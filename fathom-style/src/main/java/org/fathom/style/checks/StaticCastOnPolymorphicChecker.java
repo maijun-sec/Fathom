@@ -19,54 +19,95 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPClassType;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPMethod;
 
-        /**
-         * Content-derived rule id: "static-cast-polymorphic".
-         *
-         * <p>Detects: static_cast on polymorphic class (use dynamic_cast).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class StaticCastOnPolymorphicChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public StaticCastOnPolymorphicChecker() {
-                super("static-cast-polymorphic", "static_cast on polymorphic class (use dynamic_cast)");
-            }
+/**
+ * Content-derived rule id: "static-cast-polymorphic".
+ *
+ * <p>Detects: static_cast applied to a polymorphic class.</p>
+ *
+ * <p>A {@code static_cast} between related class types bypasses the virtual
+ * dispatch the class was designed for. When the target class has virtual
+ * functions the cast silently selects an implementation the dynamic type would
+ * not have selected, so the rule reports it.</p>
+ */
+public final class StaticCastOnPolymorphicChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "static_cast on polymorphic class (use dynamic_cast)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public StaticCastOnPolymorphicChecker() {
+        super("static-cast-polymorphic", "static_cast applied to a polymorphic class",
+                REQUIRED, IASTCastExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCastExpression cast)) return;
+        if (cast.getOperator() != ICPPASTCastExpression.op_static_cast) return;
+        IType target = targetType(cast);
+        if (target == null) return;
+        IType classType = classOf(target);
+        if (classType == null) return;
+        if (!isPolymorphic(classType)) return;
+        flag(ctx, cast, "static_cast applied to a polymorphic class");
+    }
+
+    /**
+     * The class a cast target names: the type itself for a class cast, the
+     * pointee for a pointer-to-class cast.
+     */
+    private static IType classOf(IType target) {
+        IType resolved = resolve(target);
+        if (resolved instanceof ICPPClassType) return resolved;
+        if (resolved instanceof IPointerType pointer) {
+            IType pointee = resolve(pointer.getType());
+            if (pointee instanceof ICPPClassType) return pointee;
         }
+        return null;
+    }
+
+    /** True when the class has at least one virtual method. */
+    private static boolean isPolymorphic(IType classType) {
+        if (!(classType instanceof ICPPClassType cls)) return false;
+        ICPPMethod[] methods;
+        try {
+            methods = cls.getMethods();
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        if (methods == null) return false;
+        for (ICPPMethod method : methods) {
+            if (method != null && method.isVirtual()) return true;
+        }
+        return false;
+    }
+
+    private static IType targetType(IASTCastExpression cast) {
+        try {
+            return cast.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

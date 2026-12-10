@@ -21,164 +21,182 @@
  */
 package org.fathom.style.checks;
 
-import java.util.IdentityHashMap;
-import java.util.Set;
+import java.util.ArrayDeque;
+import java.util.Deque;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
+import org.eclipse.cdt.core.dom.ast.IASTArrayDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpressionStatement;
 import org.eclipse.cdt.core.dom.ast.IASTFieldReference;
 import org.eclipse.cdt.core.dom.ast.IASTFileLocation;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier;
 
-import org.fathom.reporter.Finding;
-import org.fathom.reporter.FindingReporter;
 import org.fathom.style.AbstractStyleCheck;
-import org.fathom.tac.ir.SourceLocation;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * CWE-676: C++ unbounded {@code cin >> buffer} extraction.
+ * Content-derived rule id: "cin-unbounded".
  *
- * <p>The {@code operator>>} on {@code std::cin} reads whitespace-
- * delimited input into a buffer with no length cap, so
- * {@code char buf[N]; cin >> buf;} is a buffer overflow waiting
- * to happen. The portable fix is
- * {@code cin.width(N); cin >> buf;}, which sets the field
- * width to {@code N} characters on the next extraction.</p>
+ * <p>Detects: an extraction from a stream into a character array whose width
+ * was never capped.</p>
  *
- * <p>This check walks every compound statement. For each
- * compound statement that contains a {@code cin >> x} (or
- * {@code std::cin >> x} after {@code using namespace std;})
- * we look for a {@code cin.width(N)} call in the SAME
- * compound statement. If absent, we fire one finding per
- * unbounded extraction. Cross-block width settings are
- * deliberately ignored: the field width resets to 0 at the
- * end of each full expression, so a width set in a previous
- * block does not apply to a later extraction.</p>
+ * <p>{@code std::cin >> buffer} reads a whitespace delimited word into the
+ * array without any limit, so a long word overflows it. The portable fix is
+ * {@code std::cin.width(N);} before the extraction, which caps the field
+ * width at N characters.</p>
+ *
+ * <p>The rule fires on an extraction into a character array - the array has
+ * to be a local {@code char} array, which is the shape that overflows. A
+ * width call on the same stream earlier in the same block lifts the
+ * finding: the field width applies to the next extraction.</p>
  */
 public final class CinUnboundedChecker extends AbstractStyleCheck {
 
     public CinUnboundedChecker() {
-        super("fathom:CWE-676-cin", "unbounded cin >> buffer extraction");
+        super("cin-unbounded", "unbounded extraction from a stream",
+              REQUIRED, IASTBinaryExpression.class);
     }
 
     @Override
-    protected void checkImpl(IASTTranslationUnit tu,
-                             FindingReporter reporter) {
-        // Per-compound-statement: did we see a cin.width call?
-        Set<IASTCompoundStatement> widthSet = java.util.Collections.newSetFromMap(
-                new IdentityHashMap<>());
-        // First pass: collect every compound statement that
-        // contains a cin.width(N) call.
-        tu.accept(new ASTVisitor() {
-            { shouldVisitStatements = true; }
-            @Override
-            public int visit(IASTStatement stmt) {
-                if (stmt instanceof IASTCompoundStatement cs) {
-                    cs.accept(new ASTVisitor() {
-                        { shouldVisitExpressions = true; }
-                        @Override
-                        public int visit(IASTExpression e) {
-                            if (isCinMemberCall(e, "width")) {
-                                widthSet.add(cs);
-                                return ASTVisitor.PROCESS_ABORT;
-                            }
-                            return super.visit(e);
-                        }
-                    });
-                    return super.visit(stmt);
-                }
-                return super.visit(stmt);
-            }
-        });
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTBinaryExpression binary)) return;
+        if (binary.getOperator() != IASTBinaryExpression.op_shiftRight) return;
+        IASTExpression stream = binary.getOperand1();
+        IASTExpression target = binary.getOperand2();
+        if (!(stream instanceof IASTIdExpression streamId)) return;
+        if (!(target instanceof IASTIdExpression targetId)) return;
+        String streamName = name(streamId);
+        if (streamName == null || !isStream(streamName)) return;
+        String variable = name(targetId);
+        if (variable == null || variable.isEmpty()) return;
+        if (!isCharArray(binary, variable)) return;
+        if (hasWidthBefore(binary, streamName)) return;
+        flag(ctx, binary, "unbounded extraction into " + variable
+                + ": call " + streamName + ".width(N) first");
+    }
 
-        // Second pass: every cin >> x in a compound that has
-        // NO width call is a finding.
-        tu.accept(new ASTVisitor() {
-            { shouldVisitExpressions = true; }
-            @Override
-            public int visit(IASTExpression expr) {
-                if (isCinExtract(expr)) {
-                    IASTNode parent = expr.getParent();
-                    IASTCompoundStatement scope = enclosingCompound(parent);
-                    if (scope == null || !widthSet.contains(scope)) {
-                        flag(reporter, expr,
-                                "Unbounded cin >> extraction: call "
-                                        + "cin.width(N) first to cap the field width.");
-                        return ASTVisitor.PROCESS_SKIP;
+    /** True for the standard input stream. */
+    private static boolean isStream(String name) {
+        return "cin".equals(name) || "std::cin".equals(name);
+    }
+
+    /** The name of an identifier expression. */
+    private static String name(IASTIdExpression id) {
+        IASTName name = id.getName();
+        return name == null ? null : name.getRawSignature();
+    }
+
+    /** True when the variable is a character array declared in the function. */
+    private static boolean isCharArray(IASTNode node, String variable) {
+        IASTNode scope = enclosingFunction(node);
+        if (scope == null) scope = node;
+        Deque<IASTNode> stack = new ArrayDeque<>();
+        push(scope, stack);
+        while (!stack.isEmpty()) {
+            IASTNode current = stack.pop();
+            if (current instanceof IASTSimpleDeclaration declaration) {
+                for (IASTDeclarator declarator : declaration.getDeclarators()) {
+                    if (declarator == null) continue;
+                    if (!(declarator instanceof IASTArrayDeclarator array)) continue;
+                    IASTName name = array.getName();
+                    if (name == null || !variable.equals(name.getRawSignature())) {
+                        continue;
                     }
+                    if (isCharSpecifier(declaration)) return true;
                 }
-                return super.visit(expr);
             }
-        });
-    }
-
-    /**
-     * Returns true if {@code e} is a call of the form
-     * {@code cin.member(...)} where {@code member} matches
-     * {@code name}. Both the qualified and unqualified
-     * {@code std::cin} forms are accepted; the visitor only
-     * sees raw signatures, so we check the trailing segment
-     * of the callee name. Handles both {@code cin.width(N)}
-     * (an {@link IASTFieldReference} on {@code cin}) and
-     * {@code std::cin.width(N)} (qualified, in case the source
-     * doesn't have a {@code using namespace std;}).
-     */
-    private static boolean isCinMemberCall(IASTExpression e, String name) {
-        if (!(e instanceof IASTFunctionCallExpression call)) return false;
-        IASTExpression fn = call.getFunctionNameExpression();
-        if (fn == null) return false;
-        String sig = null;
-        if (fn instanceof IASTIdExpression id && id.getName() != null) {
-            sig = id.getName().getRawSignature();
-        } else if (fn instanceof IASTFieldReference fr) {
-            sig = fr.getRawSignature();
-        }
-        if (sig == null) return false;
-        int dot = sig.lastIndexOf('.');
-        String member = (dot >= 0 ? sig.substring(dot + 1) : sig);
-        return name.equals(member) && sig.contains("cin");
-    }
-
-    /** True for {@code cin >> x}, {@code std::cin >> x}. The
-     *  C++ parser represents the shift expression as either
-     *  an {@link IASTBinaryExpression} with operator {@code >>}
-     *  (the common case) or as an {@link IASTFunctionCallExpression}
-     *  for the explicit {@code operator>>} call. We accept both
-     *  shapes. */
-    private static boolean isCinExtract(IASTExpression e) {
-        if (e instanceof IASTBinaryExpression be
-                && be.getOperator() == IASTBinaryExpression.op_shiftRight) {
-            String raw = be.getRawSignature();
-            return raw != null && raw.contains("cin");
-        }
-        if (e instanceof IASTFunctionCallExpression call) {
-            IASTExpression fn = call.getFunctionNameExpression();
-            if (fn == null) return false;
-            String sig = null;
-            if (fn instanceof IASTIdExpression id && id.getName() != null) {
-                sig = id.getName().getRawSignature();
-            }
-            if (sig == null) return false;
-            return "operator>>".equals(sig) && sig.contains("cin");
+            push(current, stack);
         }
         return false;
     }
 
-    /** Walk up the parent chain to the nearest enclosing
-     *  {@link IASTCompoundStatement}, or null if none. */
-    private static IASTCompoundStatement enclosingCompound(IASTNode n) {
-        while (n != null) {
-            if (n instanceof IASTCompoundStatement cs) return cs;
-            n = n.getParent();
+    /** The function the node sits in, or {@code null}. */
+    private static IASTNode enclosingFunction(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTFunctionDefinition) return cur;
         }
         return null;
+    }
+
+    /** True when the declaration has the type char. */
+    private static boolean isCharSpecifier(IASTSimpleDeclaration declaration) {
+        if (!(declaration.getDeclSpecifier() instanceof IASTSimpleDeclSpecifier spec)) {
+            return false;
+        }
+        return spec.getType() == IASTSimpleDeclSpecifier.t_char;
+    }
+
+    /** True when a width call on the stream precedes the extraction. */
+    private static boolean hasWidthBefore(IASTNode extraction, String stream) {
+        IASTNode block = enclosingBlock(extraction);
+        if (block == null) return false;
+        long offset = offsetOf(extraction);
+        for (IASTNode child : block.getChildren()) {
+            if (child == null) continue;
+            if (!(child instanceof IASTExpressionStatement statement)) continue;
+            IASTExpression expression = statement.getExpression();
+            if (!(expression instanceof IASTFunctionCallExpression call)) continue;
+            if (!isWidthCall(call, stream)) continue;
+            long callOffset = offsetOf(call);
+            if (callOffset >= 0 && offset >= 0 && callOffset < offset) return true;
+        }
+        return false;
+    }
+
+    /** True for a call of the width member on the given stream. */
+    private static boolean isWidthCall(IASTFunctionCallExpression call, String stream) {
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (!(callee instanceof IASTFieldReference field)) return false;
+        IASTName fieldName = field.getFieldName();
+        if (fieldName == null || !"width".equals(fieldName.getRawSignature())) {
+            return false;
+        }
+        IASTExpression owner = field.getFieldOwner();
+        if (!(owner instanceof IASTIdExpression id)) return false;
+        String ownerName = name(id);
+        return ownerName != null && ownerName.equals(stream);
+    }
+
+    /** The block the node sits in, or {@code null}. */
+    private static IASTNode enclosingBlock(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompoundStatement) return cur;
+        }
+        return null;
+    }
+
+    /** The offset of a node in the file, or -1. */
+    private static long offsetOf(IASTNode node) {
+        try {
+            IASTFileLocation location = node.getFileLocation();
+            if (location == null) return -1;
+            return location.getNodeOffset();
+        } catch (RuntimeException ex) {
+            return -1;
+        }
+    }
+
+    /** Push the children of a node onto the work stack. */
+    private static void push(IASTNode node, Deque<IASTNode> stack) {
+        if (node == null) return;
+        IASTNode[] children;
+        try {
+            children = node.getChildren();
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (children == null) return;
+        for (IASTNode child : children) {
+            if (child != null) stack.push(child);
+        }
     }
 }

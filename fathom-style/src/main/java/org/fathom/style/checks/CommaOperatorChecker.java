@@ -19,49 +19,71 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpressionList;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "comma-operator".
-         *
-         * <p>Detects: comma operator in expression (use separate statements).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class CommaOperatorChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public CommaOperatorChecker() {
-                super("comma-operator", "comma operator in expression (use separate statements)");
-            }
+/**
+ * Content-derived rule id: "comma-operator".
+ *
+ * <p>Detects: the comma operator.</p>
+ *
+ * <p>The comma operator hides a second expression inside the first one:
+ * the value of {@code f(), g()} is the value of {@code g()}, and the
+ * evaluation order of the two calls is unspecified for the reader. Every
+ * use of the operator is reported, whether it stands alone or hides a
+ * second expression behind the first.</p>
+ *
+ * <p>The front end models the operator as a list of expressions rather
+ * than as a binary expression, so the rule looks at that list. A binary
+ * expression whose text holds a comma is the other shape the operator
+ * can take, and is reported as well.</p>
+ */
+public final class CommaOperatorChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "comma operator in expression (use separate statements)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public CommaOperatorChecker() {
+        super("comma-operator", "comma operator",
+              REQUIRED, IASTBinaryExpression.class, IASTExpressionList.class);
     }
-                });
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTExpressionList list) {
+            if (list.getExpressions().length < 2) return;
+            flag(ctx, list, "comma operator used");
+            return;
+        }
+        if (node instanceof IASTBinaryExpression bin) {
+            if (!holdsComma(bin.getRawSignature())) return;
+            flag(ctx, bin, "comma operator used");
+        }
+    }
+
+    /** True when the text holds a comma outside of any bracket. */
+    private static boolean holdsComma(String signature) {
+        if (signature == null) return false;
+        int depth = 0;
+        for (int i = 0; i < signature.length(); i++) {
+            char c = signature.charAt(i);
+            if (c == '(' || c == '[') {
+                depth++;
+            } else if (c == ')' || c == ']') {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                return true;
             }
         }
+        return false;
+    }
+}

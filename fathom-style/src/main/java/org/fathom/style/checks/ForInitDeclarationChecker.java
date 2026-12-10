@@ -19,49 +19,43 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarationStatement;
+import org.eclipse.cdt.core.dom.ast.IASTForStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
 
-        /**
-         * Content-derived rule id: "for-init-declaration".
-         *
-         * <p>Detects: declaration inside a for-init clause (C++17 init-statement).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ForInitDeclarationChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ForInitDeclarationChecker() {
-                super("for-init-declaration", "declaration inside a for-init clause (C++17 init-statement)");
-            }
+/**
+ * Content-derived rule id: "for-init-declaration".
+ *
+ * <p>Detects: a declaration in the init clause of a for statement.</p>
+ *
+ * <p>{@code for (int i = 0; ...)} declares the counter inside the head of
+ * the loop, so the counter cannot be used before the loop and cannot be
+ * seen by the code around it. The rule reports the loop.</p>
+ */
+public final class ForInitDeclarationChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "declaration inside a for-init clause (C++17 init-statement)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ForInitDeclarationChecker() {
+        super("for-init-declaration", "declaration in the init clause of a for statement",
+              REQUIRED, IASTForStatement.class);
     }
-                });
-            }
-        }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTForStatement stmt)) return;
+        IASTStatement init = stmt.getInitializerStatement();
+        if (!(init instanceof IASTDeclarationStatement)) return;
+        flag(ctx, stmt, "declaration in the init clause of a for statement");
+    }
+}

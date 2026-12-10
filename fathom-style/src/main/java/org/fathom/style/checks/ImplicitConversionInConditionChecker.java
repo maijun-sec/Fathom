@@ -19,54 +19,104 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTConditionalExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTForStatement;
+import org.eclipse.cdt.core.dom.ast.IASTIfStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
+import org.eclipse.cdt.core.dom.ast.IBasicType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
 
-        /**
-         * Content-derived rule id: "implicit-conversion-cond".
-         *
-         * <p>Detects: implicit conversion in if/while condition.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ImplicitConversionInConditionChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ImplicitConversionInConditionChecker() {
-                super("implicit-conversion-cond", "implicit conversion in if/while condition");
-            }
+/**
+ * Content-derived rule id: "implicit-conversion-cond".
+ *
+ * <p>Detects: an implicit conversion in a controlling expression.</p>
+ *
+ * <p>The controlling expression of an {@code if}, a loop or a conditional
+ * operator is converted to a boolean. When the expression is not already a
+ * boolean the conversion is implicit, and the rule reports it.</p>
+ */
+public final class ImplicitConversionInConditionChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "implicit conversion in if/while condition");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ImplicitConversionInConditionChecker() {
+        super("implicit-conversion-cond", "implicit conversion in a controlling expression",
+                REQUIRED, IASTExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTExpression expr)) return;
+        if (!isControllingExpression(expr)) return;
+        IType type = typeOf(expr);
+        if (type == null) return;
+        if (!isResolved(type)) return;
+        if (isBoolean(type)) return;
+        flag(ctx, expr, "implicit conversion in a controlling expression");
+    }
+
+    /** True when the expression controls a branch or a loop. */
+    private static boolean isControllingExpression(IASTExpression expr) {
+        IASTNode parent = expr.getParent();
+        if (parent instanceof IASTIfStatement statement) {
+            return statement.getConditionExpression() == expr;
         }
+        if (parent instanceof IASTWhileStatement statement) {
+            return statement.getCondition() == expr;
+        }
+        if (parent instanceof IASTDoStatement statement) {
+            return statement.getCondition() == expr;
+        }
+        if (parent instanceof IASTForStatement statement) {
+            return statement.getConditionExpression() == expr;
+        }
+        if (parent instanceof IASTConditionalExpression expression) {
+            return expression.getLogicalConditionExpression() == expr;
+        }
+        return false;
+    }
+
+    private static IType typeOf(IASTExpression expr) {
+        try {
+            return expr.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isBoolean(IType type) {
+        IType resolved = resolve(type);
+        if (!(resolved instanceof IBasicType basic)) return false;
+        return basic.getKind() == IBasicType.Kind.eBoolean;
+    }
+
+    /**
+     * True when the type is known well enough to judge. A type that stays
+     * a typedef after the typedefs are resolved, and a type the parser could
+     * not work out at all, are both unknown and are left alone.
+     */
+    private static boolean isResolved(IType type) {
+        IType resolved = resolve(type);
+        if (resolved == null) return false;
+        if (resolved instanceof ITypedef) return false;
+        return !resolved.getClass().getSimpleName().startsWith("Problem");
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

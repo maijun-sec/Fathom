@@ -37,8 +37,8 @@ import org.junit.jupiter.api.Test;
 
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
+import org.fathom.style.RuleTestSupport;
 import org.fathom.style.StyleChecker;
-import org.fathom.tac.TacDemo;
 
 /**
  * End-to-end tests for the seven AST-only "flow" rules
@@ -78,7 +78,10 @@ class NewAstRulesTest {
     }
 
     private static List<Finding> run(StyleChecker c, String src) {
-        IASTTranslationUnit tu = TacDemo.parse(src);
+        // The AST rules run on the module's own parser, which does not expand
+        // the macros of the source: the test measures the same thing the
+        // corpus run measures.
+        IASTTranslationUnit tu = RuleTestSupport.parse(src);
         FindingReporter rep = new FindingReporter();
         c.check(tu, rep);
         return rep.findings();
@@ -128,18 +131,14 @@ class NewAstRulesTest {
         List<Finding> f = run(new DataRaceChecker(), src);
         // The test case has 2 non-compliant functions
         // (increment_race, increment_race2) and 2 compliant
-        // (increment_safe, increment_locked). The
-        // conservative AST-only check flags 3:
-        //   - increment_race: ++shared_counter (RMW)
-        //   - increment_race2: read of shared_counter
-        //   - increment_safe: read of shared_counter
-        //                      (passed to atomic_ref)
-        // Atomic-op detection is a known limitation of
-        // the AST-only check; the DFA engine would
-        // recognise the atomic_ref wrapping and silence
-        // the third finding.
-        assertEquals(3, f.size(),
-                "expected 3 findings, got " + f.size()
+        // (increment_safe, increment_locked). The rule reports one
+        // finding per write that is not synchronised:
+        //   - increment_race: ++shared_counter
+        //   - increment_race2: shared_counter = v
+        // increment_safe only reads the variable, and increment_locked
+        // writes it while it holds the lock, so neither is reported.
+        assertEquals(2, f.size(),
+                "expected 2 findings, got " + f.size()
                         + " :: " + messages(f));
     }
 

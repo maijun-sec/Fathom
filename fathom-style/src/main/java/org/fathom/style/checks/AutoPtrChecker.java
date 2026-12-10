@@ -19,49 +19,54 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTTemplateId;
 
-        /**
-         * Content-derived rule id: "auto-ptr".
-         *
-         * <p>Detects: use of std::auto_ptr (removed in C++17).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class AutoPtrChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public AutoPtrChecker() {
-                super("auto-ptr", "use of std::auto_ptr (removed in C++17)");
-            }
+/**
+ * Content-derived rule id: "auto-ptr".
+ *
+ * <p>Detects: the use of {@code std::auto_ptr} as a type - a template
+ * instantiation of {@code auto_ptr}.</p>
+ *
+ * <p>The class copies on assignment and does not support the move
+ * semantics, so an object that is copied leaves both copies pointing at the
+ * same block. The class was deprecated in C++11 and removed in C++17.</p>
+ *
+ * <p>The predicate is the template name in a type position: only the name
+ * that a template instantiation is built from is reported, so the qualified
+ * name that contains it and any variable that happens to be called
+ * {@code auto_ptr} are left alone.</p>
+ */
+public final class AutoPtrChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "use of std::auto_ptr (removed in C++17)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public AutoPtrChecker() {
+        super("auto-ptr", "std::auto_ptr used",
+              REQUIRED, IASTName.class, IASTIdExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        IASTName name;
+        if (node instanceof IASTName n) {
+            name = n;
+        } else if (node instanceof IASTIdExpression id) {
+            name = id.getName();
+        } else {
+            return;
         }
+        if (name == null) return;
+        if (!"auto_ptr".equals(LibraryRuleSupport.simpleName(
+                LibraryRuleSupport.rawName(name)))) return;
+        // Only the name a template instantiation is built from names the class.
+        if (!(name.getParent() instanceof ICPPASTTemplateId)) return;
+        flag(ctx, node, "std::auto_ptr used: the class copies on assignment "
+                + "and was removed in C++17");
+    }
+}

@@ -19,49 +19,62 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTProblemStatement;
 
-        /**
-         * Content-derived rule id: "break-with-value".
-         *
-         * <p>Detects: break with a value expression in a switch.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class BreakWithValueChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public BreakWithValueChecker() {
-                super("break-with-value", "break with a value expression in a switch");
-            }
+/**
+ * Content-derived rule id: "break-with-value".
+ *
+ * <p>Detects: a break statement that carries a value.</p>
+ *
+ * <p>C and C++ have no valued break: {@code break 5;} is a syntax error.
+ * The C++ front end of the analysis engine reports such a construct as a
+ * problem statement rather than as a break statement, so the rule looks at
+ * both: a break statement that owns an operand, and a problem statement
+ * whose text is a break with something after the keyword.</p>
+ */
+public final class BreakWithValueChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "break with a value expression in a switch");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public BreakWithValueChecker() {
+        super("break-with-value", "break statement with a value",
+              REQUIRED, IASTBreakStatement.class, IASTProblemStatement.class);
     }
-                });
-            }
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTBreakStatement brk) {
+            // A well formed break owns no children; an operand means a value.
+            if (brk.getChildren().length == 0) return;
+            flag(ctx, brk, "break statement carries a value");
+            return;
         }
+        if (node instanceof IASTProblemStatement problem) {
+            if (!carriesValue(problem.getRawSignature())) return;
+            flag(ctx, problem, "break statement carries a value");
+        }
+    }
+
+    /** True when the text is a break followed by something other than ';'. */
+    private static boolean carriesValue(String signature) {
+        if (signature == null) return false;
+        String text = signature.trim();
+        if (!text.startsWith("break")) return false;
+        String rest = text.substring("break".length()).trim();
+        if (rest.startsWith(";")) {
+            rest = rest.substring(1).trim();
+        }
+        return !rest.isEmpty();
+    }
+}

@@ -19,54 +19,131 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTInitializerClause;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.IFunction;
+import org.eclipse.cdt.core.dom.ast.IFunctionType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPFunction;
 
-        /**
-         * Content-derived rule id: "implicit-conversion-arg".
-         *
-         * <p>Detects: implicit conversion in function argument.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ImplicitConversionInArgumentChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ImplicitConversionInArgumentChecker() {
-                super("implicit-conversion-arg", "implicit conversion in function argument");
-            }
+/**
+ * Content-derived rule id: "implicit-conversion-arg".
+ *
+ * <p>Detects: an implicit conversion of a function argument.</p>
+ *
+ * <p>An argument whose type differs from the declared parameter type is
+ * converted on the way into the call. The rule reports the conversion, so
+ * that the call site says what the callee will actually receive.</p>
+ */
+public final class ImplicitConversionInArgumentChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "implicit conversion in function argument");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ImplicitConversionInArgumentChecker() {
+        super("implicit-conversion-arg", "implicit conversion of a function argument",
+                REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        IASTInitializerClause[] args = call.getArguments();
+        if (args == null) return;
+        IFunctionType functionType = calleeType(call);
+        if (functionType == null) return;
+        IType[] params = functionType.getParameterTypes();
+        if (params == null) return;
+        for (int i = 0; i < args.length && i < params.length; i++) {
+            if (!(args[i] instanceof IASTExpression value)) continue;
+            IType source = typeOf(value);
+            if (source == null) continue;
+            if (!isResolved(source) || !isResolved(params[i])) continue;
+            String sourceText = normalized(source);
+            String targetText = normalized(params[i]);
+            if (sourceText == null || targetText == null) continue;
+            if (sourceText.equals(targetText)) continue;
+            flag(ctx, value, "implicit conversion of a function argument");
+        }
+    }
+
+    /** The resolved signature of the function a call refers to. */
+    private static IFunctionType calleeType(IASTFunctionCallExpression call) {
+        if (call instanceof ICPPASTFunctionCallExpression cpp) {
+            ICPPFunction overload = cpp.getOverload();
+            if (overload != null) {
+                IType type = overload.getType();
+                if (type instanceof IFunctionType functionType) return functionType;
             }
         }
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (callee instanceof IASTIdExpression id && id.getName() != null) {
+            IBinding binding;
+            try {
+                binding = id.getName().resolveBinding();
+            } catch (RuntimeException ex) {
+                return null;
+            }
+            if (binding instanceof IFunction function) {
+                IType type = function.getType();
+                if (type instanceof IFunctionType functionType) return functionType;
+            }
+        }
+        return null;
+    }
+
+    private static IType typeOf(IASTExpression expr) {
+        try {
+            return expr.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * True when the type is known well enough to compare. A type that stays
+     * a typedef after the typedefs are resolved, and a type the parser could
+     * not work out at all, are both unknown and are left alone.
+     */
+    private static boolean isResolved(IType type) {
+        IType resolved = resolve(type);
+        if (resolved == null) return false;
+        if (resolved instanceof ITypedef) return false;
+        return !resolved.getClass().getSimpleName().startsWith("Problem");
+    }
+
+    /**
+     * The printed form of a type with the typedefs resolved, so that two
+     * spellings of the same type compare equal.
+     */
+    private static String normalized(IType type) {
+        IType resolved = resolve(type);
+        if (resolved == null) return null;
+        try {
+            String text = resolved.toString();
+            if (text == null) return null;
+            return text.replaceAll("\\s+", " ").trim();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

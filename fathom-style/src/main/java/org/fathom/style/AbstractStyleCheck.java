@@ -21,139 +21,72 @@
  */
 package org.fathom.style;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTFileLocation;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
-import org.fathom.tac.ir.SourceLocation;
+import org.fathom.style.ast.AstDispatcher;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * Base class for hand-written AST-only style checks.
+ * Base class for hand-written AST-only rule implementations.
  *
- * <p>This class is <em>generic</em> — it doesn't know or
- * care about MISRA, CWE, AUTOSAR, or any other standard.
- * Each concrete subclass describes what it checks
- * (e.g. {@code OctalConstantChecker}, {@code NoRecursionChecker})
- * and exposes a stable, content-derived rule id (e.g.
- * {@code "octal-constant"}). The mapping from a content-derived
- * id to a standards-derived id (e.g. {@code "octal-constant"
- * -> "MisraCpp_5_13_3"}) lives in an external configuration
- * file (see {@code org.fathom.rules.RuleIdMapper}).</p>
+ * <p><b>Ported from</b> {@code plumb-style/src/main/java/org/plumb/style/AstChecker.java}
+ * plus the finding-emission helpers that in Plumb live on
+ * {@code StyleContext#report}.</p>
  *
- * <h2>Rule id convention</h2>
- *
- * <p>The {@code ruleId} passed to the superclass constructor
- * is a stable, content-derived string. The convention used
- * throughout the project is:</p>
- *
- * <ul>
- *   <li>Lowercase, dash-separated (kebab-case), e.g.
- *       {@code "octal-constant"}, {@code "no-recursion"}.</li>
- *   <li>Stable across versions — changing the id is a
- *       breaking change for downstream consumers.</li>
- *   <li>Independent of any standards classification. The
- *       rule "octal-constant" can be mapped to MISRA 5.13.3,
- *       CWE-758, AUTOSAR M2-13-1, or nothing at all, without
- *       the checker's source code being touched.</li>
- * </ul>
- *
- * <h2>Aliasing</h2>
- *
- * <p>The class-level {@code ruleId} is the canonical id.
- * The {@link AliasedStyleChecker} wrapper can override it
- * (for example, the
- * {@code org.fathom.style.misra.MisraCpp2023StyleRuleSet}
- * wraps each semantic checker with the MISRA section id
- * loaded from the standards config). The underlying
- * semantic checker is unaware of the alias.</p>
+ * <p>A rule names its id, its name, its severity and the CDT node interfaces
+ * it cares about, then implements {@link #visit}. The base class supplies the
+ * {@link #flag} helpers that turn a node into a finding.</p>
  */
 public abstract class AbstractStyleCheck extends StyleChecker {
-
-    /** Default severity for "Required" rules. */
-    public static final Finding.Severity REQUIRED =
-            Finding.Severity.MEDIUM;
-    /** Default severity for "Mandatory" rules. */
-    public static final Finding.Severity MANDATORY =
-            Finding.Severity.HIGH;
-    /** Default severity for "Advisory" rules. */
-    public static final Finding.Severity ADVISORY =
-            Finding.Severity.LOW;
 
     protected AbstractStyleCheck(String ruleId, String ruleName) {
         super(ruleId, ruleName);
     }
 
-    /** Default style-check entry point. Subclasses
-     *  override {@link #checkImpl(IASTTranslationUnit, FindingReporter)}
-     *  to provide the actual check. */
+    protected AbstractStyleCheck(String ruleId, String ruleName,
+                                 Finding.Severity severity) {
+        super(ruleId, ruleName, severity);
+    }
+
+    protected AbstractStyleCheck(String ruleId, String ruleName,
+                                 Finding.Severity severity,
+                                 Class<? extends IASTNode>... nodeTypes) {
+        super(ruleId, ruleName, severity, nodeTypes);
+    }
+
+    /** The rule's own view of a node. */
     @Override
-    public final void check(IASTTranslationUnit tu, FindingReporter reporter) {
-        checkImpl(tu, reporter);
+    public abstract void visit(IASTNode node, StyleContext ctx);
+
+    /**
+     * Run this one rule over a translation unit.
+     *
+     * <p>Convenience for the test suite and for callers that hold a single
+     * rule rather than the whole rule set.</p>
+     */
+    public final int run(IASTTranslationUnit tu, FindingReporter reporter) {
+        return run(tu, reporter, null);
     }
 
-    /** Implement the rule's AST scan. Subclasses push
-     *  findings into {@code reporter} via
-     *  {@link #flag(FindingReporter, IASTNode, String)}. */
-    protected abstract void checkImpl(IASTTranslationUnit tu,
-                                      FindingReporter reporter);
-
-    /** Report a finding for the supplied AST node. The
-     *  message is left as-is — the standards mapping is
-     *  applied later by the rule set's enrichment step. */
-    protected void flag(FindingReporter reporter,
-                        IASTNode node,
-                        String message) {
-        reporter.report(new Finding(
-                Finding.Kind.STYLE_RULE,
-                Finding.Severity.MEDIUM,
-                message,
-                /* function */ null,
-                /* atInstruction */ null,
-                locationOf(node),
-                /* counterexample */ null,
-                ruleId()));
-    }
-
-    /** Same as {@link #flag(FindingReporter, IASTNode, String)}
-     *  but with an explicit severity. */
-    protected void flag(FindingReporter reporter,
-                        IASTNode node,
-                        Finding.Severity severity,
-                        String message) {
-        reporter.report(new Finding(
-                Finding.Kind.STYLE_RULE,
-                severity,
-                message,
-                /* function */ null,
-                /* atInstruction */ null,
-                locationOf(node),
-                /* counterexample */ null,
-                ruleId()));
-    }
-
-    /** Convenience helper: derive a {@link SourceLocation}
-     *  from an {@link IASTNode}'s file location. Returns
-     *  {@code null} when the node has no source range. */
-    protected static SourceLocation locationOf(IASTNode node) {
-        if (node == null) return null;
-        IASTFileLocation loc = node.getFileLocation();
-        if (loc == null) return null;
-        int sl = loc.getStartingLineNumber();
-        int el = loc.getEndingLineNumber();
-        if (sl < 1) return null;
-        if (el < sl) el = sl;
-        String file = loc.getFileName();
-        if (file == null) file = "<unknown>";
-        return new SourceLocation.Builder(file, sl, 1)
-                .end(el, 2)
-                .build();
-    }
-
-    /** Accept {@code visitor} over the whole translation
-     *  unit. Convenience wrapper. */
-    protected static void visit(IASTTranslationUnit tu, ASTVisitor visitor) {
-        tu.accept(visitor);
+    /**
+     * Run this one rule over a translation unit, with the source text.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @param source   the source text, or {@code null} when it is not available
+     * @return the number of findings produced
+     */
+    public final int run(IASTTranslationUnit tu, FindingReporter reporter, String source) {
+        StyleContext ctx = new StyleContext(tu, "<inline>", source);
+        new AstDispatcher().register(this).run(ctx);
+        int count = 0;
+        for (Finding f : ctx.findings()) {
+            reporter.report(f);
+            count++;
+        }
+        return count;
     }
 }

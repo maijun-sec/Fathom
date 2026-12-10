@@ -19,54 +19,221 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTEqualsInitializer;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTInitializerClause;
+import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
+import org.eclipse.cdt.core.dom.ast.IArrayType;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.IFunction;
+import org.eclipse.cdt.core.dom.ast.IFunctionType;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
+import org.eclipse.cdt.core.dom.ast.IVariable;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPFunction;
 
-        /**
-         * Content-derived rule id: "implicit-pointer".
-         *
-         * <p>Detects: implicit pointer conversion (e.g. void* -> T*).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ImplicitPointerConversionChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ImplicitPointerConversionChecker() {
-                super("implicit-pointer", "implicit pointer conversion (e.g. void* -> T*)");
-            }
+/**
+ * Content-derived rule id: "implicit-pointer".
+ *
+ * <p>Detects: an implicit pointer conversion.</p>
+ *
+ * <p>A value that is not a pointer used where a pointer is expected is
+ * converted silently. The rule reports the conversion when the value is
+ * neither a pointer nor a null pointer constant, because only those two
+ * cases have a meaning the programmer wrote down.</p>
+ */
+public final class ImplicitPointerConversionChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "implicit pointer conversion (e.g. void* -> T*)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ImplicitPointerConversionChecker() {
+        super("implicit-pointer", "implicit pointer conversion",
+                REQUIRED, IASTExpression.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTExpression expr)) return;
+        if (expr instanceof IASTFunctionCallExpression) return;
+        IType from = typeOf(expr);
+        IType to = expectedType(expr);
+        if (from == null || to == null) return;
+        if (!isResolved(from) || !isResolved(to)) return;
+        if (!isPointer(to)) return;
+        if (isPointer(from)) return;
+        if (isArray(from)) return;
+        if (isNullPointerConstant(expr)) return;
+        flag(ctx, expr, "implicit pointer conversion");
+    }
+
+    // ─────────────────────── context resolution ───────────────────────
+
+    private static IType expectedType(IASTExpression expr) {
+        IASTNode parent = expr.getParent();
+        if (parent instanceof IASTEqualsInitializer init) {
+            return declaredType(init);
+        }
+        if (parent instanceof IASTBinaryExpression binary) {
+            if (binary.getOperator() == IASTBinaryExpression.op_assign) {
+                return typeOf(binary.getOperand1());
+            }
+            return null;
+        }
+        if (parent instanceof IASTFunctionCallExpression call) {
+            int index = argumentIndex(call, expr);
+            if (index < 0) return null;
+            return parameterType(call, index);
+        }
+        if (parent instanceof IASTReturnStatement ret) {
+            return returnType(ret);
+        }
+        return null;
+    }
+
+    private static IType declaredType(IASTEqualsInitializer init) {
+        IASTNode parent = init.getParent();
+        if (!(parent instanceof IASTDeclarator declarator)) return null;
+        IASTName name = declarator.getName();
+        if (name == null) return null;
+        IBinding binding;
+        try {
+            binding = name.resolveBinding();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        if (binding instanceof IVariable variable) return variable.getType();
+        return null;
+    }
+
+    private static IType returnType(IASTReturnStatement ret) {
+        IASTNode fn = StyleContext.enclosingFunction(ret);
+        if (!(fn instanceof IASTFunctionDefinition definition)) return null;
+        IASTDeclarator declarator = definition.getDeclarator();
+        if (declarator == null || declarator.getName() == null) return null;
+        IBinding binding;
+        try {
+            binding = declarator.getName().resolveBinding();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        if (!(binding instanceof IFunction function)) return null;
+        IType type = function.getType();
+        if (!(type instanceof IFunctionType functionType)) return null;
+        return functionType.getReturnType();
+    }
+
+    private static int argumentIndex(IASTFunctionCallExpression call, IASTExpression expr) {
+        IASTInitializerClause[] args = call.getArguments();
+        if (args == null) return -1;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] == expr) return i;
+        }
+        return -1;
+    }
+
+    private static IType parameterType(IASTFunctionCallExpression call, int index) {
+        IFunctionType functionType = calleeType(call);
+        if (functionType == null) return null;
+        IType[] params = functionType.getParameterTypes();
+        if (params == null || index < 0 || index >= params.length) return null;
+        return params[index];
+    }
+
+    private static IFunctionType calleeType(IASTFunctionCallExpression call) {
+        if (call instanceof ICPPASTFunctionCallExpression cpp) {
+            ICPPFunction overload = cpp.getOverload();
+            if (overload != null) {
+                IType type = overload.getType();
+                if (type instanceof IFunctionType functionType) return functionType;
             }
         }
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (callee instanceof IASTIdExpression id && id.getName() != null) {
+            IBinding binding;
+            try {
+                binding = id.getName().resolveBinding();
+            } catch (RuntimeException ex) {
+                return null;
+            }
+            if (binding instanceof IFunction function) {
+                IType type = function.getType();
+                if (type instanceof IFunctionType functionType) return functionType;
+            }
+        }
+        return null;
+    }
+
+    // ─────────────────────── type helpers ───────────────────────
+
+    private static IType typeOf(IASTExpression expr) {
+        if (expr == null) return null;
+        try {
+            return expr.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isPointer(IType type) {
+        return resolve(type) instanceof IPointerType;
+    }
+
+    /**
+     * An array is not converted into a pointer by an implicit conversion of
+     * its own: it decays, which the array decay rule covers.
+     */
+    private static boolean isArray(IType type) {
+        return resolve(type) instanceof IArrayType;
+    }
+
+    /**
+     * True when the type is known well enough to judge. A type that stays
+     * a typedef after the typedefs are resolved, and a type the parser could
+     * not work out at all, are both unknown and are left alone.
+     */
+    private static boolean isResolved(IType type) {
+        IType resolved = resolve(type);
+        if (resolved == null) return false;
+        if (resolved instanceof ITypedef) return false;
+        return !resolved.getClass().getSimpleName().startsWith("Problem");
+    }
+
+    /**
+     * True for the two spellings of the null pointer constant: the
+     * {@code nullptr} literal and the integer literal zero.
+     */
+    private static boolean isNullPointerConstant(IASTExpression expr) {
+        if (!(expr instanceof IASTLiteralExpression literal)) return false;
+        if (literal.getKind() == IASTLiteralExpression.lk_nullptr) return true;
+        if (literal.getKind() != IASTLiteralExpression.lk_integer_constant) return false;
+        try {
+            return "0".equals(new String(literal.getValue()).trim());
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

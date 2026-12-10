@@ -21,13 +21,21 @@
  */
 package org.fathom.style;
 
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 import org.eclipse.cdt.core.dom.ast.ASTVisitor;
 import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
 import org.fathom.reporter.FindingReporter;
 
+/**
+ * A scratch main that prints the shape of one translation unit and the
+ * findings of a single rule.
+ *
+ * <p>It exists to look at the AST by hand while a rule is being written:
+ * run it, read the node names, and change the rule until the findings are
+ * the ones the standard asks for.</p>
+ */
 public class StyleDebug {
     public static void main(String[] args) {
         String src = """
@@ -58,8 +66,9 @@ public class StyleDebug {
 
         // Now run the checker
         FindingReporter rep = new FindingReporter();
-        UncheckedMallocChecker checker = new UncheckedMallocChecker();
-        checker.check(tu, rep);
+        org.fathom.style.checks.UncheckedMallocChecker checker =
+                new org.fathom.style.checks.UncheckedMallocChecker();
+        checker.run(tu, rep);
         System.out.println("Findings: " + rep.size());
         for (var f : rep.findings()) System.out.println("  - " + f.message());
     }

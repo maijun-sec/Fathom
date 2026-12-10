@@ -19,49 +19,68 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "cstring-in-std-string".
-         *
-         * <p>Detects: C string passed to a function expecting std::string.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class CStringInStdStringChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public CStringInStdStringChecker() {
-                super("cstring-in-std-string", "C string passed to a function expecting std::string");
-            }
+/**
+ * Content-derived rule id: "cstring-in-std-string".
+ *
+ * <p>Detects: a C string function applied to an argument that is a
+ * {@code std::string} - one of {@code strlen}, {@code strcpy}, {@code strcmp},
+ * {@code strcat}, {@code strncpy} or {@code strchr} called with a
+ * {@code std::string} argument.</p>
+ *
+ * <p>The C string functions expect a null-terminated character array, and a
+ * {@code std::string} holds none, so the call reads past the end of the
+ * string's characters.</p>
+ *
+ * <p>The corpus is parsed without an include path, so the type of an
+ * expression cannot be read; the declared type name of the variable the
+ * argument names is used instead.</p>
+ */
+public final class CStringInStdStringChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "C string passed to a function expecting std::string");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The C string functions the rule reports. */
+    private static final Set<String> C_STRING_FUNCTIONS = Set.of(
+            "strlen", "strcpy", "strcmp", "strcat", "strncpy", "strchr");
+
+    /** The declared type name of every variable of the translation unit. */
+    private Map<String, String> declaredTypes = Map.of();
+
+    public CStringInStdStringChecker() {
+        super("cstring-in-std-string", "C string function applied to a std::string",
+              REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void init(StyleContext ctx) {
+        declaredTypes = LibraryRuleSupport.declaredTypes(ctx.unit());
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        if (!LibraryRuleSupport.callsAny(call, C_STRING_FUNCTIONS)) return;
+        List<IASTExpression> arguments = LibraryRuleSupport.callArguments(call);
+        for (IASTExpression argument : arguments) {
+            String name = LibraryRuleSupport.idName(argument);
+            if (name.isEmpty()) continue;
+            if (!LibraryRuleSupport.isStdString(declaredTypes.get(name))) continue;
+            flag(ctx, call, "C string function "
+                    + LibraryRuleSupport.calleeSimpleName(call)
+                    + "() applied to a std::string: the string holds no "
+                    + "null terminator");
+            return;
         }
+    }
+}

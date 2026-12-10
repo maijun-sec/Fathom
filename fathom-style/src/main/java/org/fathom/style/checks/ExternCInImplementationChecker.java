@@ -19,49 +19,57 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import java.util.Locale;
 
-        /**
-         * Content-derived rule id: "extern-c-in-implementation".
-         *
-         * <p>Detects: extern \"C\" in implementation file (only allowed in headers).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ExternCInImplementationChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTLinkageSpecification;
 
-            public ExternCInImplementationChecker() {
-                super("extern-c-in-implementation", "extern \"C\" in implementation file (only allowed in headers)");
-            }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "extern \"C\" in implementation file (only allowed in headers)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+/**
+ * Content-derived rule id: "extern-c-in-implementation".
+ *
+ * <p>Detects: an {@code extern "C"} linkage specification outside a header
+ * file.</p>
+ *
+ * <p>A linkage specification names the linkage of the declarations it
+ * encloses. It belongs in the header that declares the interface, so that
+ * every user of the header agrees on the linkage. Putting it in an
+ * implementation file hides the linkage from the callers.</p>
+ */
+public final class ExternCInImplementationChecker extends AbstractStyleCheck {
+
+    public ExternCInImplementationChecker() {
+        super("extern-c-in-implementation", "extern \"C\" linkage specification outside a header",
+              REQUIRED, ICPPASTLinkageSpecification.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTLinkageSpecification spec)) return;
+        String file = fileNameOf(node);
+        if (file == null) return;
+        if (isHeaderFile(file)) return;
+        flag(ctx, node, "extern \"C\" linkage specification outside a header file");
+    }
+
+    /** The file the node was parsed from, or {@code null} when unknown. */
+    private static String fileNameOf(IASTNode node) {
+        try {
+            if (node.getFileLocation() == null) return null;
+            return node.getFileLocation().getFileName();
+        } catch (UnsupportedOperationException ex) {
+            return null;
         }
+    }
+
+    /** Whether the file name has the extension of a header file. */
+    private static boolean isHeaderFile(String fileName) {
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".h") || lower.endsWith(".hpp") || lower.endsWith(".hh")
+                || lower.endsWith(".hxx") || lower.endsWith(".h++");
+    }
+}

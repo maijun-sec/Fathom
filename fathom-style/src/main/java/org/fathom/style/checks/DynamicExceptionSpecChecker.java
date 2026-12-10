@@ -19,54 +19,81 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import java.util.regex.Pattern;
+
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-        /**
-         * Content-derived rule id: "dynamic-exception-spec".
-         *
-         * <p>Detects: dynamic-exception-specification (deprecated).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class DynamicExceptionSpecChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public DynamicExceptionSpecChecker() {
-                super("dynamic-exception-spec", "dynamic-exception-specification (deprecated)");
-            }
+/**
+ * Content-derived rule id: "dynamic-exception-spec".
+ *
+ * <p>Detects: a function that carries a dynamic exception specification, as
+ * in {@code void f() throw(std::bad_alloc)}.</p>
+ *
+ * <p>Covers MISRA C++:2023 rule 18.4.1 (Required).</p>
+ *
+ * <h2>Scope</h2>
+ *
+ * <p>A dynamic exception specification promises that the function throws
+ * nothing but the listed types, and the compiler checks the calls against
+ * that promise. The construct was removed from the language in C++17,
+ * because the promise could not be kept: a function that calls through a
+ * function pointer could throw anything.</p>
+ */
+public final class DynamicExceptionSpecChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        if (!(node instanceof IASTFunctionDefinition)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTFunctionDefinition fn = (IASTFunctionDefinition) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, fn, "dynamic-exception-specification (deprecated)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The {@code throw(...)} part of a function declarator. */
+    private static final Pattern THROW_SPEC =
+            Pattern.compile("\\)\\s*throw\\s*\\(");
+
+    public DynamicExceptionSpecChecker() {
+        super("dynamic-exception-spec", "function uses a dynamic exception specification",
+                REQUIRED, IASTFunctionDefinition.class, IASTSimpleDeclaration.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTSimpleDeclaration sd) {
+            // A definition is a simple declaration as well; it is reported
+            // through the function definition visit.
+            if (holdsDefinition(sd)) return;
+            for (IASTDeclarator d : sd.getDeclarators()) {
+                if (!hasThrowSpecification(d)) continue;
+                flag(ctx, d, "function uses a dynamic exception specification");
+            }
+            return;
+        }
+        if (node instanceof org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition fn) {
+            if (!hasThrowSpecification(fn.getDeclarator())) return;
+            flag(ctx, fn, "function uses a dynamic exception specification");
+        }
+    }
+
+    // ─────────────────────────── helpers ───────────────────────────
+
+    /** Whether a declaration holds a function definition. */
+    private static boolean holdsDefinition(IASTSimpleDeclaration sd) {
+        for (IASTNode child : sd.getChildren()) {
+            if (child instanceof org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition) {
+                return true;
             }
         }
+        return false;
+    }
+
+    /** Whether a declarator carries a dynamic exception specification. */
+    private static boolean hasThrowSpecification(IASTDeclarator declarator) {
+        if (!(declarator instanceof IASTFunctionDeclarator fd)) return false;
+        String raw = fd.getRawSignature();
+        if (raw == null) return false;
+        return THROW_SPEC.matcher(raw).find();
+    }
+}

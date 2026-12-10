@@ -22,6 +22,7 @@
 package org.fathom.style.misra;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -29,216 +30,141 @@ import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
-import org.fathom.rules.FindingEnricher;
-import org.fathom.rules.MisraCpp2023Standards;
 import org.fathom.rules.RuleIdMapper;
 import org.fathom.rules.RuleStandardsRegistry;
-import org.fathom.rules.StandardRef;
-import org.fathom.style.AliasedStyleChecker;
-import org.fathom.style.StyleChecker;
-import org.fathom.style.checks.AbstractStyleCheckFactory;
+import org.fathom.style.ast.AstChecker;
+import org.fathom.style.ast.AstCheckerRegistry;
+import org.fathom.style.ast.AstRuleSet;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * The MISRA C++:2023 <b>style</b> rule set: 168 AST-only
- * rules, each implemented as a dedicated
- * {@link StyleChecker} subclass in
- * {@code org.fathom.style.checks}.
+ * The MISRA C++:2023 view of the AST rule set.
  *
- * <h2>Architecture: rule code is content-driven, mapping
- * is external</h2>
+ * <p>The rule set itself is standards-neutral: a rule's source never names a
+ * standard, and the standards it belongs to are resolved from an external
+ * mapping at run time. This class is the view that resolves the MISRA
+ * C++:2023 mapping and reports the section id of every rule alongside the
+ * finding.</p>
  *
- * <p>The 168 checkers are <em>not</em> named after their
- * MISRA section (no {@code MisraCpp_5_13_3}). Each one has
- * a content-derived class name (e.g.
- * {@code OctalConstantChecker},
- * {@code NoRecursionChecker}) and a content-derived rule id
- * (e.g. {@code "octal-constant"}). The mapping from
- * content-derived id to MISRA section id lives in an
- * external properties file
- * ({@code /misra-cpp-2023/misra-cpp-2023-rule-mapping.properties})
- * and is loaded by {@link RuleIdMapper}.</p>
- *
- * <p>At run time, this set wraps each semantic checker in
- * an {@link AliasedStyleChecker} whose {@code ruleId} is the
- * MISRA section id. Findings emitted by the aliased
- * wrapper therefore carry the MISRA id; the
- * {@link RuleStandardsRegistry} resolves the standards
- * (CWE / MISRA section / AUTOSAR / ...) from that id.</p>
- *
- * <h2>Rule id convention</h2>
- *
- * <p>The wrapper's id is {@code MisraCpp_<X>_<Y>_<Z>}, e.g.
- * {@code MisraCpp_5_13_3}. Findings carry the rule id plus
- * the canonical standards list
- * ({@code cwe-758}, {@code misra-cpp-2023:5.13.3}).</p>
- *
- * <h2>Adding a new standard</h2>
- *
- * <p>To map a rule to AUTOSAR C++14 (for example), edit
- * the rule mapping properties file — the rule's source
- * code does not need to change.</p>
+ * <p>Two mappings are in play:</p>
+ * <ul>
+ *   <li>the standards registry ({@code /ast-standards.properties}) says which
+ *       standards a rule belongs to, keyed by the content-derived id. Its
+ *       MISRA C++:2023 section comes from the standard itself;</li>
+ *   <li>the rule-id mapping ({@code /misra-cpp-2023/misra-cpp-2023-rule-mapping.properties})
+ *       is the legacy file whose section assignments disagree with the
+ *       standard; it is the data-flow side's input and this view does not
+ *       read it.</li>
+ * </ul>
  */
 public final class MisraCpp2023StyleRuleSet {
 
-    /** Classpath resource holding the semantic-id →
-     *  standards-id mapping. */
+    /**
+     * The classpath resource holding the legacy rule-id mapping.
+     *
+     * <p>This file is the data-flow side's input, and the section it assigns
+     * to a rule disagrees with the standard itself on a hundred of its two
+     * hundred and twenty-six entries. This view therefore takes the section
+     * from the standards registry, which is generated from the standard -
+     * see {@link AstRuleSet#misraCppMapper(RuleStandardsRegistry)}.</p>
+     */
     public static final String MAPPING_RESOURCE =
             "/misra-cpp-2023/misra-cpp-2023-rule-mapping.properties";
 
-    private final List<StyleChecker> checkers;
-    private final RuleStandardsRegistry standards;
+    /** The classpath resource holding the standards registry. */
+    public static final String STANDARDS_RESOURCE =
+            "/ast-standards.properties";
+
+    private final AstRuleSet ruleSet;
     private final RuleIdMapper mapper;
 
-    /** Load the bundled style rule set, with the bundled
-     *  MISRA C++:2023 standards mapping. */
+    /** Load the bundled rule set with the bundled mappings. */
     public MisraCpp2023StyleRuleSet() {
-        this(MisraCpp2023Standards.Holder.INSTANCE,
-                RuleIdMapper.loadFromResource(MAPPING_RESOURCE));
+        this(new AstCheckerRegistry().builtins(), defaultStandards());
     }
 
-    /** Load the style rule set with a custom standards
-     *  registry and a custom rule-id mapper. Useful for
-     *  tests and for non-MISRA deployments. */
-    public MisraCpp2023StyleRuleSet(RuleStandardsRegistry standards,
-                                     RuleIdMapper mapper) {
-        this.standards = standards;
+    /** Load the bundled rule set with the bundled standards registry. */
+    private MisraCpp2023StyleRuleSet(AstCheckerRegistry registry,
+                                     RuleStandardsRegistry standards) {
+        this(registry, standards, AstRuleSet.misraCppMapper(standards));
+    }
+
+    /** The bundled standards registry. */
+    private static RuleStandardsRegistry defaultStandards() {
+        return RuleStandardsRegistry.loadFromResource(STANDARDS_RESOURCE);
+    }
+
+    /** Load the rule set with custom mappings. */
+    public MisraCpp2023StyleRuleSet(AstCheckerRegistry registry,
+                                    RuleStandardsRegistry standards,
+                                    RuleIdMapper mapper) {
         this.mapper = mapper == null ? RuleIdMapper.empty() : mapper;
-        this.checkers = List.copyOf(buildAll());
+        this.ruleSet = new AstRuleSet(registry, standards, this.mapper);
     }
 
-    /** The number of style rules loaded. */
-    public int size() { return checkers.size(); }
+    /** The number of rules in the set. */
+    public int size() { return ruleSet.size(); }
 
-    /** The loaded style checkers (already wrapped with
-     *  their MISRA rule id), in declaration order. */
-    public List<StyleChecker> checkers() { return checkers; }
+    /** The rule ids, in registration order. */
+    public List<String> ruleIds() { return ruleSet.ruleIds(); }
 
-    /** The rule ids (in MISRA form, e.g.
-     *  {@code MisraCpp_5_13_3}), in declaration order. */
-    public List<String> ruleIds() {
-        List<String> out = new ArrayList<>(checkers.size());
-        for (StyleChecker c : checkers) out.add(c.ruleId());
-        return out;
-    }
-
-    /** The semantic id of each rule, in the same order
-     *  as {@link #checkers()}. The semantic id is the
-     *  content-derived id (e.g. {@code "octal-constant"}),
-     *  the underlying checker's canonical name. */
-    public List<String> semanticIds() {
-        List<String> out = new ArrayList<>(checkers.size());
-        for (StyleChecker c : checkers) {
-            String delegateId = c.ruleId();
-            if (c instanceof AliasedStyleChecker ac) {
-                delegateId = ac.delegate().ruleId();
-            }
-            out.add(delegateId);
-        }
-        return out;
-    }
+    /** The rules, in registration order. */
+    public List<AstChecker> checkers() { return ruleSet.checkers(); }
 
     /**
-     * Run every loaded style checker against {@code tu}
-     * and forward findings to {@code reporter}. Each
-     * checker's {@link StyleChecker#check} is invoked in
-     * turn. Findings are post-processed through
-     * {@link FindingEnricher#enrich} to attach the
-     * canonical standards (CWE / MISRA section) from
-     * {@link RuleStandardsRegistry}.
+     * Run every rule against {@code tu} and forward the findings to
+     * {@code reporter}.
+     *
+     * <p>Every finding carries the rule's content-derived id plus the
+     * standards it belongs to - the MISRA C++:2023 section, the MISRA C:2012
+     * section, the CWE, and the Juliet family - so one finding answers
+     * "which standard says this is wrong" without the rule's source knowing
+     * any standard.</p>
      */
     public void run(IASTTranslationUnit tu, FindingReporter reporter) {
-        if (tu == null) throw new IllegalArgumentException("tu is null");
-        if (reporter == null) throw new IllegalArgumentException("reporter is null");
-        if (checkers.isEmpty()) return;
-        for (StyleChecker c : checkers) {
-            FindingReporter perRule = new FindingReporter();
-            c.check(tu, perRule);
-            for (Finding f : perRule.findings()) {
-                reporter.report(enrich(c.ruleId(), f));
-            }
-        }
+        ruleSet.run(tu, "<inline>", reporter);
     }
 
-    private Finding enrich(String ruleId, Finding f) {
-        List<String> standards = FindingEnricher.enrich(
-                ruleId, null, f.standards(), this.standards);
-        String rid = f.ruleId() == null ? ruleId : f.ruleId();
-        return new Finding(
-                f.kind(), f.severity(), f.message(),
-                f.function(), f.atInstruction(), f.location(),
-                f.counterexample(), rid, standards);
+    /** Run every rule against {@code tu} and report the findings. */
+    public int run(IASTTranslationUnit tu, String file, FindingReporter reporter) {
+        return ruleSet.run(tu, file, reporter);
     }
 
-    // ──────────────────── rule construction ────────────────────
-    //
-    // For every rule in {@link AbstractStyleCheckFactory}:
-    //   1. instantiate the semantic checker;
-    //   2. look up its MISRA id via {@link RuleIdMapper};
-    //   3. wrap it in an {@link AliasedStyleChecker} so
-    //      {@link #ruleIds()} returns the MISRA id and the
-    //      resulting findings are attributed to that id.
-    //
-    // Rules without a mapping are exposed with their
-    // semantic id (so a non-MISRA deployment still gets
-    // the same set of checkers, just under different ids).
+    /**
+     * The MISRA C++:2023 section of a rule, or {@code ""} when the rule has
+     * none.
+     */
+    public String misraSectionFor(String ruleId) {
+        String first = mapper.firstStandardFor(ruleId);
+        if (first == null) return "";
+        String prefix = "MisraCpp_";
+        if (!first.startsWith(prefix)) return first;
+        return first.substring(prefix.length()).replace('_', '.');
+    }
 
-    private List<StyleChecker> buildAll() {
-        List<StyleChecker> out = new ArrayList<>();
-        for (StyleChecker semantic : AbstractStyleCheckFactory.all()) {
-            String semId = semantic.ruleId();
-            List<String> standards = mapper.standardsFor(semId);
-            if (standards.isEmpty()) {
-                // No mapping — pass the semantic checker
-                // through as-is.
-                out.add(semantic);
-                continue;
-            }
-            // Use the first mapping as the canonical id
-            // for the wrapper. Additional mappings are
-            // still recorded in the standards registry
-            // (the registry resolves them by rule id).
-            String misraId = standards.get(0);
-            String misraName = semantic.ruleName();
-            // Prepend "MISRA Rule X.Y.Z" so the wrapper
-            // carries a human-readable description that
-            // matches the standards document.
-            String section = misraId.replace("MisraCpp_", "")
-                    .replace("_", ".");
-            String wrapperName = "MISRA Rule " + section
-                    + ": " + misraName;
-            out.add(new AliasedStyleChecker(
-                    semantic, misraId, wrapperName));
+    /**
+     * The mapping from every rule to the MISRA C++:2023 section it covers.
+     *
+     * <p>Diagnostic: the inventory and the registry are checked against each
+     * other with this, so a rule that is registered but not mapped is
+     * visible instead of silent.</p>
+     */
+    public Map<String, String> mappings() {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (AstChecker c : ruleSet.checkers()) {
+            out.put(c.ruleId(), misraSectionFor(c.ruleId()));
         }
         return out;
     }
 
     /**
-     * Diagnostic: dump the semantic id → MISRA id mapping
-     * for every loaded rule, in declaration order. Useful
-     * for the test suite and for documentation.
+     * The rules that cover a given MISRA C++:2023 section.
      */
-    public List<Map.Entry<String, String>> mappings() {
-        List<Map.Entry<String, String>> out = new ArrayList<>();
-        for (StyleChecker c : checkers) {
-            String semId = c.ruleId();
-            String canonical;
-            if (c instanceof AliasedStyleChecker ac) {
-                semId = ac.delegate().ruleId();
-                canonical = c.ruleId();
-            } else {
-                canonical = c.ruleId();
-            }
-            out.add(Map.entry(semId, canonical));
+    public List<String> rulesForSection(String section) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, String> e : mappings().entrySet()) {
+            if (e.getValue().equals(section)) out.add(e.getKey());
         }
         return out;
-    }
-
-    /**
-     * Diagnostics: the rule's reverse-mapping (rule id ->
-     * standards). Used by the test suite to verify the
-     * mapping file is in sync with the rule set.
-     */
-    public List<StandardRef> standardsFor(String ruleId) {
-        return standards == null ? List.of() : standards.standardsFor(ruleId);
     }
 }

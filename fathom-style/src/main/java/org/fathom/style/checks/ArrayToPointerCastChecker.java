@@ -19,54 +19,82 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IArrayType;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
 
-        /**
-         * Content-derived rule id: "array-to-pointer-cast".
-         *
-         * <p>Detects: cast between array and pointer types.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ArrayToPointerCastChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ArrayToPointerCastChecker() {
-                super("array-to-pointer-cast", "cast between array and pointer types");
-            }
+/**
+ * Content-derived rule id: "array-to-pointer-cast".
+ *
+ * <p>Detects: a cast between an array and a pointer.</p>
+ *
+ * <p>An array does not convert to a pointer implicitly in C++, so such a
+ * cast is always explicit. The interesting direction is the array to pointer
+ * one: the size information of the array is dropped and only the address of
+ * the first element survives. The reverse direction is reported as well.</p>
+ */
+public final class ArrayToPointerCastChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTCastExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTCastExpression cast = (IASTCastExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, cast, "cast between array and pointer types");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ArrayToPointerCastChecker() {
+        super("array-to-pointer-cast", "cast between an array and a pointer",
+                REQUIRED, IASTCastExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTCastExpression cast)) return;
+        IType from = operandType(cast);
+        IType to = targetType(cast);
+        if (from == null || to == null) return;
+        boolean arrayToPointer = isArray(from) && isPointer(to);
+        boolean pointerToArray = isPointer(from) && isArray(to);
+        if (!arrayToPointer && !pointerToArray) return;
+        flag(ctx, cast, "cast between an array and a pointer");
+    }
+
+    private static IType operandType(IASTCastExpression cast) {
+        IASTExpression operand = cast.getOperand();
+        if (operand == null) return null;
+        try {
+            return operand.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
         }
+    }
+
+    private static IType targetType(IASTCastExpression cast) {
+        try {
+            return cast.getExpressionType();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isArray(IType type) {
+        return resolve(type) instanceof IArrayType;
+    }
+
+    private static boolean isPointer(IType type) {
+        return resolve(type) instanceof IPointerType;
+    }
+
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
+    }
+}

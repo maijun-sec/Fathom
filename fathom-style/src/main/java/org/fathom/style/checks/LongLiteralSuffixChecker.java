@@ -19,54 +19,54 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "long-literal-suffix".
-         *
-         * <p>Detects: long literal without explicit L suffix (use l instead of L).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class LongLiteralSuffixChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public LongLiteralSuffixChecker() {
-                super("long-literal-suffix", "long literal without explicit L suffix (use l instead of L)");
-            }
+/**
+ * Content-derived rule id: "long-literal-suffix".
+ *
+ * <p>Detects: an integer constant whose suffix contains a lowercase
+ * {@code l}, for example {@code 100l} or {@code 100ul}. The digit one and
+ * the letter l look alike in most fonts, so a lowercase l is a reading
+ * hazard; the uppercase {@code L} is the form to use.</p>
+ */
+public final class LongLiteralSuffixChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        if (!(node instanceof IASTLiteralExpression)) {
-    return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
-}
-IASTLiteralExpression lit = (IASTLiteralExpression) node;
-// TODO: tighten the condition for the specific rule.
-flag(reporter, lit, "long literal without explicit L suffix (use l instead of L)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public LongLiteralSuffixChecker() {
+        super("long-literal-suffix", "integer constant with a lowercase long suffix",
+              REQUIRED, IASTLiteralExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTLiteralExpression lit)) return;
+        if (lit.getKind() != IASTLiteralExpression.lk_integer_constant) return;
+        String raw = lit.getRawSignature();
+        if (raw == null) return;
+        if (suffix(raw).indexOf('l') < 0) return;
+        flag(ctx, lit, "lowercase long suffix: " + raw);
+    }
+
+    /**
+     * The suffix of an integer literal: the trailing {@code u}, {@code U},
+     * {@code l}, {@code L}.
+     *
+     * <p>Only those four characters end a suffix, so the trailing
+     * {@code f} of a hexadecimal literal is not mistaken for one.</p>
+     */
+    private static String suffix(String raw) {
+        int end = raw.length();
+        int start = end;
+        while (start > 0 && isSuffixCharacter(raw.charAt(start - 1))) start--;
+        return raw.substring(start, end);
+    }
+
+    private static boolean isSuffixCharacter(char c) {
+        return c == 'u' || c == 'U' || c == 'l' || c == 'L';
+    }
+}

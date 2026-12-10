@@ -19,35 +19,52 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-            package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-            import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIncludeStatement;
 
-            /**
-             * Content-derived rule id: "relative-include".
-             *
-             * <p>Detects: #include with a relative path (use <> or project-relative paths).</p>
-             *
-             * <p>This is a stub implementation that emits a
-             * finding for every preprocessor statement.
-             * Production rules should narrow the check by
-             * inspecting the statement kind (e.g. only
-             * IASTPreprocessorIfStatement).</p>
-             */
-            public final class RelativeIncludeChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-                public RelativeIncludeChecker() {
-                    super("relative-include", "#include with a relative path (use <> or project-relative paths)");
-                }
+/**
+ * Content-derived rule id: "relative-include".
+ *
+ * <p>Detects: an include that names a path rather than a file - a quoted
+ * include whose target carries a directory, such as
+ * {@code #include "util/parser.h"}.</p>
+ *
+ * <p>A quoted include without a directory is resolved next to the file
+ * that includes it, so the reader can find it by looking at the file
+ * system. A quoted include with a directory is resolved through the
+ * include search path of the build, so the same source resolves to
+ * different headers depending on the order of the {@code -I} options.</p>
+ */
+public final class RelativeIncludeChecker extends AbstractStyleCheck {
 
-                @Override
-                protected void checkImpl(IASTTranslationUnit tu,
-                                         FindingReporter reporter) {
-                    for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {
-    // TODO: tighten the condition for the specific rule.
-    flag(reporter, pps, "#include with a relative path (use <> or project-relative paths)");
-}
+    public RelativeIncludeChecker() {
+        super("relative-include", "include with a relative path",
+              ADVISORY, IASTPreprocessorIncludeStatement.class);
     }
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTPreprocessorIncludeStatement include)) return;
+        if (include.isSystemInclude()) return;
+        String path = pathOf(include);
+        if (path == null) return;
+        if (path.indexOf('/') < 0 && path.indexOf('\\') < 0) return;
+        flag(ctx, node, "include with a relative path: " + path);
+    }
+
+    /** The path the include names, or {@code null} when it names none. */
+    private static String pathOf(IASTPreprocessorIncludeStatement include) {
+        try {
+            String path = include.getName() == null
+                    ? null : include.getName().toString();
+            return path == null || path.isBlank() ? null : path;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+}

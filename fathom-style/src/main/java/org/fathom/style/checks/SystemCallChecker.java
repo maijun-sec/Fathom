@@ -19,49 +19,38 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 
-        /**
-         * Content-derived rule id: "system-call".
-         *
-         * <p>Detects: call to std::system / system (command injection risk).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class SystemCallChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public SystemCallChecker() {
-                super("system-call", "call to std::system / system (command injection risk)");
-            }
+/**
+ * Content-derived rule id: "system-call".
+ *
+ * <p>Detects: a call to {@code system} ({@code system} or
+ * {@code std::system}).</p>
+ *
+ * <p>Covered by MISRA C++:2023 rule 21.2.3 (Required): the command is handed
+ * to the shell, so its interpretation depends on the environment and the
+ * result is not checked by the caller.</p>
+ *
+ * <p>The predicate is the callee's name, so a member function called
+ * {@code system} on some object of the program is not reported.</p>
+ */
+public final class SystemCallChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "call to std::system / system (command injection risk)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public SystemCallChecker() {
+        super("system-call", "call to system / std::system",
+              REQUIRED, IASTFunctionCallExpression.class);
     }
-                });
-            }
-        }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTFunctionCallExpression call)) return;
+        if (!LibraryRuleSupport.calls(call, "system")) return;
+        flag(ctx, call, "call to system(): the command is handed to the shell");
+    }
+}

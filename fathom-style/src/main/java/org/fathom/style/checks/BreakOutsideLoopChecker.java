@@ -19,49 +19,53 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTBreakStatement;
+import org.eclipse.cdt.core.dom.ast.IASTDoStatement;
+import org.eclipse.cdt.core.dom.ast.IASTForStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
+import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTRangeBasedForStatement;
 
-        /**
-         * Content-derived rule id: "break-outside-loop".
-         *
-         * <p>Detects: break outside a loop or switch.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class BreakOutsideLoopChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public BreakOutsideLoopChecker() {
-                super("break-outside-loop", "break outside a loop or switch");
-            }
+/**
+ * Content-derived rule id: "break-outside-loop".
+ *
+ * <p>Detects: a break statement that is not inside a loop or a switch.</p>
+ *
+ * <p>A break outside a loop or a switch has no target: it is either a
+ * compile error or, in a macro-expanded context, a jump into an
+ * unrelated construct.</p>
+ */
+public final class BreakOutsideLoopChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "break outside a loop or switch");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public BreakOutsideLoopChecker() {
+        super("break-outside-loop", "break outside a loop or switch",
+              REQUIRED, IASTBreakStatement.class);
     }
-                });
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTBreakStatement brk)) return;
+        for (IASTNode p = brk.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof IASTForStatement
+                    || p instanceof IASTWhileStatement
+                    || p instanceof IASTDoStatement
+                    || p instanceof IASTSwitchStatement
+                    || p instanceof ICPPASTRangeBasedForStatement) {
+                return;
             }
         }
+        flag(ctx, brk, "break outside a loop or switch");
+    }
+}

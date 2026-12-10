@@ -19,49 +19,67 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 
-        /**
-         * Content-derived rule id: "errno-direct-access".
-         *
-         * <p>Detects: direct access to errno (not thread-safe).</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ErrnoDirectAccessChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ErrnoDirectAccessChecker() {
-                super("errno-direct-access", "direct access to errno (not thread-safe)");
-            }
+/**
+ * Content-derived rule id: "errno-direct-access".
+ *
+ * <p>Detects: a direct read or write of {@code errno} - an identifier
+ * expression that names {@code errno}. The address of {@code errno} handed
+ * to a function is not a direct access and is left alone.</p>
+ *
+ * <p>Covered by MISRA C++:2023 rule 22.4.1 (Required): the error value has
+ * to be read immediately after the call that set it, and the only write the
+ * standard sanctions is the assignment of zero that clears it before a new
+ * operation. The assignment of zero is therefore the one direct write the
+ * rule accepts; every other direct access is reported.</p>
+ *
+ * <p>The finding is reported on the identifier expression itself.</p>
+ */
+public final class ErrnoDirectAccessChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = true;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTExpression node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "direct access to errno (not thread-safe)");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ErrnoDirectAccessChecker() {
+        super("errno-direct-access", "direct access to errno",
+              REQUIRED, IASTIdExpression.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTIdExpression id)) return;
+        if (!"errno".equals(LibraryRuleSupport.simpleName(
+                LibraryRuleSupport.rawName(id.getName())))) return;
+
+        IASTNode parent = id.getParent();
+        // "&errno" hands the address to a function; that is not a direct access.
+        if (parent instanceof IASTUnaryExpression unary
+                && unary.getOperator() == IASTUnaryExpression.op_amper) {
+            return;
         }
+        // "errno = 0" is the sanctioned way to clear the error value.
+        if (isClearingAssignment(id, parent)) return;
+
+        flag(ctx, id, "direct access to errno: the error value has to be read "
+                + "right after the call that set it");
+    }
+
+    /** True when the identifier is the left side of an assignment of zero. */
+    private static boolean isClearingAssignment(IASTIdExpression id, IASTNode parent) {
+        if (!(parent instanceof IASTBinaryExpression binary)) return false;
+        if (binary.getOperator() != IASTBinaryExpression.op_assign) return false;
+        if (binary.getOperand1() != id) return false;
+        IASTExpression value = binary.getOperand2();
+        return value instanceof IASTLiteralExpression literal
+                && literal.getKind() == IASTLiteralExpression.lk_integer_constant
+                && "0".equals(literal.getRawSignature().trim());
+    }
+}

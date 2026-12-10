@@ -21,62 +21,74 @@
  */
 package org.fathom.style;
 
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+
+import org.fathom.reporter.Finding;
+import org.fathom.style.ast.AstChecker;
+import org.fathom.style.ast.StyleContext;
 
 /**
- * A {@link StyleChecker} wrapper that exposes a different
- * rule id and rule name than the delegate. The check itself
- * is forwarded to the delegate; only the {@link #ruleId()}
- * and {@link #ruleName()} are replaced.
+ * Runs another rule under a different rule id.
  *
- * <p>This is the standard mechanism for re-using a
- * content-derived rule under a standards-derived id.
- * The {@code org.fathom.style.misra.MisraCpp2023StyleRuleSet}
- * constructs one {@code AliasedStyleChecker} per semantic
- * rule, with the {@code ruleId} loaded from the standards
- * mapping config (see {@code org.fathom.rules.RuleIdMapper}).</p>
+ * <p>The rule's own source never names a standard: the mapping from a
+ * content-derived id to the standards it belongs to lives in an external
+ * configuration file. This decorator exists for the case where the same
+ * check has to be reported under two ids - for example when a deployment
+ * wants the MISRA section id rather than the content id.</p>
  *
- * <h2>Example</h2>
- *
- * <pre>
- *   StyleChecker semantic = new OctalConstantChecker();
- *   // semantic.ruleId() == "octal-constant"
- *
- *   StyleChecker aliased = new AliasedStyleChecker(
- *           semantic, "MisraCpp_5_13_3", "MISRA Rule 5.13.3");
- *   // aliased.ruleId() == "MisraCpp_5_13_3"
- *   // aliased.check(tu, reporter) delegates to semantic
- * </pre>
+ * <p>It is a decorator, not a rule: it has no no-argument constructor, so
+ * the registry's classpath scan skips it.</p>
  */
-public final class AliasedStyleChecker extends StyleChecker {
+public final class AliasedStyleChecker implements AstChecker {
 
-    private final StyleChecker delegate;
+    private final AstChecker delegate;
+    private final String ruleId;
+    private final String ruleName;
 
-    /**
-     * @param delegate the underlying checker that does the
-     *                 actual AST scan. Must not be null.
-     * @param aliasedId the new (aliased) rule id. Will be
-     *                  returned by {@link #ruleId()}.
-     * @param aliasedName the new (aliased) human-readable
-     *                    name. Will be returned by
-     *                    {@link #ruleName()}.
-     */
-    public AliasedStyleChecker(StyleChecker delegate,
-                                String aliasedId,
-                                String aliasedName) {
-        super(aliasedId, aliasedName);
-        if (delegate == null) {
-            throw new IllegalArgumentException("delegate is null");
-        }
+    public AliasedStyleChecker(AstChecker delegate, String ruleId, String ruleName) {
         this.delegate = delegate;
+        this.ruleId = ruleId;
+        this.ruleName = ruleName;
     }
 
-    /** The underlying semantic checker. */
-    public StyleChecker delegate() { return delegate; }
+    /** The rule this decorator wraps. */
+    public AstChecker delegate() { return delegate; }
+
+    @Override public String name() { return delegate.name(); }
+    @Override public String ruleId() { return ruleId; }
+    @Override public String ruleName() { return ruleName; }
+    @Override public Finding.Severity severity() { return delegate.severity(); }
+    @Override public boolean enabled() { return delegate.enabled(); }
 
     @Override
-    public void check(IASTTranslationUnit tu, FindingReporter reporter) {
-        delegate.check(tu, reporter);
+    public Set<Class<? extends IASTNode>> nodeTypes() {
+        return delegate.nodeTypes();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        delegate.visit(node, ctx);
+    }
+
+    @Override
+    public void init(StyleContext ctx) {
+        delegate.init(ctx);
+    }
+
+    @Override
+    public void finish(StyleContext ctx) {
+        delegate.finish(ctx);
+    }
+
+    @Override
+    public java.util.List<String> standards() {
+        // Order preserving and duplicate free: a rule that names the same
+        // standard twice still reports it once.
+        return Collections.unmodifiableList(new java.util.ArrayList<>(
+                new LinkedHashSet<>(delegate.standards())));
     }
 }

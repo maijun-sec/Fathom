@@ -21,64 +21,57 @@
  */
 package org.fathom.style;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
-import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 
 /**
- * CWE-477: use of an obsolete / banned function.
+ * Legacy entry point for the {@code obsolete-function} rule: a use of a feature the standard has deprecated or removed.
  *
- * <p>Walks the AST looking for calls to functions in
- * {@link FunctionNames#OBSOLETE} (e.g. {@code bcopy},
- * {@code bzero}). These have been removed or deprecated
- * from modern C / POSIX; the replacement is universally
- * available and at least as fast.</p>
+ * <p>The rule itself lives in
+ * {@link org.fathom.style.checks.ObsoleteFunctionChecker} - that is the implementation the
+ * rule registry picks up, the one the rule catalogue lists and the one the
+ * corpus baseline measures. This class only keeps the old call shape alive,
+ * for a caller that holds a single rule and wants to run it over one
+ * translation unit.</p>
  *
- * <p>Re-uses the AST-walk / source-location helpers from
- * {@link DangerousFunctionChecker} so the two rule sets
- * stay in lockstep on detection semantics.</p>
+ * <p>It deliberately does <em>not</em> implement
+ * {@link org.fathom.style.ast.AstChecker}: the registry scans the whole
+ * {@code org.fathom.style} tree, and a second implementation of the same
+ * rule would be registered under the same simple name and would report the
+ * same findings a second time.</p>
  */
-public final class ObsoleteFunctionChecker extends StyleChecker {
+public final class ObsoleteFunctionChecker {
 
-    public ObsoleteFunctionChecker() {
-        super("fathom:CWE-477", "Use of obsolete function");
+    /** The rule this facade delegates to. */
+    private final org.fathom.style.checks.ObsoleteFunctionChecker rule =
+            new org.fathom.style.checks.ObsoleteFunctionChecker();
+
+    /** The rule id the delegated rule reports under. */
+    public String ruleId() {
+        return rule.ruleId();
     }
 
-    @Override
-    public void check(IASTTranslationUnit tu, FindingReporter reporter) {
-        tu.accept(new ASTVisitor() {
-            {
-                shouldVisitExpressions = true;
-            }
-            @Override
-            public int visit(IASTExpression expr) {
-                if (!(expr instanceof org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression call)) {
-                    return super.visit(expr);
-                }
-                String name = DangerousFunctionChecker.extractCallName(
-                        call.getFunctionNameExpression());
-                if (name == null) return super.visit(call);
-                if (!FunctionNames.OBSOLETE.contains(name)) return super.visit(call);
-                String replacement = switch (name) {
-                    case "bcopy" -> "memcpy / memmove";
-                    case "bzero" -> "memset";
-                    default       -> "a modern equivalent";
-                };
-                reporter.report(new Finding(
-                        Finding.Kind.OBSOLETE_FUNCTION,
-                        Finding.Severity.MEDIUM,
-                        "Call to obsolete function '" + name
-                                + "' (CWE-477). Replace with "
-                                + replacement + ".",
-                        /* function */ null,
-                        /* atInstruction */ null,
-                        DangerousFunctionChecker.locationOf(call),
-                        /* counterexample */ null));
-                return super.visit(call);
-            }
-        });
+    /**
+     * Run the rule over one translation unit.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @return the number of findings produced
+     */
+    public int check(IASTTranslationUnit tu, FindingReporter reporter) {
+        return rule.run(tu, reporter);
+    }
+
+    /**
+     * Run the rule over one translation unit, with the source text.
+     *
+     * @param tu       the translation unit
+     * @param reporter where the findings go
+     * @param source   the source text, or {@code null} when it is not available
+     * @return the number of findings produced
+     */
+    public int check(IASTTranslationUnit tu, FindingReporter reporter, String source) {
+        return rule.run(tu, reporter, source);
     }
 }

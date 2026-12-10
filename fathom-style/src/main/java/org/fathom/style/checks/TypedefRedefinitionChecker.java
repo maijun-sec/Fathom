@@ -19,49 +19,77 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import java.util.HashMap;
+import java.util.Map;
 
-        /**
-         * Content-derived rule id: "typedef-redefinition".
-         *
-         * <p>Detects: typedef redefinition.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class TypedefRedefinitionChecker extends org.fathom.style.AbstractStyleCheck {
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
-            public TypedefRedefinitionChecker() {
-                super("typedef-redefinition", "typedef redefinition");
-            }
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "typedef redefinition");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+/**
+ * Content-derived rule id: "typedef-redefinition".
+ *
+ * <p>Detects: a typedef that redefines a name already typedef'd in the same
+ * translation unit.</p>
+ *
+ * <p>A typedef name is an ordinary name in its scope: redefining it makes
+ * the meaning of every later use of that name depend on the order of the
+ * declarations, which is exactly the kind of order dependence a reader
+ * cannot check by eye.</p>
+ *
+ * <p>The rule keeps the typedef names it has seen so far, so it reports the
+ * second and every later declaration of a name. The state is reset for every
+ * translation unit.</p>
+ */
+public final class TypedefRedefinitionChecker extends AbstractStyleCheck {
+
+    /** The typedef names already declared in the current translation unit. */
+    private final Map<String, IASTNode> seen = new HashMap<>();
+
+    public TypedefRedefinitionChecker() {
+        super("typedef-redefinition", "typedef redefines an existing name",
+              REQUIRED, IASTSimpleDeclaration.class);
     }
-                });
+
+    @Override
+    public void init(StyleContext ctx) {
+        seen.clear();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return;
+        if (spec.getStorageClass() != IASTDeclSpecifier.sc_typedef) return;
+        for (IASTDeclarator declarator : decl.getDeclarators()) {
+            String name = nameOf(declarator);
+            if (name.isEmpty()) continue;
+            if (seen.containsKey(name)) {
+                flag(ctx, decl, "typedef redefines '" + name + "'");
+            } else {
+                seen.put(name, decl);
             }
+            break;
         }
+    }
+
+    /** The identifier a declarator introduces, without any qualification. */
+    private static String nameOf(IASTDeclarator declarator) {
+        if (declarator == null) return "";
+        IASTName name = declarator.getName();
+        if (name == null) return "";
+        String text = name.toString();
+        if (text == null) return "";
+        int colon = text.lastIndexOf("::");
+        if (colon >= 0) text = text.substring(colon + 2);
+        return text.trim();
+    }
+}

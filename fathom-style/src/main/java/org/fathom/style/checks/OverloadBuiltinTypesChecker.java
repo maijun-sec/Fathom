@@ -19,49 +19,92 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.Set;
+
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
+import org.eclipse.cdt.core.dom.ast.IBasicType;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.IParameter;
+import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTOperatorName;
 
-        /**
-         * Content-derived rule id: "overload-builtin".
-         *
-         * <p>Detects: operator overloading on built-in types.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class OverloadBuiltinTypesChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public OverloadBuiltinTypesChecker() {
-                super("overload-builtin", "operator overloading on built-in types");
-            }
+/**
+ * Content-derived rule id: "overload-builtin".
+ *
+ * <p>Detects: an operator overload that takes a built-in type as an
+ * argument.</p>
+ *
+ * <p>An operator that mixes a built-in type with a class type claims a
+ * piece of the built-in type's vocabulary: the class now has its own
+ * meaning for an operation that every other type of the language shares.
+ * Two such classes that overload the same operator with the same built-in
+ * type cannot be combined, and the compiler picks between them by rules
+ * the reader has to know.</p>
+ *
+ * <p>Overloading an operator between two class types is not reported: there
+ * the class stays within its own vocabulary.</p>
+ */
+public final class OverloadBuiltinTypesChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "operator overloading on built-in types");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    /** The built-in type names an operator may not be overloaded with. */
+    private static final Set<String> BUILTIN_TYPES = Set.of(
+            "bool", "char", "signed char", "unsigned char", "wchar_t",
+            "char8_t", "char16_t", "char32_t", "short", "unsigned short",
+            "int", "unsigned int", "long", "unsigned long",
+            "long long", "unsigned long long", "float", "double",
+            "long double", "void", "signed", "unsigned");
+
+    public OverloadBuiltinTypesChecker() {
+        super("overload-builtin", "operator overloading on a built-in type",
+              ADVISORY, ICPPASTOperatorName.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof ICPPASTOperatorName op)) return;
+        IASTFunctionDeclarator declarator = enclosingDeclarator(op);
+        if (declarator == null) return;
+        if (!(declarator instanceof ICPPASTFunctionDeclarator cpp)) return;
+        for (IASTParameterDeclaration parameter : cpp.getParameters()) {
+            if (!isBuiltinType(parameter)) continue;
+            flag(ctx, op, "operator overload takes a built-in type");
+            return;
+        }
+    }
+
+    /** Whether the parameter has a built-in type. */
+    private static boolean isBuiltinType(IASTParameterDeclaration parameter) {
+        if (parameter.getDeclarator() != null) {
+            IASTName name = parameter.getDeclarator().getName();
+            if (name != null) {
+                IBinding binding = name.resolveBinding();
+                if (binding instanceof IParameter bound) {
+                    IType type = bound.getType();
+                    if (type instanceof IBasicType) return true;
+                    if (type != null) return false;
+                }
             }
         }
+        IASTDeclSpecifier spec = parameter.getDeclSpecifier();
+        if (spec == null) return false;
+        return BUILTIN_TYPES.contains(spec.getRawSignature().trim());
+    }
+
+    /** The function declarator the operator belongs to. */
+    private static IASTFunctionDeclarator enclosingDeclarator(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTFunctionDeclarator declarator) return declarator;
+        }
+        return null;
+    }
+}

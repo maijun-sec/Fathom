@@ -19,49 +19,185 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTFieldDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFileLocation;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IBinding;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPMember;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTVisibilityLabel;
 
-        /**
-         * Content-derived rule id: "protected-data-member".
-         *
-         * <p>Detects: protected data member.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ProtectedDataMemberChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ProtectedDataMemberChecker() {
-                super("protected-data-member", "protected data member");
-            }
+/**
+ * Content-derived rule id: "protected-data-member".
+ *
+ * <p>Detects: a protected non-static data member of a class whose data
+ * members do not all have the same access level.</p>
+ *
+ * <p>A protected data member is part of the interface of every class derived
+ * from the one that declares it, so a change to it is a change to the
+ * interface of the whole family. Mixing it with data members of another
+ * access level leaves the reader with two contracts in the same class body:
+ * the protected member is part of the family interface, the other one is
+ * not.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 14.1.1 asks for: the non-static
+ * data members of a class are either all private or all public. A class
+ * whose data members share one access level is not reported.</p>
+ */
+public final class ProtectedDataMemberChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = true;
-                    }
-                    @Override
-                    public int visit(IASTDeclSpecifier node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "protected data member");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ProtectedDataMemberChecker() {
+        super("protected-data-member",
+              "protected data member in a class whose data members mix access levels",
+              ADVISORY, IASTFieldDeclarator.class, IASTSimpleDeclaration.class);
     }
-                });
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFieldDeclarator field) {
+            // A bit-field member is also the declarator of a simple
+            // declaration, and the declaration reports it.
+            if (belongsToDeclaration(field)) return;
+            check(field, ctx);
+            return;
+        }
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        for (IASTDeclarator declarator : decl.getDeclarators()) {
+            check(declarator, ctx);
+        }
+    }
+
+    /** Reports the declarator when it is a protected data member of a mixed class. */
+    private void check(IASTDeclarator declarator, StyleContext ctx) {
+        IASTSimpleDeclaration decl = enclosingDeclaration(declarator);
+        if (decl == null) return;
+        IASTCompositeTypeSpecifier owner = enclosingType(decl);
+        if (owner == null) return;
+        if (accessLevel(declarator.getName(), decl, owner) != ICPPASTVisibilityLabel.v_protected) {
+            return;
+        }
+        if (!mixesAccessLevels(owner, ICPPASTVisibilityLabel.v_protected)) return;
+        flag(ctx, declarator,
+                "protected data member in a class whose data members mix access levels");
+    }
+
+    /**
+     * Whether the class has data members with the given access level and
+     * data members with a different one.
+     */
+    private static boolean mixesAccessLevels(IASTCompositeTypeSpecifier owner, int level) {
+        boolean same = false;
+        boolean other = false;
+        for (IASTNode child : owner.getChildren()) {
+            if (!(child instanceof IASTSimpleDeclaration decl)) continue;
+            if (!isDataMember(decl)) continue;
+            int memberLevel = accessLevel(decl.getDeclarators().length > 0
+                    ? decl.getDeclarators()[0].getName() : null, decl, owner);
+            if (memberLevel == level) same = true;
+            else other = true;
+        }
+        return same && other;
+    }
+
+    /** Whether the declaration introduces a data member. */
+    private static boolean isDataMember(IASTSimpleDeclaration decl) {
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return false;
+        if (spec instanceof IASTCompositeTypeSpecifier) return false;
+        if (spec instanceof IASTEnumerationSpecifier) return false;
+        int storage = spec.getStorageClass();
+        if (storage == IASTDeclSpecifier.sc_typedef) return false;
+        if (storage == IASTDeclSpecifier.sc_static) return false;
+        if (decl.getDeclarators().length == 0) return false;
+        for (IASTDeclarator declarator : decl.getDeclarators()) {
+            if (declarator instanceof IASTFunctionDeclarator) return false;
+        }
+        for (IASTNode child : decl.getChildren()) {
+            if (child instanceof IASTFunctionDefinition) return false;
+        }
+        return true;
+    }
+
+    /**
+     * The access level of a member.
+     *
+     * <p>The binding of the member carries its visibility. When the parser
+     * did not resolve the member, the level follows the last access label
+     * that precedes the member in the class body; a class starts private, a
+     * struct and a union start public.</p>
+     */
+    private static int accessLevel(IASTName name,
+                                   IASTNode member,
+                                   IASTCompositeTypeSpecifier owner) {
+        if (name != null) {
+            IBinding binding = name.resolveBinding();
+            if (binding instanceof ICPPMember resolved) {
+                return resolved.getVisibility();
             }
         }
+        int visibility = defaultVisibility(owner);
+        int memberOffset = offsetOf(member);
+        for (IASTNode child : owner.getChildren()) {
+            if (!(child instanceof ICPPASTVisibilityLabel label)) continue;
+            int labelOffset = offsetOf(child);
+            if (memberOffset < 0 || labelOffset < 0) continue;
+            if (labelOffset < memberOffset) visibility = label.getVisibility();
+        }
+        return visibility;
+    }
+
+    /** The access level a class body starts with. */
+    private static int defaultVisibility(IASTCompositeTypeSpecifier owner) {
+        return owner.getKey() == ICPPASTCompositeTypeSpecifier.k_class
+                ? ICPPASTVisibilityLabel.v_private
+                : ICPPASTVisibilityLabel.v_public;
+    }
+
+    /** Whether the field declarator belongs to a simple declaration. */
+    private static boolean belongsToDeclaration(IASTFieldDeclarator field) {
+        for (IASTNode cur = field.getParent(); cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTSimpleDeclaration) return true;
+        }
+        return false;
+    }
+
+    /** The declaration the declarator belongs to. */
+    private static IASTSimpleDeclaration enclosingDeclaration(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTSimpleDeclaration decl) return decl;
+        }
+        return null;
+    }
+
+    /** The class or struct the declaration belongs to. */
+    private static IASTCompositeTypeSpecifier enclosingType(IASTNode node) {
+        for (IASTNode cur = node; cur != null; cur = cur.getParent()) {
+            if (cur instanceof IASTCompositeTypeSpecifier spec) return spec;
+        }
+        return null;
+    }
+
+    /** The offset of a node in its file, or {@code -1} when unknown. */
+    private static int offsetOf(IASTNode node) {
+        try {
+            IASTFileLocation location = node.getFileLocation();
+            if (location == null) return -1;
+            return location.getNodeOffset();
+        } catch (UnsupportedOperationException ex) {
+            return -1;
+        }
+    }
+}

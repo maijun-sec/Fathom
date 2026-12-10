@@ -22,31 +22,29 @@
 package org.fathom.style.misra;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import org.fathom.style.AliasedStyleChecker;
-import org.fathom.style.StyleChecker;
+import org.fathom.rules.RuleStandardsRegistry;
+import org.fathom.style.ast.AstChecker;
 
 /**
- * Tests for the MISRA C++:2023 <b>style</b> rule set
- * (175 AST-only rules). The rules are loaded as
- * {@link StyleChecker} instances, each wrapped with its
- * MISRA rule id via an {@link AliasedStyleChecker}.
+ * Tests for the MISRA C++:2023 view of the AST rule set.
  *
- * <p>Of the 175 rules, 168 are the original AST-only MISRA
- * rules and 7 are the "flow" rules that turned out to be
- * pure AST (0.1.1, 4.6.1, 8.2.10, 9.6.5, 25.5.3, 28.6.3,
- * 30.0.2). The remaining 4 flow-only rules
- * (0.3.2, 4.1.3, 6.8.1, 11.6.2) live in
- * {@code MisraCpp2023FlowRuleSet} in the
- * {@code fathom-dfa} module.</p>
+ * <p>The rule set is standards-neutral: a rule's source never names a
+ * standard, and the standards it belongs to are resolved from the external
+ * mapping at run time. This class checks that view - in particular that the
+ * section a rule is attributed to is the section the standard actually has for
+ * that defect.</p>
  */
 class MisraCpp2023StyleRuleSetTest {
 
@@ -58,108 +56,93 @@ class MisraCpp2023StyleRuleSetTest {
     }
 
     @Test
-    void all175StyleRulesLoad() {
+    void theRuleSetLoads() {
         assertNotNull(ruleSet);
-        assertEquals(175, ruleSet.size(),
-                "expected 175 style rules, got " + ruleSet.size());
-        assertEquals(175, ruleSet.checkers().size(),
-                "checkers should match rule count");
+        assertTrue(ruleSet.size() > 300,
+                "the AST rule set must hold the whole catalogue, got "
+                        + ruleSet.size());
+        assertEquals(ruleSet.size(), ruleSet.checkers().size(),
+                "the checker count must match the rule count");
     }
 
     @Test
-    void allRuleIdsAreUnique() {
+    void everyRuleIdIsUniqueAndContentDerived() {
         Set<String> seen = new HashSet<>();
-        for (String id : ruleSet.ruleIds()) {
-            assertTrue(id.startsWith("MisraCpp_"),
-                    "id not prefixed with MisraCpp_: " + id);
-            assertTrue(seen.add(id), "duplicate id: " + id);
+        for (AstChecker c : ruleSet.checkers()) {
+            assertTrue(c.ruleId().matches("[a-z][a-z0-9-]*"),
+                    "a rule id must be kebab-case: " + c.ruleId());
+            assertTrue(seen.add(c.ruleId()),
+                    "duplicate rule id: " + c.ruleId());
         }
     }
 
     @Test
-    void everyCheckerIsAliased() {
-        // Every checker should be wrapped in an
-        // AliasedStyleChecker (so its id is the MISRA id,
-        // not the semantic id).
-        for (StyleChecker c : ruleSet.checkers()) {
-            assertTrue(c instanceof AliasedStyleChecker,
-                    "expected AliasedStyleChecker, got "
-                            + c.getClass().getSimpleName()
-                            + " for rule " + c.ruleId());
+    void everyRuleDeclaresWhatItNeeds() {
+        for (AstChecker c : ruleSet.checkers()) {
+            assertNotNull(c.ruleName());
+            assertFalse(c.ruleName().isBlank(),
+                    "rule " + c.ruleId() + " has no name");
+            assertFalse(c.nodeTypes().isEmpty(),
+                    "rule " + c.ruleId() + " declares no node types, so it "
+                            + "can never fire");
         }
     }
 
     @Test
-    void everyAliasedCheckerHasMisraName() {
-        for (StyleChecker c : ruleSet.checkers()) {
-            assertTrue(c.ruleName().contains("MISRA Rule"),
-                    "expected MISRA Rule prefix in name: "
-                            + c.ruleName());
-            assertTrue(c.ruleName().matches(
-                            ".*MISRA Rule \\d+\\.\\d+\\.\\d+:.*"),
-                    "name should contain 'MISRA Rule X.Y.Z:' prefix: "
-                            + c.ruleName());
+    void theMisraSectionOfAKnownRuleIsTheStandardSection() {
+        // Each anchor was checked against the section title in the standard.
+        assertEquals("5.13.3", ruleSet.misraSectionFor("octal-constant"));
+        assertEquals("12.3.1", ruleSet.misraSectionFor("union"));
+        assertEquals("14.1.1", ruleSet.misraSectionFor("public-data-member"));
+        assertEquals("8.2.10", ruleSet.misraSectionFor("no-recursion"));
+        assertEquals("9.6.5", ruleSet.misraSectionFor("missing-return"));
+        assertEquals("19.2.1", ruleSet.misraSectionFor("include-guard-missing"));
+        assertEquals("0.1.2", ruleSet.misraSectionFor("return-value-unused"));
+    }
+
+    @Test
+    void everyRuleThatClaimsASectionResolvesToOne() {
+        int withSection = 0;
+        for (AstChecker c : ruleSet.checkers()) {
+            String section = ruleSet.misraSectionFor(c.ruleId());
+            if (section.isEmpty()) continue;
+            withSection++;
+            assertTrue(section.matches("\\d+\\.\\d+\\.\\d+"),
+                    "the section of " + c.ruleId() + " is not a section number: "
+                            + section);
+        }
+        assertTrue(withSection > 100,
+                "most rules should resolve to a MISRA C++ section, got "
+                        + withSection);
+    }
+
+    @Test
+    void theRulesForASectionAreTheOnesThatCoverIt() {
+        List<String> rules = ruleSet.rulesForSection("5.13.3");
+        assertTrue(rules.contains("octal-constant"),
+                "5.13.3 is the octal constant rule");
+    }
+
+    @Test
+    void theStandardsRegistryGivesEveryRuleAtLeastOneStandard() {
+        RuleStandardsRegistry registry =
+                RuleStandardsRegistry.loadFromResource("/ast-standards.properties");
+        assertFalse(registry.ruleIds().isEmpty(),
+                "the standards registry must load");
+        for (AstChecker c : ruleSet.checkers()) {
+            assertFalse(registry.standardsFor(c.ruleId()).isEmpty(),
+                    "rule " + c.ruleId() + " carries no standard");
         }
     }
 
     @Test
-    void everyAliasedCheckerDelegatesToSemanticChecker() {
-        for (StyleChecker c : ruleSet.checkers()) {
-            AliasedStyleChecker ac = (AliasedStyleChecker) c;
-            StyleChecker semantic = ac.delegate();
-            assertNotNull(semantic);
-            assertTrue(semantic.ruleId().matches("[a-z][a-z0-9-]+"),
-                    "semantic id should be kebab-case: "
-                            + semantic.ruleId());
-            assertNotNull(semantic.ruleName());
+    void theMappingsCoverTheWholeCatalogue() {
+        Map<String, String> mappings = ruleSet.mappings();
+        assertEquals(ruleSet.size(), mappings.size(),
+                "every rule must have a mapping entry");
+        for (Map.Entry<String, String> e : mappings.entrySet()) {
+            assertNotNull(e.getKey());
+            assertNotNull(e.getValue());
         }
-    }
-
-    @Test
-    void dfaOnlyRulesAreNotInStyleSet() {
-        // The 4 rules that genuinely need the DFA engine
-        // (taint / lifetime / uninit) live in
-        // MisraCpp2023FlowRuleSet, not here.
-        Set<String> dfaOnly = Set.of(
-                "MisraCpp_0_3_2",
-                "MisraCpp_4_1_3",
-                "MisraCpp_6_8_1",
-                "MisraCpp_11_6_2");
-        Set<String> styleIds = new HashSet<>(ruleSet.ruleIds());
-        for (String id : dfaOnly) {
-            assertTrue(!styleIds.contains(id),
-                    "DFA-only rule " + id
-                            + " should not appear in the style set");
-        }
-    }
-
-    @Test
-    void astOnlyFlowRulesAreInStyleSet() {
-        // The 7 "flow" rules that are pure AST and now
-        // live in this set.
-        Set<String> astFlow = Set.of(
-                "MisraCpp_0_1_1",
-                "MisraCpp_4_6_1",
-                "MisraCpp_8_2_10",
-                "MisraCpp_9_6_5",
-                "MisraCpp_25_5_3",
-                "MisraCpp_28_6_3",
-                "MisraCpp_30_0_2");
-        Set<String> styleIds = new HashSet<>(ruleSet.ruleIds());
-        for (String id : astFlow) {
-            assertTrue(styleIds.contains(id),
-                    "AST-only flow rule " + id
-                            + " should appear in the style set");
-        }
-    }
-
-    @Test
-    void semanticIdsAreUnique() {
-        // Each semantic id should appear at most once in
-        // the rule set (no duplicate entries).
-        Set<String> semIds = new HashSet<>(ruleSet.semanticIds());
-        assertEquals(175, semIds.size(),
-                "expected 175 distinct semantic ids, got "
-                        + semIds.size());
     }
 }

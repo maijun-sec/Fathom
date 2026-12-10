@@ -19,49 +19,103 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import java.util.HashSet;
+import java.util.Set;
+
+import org.eclipse.cdt.core.dom.ast.ASTVisitor;
 import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPointerOperator;
+import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 
-        /**
-         * Content-derived rule id: "return-local-pointer".
-         *
-         * <p>Detects: function returns a pointer to a local variable.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class ReturnLocalPointerChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public ReturnLocalPointerChecker() {
-                super("return-local-pointer", "function returns a pointer to a local variable");
-            }
+/**
+ * Content-derived rule id: "return-local-pointer".
+ *
+ * <p>Detects: a function that returns the address of one of its own local
+ * variables. The variable dies when the function returns, so the pointer the
+ * caller receives dangles.</p>
+ *
+ * <p>Covers MISRA C++:2023 rule 6.8.2 (Mandatory).</p>
+ *
+ * <h2>Scope</h2>
+ *
+ * <p>Only the variables that the function declares itself are reported. The
+ * address of a parameter, of a file scope variable or of a member of the
+ * enclosing class outlives the call and is accepted.</p>
+ */
+public final class ReturnLocalPointerChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = false;
-                        shouldVisitDeclarations = true;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTDeclaration node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "function returns a pointer to a local variable");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public ReturnLocalPointerChecker() {
+        super("return-local-pointer", "function returns a pointer to a local variable",
+                MANDATORY, IASTReturnStatement.class);
     }
-                });
-            }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTReturnStatement ret)) return;
+        IASTExpression value = ret.getReturnValue();
+        if (value == null) return;
+        if (!(value instanceof IASTUnaryExpression un)) return;
+        if (un.getOperator() != IASTUnaryExpression.op_amper) return;
+        IASTExpression operand = un.getOperand();
+        if (!(operand instanceof IASTIdExpression id)) return;
+        IASTName name = id.getName();
+        if (name == null) return;
+        String raw = name.getRawSignature();
+        if (raw == null || raw.isEmpty()) return;
+        IASTNode fn = StyleContext.enclosingFunction(ret);
+        if (!(fn instanceof IASTFunctionDefinition fd)) return;
+        if (!returnsPointer(fd)) return;
+        if (!localNames(fd).contains(raw)) return;
+        flag(ctx, ret, "function returns a pointer to the local variable '" + raw + "'");
+    }
+
+    // ─────────────────────────── helpers ───────────────────────────
+
+    /** Whether a function declares a pointer as its return type. */
+    private static boolean returnsPointer(IASTFunctionDefinition fn) {
+        if (fn.getDeclarator() == null) return false;
+        for (IASTPointerOperator op : fn.getDeclarator().getPointerOperators()) {
+            if ("*".equals(op.getRawSignature())) return true;
         }
+        return false;
+    }
+
+    /** The names of the variables the function declares itself. */
+    private static Set<String> localNames(IASTFunctionDefinition fn) {
+        Set<String> names = new HashSet<>();
+        if (fn.getBody() == null) return names;
+        fn.getBody().accept(new ASTVisitor() {
+            {
+                shouldVisitDeclarations = true;
+            }
+            @Override
+            public int visit(IASTDeclaration decl) {
+                if (decl instanceof IASTSimpleDeclaration sd) {
+                    for (IASTDeclarator d : sd.getDeclarators()) {
+                        if (d == null || d instanceof IASTFunctionDeclarator) continue;
+                        IASTName name = d.getName();
+                        if (name == null) continue;
+                        String raw = name.getRawSignature();
+                        if (raw != null && !raw.isEmpty()) names.add(raw);
+                    }
+                }
+                return super.visit(decl);
+            }
+        });
+        return names;
+    }
+}

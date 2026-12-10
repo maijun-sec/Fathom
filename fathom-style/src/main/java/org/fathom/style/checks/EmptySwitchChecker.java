@@ -19,49 +19,67 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-        package org.fathom.style.checks;
+package org.fathom.style.checks;
 
-        import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.reporter.FindingReporter;
+import org.eclipse.cdt.core.dom.ast.IASTCaseStatement;
+import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
+import org.eclipse.cdt.core.dom.ast.IASTDefaultStatement;
+import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTSwitchStatement;
 
-        /**
-         * Content-derived rule id: "empty-switch".
-         *
-         * <p>Detects: switch statement with an empty body.</p>
-         *
-         * <p>This is a stub implementation that emits a
-         * finding for every AST node of the relevant kind.
-         * Production rules should narrow the check by
-         * inspecting node-specific properties (e.g. an
-         * octal-constant rule would only flag integer
-         * literals whose raw signature starts with
-         * "0" and is not followed by "x").</p>
-         */
-        public final class EmptySwitchChecker extends org.fathom.style.AbstractStyleCheck {
+import org.fathom.style.AbstractStyleCheck;
+import org.fathom.style.ast.StyleContext;
 
-            public EmptySwitchChecker() {
-                super("empty-switch", "switch statement with an empty body");
-            }
+/**
+ * Content-derived rule id: "empty-switch".
+ *
+ * <p>Detects: a switch statement that has no clause.</p>
+ *
+ * <p>A switch without a case label and without a default label does
+ * nothing at all: the body is either empty or unreachable. The rule counts
+ * the labels that belong to the switch body itself.</p>
+ */
+public final class EmptySwitchChecker extends AbstractStyleCheck {
 
-            @Override
-            protected void checkImpl(IASTTranslationUnit tu,
-                                     FindingReporter reporter) {
-                tu.accept(new ASTVisitor() {
-                    {
-                        shouldVisitStatements = true;
-                        shouldVisitDeclarations = false;
-                        shouldVisitExpressions = false;
-                        shouldVisitNamespaces = false;
-                        shouldVisitDeclSpecifiers = false;
-                    }
-                    @Override
-                    public int visit(IASTStatement node) {
-                        // TODO: tighten the condition for the specific rule.
-flag(reporter, node, "switch statement with an empty body");
-return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
+    public EmptySwitchChecker() {
+        super("empty-switch", "switch statement without any clause",
+              REQUIRED, IASTSwitchStatement.class);
     }
-                });
+
+    /** The short name of the rule, as used in the logs. */
+    @Override
+    public String name() {
+        return ruleId();
+    }
+
+    @Override
+    public void visit(IASTNode node, StyleContext ctx) {
+        if (!(node instanceof IASTSwitchStatement stmt)) return;
+        if (countClauses(stmt.getBody()) > 0) return;
+        flag(ctx, stmt, "switch statement without any clause");
+    }
+
+    /** The number of case and default labels in the switch body. */
+    private static int countClauses(IASTStatement body) {
+        if (body == null) return 0;
+        int count = 0;
+        if (body instanceof IASTCompoundStatement block) {
+            for (IASTStatement statement : block.getStatements()) {
+                if (isLabel(statement)) count++;
+            }
+            return count;
+        }
+        for (IASTNode kid : body.getChildren()) {
+            if (kid instanceof IASTCaseStatement || kid instanceof IASTDefaultStatement) {
+                count++;
             }
         }
+        return count;
+    }
+
+    private static boolean isLabel(IASTStatement statement) {
+        return statement instanceof IASTCaseStatement
+                || statement instanceof IASTDefaultStatement;
+    }
+}
