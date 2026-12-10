@@ -213,8 +213,14 @@ public final class CrossFunctionConstantPropagation {
         Map<TacFunction, Map<TacOperand.TacVar,
                 ConstantPropagation.ConstantValue>> intra =
                 new LinkedHashMap<>();
+        // R269: the file-scope constants of each program, so a
+        // branch on a `const` global can prune its unreachable arm.
+        Map<TacFunction, ConstantPropagation.GlobalConstants> globalsByFn =
+                new LinkedHashMap<>();
         for (TacProgram prog : programs) {
             if (prog == null) continue;
+            ConstantPropagation.GlobalConstants globals =
+                    globalConstantsOf(prog);
             for (TacFunction fn : prog.functions()) {
                 if (fn == null) continue;
                 fnByName.putIfAbsent(fn.name(), fn);
@@ -223,7 +229,9 @@ public final class CrossFunctionConstantPropagation {
                         && !qn.equals(fn.name())) {
                     fnByName.putIfAbsent(qn, fn);
                 }
-                intra.put(fn, ConstantPropagation.analyze(fn));
+                globalsByFn.put(fn, globals);
+                intra.put(fn, ConstantPropagation.analyze(fn,
+                        java.util.Collections.emptyMap(), globals));
             }
         }
         // R100: per-function cross-function param map.
@@ -401,7 +409,8 @@ public final class CrossFunctionConstantPropagation {
                         paramInit = cross.get(fn);
                 Map<TacOperand.TacVar,
                         ConstantPropagation.ConstantValue>
-                        newIntra = ConstantPropagation.analyze(fn, paramInit);
+                        newIntra = ConstantPropagation.analyze(fn, paramInit,
+                        globalsByFn.get(fn));
                 Map<TacOperand.TacVar,
                         ConstantPropagation.ConstantValue>
                         oldIntra = intra.get(fn);
@@ -574,6 +583,37 @@ public final class CrossFunctionConstantPropagation {
     }
 
     /**
+     * R269: the file-scope constants of one program, by name.
+     *
+     * <p>Only a global whose initializer is a literal constant is
+     * included; every other global keeps an unknown value, so a
+     * branch on it keeps both arms. A {@code volatile} global is
+     * excluded as well: its value may change under the programmer's
+     * feet, so its initializer does not decide a branch. This is the
+     * same rule the TAC's constant branch folding applies, so the two
+     * layers cannot disagree about which arm is dead.</p>
+     */
+    private static ConstantPropagation.GlobalConstants globalConstantsOf(
+            TacProgram prog) {
+        Map<String, ConstantPropagation.ConstantValue> byName =
+                new LinkedHashMap<>();
+        if (prog == null) return ConstantPropagation.GlobalConstants.EMPTY;
+        for (TacProgram.GlobalVariable g : prog.globals()) {
+            if (g == null || g.name() == null) continue;
+            if (g.isVolatile()) continue;
+            if (!(g.initializer() instanceof TacOperand.TacConst c)) continue;
+            ConstantPropagation.ConstantValue v =
+                    ConstantPropagation.ConstantValue.of(c.value());
+            if (v != null
+                    && v.kind != ConstantPropagation.ConstantValue.Kind.UNKNOWN) {
+                byName.put(g.name(), v);
+            }
+        }
+        return new ConstantPropagation.GlobalConstants(byName,
+                java.util.Collections.emptySet());
+    }
+
+    /**
      * Run R91-1 (intra-procedural) on every function in
      * {@code program}, then propagate each function's
      * known constants across its call sites. The result
@@ -603,7 +643,9 @@ public final class CrossFunctionConstantPropagation {
                 new LinkedHashMap<>();
         for (TacFunction fn : program.functions()) {
             fnByName.put(fn.name(), fn);
-            intra.put(fn, ConstantPropagation.analyze(fn));
+            intra.put(fn, ConstantPropagation.analyze(fn,
+                    java.util.Collections.emptyMap(),
+                    globalConstantsOf(program)));
         }
         // Step 2: for each function, walk its call sites
         // and propagate the caller's arg value to the

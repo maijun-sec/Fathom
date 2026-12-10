@@ -213,6 +213,107 @@ public final class ConstantPropagation {
     }
 
     /**
+     * R269: the file-scope constants a function may read.
+     *
+     * <p>{@link #byName} maps a global's source name to its
+     * constant value. {@link #shadowed} holds the names the
+     * function defines itself; a name in that set is never
+     * resolved through the global table, because a local
+     * definition shadows the global.</p>
+     */
+    public static final class GlobalConstants {
+        public static final GlobalConstants EMPTY = new GlobalConstants(
+                java.util.Collections.emptyMap(),
+                java.util.Collections.emptySet());
+
+        private final Map<String, ConstantValue> byName;
+        private final java.util.Set<String> shadowed;
+
+        public GlobalConstants(Map<String, ConstantValue> byName,
+                               java.util.Set<String> shadowed) {
+            this.byName = byName == null
+                    ? java.util.Collections.emptyMap() : byName;
+            this.shadowed = shadowed == null
+                    ? java.util.Collections.emptySet() : shadowed;
+        }
+
+        /**
+         * The value of the file-scope constant named {@code name},
+         * or {@link ConstantValue#UNKNOWN} when the name is not a
+         * known constant or the function defines it itself.
+         */
+        public ConstantValue lookup(String name) {
+            if (name == null || shadowed.contains(name)) {
+                return ConstantValue.UNKNOWN;
+            }
+            ConstantValue v = byName.get(name);
+            return v == null ? ConstantValue.UNKNOWN : v;
+        }
+    }
+
+    /**
+     * R269: variant that also resolves the file-scope constants the
+     * function reads.
+     *
+     * <p>A branch whose condition is a file-scope {@code const}
+     * (e.g. {@code static const int STATIC_CONST_FALSE = 0;}) has
+     * one unreachable arm. Without the global's value the analysis
+     * cannot tell which arm, so the arm stays live, the merge Phi
+     * joins two different values and the merged variable's value is
+     * lost. That loss is what turned a number of Juliet good-cases
+     * into findings.</p>
+     */
+    public static Map<TacOperand.TacVar, ConstantValue> analyze(
+            TacFunction fn,
+            Map<TacOperand.TacVar, ConstantValue> paramInit,
+            GlobalConstants globals) {
+        if (globals == null || globals.byName.isEmpty()) {
+            return analyze(fn, paramInit);
+        }
+        // A name the function defines itself shadows the global.
+        GlobalConstants scoped = new GlobalConstants(globals.byName,
+                locallyDefinedNames(fn));
+        CURRENT_GLOBALS.set(scoped);
+        try {
+            return analyze(fn, paramInit);
+        } finally {
+            CURRENT_GLOBALS.remove();
+        }
+    }
+
+    /**
+     * The names this function defines itself. A global with the
+     * same name is shadowed by the local definition, so the global
+     * table must not answer for it.
+     */
+    private static java.util.Set<String> locallyDefinedNames(
+            TacFunction fn) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        if (fn == null) return names;
+        for (TacBasicBlock b : fn.blocks()) {
+            for (TacInstruction ins : b.instructions()) {
+                Def d = defineOf(ins);
+                if (d != null && d.target() != null) {
+                    names.add(d.target().name());
+                }
+            }
+        }
+        return names;
+    }
+
+    /**
+     * R269: the globals of the analysis currently running.
+     *
+     * <p>The forward pass is a single method with many call sites;
+     * threading the global table through every one of them would
+     * make the signature unreadable. A thread-local keeps the
+     * existing call graph intact while still being per-thread
+     * (the engine may run analyses concurrently).</p>
+     */
+    private static final ThreadLocal<GlobalConstants> CURRENT_GLOBALS =
+            new ThreadLocal<>();
+
+    /**
      * R100: variant that accepts a per-function param
      * initial value map. The R91-2 cross-function
      * pre-scan uses this overload to seed the function
@@ -409,10 +510,48 @@ public final class ConstantPropagation {
         // R91-1 handles; the analysis is intentionally
         // conservative on CFG joins (a var assigned on one
         // path and not the other is reported as UNKNOWN).
+        //
+        // R269: a branch whose condition is a known constant
+        // makes one of its outgoing edges unreachable. The Juliet
+        // corpus is full of that shape - a helper that always
+        // returns 0 or 1, used as the condition of an if:
+        //
+        //   if (staticReturnsFalse()) { ... } else { data = 2; }
+        //
+        // The untaken arm never runs, so the value the taken
+        // arm leaves behind is the only one that reaches the
+        // merge, and the merge Phi's incoming edge from the
+        // dead arm must be ignored. Without that, the merge
+        // joins two different values and the constant is lost.
+        //
+        // The pruning is per EDGE, not per block: an if without
+        // an else clause branches straight to the merge block, so
+        // the merge is reachable through the other arm and must
+        // not be dropped. An edge is recorded as "from->to".
+        java.util.Set<String> killedEdges = new java.util.HashSet<>();
+        java.util.Map<String, TacBasicBlock> blocksByLabel =
+                new java.util.LinkedHashMap<>();
+        for (TacBasicBlock b : fn.blocks()) {
+            blocksByLabel.put(b.label(), b);
+        }
+        java.util.Map<String, Boolean> deadMemo = new java.util.HashMap<>();
+        java.util.Set<String> deadInProgress = new java.util.HashSet<>();
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 Def def = defineOf(ins);
                 if (def == null) {
+                    // R269: record the unreachable edge of a constant
+                    // branch.
+                    if (ins instanceof TacInstruction.Branch br) {
+                        ConstantValue cv = foldOperand(br.condition(), result);
+                        if (cv != null && cv.kind == ConstantValue.Kind.INT) {
+                            long v = (Long) cv.value;
+                            String dead = (v != 0) ? br.falseLabel() : br.trueLabel();
+                            if (dead != null) {
+                                killedEdges.add(block.label() + "->" + dead);
+                            }
+                        }
+                    }
                     // R102: Return instructions don't
                     // define a var, so the main
                     // forward pass skips them. We
@@ -512,7 +651,8 @@ public final class ConstantPropagation {
                         }
                     }
                 }
-                ConstantValue v = computeValue(ins, result);
+                ConstantValue v = computeValue(ins, result, killedEdges,
+                        block.label(), blocksByLabel, deadMemo, deadInProgress);
                 // R93: per-name lattice demotion. If
                 // this definition ultimately derives
                 // from a Call / Invoke / Load (the
@@ -738,6 +878,13 @@ public final class ConstantPropagation {
         } else if (ins instanceof TacInstruction.Alloca) {
             TacOperand tgt = ((TacInstruction.Alloca) ins).target();
             t = tgt instanceof TacOperand.TacVar tv ? tv : null;
+        } else if (ins instanceof TacInstruction.Phi p) {
+            // R269: a merge Phi defines its target like any other
+            // instruction. Before this the target was never entered
+            // into the map at all, so every merged variable read
+            // after a join was UNKNOWN even when both arms agreed.
+            TacOperand tgt = p.target();
+            t = tgt instanceof TacOperand.TacVar tv ? tv : null;
         }
         return t == null ? null : new Def(t);
     }
@@ -746,6 +893,29 @@ public final class ConstantPropagation {
     private static ConstantValue computeValue(
             TacInstruction ins,
             Map<TacOperand.TacVar, ConstantValue> env) {
+        return computeValue(ins, env, java.util.Collections.emptySet(), null,
+                java.util.Collections.emptyMap(),
+                new java.util.HashMap<>(), new java.util.HashSet<>());
+    }
+
+    /**
+     * R269: variant that knows which CFG edges a constant branch proved
+     * unreachable, so a merge Phi can ignore their incoming edge.
+     *
+     * @param killedEdges the unreachable edges, keyed "from-&gt;to"
+     * @param blockLabel the label of the block the instruction sits in
+     * @param blocksByLabel every block of the function, by label
+     * @param deadMemo memo for {@link #isBlockDead}
+     * @param deadInProgress the recursion guard for {@link #isBlockDead}
+     */
+    private static ConstantValue computeValue(
+            TacInstruction ins,
+            Map<TacOperand.TacVar, ConstantValue> env,
+            java.util.Set<String> killedEdges,
+            String blockLabel,
+            java.util.Map<String, TacBasicBlock> blocksByLabel,
+            java.util.Map<String, Boolean> deadMemo,
+            java.util.Set<String> deadInProgress) {
         if (ins instanceof TacInstruction.Assign a) {
             return foldOperand(a.source(), env);
         }
@@ -772,7 +942,88 @@ public final class ConstantPropagation {
             // Alloca returns a pointer to uninitialised memory.
             return ConstantValue.UNKNOWN;
         }
+        if (ins instanceof TacInstruction.Phi p) {
+            // R269: a merge Phi holds the value the incoming edges
+            // agree on. If every incoming folds to the same constant,
+            // the merged value is that constant; if the arms disagree
+            // or one of them is unknown, the merged value is unknown.
+            // This is what keeps the const-fold usable after the merge
+            // Phi is emitted for a join whose arms assign the same
+            // value (the `if (c) { x = 1; } else { x = 1; }` shape).
+            ConstantValue merged = null;
+            for (TacInstruction.Phi.Incoming inc : p.incoming()) {
+                // R269: an incoming edge carries no value when the
+                // edge itself was killed by a constant branch, or
+                // when the block it comes from is unreachable (all
+                // of its own incoming edges are dead).
+                if (killedEdges != null && blockLabel != null
+                        && killedEdges.contains(
+                                inc.predecessorLabel() + "->" + blockLabel)) {
+                    continue;
+                }
+                if (inc.predecessorLabel() != null
+                        && isBlockDead(inc.predecessorLabel(), blocksByLabel,
+                                killedEdges, deadMemo, deadInProgress)) {
+                    continue;
+                }
+                ConstantValue v = foldOperand(inc.source(), env);
+                if (merged == null) {
+                    merged = v;
+                } else if (!merged.equals(v)) {
+                    return ConstantValue.UNKNOWN;
+                }
+            }
+            return merged != null ? merged : ConstantValue.UNKNOWN;
+        }
         return ConstantValue.UNKNOWN;
+    }
+
+    /**
+     * R269: is this block unreachable?
+     *
+     * <p>A block is unreachable when every edge into it is unreachable:
+     * either the edge was killed by a constant branch, or the block the
+     * edge comes from is itself unreachable. The recursion breaks on a
+     * cycle by treating a block that is currently being visited as live —
+     * a loop is never "dead" just because its back edge was killed.</p>
+     */
+    private static boolean isBlockDead(
+            String label,
+            java.util.Map<String, TacBasicBlock> blocksByLabel,
+            java.util.Set<String> killedEdges,
+            java.util.Map<String, Boolean> deadMemo,
+            java.util.Set<String> deadInProgress) {
+        if (label == null) return false;
+        Boolean memo = deadMemo.get(label);
+        if (memo != null) return memo;
+        if (!deadInProgress.add(label)) {
+            // Cycle: treat the block as live so the walk terminates.
+            return false;
+        }
+        boolean dead;
+        try {
+            TacBasicBlock b = blocksByLabel.get(label);
+            java.util.List<String> preds =
+                    (b == null) ? java.util.List.of() : b.predecessors();
+            if (preds.isEmpty()) {
+                // The entry block is always live.
+                dead = false;
+            } else {
+                dead = true;
+                for (String p : preds) {
+                    if (!killedEdges.contains(p + "->" + label)
+                            && !isBlockDead(p, blocksByLabel, killedEdges,
+                                    deadMemo, deadInProgress)) {
+                        dead = false;
+                        break;
+                    }
+                }
+            }
+        } finally {
+            deadInProgress.remove(label);
+        }
+        deadMemo.put(label, dead);
+        return dead;
     }
 
     /**
@@ -789,7 +1040,14 @@ public final class ConstantPropagation {
             return ConstantValue.of(tc.value());
         }
         if (op instanceof TacOperand.TacVar tv) {
-            return env.getOrDefault(tv, ConstantValue.UNKNOWN);
+            ConstantValue v = env.get(tv);
+            if (v != null) return v;
+            // R269: the var has no local definition, so it may be a
+            // read of a file-scope constant. Resolving it lets the
+            // branch pruning see which arm is unreachable.
+            GlobalConstants globals = CURRENT_GLOBALS.get();
+            if (globals != null) return globals.lookup(tv.name());
+            return ConstantValue.UNKNOWN;
         }
         return ConstantValue.UNKNOWN;
     }
@@ -805,6 +1063,30 @@ public final class ConstantPropagation {
         }
         long a = (Long) left.value;
         long b = (Long) right.value;
+        // R269: the relational operators fold too. C evaluates a
+        // comparison to 1 (true) or 0 (false), and the Juliet corpus
+        // is full of constant conditions (`if (5 == 5)`,
+        // `if (5 != 5)`). Before this the comparison result stayed
+        // UNKNOWN, so the branch was never recognised as constant,
+        // the dead-edge pruning never fired, and the merge Phi joined
+        // the two arms' different values into UNKNOWN - the merged
+        // variable lost the constant the surviving arm had written.
+        // The boolean result is carried as an INT 0/1, the same
+        // encoding foldUnaryOp already uses for the logical NOT.
+        switch (op) {
+            case EQ:          return ConstantValue.intValue(a == b ? 1 : 0);
+            case NE:          return ConstantValue.intValue(a != b ? 1 : 0);
+            case LT:          return ConstantValue.intValue(a <  b ? 1 : 0);
+            case LE:          return ConstantValue.intValue(a <= b ? 1 : 0);
+            case GT:          return ConstantValue.intValue(a >  b ? 1 : 0);
+            case GE:          return ConstantValue.intValue(a >= b ? 1 : 0);
+            // C's && / || short-circuit and yield 0 or 1.
+            case LOGICAL_AND: return ConstantValue.intValue(
+                    (a != 0 && b != 0) ? 1 : 0);
+            case LOGICAL_OR:  return ConstantValue.intValue(
+                    (a != 0 || b != 0) ? 1 : 0);
+            default: break;
+        }
         try {
             long r = switch (op) {
                 case PLUS  -> Math.addExact(a, b);

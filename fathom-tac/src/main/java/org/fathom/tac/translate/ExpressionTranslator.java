@@ -203,10 +203,121 @@ public final class ExpressionTranslator {
         // key off the bare form continues to work.
         String sourceName = name.toString();
         TacType type = ctx.declaredType(sourceName);
+        if (isWidthUnknown(type)) {
+            // R269: a declared type whose width is unknown carries no
+            // information — the narrowing checker cannot pick a
+            // predicate from it and the arithmetic domain is the
+            // unbounded int. Treat it as "not declared" and fall
+            // through to CDT's expression type, which knows the real
+            // width from the binding. Before this guard a width-less
+            // entry shadowed the better answer and the use of the
+            // variable degraded to UNKNOWN.
+            type = null;
+        }
+        if (type == null) {
+            // R269: a C++ data member has no entry in the declared
+            // type table (its declaration is skipped so the field
+            // does not become a global), so a reference to it inside
+            // a member function used to fall back to CDT's expression
+            // type - which reports the C++ default `int` for a field
+            // reached through the implicit `this`. The member side
+            // table carries the field's real type.
+            type = ctx.memberType(ctx.currentEnclosingClass(), sourceName);
+        }
         if (type == null) {
             type = typeMapper.fromCDTType(id.getExpressionType());
         }
         return ctx.currentVersion(sourceName, type);
+    }
+
+    /**
+     * R269: true iff {@code t} is a primitive whose width is unknown.
+     *
+     * <p>{@link TacType#UNKNOWN} is a {@code Primitive(INT, 0)} — the
+     * "I don't know" placeholder. A {@code Primitive} with
+     * {@code sizeBytes() == 0} carries the same information: no
+     * arithmetic domain can be derived from it.</p>
+     */
+    private static boolean isWidthUnknown(TacType t) {
+        return t instanceof TacType.Primitive p && p.sizeBytes() == 0;
+    }
+
+    /**
+     * R269: the type of a variable's DEFINITION.
+     *
+     * <p>C fixes an object's type at its declaration; an assignment
+     * expression does not change it.  The type CDT reports for the
+     * assignment EXPRESSION is therefore only a fallback: for a
+     * variable whose declared type is a typedef the translation unit
+     * does not define ({@code size_t}, {@code ssize_t},
+     * {@code ptrdiff_t}, ...) CDT reports the assignment expression's
+     * type as the width-unknown {@code Primitive(INT, 0)}
+     * placeholder.</p>
+     *
+     * <p>Using that placeholder for the definition made the definition
+     * and the uses of the same SSA name two DIFFERENT
+     * {@link TacOperand.TacVar} records - the same name and version
+     * with a different type.  Every fact table keyed by the variable
+     * (the sparse constant propagation's map, the Z3 variable cache,
+     * the Phi incoming match) then missed the definition and the
+     * analysis silently degraded to "unknown".</p>
+     *
+     * <p>Measured case: the Juliet CWE-789 file
+     * {@code CWE789_Uncontrolled_Mem_Alloc__malloc_char_fgets_01.c},
+     * function {@code goodG2B}.  {@code size_t data; data = 0; data =
+     * 20;} produced {@code data_2 : int/INT/0} at the definition and
+     * {@code data_2 : ulong/ULONG/8} at the use, so the CWE-789
+     * checker's "the allocation size is a small constant" suppression
+     * could not see the constant 20 and the good function was
+     * reported as an uncontrolled memory allocation.</p>
+     *
+     * <p>The rule is deliberately narrow: the declared type only wins
+     * when the assignment expression's type carries no width at all.
+     * In every other case the expression type keeps its current
+     * precedence, so this does not change the shape of the TAC for the
+     * declarations whose types CDT already resolves.</p>
+     *
+     * @param name     the source-level variable name
+     * @param fallback the type inferred for the assignment expression
+     * @return the declared type when the fallback carries no width and
+     *         the declared type does; else {@code fallback}
+     */
+    private TacType definitionType(String name, TacType fallback) {
+        if (fallback != null && !isWidthUnknown(fallback)) return fallback;
+        TacType declared = ctx.declaredType(name);
+        if (declared == null || isWidthUnknown(declared)) return fallback;
+        return declared;
+    }
+
+    /**
+     * R269: the value of a literal expression, without emitting an
+     * instruction and without needing a translator.
+     *
+     * <p>Used to record a file-scope variable's constant initializer
+     * in the TAC's global table, so a downstream analysis can resolve
+     * the value of a {@code const} global.</p>
+     *
+     * @return the boxed value, or {@code null} when the expression is
+     *         not a literal with a known value
+     */
+    public static Object constantLiteralValue(IASTExpression expr) {
+        if (!(expr instanceof IASTLiteralExpression lit)) return null;
+        char[] raw = lit.getValue();
+        String sig = raw == null ? "" : new String(raw);
+        switch (lit.getKind()) {
+            case IASTLiteralExpression.lk_integer_constant:
+                return parseLongLiteral(sig);
+            case IASTLiteralExpression.lk_float_constant:
+                return parseDoubleLiteral(sig);
+            case IASTLiteralExpression.lk_char_constant:
+                return parseCharLiteral(sig);
+            case IASTLiteralExpression.lk_true:
+                return Boolean.TRUE;
+            case IASTLiteralExpression.lk_false:
+                return Boolean.FALSE;
+            default:
+                return null;
+        }
     }
 
     private TacOperand translateLiteral(IASTLiteralExpression lit) {
@@ -359,6 +470,14 @@ public final class ExpressionTranslator {
             ctx.emitDegradation("unknown binary op: " + op);
             return dst;
         }
+        // R269: an operand that reads a file-scope `const` variable
+        // has exactly one value, so a comparison against a literal is
+        // a compile-time constant. The substitution happens here, in
+        // front of the folds, because the operand is a variable in the
+        // TAC (the global table is what an analysis consults) and a
+        // fold that only accepts two literals would never fire on it.
+        TacOperand fl = ctx.constantGlobalOperand(l);
+        TacOperand fr = ctx.constantGlobalOperand(r);
         // R108: const-fold when both operands are numeric TacConsts.
         // The TAC builder previously emitted
         // `binop_0 = unop_0 - 1` for the `LLONG_MIN = (-LLONG_MAX - 1)`
@@ -375,14 +494,48 @@ public final class ExpressionTranslator {
         // about the original signedness the comparison cared about
         // (and the existing checker / solver paths handle runtime
         // comparison just fine).
-        if (l instanceof TacOperand.TacConst lc
-                && r instanceof TacOperand.TacConst rc
+        if (fl instanceof TacOperand.TacConst lc
+                && fr instanceof TacOperand.TacConst rc
                 && lc.value() instanceof Number ln
                 && rc.value() instanceof Number rn
                 && isArithmeticBinop(tacOp)) {
             Long folded = foldArithmetic(tacOp, ln.longValue(), rn.longValue());
             if (folded != null) {
                 return new TacOperand.TacConst(folded, type);
+            }
+        }
+        // R269: fold a comparison of two constants.
+        //
+        // `if (5 == 5)` and `if (5 != 5)` are compile-time
+        // constants. Leaving them as a runtime BinaryOp hides the
+        // fact that one of the two arms never runs: the branch
+        // condition is a variable, and every consumer that has to
+        // agree on which arm is live (the CFG liveness helper, the
+        // sparse constant propagation, the Z3 model of a merge)
+        // only recognises a <em>literal</em> condition. The value
+        // behind the dead arm then reaches the merge and destroys
+        // it, which turns the Juliet goodG2B variants into false
+        // positives.
+        //
+        // The fold is restricted to two non-negative integer
+        // constants: then the comparison is by value in every
+        // integer promotion the language can apply, so the result
+        // cannot depend on the signedness of the operands. A
+        // negative operand is left alone — `-1 == 0xFFFFFFFF` is
+        // true in C (the int is converted to unsigned) and folding
+        // it by value would be wrong.
+        if (fl instanceof TacOperand.TacConst lc
+                && fr instanceof TacOperand.TacConst rc
+                && isIntegralConst(lc) && isIntegralConst(rc)
+                && isComparisonBinop(tacOp)) {
+            long lv = ((Number) lc.value()).longValue();
+            long rv = ((Number) rc.value()).longValue();
+            if (lv >= 0 && rv >= 0) {
+                Boolean folded = foldComparison(tacOp, lv, rv);
+                if (folded != null) {
+                    return ctx.booleanValue(new TacOperand.TacConst(
+                            folded ? 1L : 0L, type));
+                }
             }
         }
         TacOperand.TacVar dst = ctx.freshVersion("binop", type);
@@ -426,6 +579,37 @@ public final class ExpressionTranslator {
                 || op == BinaryOperator.BITAND
                 || op == BinaryOperator.BITOR
                 || op == BinaryOperator.BITXOR;
+    }
+
+    /** R269: the comparison operators (not the logical ones). */
+    private static boolean isComparisonBinop(BinaryOperator op) {
+        return op == BinaryOperator.EQ
+                || op == BinaryOperator.NE
+                || op == BinaryOperator.LT
+                || op == BinaryOperator.LE
+                || op == BinaryOperator.GT
+                || op == BinaryOperator.GE;
+    }
+
+    /** R269: an integral constant (no floating point). */
+    private static boolean isIntegralConst(TacOperand.TacConst c) {
+        Object v = c.value();
+        return v instanceof Integer || v instanceof Long
+                || v instanceof Short || v instanceof Byte
+                || v instanceof Character;
+    }
+
+    /** R269: the result of comparing two constants. */
+    private static Boolean foldComparison(BinaryOperator op, long l, long r) {
+        return switch (op) {
+            case EQ -> l == r;
+            case NE -> l != r;
+            case LT -> l < r;
+            case LE -> l <= r;
+            case GT -> l > r;
+            case GE -> l >= r;
+            default -> null;
+        };
     }
 
     /**
@@ -513,7 +697,7 @@ public final class ExpressionTranslator {
         TacOperand r = translate(rhs);
         if (lhs instanceof IASTIdExpression id) {
             String name = id.getName().getRawSignature();
-            TacOperand.TacVar dst = ctx.freshVersion(name, type);
+            TacOperand.TacVar dst = ctx.freshVersion(name, definitionType(name, type));
             ctx.emit(new TacInstruction.Assign(dst, r));
             return dst;
         }
@@ -615,10 +799,11 @@ public final class ExpressionTranslator {
         TacOperand r = translate(rhs);
         if (lhs instanceof IASTIdExpression id) {
             String name = id.getName().getRawSignature();
-            TacOperand cur = ctx.currentVersion(name, type);
-            TacOperand.TacVar tmp = ctx.freshVersion("compound", type);
+            TacType defType = definitionType(name, type);
+            TacOperand cur = ctx.currentVersion(name, defType);
+            TacOperand.TacVar tmp = ctx.freshVersion("compound", defType);
             ctx.emit(new TacInstruction.BinaryOp(tmp, plain, cur, r));
-            TacOperand.TacVar dst = ctx.freshVersion(name, type);
+            TacOperand.TacVar dst = ctx.freshVersion(name, defType);
             ctx.emit(new TacInstruction.Assign(dst, tmp));
             return dst;
         }

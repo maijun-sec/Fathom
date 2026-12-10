@@ -236,6 +236,36 @@ public final class DeclSpecTranslator {
         // for the kinds we materialise here — every kind below
         // is implicitly signed unless isUnsigned is set, and
         // the CHAR special case picks CHAR vs UCHAR.)
+        //
+        // R269: CDT reports an integer type that is spelled WITHOUT
+        // the `int` keyword as t_unspecified plus the corresponding
+        // width / signedness modifier flags. Measured shapes:
+        //
+        //   short              -> t_unspecified, isShort
+        //   signed short       -> t_unspecified, isShort + isSigned
+        //   unsigned short     -> t_unspecified, isShort + isUnsigned
+        //   signed             -> t_unspecified, isSigned
+        //   unsigned           -> t_unspecified, isUnsigned
+        //   long               -> t_unspecified, isLong
+        //   unsigned long      -> t_unspecified, isLong + isUnsigned
+        //   long long          -> t_unspecified, isLongLong
+        //   unsigned long long -> t_unspecified, isLongLong + isUnsigned
+        //
+        // while the same types spelled WITH `int` come back as
+        // t_int plus the same flags, and `long double` comes back
+        // as t_double. The t_int arm below therefore only fired for
+        // the `... int` spellings — every bare `short` / `long` /
+        // `unsigned` declaration fell through to the default arm and
+        // degraded to TacType.UNKNOWN (sizeBytes 0).
+        //
+        // The downstream cost was the same one R107 fixed for the
+        // `... int` spellings, only wider: the declared type of
+        // `short data;` was UNKNOWN, so every use of `data` resolved
+        // to a width-unknown type, the CWE-190/191 narrowing checker
+        // could not pick the narrow-source predicate, and the Juliet
+        // `short_min_*` / `unsigned_*` / `long_*` families lost their
+        // true positives. The t_unspecified arm below restores the
+        // same type ladder for the bare spellings.
         switch (code) {
             case IASTSimpleDeclSpecifier.t_void:
                 return new TacType.Void();
@@ -254,29 +284,22 @@ public final class DeclSpecTranslator {
                 // specific), then `long`, then `short`,
                 // then the default 4-byte int. This matches
                 // the C standard's typedef ladder.
-                if (isLongLong) {
-                    return new TacType.Primitive(
-                            isUnsigned ? TacType.PrimitiveKind.ULONGLONG : TacType.PrimitiveKind.LONGLONG, 8);
-                }
-                if (isLong) {
-                    // C: `long` is at-least-as-wide-as int and
-                    // is 64-bit on LP64 (most modern Unix) and
-                    // 32-bit on LLP64 (Windows x64). The
-                    // Juliet suite uses `long` in 4-byte
-                    // contexts on Windows (LLP64). We model
-                    // `long` as 8 bytes (LP64 default) so
-                    // any analysis that compares against
-                    // int's signed max still gets the safe
-                    // answer.
-                    return new TacType.Primitive(
-                            isUnsigned ? TacType.PrimitiveKind.ULONG : TacType.PrimitiveKind.LONG, 8);
-                }
-                if (isShort) {
-                    return new TacType.Primitive(
-                            isUnsigned ? TacType.PrimitiveKind.USHORT : TacType.PrimitiveKind.SHORT, 2);
-                }
+                TacType intSpelling = integerType(isShort, isLong, isLongLong, isUnsigned);
+                if (intSpelling != null) return intSpelling;
                 return new TacType.Primitive(
                         isUnsigned ? TacType.PrimitiveKind.UINT : TacType.PrimitiveKind.INT, 4);
+            case IASTSimpleDeclSpecifier.t_unspecified:
+                // R269: the bare integer spellings (`short`, `long`,
+                // `unsigned`, `long long`, ...) — see the note at the
+                // top of this method for the measured CDT shapes.
+                TacType bare = integerType(isShort, isLong, isLongLong, isUnsigned);
+                if (bare != null) return bare;
+                // `unsigned` / `signed` on their own carry no width
+                // flag: they are the plain 4-byte int, signed or not.
+                if (isUnsigned) return new TacType.Primitive(TacType.PrimitiveKind.UINT, 4);
+                if (s.isSigned()) return new TacType.Primitive(TacType.PrimitiveKind.INT, 4);
+                ctx.emitLimit("simple decl-spec code " + code + " -> UNKNOWN");
+                return TacType.UNKNOWN;
             case IASTSimpleDeclSpecifier.t_float:       return new TacType.Primitive(TacType.PrimitiveKind.FLOAT, 4);
             case IASTSimpleDeclSpecifier.t_double:      return new TacType.Primitive(TacType.PrimitiveKind.DOUBLE,8);
             case IASTSimpleDeclSpecifier.t_bool:        return new TacType.Primitive(TacType.PrimitiveKind.BOOL,  1);
@@ -289,6 +312,41 @@ public final class DeclSpecTranslator {
                 ctx.emitLimit("simple decl-spec code " + code + " -> UNKNOWN");
                 return TacType.UNKNOWN;
         }
+    }
+
+    /**
+     * R269: the integer type ladder shared by the {@code t_int} and the
+     * {@code t_unspecified} arms of {@link #translateSimple}.
+     *
+     * <p>The order of the checks matters: {@code long long} first (most
+     * specific), then {@code long}, then {@code short}, then the plain
+     * 4-byte int. This matches the C standard's typedef ladder.</p>
+     *
+     * <p>C: {@code long} is at-least-as-wide-as int and is 64-bit on LP64
+     * (most modern Unix) and 32-bit on LLP64 (Windows x64). The Juliet
+     * suite uses {@code long} in 4-byte contexts on Windows (LLP64). We
+     * model {@code long} as 8 bytes (LP64 default) so any analysis that
+     * compares against int's signed max still gets the safe answer.</p>
+     *
+     * @return the materialised type, or {@code null} when no width flag
+     *         is set (i.e. the plain 4-byte int, which the caller
+     *         materialises itself so it can pick INT vs UINT)
+     */
+    private static TacType integerType(boolean isShort, boolean isLong,
+                                        boolean isLongLong, boolean isUnsigned) {
+        if (isLongLong) {
+            return new TacType.Primitive(
+                    isUnsigned ? TacType.PrimitiveKind.ULONGLONG : TacType.PrimitiveKind.LONGLONG, 8);
+        }
+        if (isLong) {
+            return new TacType.Primitive(
+                    isUnsigned ? TacType.PrimitiveKind.ULONG : TacType.PrimitiveKind.LONG, 8);
+        }
+        if (isShort) {
+            return new TacType.Primitive(
+                    isUnsigned ? TacType.PrimitiveKind.USHORT : TacType.PrimitiveKind.SHORT, 2);
+        }
+        return null;
     }
 
     private TacType translateNamed(IASTNamedTypeSpecifier n) {

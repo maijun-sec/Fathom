@@ -133,6 +133,29 @@ public final class TacBuilderContext {
      *  expression (where the type mapper loses the array length). */
     private final Map<String, org.fathom.tac.ir.TacType> declaredTypes = new HashMap<>();
 
+    /** R269: declared types of C++ DATA MEMBERS, keyed by
+     *  (class name, field name).
+     *
+     *  <p>A data member declaration lives inside the class body, and
+     *  {@code DeclarationTranslator.translateClass} deliberately skips
+     *  it (translating it would turn the field into a file-scope
+     *  global). The consequence was that a reference to the field
+     *  inside a member function had no declared type to resolve to,
+     *  so {@code ExpressionTranslator.translateId} fell back to CDT's
+     *  expression-type inference, which reports the C++ default
+     *  {@code int} for a field it cannot resolve through the implicit
+     *  {@code this}. A {@code char} member therefore reached the IR as
+     *  an {@code int}, and every downstream range analysis used the
+     *  wrong bounds.</p>
+     *
+     *  <p>This side table keeps the member's real type without
+     *  turning the field into a variable.</p> */
+    private final Map<String, Map<String, org.fathom.tac.ir.TacType>> memberTypes =
+            new HashMap<>();
+
+    /** R269: the names the current function declares itself. */
+    private final java.util.Set<String> localNames = new java.util.HashSet<>();
+
     /** R134: enum declarations encountered by {@link DeclarationTranslator}
      *  (key: enum name; value: the structured {@link org.fathom.tac.ir.EnumDeclInfo}
      *  record carrying enumerator names + constant values + C++
@@ -369,6 +392,49 @@ public final class TacBuilderContext {
 
     public void addGlobal(TacOperand.TacVar global) { program.addGlobal(global); }
 
+    /**
+     * R269: record a file-scope variable together with its constant
+     * initializer and its {@code const} qualification.
+     *
+     * <p>The initializer is what lets a downstream analysis resolve a
+     * global constant: {@code static const int STATIC_CONST_TRUE = 1;}
+     * used as the condition of an {@code if} has one unreachable
+     * arm, and that is only visible if the global's value is known.
+     * A global whose initializer is not a literal is recorded with a
+     * {@code null} initializer, which means "value unknown".</p>
+     */
+    public void addGlobal(TacOperand.TacVar global,
+                          TacOperand initializer,
+                          org.fathom.tac.ir.TacProgram.Linkage linkage,
+                          boolean isConst) {
+        addGlobal(global, initializer, linkage, isConst, false);
+    }
+
+    /**
+     * R269: record a file-scope variable together with its constant
+     * initializer, its {@code const} qualification and its {@code volatile}
+     * qualification.
+     *
+     * <p>{@code volatile} is what keeps a global's value from deciding a
+     * branch: a volatile object may change between two reads, so its
+     * initializer does not give it one value for the whole program. Without
+     * this flag every global looked like a constant, and the constant branch
+     * folding pruned an arm that may well run.</p>
+     */
+    public void addGlobal(TacOperand.TacVar global,
+                          TacOperand initializer,
+                          org.fathom.tac.ir.TacProgram.Linkage linkage,
+                          boolean isConst,
+                          boolean isVolatile) {
+        if (global == null) return;
+        TacType t = global.type() == null ? TacType.UNKNOWN : global.type();
+        org.fathom.tac.ir.TacProgram.Linkage link =
+                linkage == null ? org.fathom.tac.ir.TacProgram.Linkage.EXTERNAL
+                        : linkage;
+        program.addGlobal(new org.fathom.tac.ir.TacProgram.GlobalVariable(
+                global.name(), t, initializer, link, isConst, isVolatile));
+    }
+
     public void addDiagnostic(String note) { diagnostics.add(note); }
 
     public List<String> diagnostics() { return List.copyOf(diagnostics); }
@@ -423,6 +489,21 @@ public final class TacBuilderContext {
         blockExitDefs.clear();
         currentDefs.clear();
         pendingWires.clear();
+        // R269: the names this function declares itself start empty.
+        localNames.clear();
+        // R269: the seeded-block and loop-header sets are keyed by block
+        // label, and the label counter restarts at zero for every function
+        // (see labelCounter below). Without clearing them here, the second
+        // function of a translation unit inherits the first one's labels:
+        // "if_then_1" of function B is "if_then_1" of function A as far as
+        // these sets are concerned. A merge block whose predecessor carries
+        // such a label is then mistaken for a successor of a loop header
+        // and seedBlockDefs returns early, so the merge is not seeded from
+        // its predecessors and no Phi is emitted for it - the value the
+        // other arm carried is silently dropped. Clearing them per function
+        // keeps the two scopes aligned.
+        seededBlockLabels.clear();
+        loopHeaderLabels.clear();
         astStack.clear();  // R178: clear stale AST nodes from a previous function
         locationStack.clear();  // R609: same for the backend-neutral location stack
         labelCounter = 0;
@@ -1197,8 +1278,7 @@ public final class TacBuilderContext {
      */
     private static boolean truthy(Object value) {
         if (value == null) return false;
-        if (value instanceof Boolean b) return b;
-        if (value instanceof Number n) return n.doubleValue() != 0.0d;
+        if (value instanceof Boolean b) return b;        if (value instanceof Number n) return n.doubleValue() != 0.0d;
         if (value instanceof String s) return !s.isEmpty();
         return true;
     }
@@ -1387,6 +1467,7 @@ public final class TacBuilderContext {
      * again.</p>
      */
     public TacOperand.TacVar declareVariable(String name, TacType type) {
+        noteLocalName(name);
         Scope s = scopes.peek();
         if (s != null) {
             TacOperand.TacVar visible = currentDefs.get(name);
@@ -1438,6 +1519,18 @@ public final class TacBuilderContext {
 
     // ---------------------------------------------------------------- SSA
 
+    /**
+     * R269: true iff {@code t} is a primitive whose width is unknown.
+     *
+     * <p>{@link org.fathom.tac.ir.TacType#UNKNOWN} is a
+     * {@code Primitive(INT, 0)} — the "I don't know" placeholder. A
+     * {@code Primitive} with {@code sizeBytes() == 0} carries the same
+     * information: no arithmetic domain can be derived from it.</p>
+     */
+    static boolean isWidthUnknown(TacType t) {
+        return t instanceof TacType.Primitive p && p.sizeBytes() == 0;
+    }
+
     public TacOperand.TacVar currentVersion(String name, TacType type) {
         // R607: the visible definition of a name comes from the CURRENT
         // block's def state — which is seeded from the block's CFG
@@ -1452,6 +1545,36 @@ public final class TacBuilderContext {
         // the same value (and the R37 Phi pass was therefore disabled).
         TacOperand.TacVar known = currentDefs.get(name);
         if (known != null) {
+            // R269: the visible definition is the SSA authority for the
+            // name's type. The previous code re-created the variable
+            // with the CALLER's inferred type
+            // (`new TacVar(name, known.version(), type)`), which
+            // produced a SECOND variable carrying the same SSA name
+            // and version but a different type. Because
+            // TacOperand.TacVar is a record, the two are not equal,
+            // so every lookup keyed by the variable (the sparse
+            // constant propagation's fact table, the Z3 variable
+            // cache, the Phi incoming match) missed the definition
+            // and the analysis silently fell back to "unknown".
+            //
+            // Measured case: the Juliet CWE-191 `short_min_sub_*`
+            // family. `short data;` lowers to a Phi target
+            // `data_3 : short`, but the use inside `data - 1` was
+            // rebuilt as `data_3 : int` (width unknown), so the
+            // constant facts for the Phi were unreachable, the
+            // operand type degraded to unknown, and the narrowing
+            // checker asked for the int lower bound instead of
+            // SHRT_MIN — losing every true positive of that family.
+            //
+            // Return the known definition itself so the use refers to
+            // the very same variable. When the definition carries no
+            // width (the R99 placeholder), keep the caller's type —
+            // that is the only place where more information is
+            // available — but then the two differ, so the divergence
+            // is confined to the already-untyped case.
+            if (!isWidthUnknown(known.type())) {
+                return known;
+            }
             return new TacOperand.TacVar(name, known.version(), type);
         }
         Integer v = versions.get(name);
@@ -1493,6 +1616,153 @@ public final class TacBuilderContext {
      */
     public org.fathom.tac.ir.TacType declaredType(String name) {
         return name == null ? null : declaredTypes.get(name);
+    }
+
+    /**
+     * R269: record the declared type of a C++ data member.
+     *
+     * @param className the enclosing class (leaf name, as pushed onto
+     *                  the class stack)
+     * @param field     the field name
+     * @param type      the field's declared type
+     */
+    public void recordMemberType(String className, String field,
+                                  org.fathom.tac.ir.TacType type) {
+        if (className == null || field == null || type == null) return;
+        memberTypes.computeIfAbsent(className, k -> new HashMap<>())
+                .put(field, type);
+    }
+
+    /**
+     * R269: look up the declared type of a C++ data member.
+     *
+     * <p>When the enclosing class is known, only that class's fields
+     * are consulted. When it is not (an out-of-line member function
+     * definition, whose class is declared in a header), the lookup
+     * falls back to the field name across every recorded class - but
+     * only when the name is unambiguous, i.e. every class that
+     * declares it uses the same type. An ambiguous name resolves to
+     * {@code null} so the caller keeps its previous fallback instead
+     * of guessing.</p>
+     */
+    public org.fathom.tac.ir.TacType memberType(String className, String field) {
+        if (field == null) return null;
+        if (className != null) {
+            Map<String, org.fathom.tac.ir.TacType> fields = memberTypes.get(className);
+            if (fields != null) {
+                org.fathom.tac.ir.TacType t = fields.get(field);
+                if (t != null) return t;
+            }
+        }
+        org.fathom.tac.ir.TacType found = null;
+        for (Map<String, org.fathom.tac.ir.TacType> fields : memberTypes.values()) {
+            org.fathom.tac.ir.TacType t = fields.get(field);
+            if (t == null) continue;
+            if (found == null) {
+                found = t;
+            } else if (!found.equals(t)) {
+                return null;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * R269: whether the name has a binding that is visible at the
+     * current program point.
+     *
+     * <p>Used to tell a read of a file-scope variable apart from a
+     * read of a local that shadows it.</p>
+     */
+    public boolean hasVisibleDefinition(String name) {
+        return name != null && currentDefs.containsKey(name);
+    }
+
+    /**
+     * R269: the names the current function declares itself (its
+     * locals and its parameters).
+     *
+     * <p>A read of a file-scope variable also creates a visible
+     * binding - {@link #currentVersion} has to mint a version for
+     * it - so {@link #hasVisibleDefinition} cannot tell a local from
+     * a global. This set can: a name in it is declared inside the
+     * function, so it shadows any file-scope variable of the same
+     * name.</p>
+     */
+    public void noteLocalName(String name) {
+        if (name != null && !name.isEmpty()) localNames.add(name);
+    }
+
+    public boolean hasLocalName(String name) {
+        return name != null && localNames.contains(name);
+    }
+
+    /**
+     * R269: the value of a file-scope {@code const} variable whose
+     * initializer is a literal, or {@code null}.
+     *
+     * <p>A {@code const} variable cannot be modified after its
+     * definition, so a read of it has exactly one value. Making that
+     * value available lets a downstream analysis see that a branch on
+     * the variable has one unreachable arm - which is what decides
+     * whether the value behind that arm ever reaches a merge.</p>
+     */
+    public TacOperand constantGlobalValue(String name) {
+        if (name == null) return null;
+        org.fathom.tac.ir.TacProgram.GlobalVariable g =
+                program.globalByName(name);
+        if (g == null || !g.isConst() || g.isVolatile()) return null;
+        TacOperand init = g.initializer();
+        if (init instanceof TacOperand.TacConst c) return c;
+        return null;
+    }
+
+    /**
+     * R269: replace a branch condition that reads a file-scope
+     * {@code const} variable with the variable's value.
+     *
+     * <p>The condition stays a variable when a local definition
+     * shadows the global - the local's value is then the one that
+     * decides the branch.</p>
+     */
+    public TacOperand constantGlobalCondition(TacOperand cond) {
+        if (!(cond instanceof TacOperand.TacVar tv)) return cond;
+        if (hasLocalName(tv.name())) return cond;
+        TacOperand value = constantGlobalValue(tv.name());
+        return value == null ? cond : value;
+    }
+
+    /**
+     * R269: the literal value of an operand that reads a file-scope
+     * {@code const} variable, or the operand itself.
+     *
+     * <p>A {@code const} object cannot be modified after its
+     * definition, so a read of it has exactly one value. The TAC
+     * keeps such a read as a variable - the global table is what an
+     * analysis consults - but a comparison of that read against a
+     * literal is a compile-time constant: {@code if (STATIC_CONST_FIVE
+     * == 5)} decides its branch at translation time.</p>
+     *
+     * <p>Without the substitution the comparison stays a runtime
+     * BinaryOp, the branch condition stays a variable, and nothing
+     * downstream can tell that one of the two arms never runs: the
+     * merge block then keeps the value the dead arm wrote, and every
+     * consumer that has to resolve the merged value gives up. That
+     * is what turned the Juliet {@code goodG2B} variants of the
+     * CWE-369 "06".."15" flow variants into false positives.</p>
+     *
+     * <p>A local definition of the same name shadows the global, so
+     * the substitution is skipped then - the local's value decides
+     * the branch.</p>
+     *
+     * @param op the operand
+     * @return the operand's literal value, or the operand itself
+     */
+    public TacOperand constantGlobalOperand(TacOperand op) {
+        if (!(op instanceof TacOperand.TacVar tv)) return op;
+        if (hasLocalName(tv.name())) return op;
+        TacOperand value = constantGlobalValue(tv.name());
+        return value == null ? op : value;
     }
 
     // --------------------------------------------------------------- R134 enums

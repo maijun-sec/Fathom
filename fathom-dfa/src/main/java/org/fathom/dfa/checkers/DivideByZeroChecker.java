@@ -22,7 +22,9 @@
 package org.fathom.dfa.checkers;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import org.fathom.dfa.analyze.*;
@@ -292,6 +294,22 @@ public final class DivideByZeroChecker extends DfaChecker {
             return isConstNonZero(c.value());
         }
         if (divisor instanceof TacOperand.TacVar tv) {
+            // R269: a merged divisor takes its value from one of the
+            // incoming edges. When every live edge holds a constant
+            // that is not zero, the divisor is provably non-zero —
+            // the merged value can never be zero. The live edges are
+            // the ones control flow can actually take; an arm behind
+            // a constant branch condition never runs.
+            //
+            // The Juliet goodG2B pattern is exactly this shape:
+            //   data = -1;
+            //   if (globalReturnsTrue()) { data = 7; }
+            //   printIntLine(100 / data);
+            // The divisor is the merge of the two assignments, and
+            // neither of them is zero.
+            Boolean merged = mergedDivisorIsNonZero(fn, tv);
+            if (merged != null) return merged;
+
             // R93: consult both ConstantFacts (the SSA
             // lattice, fast fixed-point) and the R91-1
             // propagated result (lattice-join semantics).
@@ -374,6 +392,54 @@ public final class DivideByZeroChecker extends DfaChecker {
             return isConstNonZero(n.get());
         }
         return false;
+    }
+
+    /**
+     * R269: whether a <em>merged</em> divisor is provably non-zero.
+     *
+     * <p>Returns {@code Boolean.TRUE} when every live incoming edge of
+     * the divisor's merge holds a constant that is not zero (so the
+     * merged value can never be zero), {@code Boolean.FALSE} when one of
+     * them holds zero (so a division by zero is possible), and
+     * {@code null} when the question cannot be answered &mdash; the
+     * divisor is not a merge, or one of the edges does not resolve to a
+     * constant.</p>
+     */
+    private static Boolean mergedDivisorIsNonZero(TacFunction fn,
+                                                   TacOperand.TacVar tv) {
+        TacInstruction.Phi merge = mergedDefOf(fn, tv);
+        if (merge == null) return null;
+        List<TacInstruction.Phi.Incoming> live =
+                CfgLiveness.of(fn).liveIncoming(merge);
+        if (live.isEmpty()) return null;
+        ConstantFacts facts = ConstantFacts.of(fn);
+        boolean allNonZero = true;
+        for (TacInstruction.Phi.Incoming inc : live) {
+            Optional<Number> v = facts.asNumberConst(inc.source());
+            if (v.isEmpty()) return null;   // an edge we cannot resolve
+            if (!isConstNonZero(v.get())) allNonZero = false;
+        }
+        return allNonZero;
+    }
+
+    /**
+     * R269: the merge Phi that defines {@code v}, or null when {@code v}
+     * is not defined by a merge.
+     */
+    private static TacInstruction.Phi mergedDefOf(TacFunction fn,
+                                                  TacOperand.TacVar v) {
+        if (fn == null || v == null) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Phi ph
+                        && ph.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return ph;
+                }
+            }
+        }
+        return null;
     }
 
     /** True iff {@code v} is a non-null numeric value

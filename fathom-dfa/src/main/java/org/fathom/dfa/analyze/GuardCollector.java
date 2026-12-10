@@ -596,6 +596,14 @@ public final class GuardCollector {
         TacInstruction.BinaryOp bo = null;
         if (condOp instanceof TacOperand.TacVar cv) {
             bo = findBinaryOpByTarget(fn, cv);
+            if (bo == null) {
+                // R269: the condition is often a merge of the
+                // comparisons of an && / || chain rather than a
+                // comparison itself. Without unwrapping the merge
+                // the collector never sees the guard, and a value
+                // the program bounds looks unbounded.
+                bo = findComparisonBehind(fn, condOp, guardedNames, 0);
+            }
         }
         if (bo == null) return;
         if (!isVarComparison(bo, guardedNames)) return;
@@ -606,6 +614,90 @@ public final class GuardCollector {
         Condition.Operation op = negateIfNeeded(bo.op(), !takeTrue);
         if (op == null) return;
         out.add(new SuspiciousPath.PathCondition(lhs, op, rhs));
+    }
+
+    /**
+     * R269: the comparison a condition operand stands for.
+     *
+     * <p>The TAC builder lowers {@code if (a && b)} into a chain of
+     * comparisons whose boolean results are merged by a Phi, so a
+     * Branch condition is frequently a merge rather than a comparison.
+     * The merge is unwrapped here: the live incoming edges are
+     * followed, the {@code x != 0} wrapper the builder puts around a
+     * comparison result is peeled off, and the comparison the
+     * programmer wrote is returned.</p>
+     *
+     * <p>Only the incoming edges control flow can actually take are
+     * followed: an arm behind a constant branch condition never runs
+     * and carries no condition.</p>
+     */
+    private static TacInstruction.BinaryOp findComparisonBehind(
+            TacFunction fn, TacOperand op, Set<String> names, int depth) {
+        if (depth > 8) return null;
+        if (!(op instanceof TacOperand.TacVar cv)) return null;
+        TacInstruction def = findDefByTarget(fn, cv);
+        if (def instanceof TacInstruction.Phi ph) {
+            for (TacInstruction.Phi.Incoming inc : liveIncomingOf(fn, ph)) {
+                TacInstruction.BinaryOp bo =
+                        findComparisonBehind(fn, inc.source(), names, depth + 1);
+                if (bo != null) return bo;
+            }
+            return null;
+        }
+        if (!(def instanceof TacInstruction.BinaryOp bo)) return null;
+        if (isBoundComparison(bo.op()) && isVarComparison(bo, names)) return bo;
+        // `x != 0` wraps the comparison the programmer wrote.
+        if (bo.op() == org.fathom.tac.ir.BinaryOperator.NE
+                && bo.right() instanceof TacOperand.TacConst c
+                && c.value() instanceof Number n && n.longValue() == 0L
+                && bo.left() instanceof TacOperand.TacVar lv) {
+            return findComparisonBehind(fn, lv, names, depth + 1);
+        }
+        return null;
+    }
+
+    /**
+     * R269: the live incoming edges of a merge Phi.
+     */
+    private static List<TacInstruction.Phi.Incoming> liveIncomingOf(
+            TacFunction fn, TacInstruction.Phi ph) {
+        if (fn == null) return ph.incoming();
+        return CfgLiveness.of(fn).liveIncoming(ph);
+    }
+
+    /**
+     * R269: the instruction that defines {@code v}, or null.
+     */
+    private static TacInstruction findDefByTarget(TacFunction fn,
+                                                   TacOperand.TacVar v) {
+        if (fn == null || v == null) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar dst = null;
+                if (ins instanceof TacInstruction.Assign) {
+                    TacOperand tgt = ((TacInstruction.Assign) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.BinaryOp) {
+                    TacOperand tgt = ((TacInstruction.BinaryOp) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.Phi) {
+                    TacOperand tgt = ((TacInstruction.Phi) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.Cast) {
+                    TacOperand tgt = ((TacInstruction.Cast) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.UnaryOp) {
+                    TacOperand tgt = ((TacInstruction.UnaryOp) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                }
+                if (dst != null
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return ins;
+                }
+            }
+        }
+        return null;
     }
 
     /** Returns true when {@code label} equals the sink block or any block that

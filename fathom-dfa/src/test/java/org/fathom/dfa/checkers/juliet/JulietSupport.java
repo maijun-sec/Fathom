@@ -142,7 +142,55 @@ public final class JulietSupport {
             + "typedef unsigned long DWORD;\n"
             + "typedef int SECURITY_IMPERSONATION_LEVEL;\n"
             + "static const SECURITY_IMPERSONATION_LEVEL SecurityImpersonation = 2;\n"
-            + "BOOL ImpersonateSelf(SECURITY_IMPERSONATION_LEVEL level);\n";
+            + "BOOL ImpersonateSelf(SECURITY_IMPERSONATION_LEVEL level);\n"
+            // R269: the corpus's constant conditions.
+            //
+            // Juliet's std_testcase.h declares
+            //   extern const int GLOBAL_CONST_TRUE;
+            //   extern const int GLOBAL_CONST_FALSE;
+            //   extern const int GLOBAL_CONST_FIVE;
+            // and defines them in the support file io.c:
+            //   const int GLOBAL_CONST_TRUE  = 1;
+            //   const int GLOBAL_CONST_FALSE = 0;
+            //   const int GLOBAL_CONST_FIVE  = 5;
+            //
+            // The header states the intent explicitly: "The variables
+            // below are declared 'const', so a tool should be able to
+            // identify that reads of these will always return their
+            // initialized values." A const object has one value for
+            // the whole program, so that guarantee survives the fact
+            // that the definition sits in another translation unit.
+            //
+            // Without the values the testcase's own translation unit
+            // cannot resolve the condition, the arm behind
+            // `if (GLOBAL_CONST_FALSE)` stays live, and the value that
+            // arm writes reaches the merge and destroys it - which
+            // turned the goodG2B variants of the "09".."15" flow
+            // variants into false positives once the TAC started
+            // emitting the merge Phi.
+            //
+            // The three const objects and the three plain ones are
+            // both mirrored, because the analysed program in the
+            // runner IS the testcase plus this stub - there is no
+            // other translation unit in it, so "nothing writes it"
+            // holds inside the analysed program.
+            //
+            // For the plain (non-const) objects the header only
+            // promises that they are "never assigned any other
+            // value", which is a property of the program rather than
+            // of the language - but inside the analysed program the
+            // promise holds, and the engine's resolution is guarded
+            // the same way: a function that defines the name itself
+            // shadows the global
+            // (ConstantPropagation.GlobalConstants.shadowed), so a
+            // write inside the analysed code disables the
+            // resolution.
+            + "const int GLOBAL_CONST_TRUE = 1;\n"
+            + "const int GLOBAL_CONST_FALSE = 0;\n"
+            + "const int GLOBAL_CONST_FIVE = 5;\n"
+            + "int globalTrue = 1;\n"
+            + "int globalFalse = 0;\n"
+            + "int globalFive = 5;\n";
 
     /** The C++-side stub header (Juliet's C++ test cases use the
      *  same basic types but pull in extra overloads). */

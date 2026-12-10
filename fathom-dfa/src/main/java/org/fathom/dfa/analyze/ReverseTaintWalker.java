@@ -838,9 +838,18 @@ public final class ReverseTaintWalker {
     /**
      * Reverse walk from {@code sinkLabel} to {@code sourceLabel},
      * collecting branch conditions along the way. Returns null if no
-     * reverse path exists OR a branch condition is provably false
-     * (e.g. {@code if (1 == 0) sink(buf)} on the true side &mdash;
-     * the path is unreachable).
+     * reverse path exists.
+     *
+     * <p>An edge whose branch condition is provably false in the
+     * direction that leads to the sink is dead: control flow cannot
+     * take it. Such an edge is skipped, not fatal &mdash; a merge
+     * block has several predecessors and only one of them may be
+     * dead. When the dead edge is the only way into the sink (e.g.
+     * {@code if (1 == 0) sink(buf)} on the true side) the walk runs
+     * out of edges and reports no path, which is the same verdict the
+     * old "abort on the first dead edge" behaviour produced &mdash;
+     * but for the right reason, and without discarding the live
+     * routes behind a merge.</p>
      */
     private static List<SuspiciousPath.PathCondition> collectPathConditions(
             TacCfg cfg, String sourceLabel, String sinkLabel) {
@@ -854,13 +863,25 @@ public final class ReverseTaintWalker {
             String cur = stack.pop();
             if (cur.equals(sourceLabel)) return path;
             for (TacCfg.CfgEdge e : cfg.predecessors(cur)) {
-                if (!visited.add(e.from())) continue;
+                if (visited.contains(e.from())) continue;
                 Boolean feasible = addBranchCondition(cfg, e.from(), cur, path);
                 if (Boolean.FALSE.equals(feasible)) {
-                    // The branch is provably false in the direction
-                    // that leads to the sink -> the path is unreachable.
-                    return null;
+                    // R269: this edge is dead - the branch condition
+                    // decides that control flow cannot take it. It is
+                    // only ONE of the ways into `cur`: a merge block
+                    // has several predecessors, and the live ones can
+                    // still lead to the source. Aborting the whole
+                    // search here dropped every real path behind the
+                    // merge (the Juliet CWE-134 / CWE-78 `if (1) {…}`
+                    // flow variants lost 180 / 300 true positives that
+                    // way). Skip the dead edge and keep searching; if
+                    // no other route reaches the source the stack
+                    // empties and the walk reports no path - the same
+                    // verdict the abort produced, for the right
+                    // reason.
+                    continue;
                 }
+                visited.add(e.from());
                 stack.push(e.from());
             }
         }
@@ -900,11 +921,24 @@ public final class ReverseTaintWalker {
         TacInstruction last = predBlock.instructions()
                 .get(predBlock.instructions().size() - 1);
         if (!(last instanceof TacInstruction.Branch br)) return null;
+        boolean onTrue = br.trueLabel().equals(succLabel);
+
+        // R269: the TAC folds a constant comparison (`1 == 0`) into a
+        // literal condition. A literal condition decides the branch -
+        // the arm that does not match it never runs - so the path
+        // through the other arm is infeasible. Before the fold this
+        // case was reached through the BinaryOp below; with the fold
+        // there is no BinaryOp left to look at, and the path would
+        // have been reported as feasible.
+        if (br.condition() instanceof TacOperand.TacConst lit) {
+            Boolean truth = literalTruth(lit);
+            if (truth == null) return null;
+            return truth == onTrue ? Boolean.TRUE : Boolean.FALSE;
+        }
+
         if (!(br.condition() instanceof TacOperand.TacVar condVar)) return null;
         TacInstruction.BinaryOp bo = resolveBinaryOp(cfg, condVar);
         if (bo == null) return null;
-
-        boolean onTrue = br.trueLabel().equals(succLabel);
 
         Long lhsConst = literalInt(bo.left());
         Long rhsConst = literalInt(bo.right());
@@ -1036,6 +1070,21 @@ public final class ReverseTaintWalker {
             if (v instanceof Long l) return l;
             if (v instanceof Integer i) return (long) i;
         }
+        return null;
+    }
+
+    /**
+     * R269: the truth value of a literal branch condition.
+     *
+     * <p>A number is true when it is not zero, a boolean by its own
+     * value. Anything else (a name, a string) has no truth value the
+     * analysis can see, which is reported as "not analysable" so the
+     * path stays feasible.</p>
+     */
+    private static Boolean literalTruth(TacOperand.TacConst c) {
+        Object v = c.value();
+        if (v instanceof Boolean b) return b;
+        if (v instanceof Number n) return n.longValue() != 0L;
         return null;
     }
 

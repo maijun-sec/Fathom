@@ -76,10 +76,22 @@ public final class TacProgram implements Serializable {
      * expression became an opaque value instead of a sum.  Both change
      * what an instruction means, so the version follows.</p>
      *
+     * <p>R269: three lowerings changed what an instruction means.
+     * The merge block of a function now carries a Phi whose incoming
+     * edges are that function's own (the block labels used to leak
+     * from one function into the next, so a merge could be seeded
+     * without one); a declaration whose integer type is spelled
+     * without the {@code int} keyword carries its real width instead
+     * of an unknown one; and the body of a do-while is reachable from
+     * the entry block again (the lowering emitted no edge into it).
+     * The global table also grew the constant initializer, the
+     * linkage and the const qualification of a file-scope variable.
+     * So the version follows.</p>
+     *
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
      */
-    public static final String IR_VERSION = "r251";
+    public static final String IR_VERSION = "r269";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
@@ -248,6 +260,20 @@ public final class TacProgram implements Serializable {
 
     public List<GlobalVariable> globals() {
         return Collections.unmodifiableList(globals);
+    }
+
+    /**
+     * R269: the file-scope variable with this name, or {@code null}.
+     *
+     * <p>The lookup is by source name, which is how a read of the
+     * variable appears in the IR.</p>
+     */
+    public GlobalVariable globalByName(String name) {
+        if (name == null) return null;
+        for (GlobalVariable g : globals) {
+            if (g != null && name.equals(g.name())) return g;
+        }
+        return null;
     }
 
     /**

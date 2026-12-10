@@ -179,6 +179,9 @@ public final class TacToZ3 {
         if (ins instanceof TacInstruction.Branch br) {
             return fold(br.condition(), varCache, bitWidth);
         }
+        if (ins instanceof TacInstruction.Phi p) {
+            return translatePhi(p, varCache, bitWidth);
+        }
         return null;
     }
 
@@ -339,6 +342,107 @@ public final class TacToZ3 {
             case PLUS   -> e;
             default     -> null;
         };
+    }
+
+    /**
+     * R269: translate a merge {@link TacInstruction.Phi} into a Z3
+     * expression.
+     *
+     * <p>A Phi carries the value one of its incoming edges
+     * delivers, so the merged variable ranges over the incoming
+     * values - it is not an arbitrary value. Before R269 the
+     * translator returned null for a Phi, so every caller dropped
+     * the definition constraint of a merged variable: the variable
+     * stayed a free bit-vector in the formula and Z3 was free to
+     * pick any value for it. That is what turned a correct
+     * {@code data = -2; result = data * 2} into an underflow
+     * finding once the TAC started emitting the merge Phi that the
+     * merge block really has.</p>
+     *
+     * <p>The encoding is the standard one: a fresh boolean selector
+     * per incoming edge and a chain of {@code mkITE} terms, so the
+     * merged value is one of the incoming values. The selectors are
+     * unconstrained on purpose - which edge was taken is decided by
+     * the path, not by the value, and the path conditions live
+     * elsewhere in the formula.</p>
+     */
+    private static Object translatePhi(TacInstruction.Phi p,
+                                       Map<String, Object> varCache,
+                                       int bitWidth) {
+        return phiValue(p, p.incoming(), varCache, bitWidth);
+    }
+
+    /**
+     * R269: the value of a merge {@link TacInstruction.Phi}, given the
+     * incoming edges that can actually be taken.
+     *
+     * <p>The encoding is the same as the all-incoming one (a fresh
+     * boolean selector per edge and a chain of {@code mkITE} terms), but
+     * the candidate set is narrowed to the live edges. An edge whose
+     * source block is statically unreachable &mdash; because the TAC
+     * materialised a constant branch condition &mdash; delivers no
+     * value, so offering it to Z3 would let the solver pick a value the
+     * program can never produce. That turns an UNSAT query into a SAT
+     * one, which is a false positive.</p>
+     *
+     * <p>With a single live edge the merged variable is exactly that
+     * edge's value, and the {@code mkITE} chain degenerates to it.</p>
+     */
+    public static Object phiValue(TacInstruction.Phi p,
+                                  java.util.List<TacInstruction.Phi.Incoming> incoming,
+                                  Map<String, Object> varCache,
+                                  int bitWidth) {
+        TacOperand tgt = p.target();
+        if (!(tgt instanceof TacOperand.TacVar tv)) return null;
+        if (incoming == null || incoming.isEmpty()) return null;
+        StringBuilder keyBuilder = new StringBuilder("phi:")
+                .append(tv.name()).append('_').append(tv.version());
+        for (TacInstruction.Phi.Incoming inc : incoming) {
+            keyBuilder.append('|').append(inc.predecessorLabel());
+        }
+        String key = keyBuilder.toString();
+        Object cached = varCache.get(key);
+        if (cached != null) return cached;
+        java.util.List<Object> values = new java.util.ArrayList<>();
+        for (TacInstruction.Phi.Incoming inc : incoming) {
+            Object v = fold(inc.source(), varCache, bitWidth);
+            if (v == null) return null;
+            values.add(v);
+        }
+        Object result = values.get(values.size() - 1);
+        for (int i = values.size() - 2; i >= 0; i--) {
+            try {
+                Object sel = freshBoolSelector(varCache, key + ":" + i);
+                if (sel == null) return null;
+                Object ite = Z3Solver.invokeContext("mkITE",
+                        sel, values.get(i), result);
+                if (ite == null) return null;
+                result = ite;
+            } catch (RuntimeException e) {
+                // The Z3 call failed (unsupported shape, sort
+                // mismatch). Fall back to "no constraint", which
+                // is what the pre-R269 translator did for a Phi.
+                return null;
+            }
+        }
+        varCache.put(key, result);
+        return result;
+    }
+
+    /**
+     * R269: a fresh boolean selector for one incoming edge of a
+     * merge Phi. Cached in the var cache so the same Phi yields the
+     * same selector within one query.
+     */
+    private static Object freshBoolSelector(Map<String, Object> varCache,
+                                            String key) {
+        Object cached = varCache.get(key);
+        if (cached != null) return cached;
+        Object sel = Z3Solver.invokeContext("mkBoolConst",
+                Z3Solver.freshName("phi_sel"));
+        if (sel == null) return null;
+        varCache.put(key, sel);
+        return sel;
     }
 
     /**

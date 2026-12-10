@@ -32,6 +32,7 @@ import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTInitializer;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
@@ -238,6 +239,9 @@ public final class DeclarationTranslator {
                 // which in turn lets Cwe190/Cwe191 over-fire on
                 // every `size_t - const` BinaryOp in the body.
                 ctx.recordDeclaredType(pname, ptype);
+                // R269: a parameter is a local name - it shadows a
+                // file-scope variable of the same name.
+                ctx.noteLocalName(pname);
             }
         }
         TacFunction fn = new TacFunction(bareName, qualifiedName, retType, params);
@@ -651,7 +655,13 @@ public final class DeclarationTranslator {
                 TacProgram.Linkage link = declSpecs.inferLinkage(
                         spec instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier s ? s : null);
                 TacOperand.TacVar global = new TacOperand.TacVar(name, 0, varType);
-                ctx.addGlobal(global);
+                // R269: record the constant initializer and the const
+                // qualification with the global, so a downstream
+                // analysis can resolve the global's value. A global
+                // whose initializer is not a literal keeps a null
+                // initializer, which means "value unknown".
+                ctx.addGlobal(global, constantInitializer(init, varType),
+                        link, isConstSpec(spec), isVolatileSpec(spec));
                 ctx.recordGlobalLocation(name, dtor);
                 ctx.emitComment("global var: " + name + " " + declSpecName + " linkage=" + link);
                 TacOperand.TacVar tmp = ctx.freshVersion(name, varType);
@@ -974,6 +984,12 @@ public final class DeclarationTranslator {
                 // class).
                 if (child instanceof IASTSimpleDeclaration memberDecl
                         && !isStaticDataMember(memberDecl)) {
+                    // R269: the member declaration is not translated
+                    // as a variable, but its TYPE still has to be
+                    // recorded - otherwise a reference to the field
+                    // inside a member function has no declared type
+                    // and falls back to CDT's default `int`.
+                    recordDataMemberTypes(className, memberDecl);
                     continue;
                 }
                 translate(child);
@@ -981,6 +997,78 @@ public final class DeclarationTranslator {
         } finally {
             ctx.popClass(className);
         }
+    }
+
+    /**
+     * R269: record the declared type of every data member of a C++
+     * class.
+     *
+     * <p>The member declarations are skipped by
+     * {@link #translateClass} (translating them would make the field
+     * a file-scope global), so this is the only place that sees the
+     * field's real type. The type is stored in the context's member
+     * side table, keyed by class and field name.</p>
+     */
+    private void recordDataMemberTypes(String className,
+                                       IASTSimpleDeclaration memberDecl) {
+        IASTDeclSpecifier spec = memberDecl.getDeclSpecifier();
+        if (spec == null) return;
+        TacType baseType = declSpecs.translate(spec);
+        if (baseType == null) return;
+        for (IASTDeclarator dtor : memberDecl.getDeclarators()) {
+            String field = declarators.name(dtor);
+            if (field == null || field.isEmpty() || field.equals("?")) continue;
+            ctx.recordMemberType(className, field,
+                    declarators.wrapType(dtor, baseType));
+        }
+    }
+
+    /**
+     * R269: the constant value of a file-scope variable's
+     * initializer, or {@code null} when the initializer is not a
+     * literal.
+     *
+     * <p>Only a literal is recognised. An initializer that is an
+     * expression (a call, an arithmetic expression) is left
+     * unresolved on purpose: guessing a value would let a branch
+     * pruning treat a reachable arm as dead.</p>
+     */
+    private TacOperand constantInitializer(IASTInitializer init,
+                                           TacType varType) {
+        if (init == null) return null;
+        org.eclipse.cdt.core.dom.ast.IASTInitializerClause clause = null;
+        if (init instanceof org.eclipse.cdt.core.dom.ast.IASTEqualsInitializer eq) {
+            clause = eq.getInitializerClause();
+        }
+        if (!(clause instanceof org.eclipse.cdt.core.dom.ast.IASTExpression e)) {
+            return null;
+        }
+        Object value = ExpressionTranslator.constantLiteralValue(e);
+        if (value == null) return null;
+        return new TacOperand.TacConst(value, varType);
+    }
+
+    /** R269: whether the declaration specifier is {@code const}. */
+    private static boolean isConstSpec(IASTDeclSpecifier spec) {
+        if (spec instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier s) {
+            return s.isConst();
+        }
+        return false;
+    }
+
+    /**
+     * R269: whether the declaration specifier is {@code volatile}.
+     *
+     * <p>A volatile object may be changed by something the analysis cannot
+     * see, so its initializer does not give it one value for the whole
+     * program. The qualifier therefore keeps a branch on that object from
+     * being folded into a literal.</p>
+     */
+    private static boolean isVolatileSpec(IASTDeclSpecifier spec) {
+        if (spec instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier s) {
+            return s.isVolatile();
+        }
+        return false;
     }
 
     private void translateNamespaceAlias(ICPPASTNamespaceAlias na) {

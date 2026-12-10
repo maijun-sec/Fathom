@@ -164,6 +164,16 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
     private boolean isOverflowingBinop(
             TacInstruction.BinaryOp bo, TacBasicBlock block, TacFunction fn,
             List<OverflowGuard> blockGuards) {
+        // R269: the operands may be known constants even when the
+        // definition chain runs through a merge Phi. That is the
+        // Juliet "goodG2B" shape: the safety comes from the branch
+        // being unreachable, so the value is only known once the
+        // merge has been folded. The check is value-based, not
+        // "is it a constant": a merged value that could overflow on
+        // one of its paths must still be reported.
+        if (IntegerOverflowChecker.arithmeticFitsInNarrowTarget(fn, bo)) {
+            return false;
+        }
         // S1: both operands are literal constants → compile-time
         // checkable; developer has written the overflow explicitly.
         // We also accept *transitive* const expressions: e.g.

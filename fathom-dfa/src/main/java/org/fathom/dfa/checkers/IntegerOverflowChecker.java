@@ -160,6 +160,36 @@ public final class IntegerOverflowChecker extends DfaChecker {
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
+     * R269: per-function CFG liveness, shared with the sparse constant
+     * propagation and the Z3 model of a merge Phi.
+     *
+     * <p>The TAC builder materialises a constant branch condition as a
+     * literal, which makes one arm of the branch statically unreachable.
+     * Three consumers have to agree on that:</p>
+     *
+     * <ul>
+     *   <li>the constant propagation must not join the dead arm's value
+     *       into the merge;</li>
+     *   <li>the Z3 model of the merge Phi must not offer the dead arm's
+     *       value as a candidate;</li>
+     *   <li>the cross-block "is there a call between the definition and
+     *       the use?" walk must not enter the dead arm &mdash; a call in
+     *       an arm that never runs cannot have written anything, and
+     *       treating it as if it had disables the constant-fold
+     *       short-circuit and turns the Juliet goodG2B variants into
+     *       false positives.</li>
+     * </ul>
+     */
+    private static final java.util.Map<TacFunction, CfgLiveness> livenessCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The CFG liveness helper for {@code fn} (computed once per function). */
+    private static CfgLiveness livenessOf(TacFunction fn) {
+        if (fn == null) return null;
+        return livenessCache.computeIfAbsent(fn, CfgLiveness::of);
+    }
+
+    /**
      * R455 (2026-08-11): Z3 query result cache.
      * The CWE-190/191 path-aware overflow check
      * ({@link #confirmOverflowViaZ3Path}) runs a fresh
@@ -514,6 +544,17 @@ public final class IntegerOverflowChecker extends DfaChecker {
                 TacInstruction arithAncestor = findArithAncestor(s.functionState().function(), arg);
                 if (arithAncestor instanceof TacInstruction.BinaryOp bo
                         && isOverflow(s.functionState().function(), bo)) {
+                    // R269: the arithmetic's own operands may both be
+                    // known constants, in which case the result is a
+                    // number and cannot overflow. This is the Juliet
+                    // "goodG2B" shape: the safety comes from the
+                    // branch being unreachable, not from a guard, so
+                    // the constant is only known after the merge Phi
+                    // has been folded.
+                    if (operandsConstAndSafeFresh(
+                            s.functionState().function(), bo)) {
+                        continue;
+                    }
                     // R176 (2026-08-02): skip when the
                     // arg's arith ancestor is on a function
                     // parameter.  C ABI guarantees caller
@@ -730,6 +771,18 @@ public final class IntegerOverflowChecker extends DfaChecker {
                         // (caller's contract).
                         if (isArithOnParameter(
                                 s.functionState().function(), bo)) {
+                            return;
+                        }
+                        // R269: both operands of the arithmetic may
+                        // be known constants, in which case the
+                        // folded result is a number and the store
+                        // cannot overflow. The destination type is
+                        // the Assign's target, so the folded value is
+                        // checked against the narrow range (char,
+                        // short) rather than the arithmetic's
+                        // promoted type.
+                        if (operandsConstAndSafeFresh(
+                                s.functionState().function(), bo, tgt)) {
                             return;
                         }
                         reporter.report(new Finding(
@@ -1112,14 +1165,61 @@ public final class IntegerOverflowChecker extends DfaChecker {
         // the same-width case to preserve the pre-R409
         // "always fire" behavior, and `narrowingSource = true`
         // for the narrowing case to apply the polarity fix.
+        //
+        // R269: the predicate choice must follow the SOURCE
+        // width, not the width of the BinaryOp's target.
+        //
+        // In C, an arithmetic operand narrower than int is
+        // promoted to int before the operation, so the
+        // arithmetic itself never wraps at the source width:
+        // `char data = -128; char result = data * 2;` computes
+        // -256 in int and then truncates on the store. The
+        // wrap-aware predicate (which asks whether the BV32
+        // operation itself wrapped) therefore answers the
+        // wrong question - the wrap happened at the STORE, not
+        // in the arithmetic - and it answers it with the wrong
+        // operator (the same-width path asks about a
+        // subtraction). The polarity-corrected hypothesis
+        // `result s< sourceMin` is the one that matches the C
+        // semantics for a promoted operand, whatever the
+        // target's width is.
+        //
+        // Before R269 the choice was `source.sizeBytes <
+        // target.sizeBytes`, so a char source with a char
+        // target took the wrap-aware path. That was invisible
+        // while the merge Phi left the merged variable
+        // unconstrained (Z3 then picked a value that made the
+        // wrap-aware query satisfiable); once the Phi encoding
+        // constrained the merged variable to its real incoming
+        // values, the wrap-aware query turned UNSAT and the
+        // true positive was lost.
         boolean narrowingSource = false;
         if (bo.left() instanceof TacOperand.TacVar lv
                 && lv.type() instanceof TacType.Primitive lp
                 && bo.target() instanceof TacOperand.TacVar tv
                 && tv.type() instanceof TacType.Primitive tp) {
-            // Narrowing source = source.sizeBytes < result.sizeBytes.
-            // Same-width source = source.sizeBytes == result.sizeBytes.
-            narrowingSource = lp.sizeBytes() < tp.sizeBytes();
+            // R269: the polarity-corrected predicate
+            // `result s< sourceMin` is only sound when the SOURCE
+            // width is known AND narrower than int, because that is
+            // what makes the C integer promotion apply (the
+            // arithmetic runs at int width and the wrap happens on
+            // the store back into the narrow type).
+            //
+            // A source whose width is UNKNOWN (sizeBytes == 0) must
+            // not take that path. CDT reports an unresolved C++ class
+            // member as `int` with an unknown size, and `0 < 4` would
+            // wrongly claim "promoted to int". The polarity-corrected
+            // query then asks "is the int product below INT_MIN",
+            // which is unsatisfiable for a multiplication, so the
+            // finding disappeared. With an unknown width the analysis
+            // keeps the pre-R269 predicate, which is the
+            // over-reporting one.
+            boolean sourceWidthKnown = lp.sizeBytes() > 0;
+            boolean targetWidthKnown = tp.sizeBytes() > 0;
+            narrowingSource = sourceWidthKnown
+                    && (lp.sizeBytes() < 4
+                        || (targetWidthKnown
+                            && lp.sizeBytes() < tp.sizeBytes()));
         }
         // R450: short-circuit the Z3 build + check if we
         // have already evaluated this formula. The cache
@@ -1723,7 +1823,21 @@ public final class IntegerOverflowChecker extends DfaChecker {
             if (!visited.add(key)) return;
             TacInstruction def = findSingleDefForVar(fn, tv);
             if (def == null) return;
-            Object defValue = TacToZ3.instruction(def, varCache, bitWidth);
+            // R269: a merge Phi only offers the values of the incoming
+            // edges control flow can actually take. The TAC builder
+            // materialises a constant branch condition as a literal, so
+            // the dead arm of e.g. `if (STATIC_CONST_FALSE) { data = 0; }
+            // else { data = -2; }` is statically unreachable; letting Z3
+            // pick its value would answer SAT for a query whose real
+            // answer is UNSAT.
+            java.util.List<TacInstruction.Phi.Incoming> liveIncoming = null;
+            Object defValue;
+            if (def instanceof TacInstruction.Phi ph) {
+                liveIncoming = livenessOf(fn).liveIncoming(ph);
+                defValue = TacToZ3.phiValue(ph, liveIncoming, varCache, bitWidth);
+            } else {
+                defValue = TacToZ3.instruction(def, varCache, bitWidth);
+            }
             if (defValue == null) return;
             Object lhsBv = TacToZ3.operand(tv, varCache, bitWidth);
             Object eq = Z3Solver.invokeContext("mkEq", lhsBv, defValue);
@@ -1737,6 +1851,18 @@ public final class IntegerOverflowChecker extends DfaChecker {
             } else if (def instanceof TacInstruction.BinaryOp bo) {
                 addDefConstraints(bo.left(), fn, varCache, out, visited, taintWritten, bitWidth);
                 addDefConstraints(bo.right(), fn, varCache, out, visited, taintWritten, bitWidth);
+            } else if (def instanceof TacInstruction.Phi ph) {
+                // R269: a merge Phi takes its value from one of the
+                // incoming edges, so every incoming source gets its
+                // own definition constraint. Without this the
+                // incoming values were unconstrained and the merged
+                // variable was as good as free. Only the live
+                // incoming edges contribute - a dead arm delivers no
+                // value at all.
+                for (TacInstruction.Phi.Incoming inc : liveIncoming) {
+                    addDefConstraints(inc.source(), fn, varCache, out, visited,
+                            taintWritten, bitWidth);
+                }
             }
         }
     }
@@ -1992,6 +2118,16 @@ public final class IntegerOverflowChecker extends DfaChecker {
                 } else if (ins instanceof TacInstruction.Cast) {
                     TacOperand tgt = ((TacInstruction.Cast) ins).target();
                     if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.Phi) {
+                    // R269: a merge Phi defines its target like any
+                    // other instruction. Before this the merged
+                    // variable had no definition at all, so the
+                    // definition chain stopped right there and the
+                    // variable stayed a free bit-vector in the Z3
+                    // formula - which Z3 then used to pick an
+                    // underflowing value.
+                    TacOperand tgt = ((TacInstruction.Phi) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
                 }
                 if (dst != null
                         && dst.name().equals(v.name())
@@ -2029,6 +2165,70 @@ public final class IntegerOverflowChecker extends DfaChecker {
             default:
                 return false;
         }
+    }
+
+    /**
+     * R269: interpret a recorded constant in the domain of {@code type}.
+     *
+     * <p>The constant propagation records the value a variable was
+     * <em>assigned</em>, not the value the variable <em>holds</em>. For
+     * an unsigned type the two differ: {@code unsigned int data = -2;}
+     * stores 4294967294, but the recorded constant is the literal -2.
+     * A range check that treats -2 as the value of an unsigned variable
+     * is wrong, and the Juliet {@code unsigned_int_min_*} families are
+     * exactly that shape &mdash; the good variants assign -2 and expect
+     * the subtraction to be safe, the bad variants assign 0 and expect
+     * the wrap to be reported.</p>
+     *
+     * <p>The conversion follows the C rules: reduce the value modulo
+     * 2^bits, then read it back as two's complement for a signed type.
+     * The result is the mathematical value of the constant in that
+     * type. An unknown width ({@code sizeBytes == 0}) or a
+     * non-primitive type leaves the value alone.</p>
+     */
+    private static long reinterpretInType(long recorded, TacType type) {
+        if (!(type instanceof TacType.Primitive p)) return recorded;
+        int w = p.sizeBytes();
+        if (w <= 0 || w >= 8) return recorded;
+        int bits = w * 8;
+        long mask = (1L << bits) - 1;
+        long v = recorded & mask;
+        if (!isUnsignedKind(p.kind()) && (v & (1L << (bits - 1))) != 0) {
+            v -= (1L << bits);
+        }
+        return v;
+    }
+
+    /**
+     * R269: the value of {@code recorded} as the arithmetic sees it.
+     *
+     * <p>First the constant is read in the operand's own type (an
+     * unsigned variable holds the modular value), then it is converted
+     * into the type the operation actually runs in &mdash; the C
+     * "usual arithmetic conversions".</p>
+     *
+     * <p>{@code arithType} is the BinaryOp's own result type, which the
+     * TAC builder derives from the C expression type.</p>
+     */
+    private static long toArithmeticDomain(long recorded,
+                                           TacOperand op,
+                                           TacType arithType) {
+        TacType own = (op == null) ? null : op.type();
+        return reinterpretInType(reinterpretInType(recorded, own), arithType);
+    }
+
+    /**
+     * R269: the type the arithmetic of {@code bo} runs in, or null when
+     * the TAC does not know it.
+     */
+    private static TacType arithmeticTypeOf(TacInstruction.BinaryOp bo) {
+        if (bo == null) return null;
+        if (bo.target() instanceof TacOperand.TacVar tv
+                && tv.type() instanceof TacType.Primitive p
+                && p.sizeBytes() > 0) {
+            return tv.type();
+        }
+        return null;
     }
 
     /** Signed minimum for the IR's primitive kinds. The result is
@@ -2232,27 +2432,61 @@ public final class IntegerOverflowChecker extends DfaChecker {
 
     /**
      * R34: evaluate the BinaryOp in Java long and decide
-     * whether the result fits in the target type's signed
-     * range. Returns true iff the result overflows (i.e.
+     * whether the result fits in the target type's range.
+     * Returns true iff the result overflows (i.e.
      * the operation is dangerous even on the path being
      * considered). Used to bypass the Z3 BV32 signed-arity
      * subtlety on constant operands.
+     *
+     * <p>R269: the constants are read in the domain the arithmetic
+     * runs in (an unsigned variable holds the modular value) and the
+     * result is checked against the target type's range with the
+     * right signedness.</p>
      */
     private static boolean longConstOverflows(
             TacFunction fn, TacInstruction.BinaryOp bo) {
         Long l = resolveAsLong(fn, bo.left());
         Long r = resolveAsLong(fn, bo.right());
         if (l == null || r == null) return true; // conservative
+        // R269: read the constants in the domain the arithmetic runs in
+        // (an unsigned variable holds the modular value) and check the
+        // result against the target type's range with the right
+        // signedness. The signedness matters: `unsigned int data = 0;
+        // result = data - 1;` is the Juliet CWE-191 "min value for
+        // unsigned int" bad case - 0 - 1 wraps, and the wrap is the
+        // bug. Checked against the SIGNED int range, -1 looks harmless
+        // and the true positive was silently dropped.
+        TacType arithType = arithmeticTypeOf(bo);
+        long lv = l;
+        long rv = r;
+        if (arithType != null) {
+            lv = toArithmeticDomain(lv, bo.left(), arithType);
+            rv = toArithmeticDomain(rv, bo.right(), arithType);
+        }
         int sizeBytes = 4;
+        boolean destUnsigned = false;
         if (bo.target() instanceof TacOperand.TacVar tv
                 && tv.type() instanceof TacType.Primitive p) {
             sizeBytes = p.sizeBytes();
+            destUnsigned = isUnsignedKind(p.kind());
         }
         long min, max;
-        if (sizeBytes >= 8) { min = Long.MIN_VALUE; max = Long.MAX_VALUE; }
-        else if (sizeBytes >= 4) { min = Integer.MIN_VALUE; max = Integer.MAX_VALUE; }
-        else if (sizeBytes >= 2) { min = Short.MIN_VALUE; max = Short.MAX_VALUE; }
-        else if (sizeBytes >= 1) { min = Byte.MIN_VALUE; max = Byte.MAX_VALUE; }
+        if (sizeBytes >= 8) {
+            min = destUnsigned ? 0L : Long.MIN_VALUE;
+            max = Long.MAX_VALUE;
+        }
+        else if (sizeBytes >= 4) {
+            min = destUnsigned ? 0L : Integer.MIN_VALUE;
+            max = destUnsigned ? 0xFFFFFFFFL : Integer.MAX_VALUE;
+        }
+        else if (sizeBytes >= 2) {
+            min = destUnsigned ? 0L : Short.MIN_VALUE;
+            max = destUnsigned ? 0xFFFFL : Short.MAX_VALUE;
+        }
+        else if (sizeBytes >= 1) {
+            min = destUnsigned ? 0L : Byte.MIN_VALUE;
+            max = destUnsigned ? 0xFFL : Byte.MAX_VALUE;
+        }
         else { return true; }
         // R111: detect Java long wrap BEFORE the range
         // comparison. The pre-R111 code did `result = l + r`
@@ -2266,13 +2500,13 @@ public final class IntegerOverflowChecker extends DfaChecker {
         long result;
         try {
             switch (bo.op()) {
-                case PLUS:  result = Math.addExact(l, r); break;
-                case MINUS: result = Math.subtractExact(l, r); break;
-                case MULT:  result = Math.multiplyExact(l, r); break;
-                case MOD:   if (r == 0) return true;
-                            result = l % r; break;
-                case DIV:   if (r == 0) return true;
-                            result = l / r; break;
+                case PLUS:  result = Math.addExact(lv, rv); break;
+                case MINUS: result = Math.subtractExact(lv, rv); break;
+                case MULT:  result = Math.multiplyExact(lv, rv); break;
+                case MOD:   if (rv == 0) return true;
+                            result = lv % rv; break;
+                case DIV:   if (rv == 0) return true;
+                            result = lv / rv; break;
                 default:   return true;
             }
         } catch (ArithmeticException wrap) {
@@ -2645,11 +2879,23 @@ public final class IntegerOverflowChecker extends DfaChecker {
         // Need to find the def of the missing operand(s)
         // across blocks. If both already seen, return true.
         if (leftDefSeen && rightDefSeen) return true;
+        // R269: a block that control flow can never reach carries no
+        // call that could have written the operand. The TAC builder
+        // materialises a constant branch condition as a literal, so the
+        // dead arm of e.g. `if (STATIC_CONST_FALSE) { printLine(..); }
+        // else { data = -2; }` is statically known. Walking into it made
+        // the walk see the dead arm's `printLine` call, conclude "there
+        // is a call between the definition and the use", and disable the
+        // constant-fold short-circuit - which turned the Juliet goodG2B
+        // variants into false positives once the TAC started emitting the
+        // merge Phi (the operand's definition is the Phi, not an Assign,
+        // so the walk no longer stops at the merge block).
+        CfgLiveness liveness = livenessOf(fn);
         java.util.Set<String> visitedBlocks = new java.util.HashSet<>();
         java.util.Deque<TacBasicBlock> worklist = new java.util.ArrayDeque<>();
         for (String pred : boBlock.predecessors()) {
             TacBasicBlock pb = findBlockByLabelR441(fn, pred);
-            if (pb != null) {
+            if (pb != null && isLiveBlock(liveness, pred)) {
                 worklist.push(pb);
                 visitedBlocks.add(pred);
             }
@@ -2694,7 +2940,7 @@ public final class IntegerOverflowChecker extends DfaChecker {
             }
             // Continue walking through this block's predecessors
             for (String p2 : pred.predecessors()) {
-                if (!visitedBlocks.contains(p2)) {
+                if (!visitedBlocks.contains(p2) && isLiveBlock(liveness, p2)) {
                     TacBasicBlock pb2 = findBlockByLabelR441(fn, p2);
                     if (pb2 != null) {
                         worklist.push(pb2);
@@ -2704,6 +2950,19 @@ public final class IntegerOverflowChecker extends DfaChecker {
             }
         }
         return true;
+    }
+
+    /**
+     * R269: whether control flow can reach {@code label}. A block that
+     * only a constant-condition branch could have entered is dead and
+     * carries no call that could have written an operand.
+     *
+     * <p>When the liveness helper is unavailable the answer is "live",
+     * which keeps the pre-R269 behaviour (the conservative one).</p>
+     */
+    private static boolean isLiveBlock(CfgLiveness liveness, String label) {
+        if (liveness == null || label == null) return true;
+        return liveness.reachableLabels().contains(label);
     }
 
     /** R441 helper: find a function's block by label (e.g.
@@ -2779,8 +3038,123 @@ public final class IntegerOverflowChecker extends DfaChecker {
      * we can statically prove safe are filtered. All other
      * cases fall through to the existing Z3/heuristic check.</p>
      */
-    private static boolean operandsConstAndSafe(TacFunction fn, TacInstruction.BinaryOp bo) {
+    static boolean operandsConstAndSafe(TacFunction fn, TacInstruction.BinaryOp bo) {
         return operandsConstAndSafe(fn, bo, bo.target());
+    }
+
+    /**
+     * R269: {@link #operandsConstAndSafe} plus the write-through
+     * guard &mdash; the recorded constant may only be used when no
+     * call could have written the operand.
+     *
+     * <p>The two are kept apart on purpose: the plain
+     * {@code operandsConstAndSafe} is the pre-R269 behaviour and
+     * its callers already carry their own guards (for example the
+     * {@code noCallBetweenDefAndUse} check), while the value-based
+     * suppression this round added needs the write-through guard of
+     * its own.</p>
+     */
+    static boolean operandsConstAndSafeFresh(TacFunction fn,
+                                              TacInstruction.BinaryOp bo) {
+        return operandsConstAndSafeFresh(fn, bo, bo.target());
+    }
+
+    static boolean operandsConstAndSafeFresh(TacFunction fn,
+                                              TacInstruction.BinaryOp bo,
+                                              TacOperand tgt) {
+        if (constantMayBeStale(fn, bo.left())
+                || constantMayBeStale(fn, bo.right())) {
+            return false;
+        }
+        return operandsConstAndSafe(fn, bo, tgt);
+    }
+
+    /**
+     * R269: is the constant the constant propagation recorded for
+     * {@code op} still the value the operand has at the sink?
+     *
+     * <p>A call may write through its argument &mdash; a C++ reference
+     * parameter is the canonical case &mdash; so a variable that was
+     * handed to a call cannot be trusted to still hold the value the
+     * constant propagation recorded for it. The Juliet CWE-190
+     * "43 / 62" families are exactly that shape:</p>
+     *
+     * <pre>
+     * void badSource(int64_t &amp;data) { data = LLONG_MAX; }
+     * void bad() {
+     *     int64_t data = 0;
+     *     badSource(data);           // writes through the reference
+     *     int64_t result = data + 1; // LLONG_MAX + 1 overflows
+     * }
+     * </pre>
+     *
+     * <p>The constant propagation still says {@code data == 0},
+     * because it does not model the write-through, so a suppression
+     * that trusts that constant drops a true positive. (The
+     * address-taken case does not need this rule: the constant
+     * propagation already marks an address-taken variable as
+     * ever-UNKNOWN, R93.1.)</p>
+     *
+     * <p>The comparison is by name, not by SSA version: a call may
+     * take an older version of the variable, and that imprecision
+     * points the conservative way.</p>
+     */
+    static boolean constantMayBeStale(TacFunction fn, TacOperand op) {
+        if (fn == null || !(op instanceof TacOperand.TacVar tv)) return false;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                java.util.List<TacOperand> args = null;
+                if (ins instanceof TacInstruction.Call c) {
+                    args = c.arguments();
+                } else if (ins instanceof TacInstruction.Invoke iv) {
+                    args = iv.arguments();
+                }
+                if (args == null) continue;
+                for (TacOperand arg : args) {
+                    if (arg instanceof TacOperand.TacVar av
+                            && av.name().equals(tv.name())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R269: does the arithmetic's result fit into the narrower variable
+     * it is stored into?
+     *
+     * <p>The classic CWE-190 shape is {@code char result = data + 1;}:
+     * the arithmetic itself is done in {@code int} and cannot overflow,
+     * but the store into the {@code char} can. The check therefore looks
+     * for the assignment that stores the arithmetic's result and uses
+     * that variable's type as the range to check against; when there is
+     * no such assignment the arithmetic's own type is used.</p>
+     *
+     * <p>Both operands have to be known constants for the question to be
+     * answerable; otherwise this returns false and the caller falls
+     * through to its usual reasoning.</p>
+     */
+    static boolean arithmeticFitsInNarrowTarget(
+            TacFunction fn, TacInstruction.BinaryOp bo) {
+        TacOperand dest = null;
+        if (bo.target() instanceof TacOperand.TacVar bt) {
+            for (TacBasicBlock b : fn.blocks()) {
+                for (TacInstruction ins : b.instructions()) {
+                    if (ins instanceof TacInstruction.Assign a
+                            && a.source() instanceof TacOperand.TacVar sv
+                            && sv.name().equals(bt.name())
+                            && sv.version() == bt.version()) {
+                        dest = a.target();
+                        break;
+                    }
+                }
+                if (dest != null) break;
+            }
+        }
+        if (dest == null) dest = bo.target();
+        return operandsConstAndSafe(fn, bo, dest);
     }
 
     /**
@@ -2794,7 +3168,7 @@ public final class IntegerOverflowChecker extends DfaChecker {
      * + 1;` are incorrectly approved as safe (128 is
      * in int range but out of char range).
      */
-    private static boolean operandsConstAndSafe(
+    static boolean operandsConstAndSafe(
             TacFunction fn, TacInstruction.BinaryOp bo,
             TacOperand destType) {
         // R104: when the Assign's target type
@@ -2932,6 +3306,17 @@ public final class IntegerOverflowChecker extends DfaChecker {
         }
         long l = lv.get();
         long r = rv.get();
+        // R269: read the constants in the domain the arithmetic runs in.
+        // The propagation records the value a variable was assigned; an
+        // unsigned variable holds the modular value, so `unsigned int
+        // data = -2;` holds 4294967294, not -2. Without this the
+        // unsigned range check below rejected the (safe) Juliet goodG2B
+        // variants and accepted the (unsafe) bad ones.
+        TacType arithType = arithmeticTypeOf(bo);
+        if (arithType != null) {
+            l = toArithmeticDomain(l, bo.left(), arithType);
+            r = toArithmeticDomain(r, bo.right(), arithType);
+        }
         int sizeBytes = 4;
         boolean destUnsigned = false;
         if (destType instanceof TacOperand.TacVar tv
@@ -5080,6 +5465,44 @@ public final class IntegerOverflowChecker extends DfaChecker {
               .append(r450OperandSignature(bo.right())).append(")");
             r450CollectDefSignature(bo.left(), fn, visited, outSigs, taintWritten);
             r450CollectDefSignature(bo.right(), fn, visited, outSigs, taintWritten);
+        } else if (def instanceof TacInstruction.Phi phi) {
+            // R269: the Phi merge must contribute its incoming
+            // sources to the signature. Without this branch every
+            // Phi-defined operand produced the same signature
+            // ("def:<name>=Phi"), so the Z3 result cache reused one
+            // file's SAT/UNSAT verdict for every other file whose
+            // merged variable had a different set of incoming
+            // values. The corpus has many files with the same
+            // function names but different constants, so the first
+            // file's verdict poisoned the rest.
+            //
+            // R269 (liveness): the signature also records WHICH
+            // incoming edges are live. Two functions can have the
+            // same incoming list and still differ in the formula,
+            // because a constant branch condition makes one arm
+            // unreachable - and the Z3 model of the merge only
+            // offers the live edges. Without the live/dead marker
+            // the cache would reuse one arm's verdict for the other.
+            java.util.List<TacInstruction.Phi.Incoming> live =
+                    livenessOf(fn).liveIncoming(phi);
+            java.util.Set<TacInstruction.Phi.Incoming> liveSet =
+                    java.util.Collections.newSetFromMap(
+                            new java.util.IdentityHashMap<>());
+            liveSet.addAll(live);
+            java.util.List<String> incSigs = new java.util.ArrayList<>();
+            for (TacInstruction.Phi.Incoming inc : phi.incoming()) {
+                incSigs.add(inc.predecessorLabel() + ":"
+                        + (liveSet.contains(inc) ? "live" : "dead") + ":"
+                        + r450OperandSignature(inc.source()));
+            }
+            java.util.Collections.sort(incSigs);
+            sb.append("phi(");
+            for (String s : incSigs) sb.append(s).append(",");
+            sb.append(")");
+            for (TacInstruction.Phi.Incoming inc : live) {
+                r450CollectDefSignature(inc.source(), fn, visited, outSigs,
+                        taintWritten);
+            }
         } else {
             sb.append(def.getClass().getSimpleName());
         }

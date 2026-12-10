@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.HashSet;
 
 import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.CfgLiveness;
 import org.fathom.dfa.analyze.ConstantFacts;
 import org.fathom.dfa.analyze.SparseDataFlowAnalysis;
 import org.fathom.dfa.cg.GlobalCallGraph;
@@ -100,6 +101,14 @@ public class DataFlowEngine<V> {
     /** Bottom value (the lattice's "unreachable"). */
     private final V bottom;
 
+    /**
+     * R269: the liveness helper of the function being analysed. A merge
+     * Phi only offers the values of the incoming edges control flow can
+     * actually take; an arm behind a constant branch never runs and
+     * carries no value.
+     */
+    private CfgLiveness liveness;
+
     public DataFlowEngine(TransferFunction<V> transfer, V top, V bottom) {
         this.transfer = transfer;
         this.top = top;
@@ -145,6 +154,9 @@ public class DataFlowEngine<V> {
             TacFunction fn,
             Map<TacOperand.TacVar, V> paramInit) {
         if (fn == null) return new LinkedHashMap<>();
+        // R269: the liveness helper decides which of a merge Phi's
+        // incoming edges control flow can actually take.
+        this.liveness = CfgLiveness.of(fn);
         // Collect every TacVar referenced in the
         // function (parameters, locals, intermediate
         // values). Initialize each at top, then override
@@ -183,6 +195,15 @@ public class DataFlowEngine<V> {
                 if (outFact == null) continue;
                 outFact = refineWithOperandFacts(
                         ins, outFact, facts);
+                // R269: a merge Phi has no transfer case of its own in
+                // most domains, so the merged variable's fact would stay
+                // "unknown" - and a sink behind it would never be
+                // reached. The merged value is the join of the arms
+                // control flow can actually take.
+                if (ins instanceof TacInstruction.Phi ph) {
+                    V merged = phiFact(ph, facts);
+                    if (merged != null) outFact = merged;
+                }
                 TacOperand target = targetOf(ins);
                 if (target instanceof TacOperand.TacVar tv) {
                     V prev = facts.get(tv);
@@ -197,6 +218,43 @@ public class DataFlowEngine<V> {
             }
         }
         return facts;
+    }
+
+    /**
+     * The fact of a merge Phi: the join of the facts of the incoming
+     * edges control flow can actually take.
+     *
+     * <p>An arm behind a constant branch condition never runs, and the
+     * value it carries never reaches the merge. Following it would make
+     * the merged variable ambiguous - a taint fact engine that has no
+     * Phi case of its own keeps the merged variable at "unknown", and a
+     * sink behind it is then never reached at all.</p>
+     *
+     * <p>When the liveness helper cannot answer (an incomplete CFG),
+     * every incoming edge counts - that is the conservative direction:
+     * a fact that may be there is a fact that is there.</p>
+     *
+     * @return the merged fact, or {@code null} when nothing is known
+     *         about the merge yet
+     */
+    private V phiFact(TacInstruction.Phi ph, Map<TacOperand.TacVar, V> facts) {
+        if (ph == null || ph.incoming() == null || ph.incoming().isEmpty()) {
+            return null;
+        }
+        java.util.List<TacInstruction.Phi.Incoming> live = ph.incoming();
+        if (liveness != null) {
+            java.util.List<TacInstruction.Phi.Incoming> onlyLive =
+                    liveness.liveIncoming(ph);
+            if (!onlyLive.isEmpty()) live = onlyLive;
+        }
+        V merged = null;
+        for (TacInstruction.Phi.Incoming inc : live) {
+            if (!(inc.source() instanceof TacOperand.TacVar tv)) continue;
+            V f = facts.get(tv);
+            if (f == null) continue;
+            merged = merged == null ? f : transfer.join(merged, f);
+        }
+        return merged;
     }
 
     /**

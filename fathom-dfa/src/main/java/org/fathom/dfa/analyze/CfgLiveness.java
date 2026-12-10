@@ -1,0 +1,309 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.analyze;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+
+/**
+ * R269: CFG liveness under constant branch conditions.
+ *
+ * <p>A branch whose condition is a literal constant leaves exactly one
+ * of its two outgoing edges unreachable. The Juliet corpus is full of
+ * that shape &mdash; a {@code static const int} global that the TAC
+ * builder materialises as a literal, or a helper that always returns
+ * 0 or 1:</p>
+ *
+ * <pre>
+ *   data = 0;
+ *   if (STATIC_CONST_FALSE) {        // never runs
+ *       printLine("Benign");
+ *   } else {
+ *       data = -2;                   // the only live assignment
+ *   }
+ *   result = data - 1;               // reads the merged value
+ * </pre>
+ *
+ * <p>Once the TAC materialises the constant condition, the arm that
+ * never runs is statically known to be dead, and every consumer of the
+ * CFG has to agree on that:</p>
+ *
+ * <ul>
+ *   <li>the sparse constant propagation must not join the dead arm's
+ *       value into the merge (otherwise the merged value is unknown);</li>
+ *   <li>the Z3 model of a merge Phi must not offer the dead arm's
+ *       value as a candidate (otherwise Z3 may pick it and answer
+ *       SAT for a query whose real answer is UNSAT);</li>
+ *   <li>a cross-block "is there a call between the definition and the
+ *       use?" walk must not enter the dead arm (a call in an arm that
+ *       never runs cannot have written anything).</li>
+ * </ul>
+ *
+ * <p>All three used to be answered differently &mdash; and the
+ * disagreement is what turned the Juliet {@code goodG2B} variants into
+ * false positives once the TAC started emitting the merge Phi. This
+ * class is the single answer they now share.</p>
+ *
+ * <p><b>Scope.</b> Only a <em>literal</em> branch condition counts.
+ * A condition that is a call result (e.g. {@code staticReturnsFalse()})
+ * is not folded here: deciding it needs the call graph, which this
+ * class deliberately does not depend on. An unknown condition leaves
+ * both edges live, which is the conservative answer.</p>
+ */
+public final class CfgLiveness {
+
+    private final TacFunction function;
+    private final Map<String, TacBasicBlock> blocksByLabel = new LinkedHashMap<>();
+    private final Map<TacInstruction, String> blockOfInstruction = new LinkedHashMap<>();
+
+    /** Lazily computed: the blocks reachable from the function entry. */
+    private Set<String> reachableLabels;
+
+    public CfgLiveness(TacFunction function) {
+        this.function = function;
+        if (function == null) return;
+        for (TacBasicBlock b : function.blocks()) {
+            if (b == null) continue;
+            blocksByLabel.put(b.label(), b);
+            for (TacInstruction ins : b.instructions()) {
+                blockOfInstruction.put(ins, b.label());
+            }
+        }
+    }
+
+    /** Convenience factory. */
+    public static CfgLiveness of(TacFunction function) {
+        return new CfgLiveness(function);
+    }
+
+    /**
+     * The blocks reachable from the function entry, following only the
+     * edges a constant-condition branch leaves open.
+     *
+     * <p>When the CFG is not closed &mdash; some block falls through to a
+     * successor the CFG does not record &mdash; the walk cannot answer
+     * the question, and every block is reported as reachable. That is
+     * the conservative answer: a block we cannot prove dead is live,
+     * so no value is dropped from a merge and no true positive is
+     * lost. The alternative (pruning on an incomplete CFG) silently
+     * pinned merged variables to the wrong value.</p>
+     */
+    public Set<String> reachableLabels() {
+        if (reachableLabels != null) return reachableLabels;
+        Set<String> reach = new LinkedHashSet<>();
+        List<TacBasicBlock> blocks = function == null ? List.of() : function.blocks();
+        if (!blocks.isEmpty()) {
+            if (!cfgClosed()) {
+                // The CFG does not say where some block goes, so we
+                // cannot tell which blocks are unreachable.
+                for (TacBasicBlock b : blocks) {
+                    if (b != null) reach.add(b.label());
+                }
+                reachableLabels = reach;
+                return reach;
+            }
+            String entry = blocks.get(0).label();
+            reach.add(entry);
+            Deque<String> work = new ArrayDeque<>();
+            work.add(entry);
+            while (!work.isEmpty()) {
+                String label = work.poll();
+                TacBasicBlock block = blocksByLabel.get(label);
+                if (block == null) continue;
+                for (String succ : liveSuccessors(block)) {
+                    if (reach.add(succ)) work.add(succ);
+                }
+            }
+        }
+        reachableLabels = reach;
+        return reach;
+    }
+
+    /**
+     * Whether the CFG says where every block goes.
+     *
+     * <p>A block that ends the function (a {@code Return} or a
+     * {@code Resume}) legitimately has no successor. A block that ends
+     * with anything else and still has no successor falls through to a
+     * successor the CFG does not record &mdash; the reachability walk
+     * would then stop early and call everything beyond it
+     * unreachable.</p>
+     */
+    public boolean cfgClosed() {
+        for (TacBasicBlock b : blocksByLabel.values()) {
+            if (b.successors().size() > 0) continue;
+            if (b.instructions().isEmpty()) continue;
+            TacInstruction term = terminatorOf(b);
+            if (term instanceof TacInstruction.Return
+                    || term instanceof TacInstruction.Resume) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * The successors of {@code block} that control flow can still take.
+     *
+     * <p>A branch with a literal condition has one unreachable arm;
+     * every other terminator leaves all of its edges open. A switch
+     * with a literal selector keeps only the arm its value selects
+     * and the default arm. A block whose terminator is not a branch
+     * (a switch, for instance) keeps all of its recorded successors
+     * &mdash; dropping them would make the switch's targets look
+     * unreachable.</p>
+     */
+    public List<String> liveSuccessors(TacBasicBlock block) {
+        if (block == null) return List.of();
+        TacInstruction term = terminatorOf(block);
+        if (term instanceof TacInstruction.Branch br) {
+            TacOperand c = br.condition();
+            if (c instanceof TacOperand.TacConst k) {
+                Object raw = k.value();
+                long n = 0;
+                if (raw instanceof Number num) n = num.longValue();
+                else if (raw instanceof Character ch) n = ch.charValue();
+                else if (raw instanceof Boolean b) n = b ? 1 : 0;
+                else n = 1;
+                String live = (n != 0) ? br.trueLabel() : br.falseLabel();
+                return live == null ? List.of() : List.of(live);
+            }
+            List<String> both = new java.util.ArrayList<>(2);
+            if (br.trueLabel() != null) both.add(br.trueLabel());
+            if (br.falseLabel() != null) both.add(br.falseLabel());
+            return both;
+        }
+        if (term instanceof TacInstruction.Switch sw) {
+            // R269: a switch on a literal selects exactly one arm.
+            // The Juliet corpus uses that shape for the "switch(5)"
+            // flow variants, where the arm the value does not select
+            // never runs - and the value that arm carries must not
+            // reach the merge.
+            Long selected = literalValue(sw.condition());
+            if (selected == null) return block.successors();
+            List<String> live = new java.util.ArrayList<>(2);
+            boolean matched = false;
+            for (TacInstruction.Case c : sw.cases()) {
+                if (c.value() == selected && c.label() != null) {
+                    live.add(c.label());
+                    matched = true;
+                }
+            }
+            // The default arm runs only when no case matches. When a
+            // case does match and falls through, the reachability
+            // walk finds the default through that fall-through edge.
+            if (!matched && sw.defaultLabel() != null) live.add(sw.defaultLabel());
+            return live;
+        }
+        if (term instanceof TacInstruction.Goto g) {
+            return g.target() == null ? List.of() : List.of(g.target());
+        }
+        // Everything else (switch, return, ...) keeps its edges.
+        return block.successors();
+    }
+
+    /**
+     * The integer value of a literal operand, or null when the operand
+     * is not a literal integer.
+     */
+    private static Long literalValue(TacOperand op) {
+        if (!(op instanceof TacOperand.TacConst c)) return null;
+        Object raw = c.value();
+        if (raw instanceof Number num) return num.longValue();
+        if (raw instanceof Character ch) return (long) ch.charValue();
+        return null;
+    }
+
+    /**
+     * Whether the edge from {@code predLabel} into {@code mergeLabel}
+     * can be taken.
+     *
+     * <p>An incoming edge whose source block is unreachable &mdash; because
+     * a branch with a constant condition never goes there &mdash; carries
+     * no value. Counting it would merge two different values and lose
+     * the value the live arm leaves behind.</p>
+     */
+    public boolean isLiveIncoming(String predLabel, String mergeLabel) {
+        if (predLabel == null) return true;
+        if (!reachableLabels().contains(predLabel)) return false;
+        if (mergeLabel == null) return true;
+        TacBasicBlock pb = blocksByLabel.get(predLabel);
+        if (pb == null) return true;
+        for (String succ : liveSuccessors(pb)) {
+            if (mergeLabel.equals(succ)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The incoming edges of {@code phi} that can actually be taken.
+     * Returns an empty list when every incoming edge is dead (the merge
+     * itself is unreachable, so nothing is known about its value).
+     */
+    public List<TacInstruction.Phi.Incoming> liveIncoming(TacInstruction.Phi phi) {
+        List<TacInstruction.Phi.Incoming> out = new java.util.ArrayList<>();
+        if (phi == null) return out;
+        String mergeLabel = blockOfInstruction.get(phi);
+        for (TacInstruction.Phi.Incoming inc : phi.incoming()) {
+            if (isLiveIncoming(inc.predecessorLabel(), mergeLabel)) {
+                out.add(inc);
+            }
+        }
+        return out;
+    }
+
+    /** The label of the block that holds {@code ins}, or null. */
+    public String blockOf(TacInstruction ins) {
+        return blockOfInstruction.get(ins);
+    }
+
+    /** The block with the given label, or null. */
+    public TacBasicBlock blockByLabel(String label) {
+        return label == null ? null : blocksByLabel.get(label);
+    }
+
+    /** The instruction that ends a block. */
+    public static TacInstruction terminatorOf(TacBasicBlock block) {
+        if (block == null) return null;
+        List<TacInstruction> insns = block.instructions();
+        for (int i = insns.size() - 1; i >= 0; i--) {
+            TacInstruction ins = insns.get(i);
+            if (ins instanceof TacInstruction.Nop
+                    || ins instanceof TacInstruction.Comment) {
+                continue;
+            }
+            return ins;
+        }
+        return null;
+    }
+}

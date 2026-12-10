@@ -24,6 +24,7 @@ package org.fathom.dfa.checkers;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.fathom.dfa.analyze.CfgLiveness;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -85,8 +86,19 @@ final class StringBoundTracker {
      *  explicitly. */
     private final TacFunction ownerFn;
 
+    /** R269: the CFG liveness helper of the owning function. A merge
+     *  Phi only offers the values of the incoming edges control flow
+     *  can actually take; an arm behind a constant branch condition
+     *  never runs and carries no value. */
+    private final CfgLiveness liveness;
+
+    /** R269: the def-chain walk is bounded so a cyclic Phi chain
+     *  cannot spin forever. */
+    private static final int MAX_WALK_DEPTH = 16;
+
     private StringBoundTracker(TacFunction ownerFn) {
         this.ownerFn = ownerFn;
+        this.liveness = CfgLiveness.of(ownerFn);
     }
 
     static StringBoundTracker forFunction(TacFunction fn) {
@@ -105,15 +117,16 @@ final class StringBoundTracker {
      * {@link #UNKNOWN_BOUND} when no bound was recorded.
      */
     long strlenBoundOf(TacOperand op) {
-        return strlenBoundOf(op, ownerFn, new java.util.HashSet<>());
+        return strlenBoundOf(op, ownerFn, new java.util.HashSet<>(), 0);
     }
 
     long wcslenBoundOf(TacOperand op) {
-        return wcslenBoundOf(op, ownerFn, new java.util.HashSet<>());
+        return wcslenBoundOf(op, ownerFn, new java.util.HashSet<>(), 0);
     }
 
     private long strlenBoundOf(TacOperand op, TacFunction fn,
-                                java.util.Set<String> visited) {
+                                java.util.Set<String> visited, int depth) {
+        if (depth > MAX_WALK_DEPTH) return UNKNOWN_BOUND;
         if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
         if (!visited.add(v.name())) return UNKNOWN_BOUND; // cycle guard
         Long direct = strlenByName.get(v.name());
@@ -123,10 +136,18 @@ final class StringBoundTracker {
             // R-NEW-1.1: walk Cast as well as Assign so the
             // bound follows `cast_0 = (char *) call_0` chains.
             if (def instanceof TacInstruction.Assign asg) {
-                Long srcBound = strlenBoundOf(asg.source(), fn, visited);
+                Long srcBound = strlenBoundOf(asg.source(), fn, visited, depth + 1);
                 if (srcBound != UNKNOWN_BOUND) return srcBound;
             } else if (def instanceof TacInstruction.Cast ca) {
-                Long srcBound = strlenBoundOf(ca.source(), fn, visited);
+                Long srcBound = strlenBoundOf(ca.source(), fn, visited, depth + 1);
+                if (srcBound != UNKNOWN_BOUND) return srcBound;
+            } else if (def instanceof TacInstruction.Phi ph) {
+                // R269: a merged pointer takes its value from one of
+                // the incoming edges, so the safe bound is the
+                // smallest one the live edges give. Only the live
+                // edges count: an arm behind a constant branch
+                // condition never runs and carries no value.
+                long srcBound = phiBound(ph, fn, visited, depth, false);
                 if (srcBound != UNKNOWN_BOUND) return srcBound;
             } else if (def instanceof TacInstruction.BinaryOp bo) {
                 // R-NEW-2.1: fold `100 * sizeof(char)` and
@@ -166,7 +187,8 @@ final class StringBoundTracker {
     }
 
     private long wcslenBoundOf(TacOperand op, TacFunction fn,
-                                java.util.Set<String> visited) {
+                                java.util.Set<String> visited, int depth) {
+        if (depth > MAX_WALK_DEPTH) return UNKNOWN_BOUND;
         if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
         if (!visited.add(v.name())) return UNKNOWN_BOUND;
         Long direct = wcslenByName.get(v.name());
@@ -174,10 +196,14 @@ final class StringBoundTracker {
         if (fn != null) {
             TacInstruction def = findAssignDef(fn, v);
             if (def instanceof TacInstruction.Assign asg) {
-                Long srcBound = wcslenBoundOf(asg.source(), fn, visited);
+                Long srcBound = wcslenBoundOf(asg.source(), fn, visited, depth + 1);
                 if (srcBound != UNKNOWN_BOUND) return srcBound;
             } else if (def instanceof TacInstruction.Cast ca) {
-                Long srcBound = wcslenBoundOf(ca.source(), fn, visited);
+                Long srcBound = wcslenBoundOf(ca.source(), fn, visited, depth + 1);
+                if (srcBound != UNKNOWN_BOUND) return srcBound;
+            } else if (def instanceof TacInstruction.Phi ph) {
+                // R269: see the strlen walk above.
+                long srcBound = phiBound(ph, fn, visited, depth, true);
                 if (srcBound != UNKNOWN_BOUND) return srcBound;
             } else if (def instanceof TacInstruction.BinaryOp bo) {
                 Long l = asConstValue(bo.left());
@@ -526,6 +552,41 @@ final class StringBoundTracker {
         return null;
     }
 
+    /**
+     * R269: the bound of a <em>merged</em> pointer.
+     *
+     * <p>The merged value comes from one of the incoming edges, so the
+     * safe bound is the smallest one the live edges give. Only the live
+     * edges count: an arm behind a constant branch condition never runs
+     * and carries no value. When one live edge has no known bound the
+     * merged bound is unknown as well &mdash; the merged pointer could
+     * be an unbounded string.</p>
+     *
+     * <p>The incoming edges are other SSA versions of the same source
+     * variable, so the name-based cycle guard has to be relaxed for
+     * them; the depth limit keeps the walk finite.</p>
+     */
+    private long phiBound(TacInstruction.Phi ph, TacFunction fn,
+                          java.util.Set<String> visited, int depth, boolean wide) {
+        java.util.List<TacInstruction.Phi.Incoming> live =
+                liveness == null ? ph.incoming() : liveness.liveIncoming(ph);
+        if (live.isEmpty()) return UNKNOWN_BOUND;
+        java.util.Set<String> sub = new java.util.HashSet<>(visited);
+        TacOperand.TacVar target = ph.target() instanceof TacOperand.TacVar tv ? tv : null;
+        if (target != null) sub.remove(target.name());
+        long best = UNKNOWN_BOUND;
+        boolean any = false;
+        for (TacInstruction.Phi.Incoming inc : live) {
+            long b = wide
+                    ? wcslenBoundOf(inc.source(), fn, new java.util.HashSet<>(sub), depth + 1)
+                    : strlenBoundOf(inc.source(), fn, new java.util.HashSet<>(sub), depth + 1);
+            if (b == UNKNOWN_BOUND) return UNKNOWN_BOUND;
+            if (!any || b < best) best = b;
+            any = true;
+        }
+        return any ? best : UNKNOWN_BOUND;
+    }
+
     private TacInstruction findAssignDef(TacFunction fn,
                                            TacOperand.TacVar v) {
         if (fn == null || v == null) return null;
@@ -559,6 +620,18 @@ final class StringBoundTracker {
                         && dst.name().equals(v.name())
                         && dst.version() == v.version()) {
                     return bo;
+                }
+                // R269: a merge Phi defines its target like any other
+                // instruction. Without this the bound walk dead-ends at
+                // the merge and reports UNKNOWN, which turns the
+                // Juliet goodG2B variants (whose source pointer is
+                // assigned in one arm of an if/else) into false
+                // positives.
+                if (ins instanceof TacInstruction.Phi ph
+                        && ph.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return ph;
                 }
             }
         }

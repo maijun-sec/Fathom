@@ -74,8 +74,17 @@ import org.fathom.tac.ir.TacOperand;
  */
 public final class SparseConstantPropagation extends SparseDataFlowAnalysis<ConstantLattice.Value> {
 
+    /**
+     * R269: the CFG liveness helper. It answers "which edges can control
+     * flow still take?" &mdash; the same question the Z3 model of a merge
+     * Phi and the checker's cross-block call walk ask, so all three use
+     * one implementation.
+     */
+    private final CfgLiveness liveness;
+
     public SparseConstantPropagation(TacFunction function) {
         super(function, new ConstantLattice());
+        this.liveness = CfgLiveness.of(function);
     }
 
     @Override
@@ -177,43 +186,87 @@ public final class SparseConstantPropagation extends SparseDataFlowAnalysis<Cons
         if (ins instanceof TacInstruction.Cast c) {
             return transferFromAssign(c.source(), facts);
         }
-        // R37.x: Phi handling falls back when Phi insertion is
-        // disabled in the IR layer (it introduces SSA leaks at
-        // if/else merge blocks). When R38+ re-enables Phi nodes,
-        // the meet logic stays in transferFromPhi below
-        // (commented) and can be restored as-is.
+        // R269: fold a merge Phi by joining the values that actually
+        // reach it.
         //
-        // if (ins instanceof TacInstruction.Phi ph) {
-        //     return transferFromPhi(ph, facts);
-        // }
+        // Before R269 the Phi arm returned the lattice's bottom, so
+        // every merged variable was "not a constant" - the value
+        // behind an if/else join was always lost, even when both
+        // arms agreed. With the per-function Phi scope fixed (R269
+        // TAC), the second and later functions of a file carry such
+        // a Phi, so the loss turned into a wave of false positives:
+        // the checker could no longer prove that the arithmetic on
+        // the merged value was in range.
+        if (ins instanceof TacInstruction.Phi ph) {
+            return transferFromPhi(ph, facts);
+        }
         return (ConstantLattice.Value) lattice.bottom();
     }
 
     /**
-     * R37 (disabled): fold Phi nodes by taking the meet of each
-     * incoming source's per-def fact. Kept for reference when R38+
-     * re-enables Phi insertion with proper per-block SSA.
+     * R269: fold a merge Phi by joining the values of the incoming
+     * edges that can actually be taken.
+     *
+     * <p>An incoming edge whose source block is unreachable - because
+     * a branch with a constant condition never goes there - carries
+     * no value. Counting it would merge two different values and
+     * lose the value the live arm leaves behind.</p>
      */
     @SuppressWarnings("unchecked")
     private ConstantLattice.Value transferFromPhi(
             TacInstruction.Phi ph,
             Map<TacOperand.TacVar, ConstantLattice.Value> facts) {
         ConstantLattice.Value result = null;
-        for (TacInstruction.Phi.Incoming inc : ph.incoming()) {
+        boolean anyLive = false;
+        for (TacInstruction.Phi.Incoming inc : liveness.liveIncoming(ph)) {
+            anyLive = true;
+            ConstantLattice.Value v;
             TacOperand src = inc.source();
-            if (!(src instanceof TacOperand.TacVar tv)) {
-                return (ConstantLattice.Value) lattice.bottom();
-            }
-            ConstantLattice.Value v = facts.get(tv);
-            if (v == null) v = (ConstantLattice.Value) lattice.top();
-            if (result == null) {
-                result = v;
+            if (src instanceof TacOperand.TacConst c) {
+                Object raw = c.value();
+                if (raw instanceof Integer || raw instanceof Long
+                        || raw instanceof Short || raw instanceof Byte
+                        || raw instanceof Character) {
+                    v = ConstantLattice.Value.ofConst(raw);
+                } else {
+                    v = (ConstantLattice.Value) lattice.top();
+                }
+            } else if (src instanceof TacOperand.TacVar tv) {
+                ConstantLattice.Value f = facts.get(tv);
+                v = f == null ? (ConstantLattice.Value) lattice.top() : f;
             } else {
-                result = (ConstantLattice.Value) lattice.meet(result, v);
+                v = (ConstantLattice.Value) lattice.top();
             }
+            result = result == null ? v : joinPhiValues(result, v);
         }
-        if (result == null) return (ConstantLattice.Value) lattice.top();
-        return result;
+        if (!anyLive) {
+            // Every incoming edge is unreachable: the merge itself
+            // is unreachable, so nothing is known about its value.
+            return (ConstantLattice.Value) lattice.top();
+        }
+        return result == null
+                ? (ConstantLattice.Value) lattice.top() : result;
+    }
+
+    /**
+     * R269: join two values that reach the same merge.
+     *
+     * <p>One arm being unknown makes the merged value unknown; two
+     * different constants make it over-constrained; the same constant
+     * on every arm keeps the value.</p>
+     */
+    private static ConstantLattice.Value joinPhiValues(
+            ConstantLattice.Value a, ConstantLattice.Value b) {
+        if (a.kind() == ConstantLattice.Kind.TOP
+                || b.kind() == ConstantLattice.Kind.TOP) {
+            return ConstantLattice.TOP;
+        }
+        if (a.kind() == ConstantLattice.Kind.BOTTOM
+                || b.kind() == ConstantLattice.Kind.BOTTOM) {
+            return ConstantLattice.BOTTOM;
+        }
+        if (a.constant().equals(b.constant())) return a;
+        return ConstantLattice.BOTTOM;
     }
 
     private ConstantLattice.Value transferFromAssign(TacOperand src,

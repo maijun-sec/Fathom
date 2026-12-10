@@ -166,6 +166,14 @@ public final class StatementTranslator {
             ctx.emitLimit("if: condition could not be translated; defaulting to true");
             cond = new TacOperand.TacConst(1L, null);
         }
+        // R269: a branch on a file-scope `const` variable is a
+        // branch on a constant. The variable cannot change after
+        // its definition, so the value is known here - and with it
+        // the fact that one of the two arms never runs. A branch
+        // whose condition stays a variable hides that from every
+        // downstream analysis, and the value behind the dead arm
+        // then reaches the merge and destroys it.
+        cond = ctx.constantGlobalCondition(cond);
         String thenLabel  = ctx.newLabel("if_then");
         String elseLabel  = ifs.getElseClause() != null ? ctx.newLabel("if_else") : null;
         String mergeLabel = ctx.newLabel("if_merge");
@@ -253,6 +261,27 @@ public final class StatementTranslator {
         String exitLabel = ctx.newLabel("do_exit");
         ctx.pushLoop(exitLabel, testLabel);
 
+        // R269: the do-while's body is entered by FALLING THROUGH
+        // from the enclosing block - there is no branch to it. The CFG
+        // must record that edge.
+        //
+        // Without it the loop body had no predecessor at all: every
+        // block inside the loop looked unreachable, and the downstream
+        // analyses that reason about reachability (the dead-arm
+        // pruning of the constant propagation, the Z3 model of a merge
+        // Phi, the checker's cross-block "is there a call between the
+        // definition and the use?" walk) concluded that the code they
+        // were supposed to reason about could never run. The visible
+        // effect was a lost true positive: the Juliet CWE-191
+        // `connect_socket` bad case merges a value that comes from a
+        // call inside the loop, and with the loop marked unreachable
+        // the merged variable was pinned to its entry-block value.
+        //
+        // translateWhile / translateFor emit an explicit Goto for the
+        // same reason; the do-while did not, and that was the gap.
+        if (ctx.hasCurrentBlock()) {
+            ctx.emit(new TacInstruction.Goto(bodyLabel));
+        }
         ctx.sealCurrentBlock(bodyLabel);
         translate(ds.getBody());
         if (ctx.hasCurrentBlock()) ctx.emit(new TacInstruction.Goto(testLabel));

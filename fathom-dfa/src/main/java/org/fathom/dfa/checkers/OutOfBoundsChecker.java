@@ -36,6 +36,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.analyze.CheckerContext;
+import org.fathom.dfa.analyze.CfgLiveness;
 
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.Condition;
@@ -68,6 +69,34 @@ import org.fathom.dfa.solver.TacToZ3;
  * </ul>
  */
 public final class OutOfBoundsChecker extends DfaChecker {
+
+    /** R269: the CFG liveness helper per function. A merge Phi only
+     *  offers the values of the incoming edges control flow can
+     *  actually take; a dead arm carries no value, and following it
+     *  makes the def-chain walk conclude "this merged pointer came
+     *  from a call" when the live arm assigned it locally. */
+    private static final Map<TacFunction, CfgLiveness> livenessCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The CFG liveness helper for {@code fn} (computed once per function). */
+    private static CfgLiveness livenessOf(TacFunction fn) {
+        if (fn == null) return null;
+        return livenessCache.computeIfAbsent(fn, CfgLiveness::of);
+    }
+
+    /**
+     * R269: the incoming edges of a merge Phi that control flow can
+     * actually take. Falls back to <em>all</em> incoming edges when
+     * the liveness helper cannot answer (null function), so the walk
+     * stays conservative.
+     */
+    private static java.util.List<TacInstruction.Phi.Incoming> liveIncomingOf(
+            TacFunction fn, TacInstruction.Phi ph) {
+        if (ph == null) return java.util.List.of();
+        CfgLiveness liveness = livenessOf(fn);
+        if (liveness == null) return ph.incoming();
+        return liveness.liveIncoming(ph);
+    }
 
     private final FactKind arrayAccessKind =
             FactKind.builder("ArrayAccess")
@@ -1459,6 +1488,32 @@ public final class OutOfBoundsChecker extends DfaChecker {
             return new PointerInfo(gep.base(), k);
         }
 
+        // R269: a merge Phi takes its pointer value from one of the
+        // incoming edges. Only the live edges count - an arm behind
+        // a constant branch condition never runs and carries no
+        // value. When the live edges do not agree on a single
+        // base/offset the merged pointer is ambiguous and the walk
+        // gives up (the caller then falls back to the size-based
+        // analysis).
+        if (def instanceof TacInstruction.Phi ph) {
+            java.util.List<TacInstruction.Phi.Incoming> live =
+                    liveIncomingOf(fn, ph);
+            if (live.isEmpty()) return null;
+            PointerInfo result = null;
+            for (TacInstruction.Phi.Incoming inc : live) {
+                if (!(inc.source() instanceof TacOperand.TacVar srcVar)) return null;
+                PointerInfo info = resolvePointerChain(fn, srcVar, depth + 1);
+                if (info == null) return null;
+                if (result == null) {
+                    result = info;
+                } else if (!result.base.equals(info.base)
+                        || result.totalOffset != info.totalOffset) {
+                    return null;   // the live edges disagree
+                }
+            }
+            return result;
+        }
+
         // p = p + 100  (BinaryOp(PLUS, p, 100)) → chain through
         // the left operand, add the constant right. The TAC
         // builder lowers `p + n` as BinaryOp(PLUS) rather than
@@ -1833,8 +1888,10 @@ public final class OutOfBoundsChecker extends DfaChecker {
     }
 
     /** Find the single SSA-defining instruction of {@code v}, or
-     *  null if not found. Matches Assign, UnaryOp, BinaryOp, and
-     *  GetElementPtr (all of which produce a TacVar target). */
+     *  null if not found. Matches Assign, UnaryOp, BinaryOp,
+     *  GetElementPtr (all of which produce a TacVar target) and Phi
+     *  (R269: a merge defines its target like any other
+     *  instruction). */
     private static TacInstruction findSingleDef(TacFunction fn, TacOperand.TacVar v) {
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
@@ -1850,6 +1907,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
                     if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
                 } else if (ins instanceof TacInstruction.GetElementPtr) {
                     TacOperand tgt = ((TacInstruction.GetElementPtr) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.Phi) {
+                    TacOperand tgt = ((TacInstruction.Phi) ins).target();
                     if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
                 }
                 if (dst != null
@@ -2114,6 +2174,21 @@ public final class OutOfBoundsChecker extends DfaChecker {
             return defChainReachesCall(gep.base() instanceof TacOperand.TacVar
                     ? (TacOperand.TacVar) gep.base() : null, fn,
                     visited, depth + 1);
+        } else if (def instanceof TacInstruction.Phi ph) {
+            // R269: a merged value comes from one of the incoming
+            // edges, so the chain has to look at every incoming
+            // source - one of them may well be a call result. Only
+            // the incoming edges control flow can actually take
+            // count: an arm behind a constant branch condition never
+            // runs and carries no value.
+            for (TacInstruction.Phi.Incoming inc : liveIncomingOf(fn, ph)) {
+                if (defChainReachesCall(inc.source() instanceof TacOperand.TacVar
+                        ? (TacOperand.TacVar) inc.source() : null, fn,
+                        visited, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
         }
         if (src instanceof TacOperand.TacVar srcv) {
             return defChainReachesCall(srcv, fn, visited, depth + 1);
@@ -2338,6 +2413,20 @@ public final class OutOfBoundsChecker extends DfaChecker {
             if (gep.base() instanceof TacOperand.TacVar gv) {
                 return walkForCallResultBounds(
                         fn, originalIv, gv, visited, depth + 1);
+            }
+            return java.util.List.of();
+        } else if (def instanceof TacInstruction.Phi ph) {
+            // R269: a merged value comes from one of the incoming
+            // edges - look at every incoming source. Only the
+            // incoming edges control flow can actually take count:
+            // an arm behind a constant branch condition never runs
+            // and carries no value.
+            for (TacInstruction.Phi.Incoming inc : liveIncomingOf(fn, ph)) {
+                if (inc.source() instanceof TacOperand.TacVar pv) {
+                    var fromIncoming = walkForCallResultBounds(
+                            fn, originalIv, pv, visited, depth + 1);
+                    if (!fromIncoming.isEmpty()) return fromIncoming;
+                }
             }
             return java.util.List.of();
         }
@@ -2827,6 +2916,16 @@ public final class OutOfBoundsChecker extends DfaChecker {
         } else if (def instanceof TacInstruction.BinaryOp bo) {
             addIndexDefConstraints(bo.left(), fn, varCache, out, visited);
             addIndexDefConstraints(bo.right(), fn, varCache, out, visited);
+        } else if (def instanceof TacInstruction.Phi ph) {
+            // R269: a merge Phi takes its value from one of the
+            // incoming edges, so every incoming source gets its own
+            // definition constraint. Only the incoming edges
+            // control flow can actually take count: an arm behind a
+            // constant branch condition never runs and carries no
+            // value.
+            for (TacInstruction.Phi.Incoming inc : liveIncomingOf(fn, ph)) {
+                addIndexDefConstraints(inc.source(), fn, varCache, out, visited);
+            }
         }
     }
 
@@ -2869,6 +2968,14 @@ public final class OutOfBoundsChecker extends DfaChecker {
                     // Call branch is only consulted
                     // for the new R460-45 walk.
                     TacOperand tgt = ((TacInstruction.Call) ins).target();
+                    if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
+                } else if (ins instanceof TacInstruction.Phi) {
+                    // R269: a merge Phi defines its target like any
+                    // other instruction. Without this the merged
+                    // index had no definition, the definition chain
+                    // stopped there, and the index stayed a free
+                    // bit-vector in the Z3 formula.
+                    TacOperand tgt = ((TacInstruction.Phi) ins).target();
                     if (tgt instanceof TacOperand.TacVar) dst = (TacOperand.TacVar) tgt;
                 }
                 if (dst != null

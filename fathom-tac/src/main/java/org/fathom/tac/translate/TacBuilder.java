@@ -216,6 +216,16 @@ public final class TacBuilder {
             ctx.addDiagnostic("mem2reg: promoted " + promotedTotal + " alloca(s)");
         }
 
+        // R269: a branch on a file-scope constant has one unreachable
+        // arm. Folding the condition into a literal is what lets every
+        // downstream consumer agree on which arm never runs - the merge
+        // block's Phi then keeps only the live arm's value.
+        int foldedBranches = ConstantBranchFolder.fold(ctx.program());
+        if (foldedBranches > 0) {
+            ctx.addDiagnostic("constant branch: folded " + foldedBranches
+                    + " branch(es) on a file-scope constant");
+        }
+
         ctx.addDiagnostic("target: " + config.target());
         ctx.addDiagnostic("build finished: "
                 + ctx.program().functions().size() + " fns, "
