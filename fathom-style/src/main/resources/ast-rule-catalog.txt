@@ -105,6 +105,7 @@ implicit-narrowing	ImplicitNarrowingConversionChecker	expression
 implicit-integral	ImplicitIntegralConversionChecker	expression
 implicit-floating	ImplicitFloatingConversionChecker	expression
 implicit-bool	ImplicitBoolConversionChecker	expression
+implicit-conversion-from-bool	ImplicitConversionFromBoolChecker	expression
 implicit-pointer	ImplicitPointerConversionChecker	expression
 implicit-array-decay	ImplicitArrayToPointerDecayChecker	expression
 static-cast-polymorphic	StaticCastOnPolymorphicChecker	expression
@@ -180,6 +181,7 @@ implicit-copy-assignment	ImplicitCopyAssignmentChecker	class
 explicit-constructor	ExplicitConstructorChecker	class
 base-dtor-not-virtual	BaseDtorNotVirtualChecker	class
 member-initializer-order	MemberInitializerOrderChecker	class
+uninitialized-member	UninitializedMemberChecker	class
 static-member-in-header	StaticMemberInHeaderChecker	class
 new-delete-mismatch	NewDeleteMismatchChecker	class
 new-without-delete	NewWithoutDeleteChecker	class
@@ -200,6 +202,7 @@ array-parameter-size	ArrayParameterSizeChecker	function
 return-value-unused	ReturnValueUnusedChecker	function
 parameter-modified	ParameterModifiedChecker	function
 variadic-args-used	VariadicArgsUsedChecker	function
+noexcept-throw	NoexceptThrowChecker	function
 function-declared-after-use	FunctionDeclaredAfterUseChecker	function
 exit-path-no-return	ExitPathNoReturnChecker	function
 empty-function-body	EmptyFunctionBodyChecker	function
@@ -249,6 +252,7 @@ system-call	SystemCallChecker	library
 atof-call	AtofCallChecker	library
 atoi-family-call	AtoiFamilyCallChecker	library
 strtok-call	StrtokCallChecker	library
+cstring-function-used	CStringFunctionUsedChecker	library
 errno-direct-access	ErrnoDirectAccessChecker	library
 assert-side-effects	AssertSideEffectsChecker	library
 auto-ptr	AutoPtrChecker	library

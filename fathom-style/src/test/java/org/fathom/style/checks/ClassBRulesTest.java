@@ -827,6 +827,86 @@ class ClassBRulesTest {
                 "void f() { try { g(); } catch (MyError& e) { (void)e; } }"));
     }
 
+    // ─────────────────────── member that nothing initializes ───────────────────────
+
+    @Test
+    void uninitializedMember_flagsMemberWithoutAnInitializer() {
+        assertEquals(1, count(new UninitializedMemberChecker(),
+                "struct S { int a; };"));
+    }
+
+    @Test
+    void uninitializedMember_flagsMemberTheConstructorLeavesAlone() {
+        assertEquals(1, count(new UninitializedMemberChecker(),
+                "struct S { int a; int b; S() : a(0) { } };"));
+    }
+
+    @Test
+    void uninitializedMember_flagsPointerMemberWithoutAnInitializer() {
+        assertEquals(1, count(new UninitializedMemberChecker(),
+                "struct S { int *p; };"));
+    }
+
+    @Test
+    void uninitializedMember_flagsReferenceMemberWithoutAnInitializer() {
+        assertEquals(1, count(new UninitializedMemberChecker(),
+                "struct S { int &r; };"));
+    }
+
+    @Test
+    void uninitializedMember_silentOnAMemberWithADefaultInitializer() {
+        assertEquals(0, count(new UninitializedMemberChecker(),
+                "struct S { int a = 0; int b = 0; };"));
+    }
+
+    @Test
+    void uninitializedMember_silentWhenTheConstructorInitializesTheMember() {
+        assertEquals(0, count(new UninitializedMemberChecker(),
+                "struct S { int a; int b; S() : a(0), b(0) { } };"));
+    }
+
+    @Test
+    void uninitializedMember_silentWhenTheConstructorAssignsTheMember() {
+        assertEquals(0, count(new UninitializedMemberChecker(),
+                "struct S { int a; S() { a = 0; } };"));
+    }
+
+    @Test
+    void uninitializedMember_silentOnAMemberOfAClassType() {
+        assertEquals(0, count(new UninitializedMemberChecker(),
+                "struct Inner { int v = 0; }; struct Outer { Inner i; };"));
+    }
+
+    @Test
+    void uninitializedMember_silentOnAStaticMember() {
+        assertEquals(0, count(new UninitializedMemberChecker(),
+                "struct S { static int s; };"));
+    }
+
+    @Test
+    void uninitializedMember_silentOnAConstructorDefinedOutsideTheClass() {
+        assertEquals(0, count(new UninitializedMemberChecker(),
+                "struct S { int a; }; S::S() : a(0) { }"));
+    }
+
+    @Test
+    void uninitializedMember_silentInACTranslationUnit() {
+        IASTTranslationUnit unit = AstParser.parseC("struct S { int a; };");
+        assertEquals(0, count(new UninitializedMemberChecker(), unit),
+                "the clause is about a class object, and a C struct member is "
+                        + "initialized where the object is created");
+    }
+
+    @Test
+    void uninitializedMember_matchesMisraExample() throws IOException {
+        String src = example("15.1.4");
+        List<Finding> findings = run(new UninitializedMemberChecker(), src);
+        assertEquals(2, findings.size(),
+                "the file holds a struct with two members that nothing "
+                        + "initializes :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
     // ─────────────────────────── helpers ───────────────────────────
 
     /**

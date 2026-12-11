@@ -31,6 +31,7 @@ import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamespaceDefinition;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -38,8 +39,9 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "unused-function".
  *
- * <p>Detects: a function with internal linkage - one declared {@code static}
- * - whose name is never used in the translation unit.</p>
+ * <p>Detects: a function with internal linkage - one declared
+ * {@code static} or one in an anonymous namespace - whose name is never
+ * used in the translation unit.</p>
  *
  * <p>Covers MISRA C++:2023 rule 0.2.4 (Advisory): a function with limited
  * visibility should be used at least once.</p>
@@ -50,9 +52,11 @@ import org.fathom.style.ast.StyleContext;
  * translation unit cannot see is therefore decided here: if nothing in this
  * unit names it, nothing in this unit uses it.</p>
  *
- * <p>Only the {@code static} storage class counts as internal linkage. A
- * function in an anonymous namespace has internal linkage as well, but it
- * does not carry the keyword and is left to the dedicated namespace rule.</p>
+ * <p>Two forms count as internal linkage: a function declared
+ * {@code static}, and a function in an anonymous namespace. The second one
+ * carries no keyword, but no other translation unit can name it either, so
+ * the translation unit that declares it is the only place it can be
+ * used.</p>
  */
 public final class UnusedFunctionChecker extends AbstractStyleCheck {
 
@@ -60,7 +64,7 @@ public final class UnusedFunctionChecker extends AbstractStyleCheck {
     private Set<String> usedNames = Set.of();
 
     public UnusedFunctionChecker() {
-        super("unused-function", "static function is never used",
+        super("unused-function", "function with internal linkage is never used",
                 ADVISORY, IASTFunctionDefinition.class);
     }
 
@@ -99,22 +103,40 @@ public final class UnusedFunctionChecker extends AbstractStyleCheck {
         String raw = fn.getDeclarator().getName().getRawSignature();
         if (raw == null || raw.isEmpty()) return;
         if (usedNames.contains(raw)) return;
-        flag(ctx, fn, "static function '" + raw + "' is never used");
+        flag(ctx, fn, "function '" + raw + "' has internal linkage and is "
+                + "never used");
     }
 
     /**
      * Whether a function definition has internal linkage: it is declared
-     * {@code static} and it is not a member function.
+     * {@code static} or it sits in an anonymous namespace, and it is not a
+     * member function.
+     *
+     * <p>The enclosing namespaces are found by walking up the parents. A
+     * namespace definition without a name is an anonymous namespace, and a
+     * function in one has the same limited visibility as a {@code static}
+     * function: no other translation unit can name it.</p>
      */
     private static boolean hasInternalLinkage(IASTFunctionDefinition fn) {
         if (fn.getDeclSpecifier() == null) return false;
-        if (fn.getDeclSpecifier().getStorageClass()
-                != org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier.sc_static) {
-            return false;
-        }
+        boolean staticStorage = fn.getDeclSpecifier().getStorageClass()
+                == org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier.sc_static;
+        boolean anonymousNamespace = false;
         for (IASTNode cur = fn.getParent(); cur != null; cur = cur.getParent()) {
             if (cur instanceof IASTCompositeTypeSpecifier) return false;
+            if (cur instanceof ICPPASTNamespaceDefinition ns
+                    && isAnonymous(ns)) {
+                anonymousNamespace = true;
+            }
         }
-        return true;
+        return staticStorage || anonymousNamespace;
+    }
+
+    /** Whether a namespace definition carries no name. */
+    private static boolean isAnonymous(ICPPASTNamespaceDefinition ns) {
+        IASTName name = ns.getName();
+        if (name == null) return true;
+        String raw = name.getRawSignature();
+        return raw == null || raw.trim().isEmpty();
     }
 }

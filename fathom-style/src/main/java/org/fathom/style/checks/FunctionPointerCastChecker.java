@@ -35,28 +35,40 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "function-pointer-cast".
  *
- * <p>Detects: a cast between function pointer types.</p>
+ * <p>Detects: a cast between a pointer to function and another type.</p>
  *
- * <p>Two function pointer types are compatible only when their signatures
- * match exactly. Casting between them anyway hides a call through a
- * signature the callee does not have, which is how the classic
- * "wrong argument count at run time" defect is written.</p>
+ * <p>Covers MISRA C++:2023 rule 8.2.4 (Required): a cast shall not be
+ * performed between a pointer to function and any other type. A function
+ * pointer and an object pointer are not interchangeable - one of them can
+ * be called and the other one addresses data - so a cast between the two
+ * hides the difference and lets the code go on treating a value as
+ * callable after it has lost the type that made it callable.</p>
+ *
+ * <p>The criterion is that <em>exactly one</em> of the two sides of the
+ * cast is a pointer to function:</p>
+ * <ul>
+ *   <li>both sides are pointers to function: the cast does not cross the
+ *       boundary the clause draws, so the rule stays silent;</li>
+ *   <li>neither side is a pointer to function: the cast is between two
+ *       other kinds of value, and the rule stays silent;</li>
+ *   <li>one side is a pointer to function and the other one is not: that
+ *       is the cast the clause forbids, and the rule reports it.</li>
+ * </ul>
  */
 public final class FunctionPointerCastChecker extends AbstractStyleCheck {
 
     public FunctionPointerCastChecker() {
-        super("function-pointer-cast", "cast between function pointer types",
+        super("function-pointer-cast", "cast between a function pointer and another type",
                 REQUIRED, IASTCastExpression.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (!(node instanceof IASTCastExpression cast)) return;
-        IType from = operandType(cast);
-        IType to = targetType(cast);
-        if (from == null || to == null) return;
-        if (!isFunctionPointer(from) || !isFunctionPointer(to)) return;
-        flag(ctx, cast, "cast between function pointer types");
+        boolean sourceIsFunctionPointer = isFunctionPointer(operandType(cast));
+        boolean targetIsFunctionPointer = isFunctionPointer(targetType(cast));
+        if (sourceIsFunctionPointer == targetIsFunctionPointer) return;
+        flag(ctx, cast, "cast between a function pointer and another type");
     }
 
     private static IType operandType(IASTCastExpression cast) {

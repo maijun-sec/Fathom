@@ -377,12 +377,17 @@ class FunctionRulesTest {
     // ─────────────────────── variadic arguments ───────────────────────
 
     @Test
-    void variadicArgsUsed_flagsCallToAVariadicFunction() {
+    void variadicArgsUsed_flagsTheFeaturesOfTheHeader() {
         String src = """
                 extern void vaf(int n, ...);
-                void f() { vaf(1, 2); }
+                void f() {
+                    va_list ap;
+                    va_start(ap, n);
+                    (void)va_arg(ap, int);
+                    va_end(ap);
+                }
                 """;
-        assertEquals(1, count(new VariadicArgsUsedChecker(), src));
+        assertEquals(4, count(new VariadicArgsUsedChecker(), src));
     }
 
     @Test
@@ -395,24 +400,36 @@ class FunctionRulesTest {
     }
 
     @Test
-    void variadicArgsUsed_flagsTheAddressOfAVariadicFunction() {
+    void variadicArgsUsed_silentOnACallToAVariadicFunction() {
+        String src = """
+                extern void vaf(int n, ...);
+                void f() { vaf(1, 2); }
+                """;
+        assertEquals(0, count(new VariadicArgsUsedChecker(), src),
+                "the clause forbids the features of the header, and a call to a "
+                        + "variadic function uses none of them");
+    }
+
+    @Test
+    void variadicArgsUsed_silentOnTheAddressOfAVariadicFunction() {
         String src = """
                 extern void vaf(int n, ...);
                 void f() { void (*p)(int, ...) = &vaf; (void)p; }
                 """;
-        assertEquals(1, count(new VariadicArgsUsedChecker(), src));
+        assertEquals(0, count(new VariadicArgsUsedChecker(), src),
+                "the address of a variadic function uses none of the features "
+                        + "of the header");
     }
 
     @Test
     void variadicArgsUsed_matchesMisraExample() throws IOException {
         String src = example("21.10.1");
         List<Finding> findings = run(new VariadicArgsUsedChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file uses the stdarg.h macros, and the variadic function it "
-                        + "declares is never called, so no variadic argument list "
-                        + "is used (" + markerCount(src) + " \"Non-compliant\" "
-                        + "markers, one of which is the section header) :: "
-                        + messages(findings));
+        assertEquals(4, findings.size(),
+                "the file uses the type va_list and the three macros "
+                        + "va_start, va_arg and va_end (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the "
+                        + "section header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
@@ -575,11 +592,10 @@ class FunctionRulesTest {
     void unusedFunction_matchesMisraExample() throws IOException {
         String src = example("0.2.4");
         List<Finding> findings = run(new UnusedFunctionChecker(), src);
-        assertEquals(0, findings.size(),
-                "the only static function of the file is called, and the helper "
-                        + "that is never called lives in an anonymous namespace "
-                        + "rather than behind the static keyword, so this rule "
-                        + "has nothing to report (" + markerCount(src) + " "
+        assertEquals(1, findings.size(),
+                "the file holds one helper in an anonymous namespace that is "
+                        + "never called, and an anonymous namespace has internal "
+                        + "linkage like the static keyword (" + markerCount(src) + " "
                         + "\"Non-compliant\" markers, one of which is the section "
                         + "header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
@@ -1113,6 +1129,54 @@ class FunctionRulesTest {
                 "the file holds one exception-unfriendly function that is not "
                         + "declared noexcept (" + markerCount(src) + " \"Non-compliant\" "
                         + "markers, one of which is the section header) :: "
+                        + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
+    }
+
+    // ─────────────────────── noexcept function that throws ───────────────────────
+
+    @Test
+    void noexceptThrow_flagsNoexceptFunctionThatThrows() {
+        assertEquals(1, count(new NoexceptThrowChecker(),
+                "void f() noexcept { throw 1; }"));
+    }
+
+    @Test
+    void noexceptThrow_flagsNoexceptMemberFunctionThatThrows() {
+        assertEquals(1, count(new NoexceptThrowChecker(),
+                "struct S { void f() noexcept { throw 1; } };"));
+    }
+
+    @Test
+    void noexceptThrow_flagsNoexceptFunctionThatThrowsInsideATryBlock() {
+        assertEquals(1, count(new NoexceptThrowChecker(),
+                "void f() noexcept { try { throw 1; } catch (...) { } }"));
+    }
+
+    @Test
+    void noexceptThrow_silentOnNoexceptFunctionThatDoesNotThrow() {
+        assertEquals(0, count(new NoexceptThrowChecker(),
+                "void f() noexcept { g(); }"));
+    }
+
+    @Test
+    void noexceptThrow_silentOnAFunctionWithoutAnExceptionSpecification() {
+        assertEquals(0, count(new NoexceptThrowChecker(),
+                "void f() { throw 1; }"));
+    }
+
+    @Test
+    void noexceptThrow_silentOnNoexceptFalse() {
+        assertEquals(0, count(new NoexceptThrowChecker(),
+                "void f() noexcept(false) { throw 1; }"));
+    }
+
+    @Test
+    void noexceptThrow_matchesMisraExample() throws IOException {
+        String src = example("18.5.1");
+        List<Finding> findings = run(new NoexceptThrowChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one noexcept function that throws :: "
                         + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }

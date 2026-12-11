@@ -396,13 +396,13 @@ class ExpressionRulesTest {
     }
 
     @Test
-    @DisplayName("implicit-array-decay flags an array passed to a call")
+    @DisplayName("implicit-array-decay flags an array that initialises a pointer")
     void implicitArrayDecay_flags() {
         assertEquals(1, count(new ImplicitArrayToPointerDecayChecker(), """
-                void g(int*);
                 void f() {
                     int a[3];
-                    g(a);
+                    int* p = a;
+                    (void)p;
                 }
                 """));
     }
@@ -420,13 +420,13 @@ class ExpressionRulesTest {
     }
 
     @Test
-    @DisplayName("implicit-array-decay flags a char array passed to a call")
+    @DisplayName("implicit-array-decay flags a char array that initialises a pointer")
     void implicitArrayDecay_flagsACharArrayPassedToACall() {
         assertEquals(1, count(new ImplicitArrayToPointerDecayChecker(), """
-                void g(char*);
                 void f() {
                     char s[8];
-                    g(s);
+                    char* p = s;
+                    (void)p;
                 }
                 """));
     }
@@ -447,10 +447,10 @@ class ExpressionRulesTest {
     @DisplayName("implicit-array-decay flags a row of a two dimensional array")
     void implicitArrayDecay_flagsARowOfATwoDimensionalArray() {
         assertEquals(1, count(new ImplicitArrayToPointerDecayChecker(), """
-                void g(int*);
                 void f() {
                     int a[2][3];
-                    g(a[0]);
+                    int* p = a[0];
+                    (void)p;
                 }
                 """));
     }
@@ -1001,25 +1001,25 @@ class ExpressionRulesTest {
     }
 
     @Test
-    @DisplayName("function-pointer-cast flags a cast between function pointers")
+    @DisplayName("function-pointer-cast flags a cast of a function pointer to another type")
     void functionPointerCast_flags() {
         assertEquals(1, count(new FunctionPointerCastChecker(), """
                 void f() {
                     void (*a)(int) = 0;
-                    void (*b)(double) = (void (*)(double))a;
-                    (void)b;
+                    int i = (int)a;
+                    (void)i;
                 }
                 """));
     }
 
     @Test
-    @DisplayName("function-pointer-cast silent when the target is not a function pointer")
+    @DisplayName("function-pointer-cast silent when neither side is a function pointer")
     void functionPointerCast_silent() {
         assertEquals(0, count(new FunctionPointerCastChecker(), """
                 void f() {
-                    void (*a)(int) = 0;
-                    int i = (int)a;
-                    (void)i;
+                    int a = 0;
+                    double d = (double)a;
+                    (void)d;
                 }
                 """));
     }

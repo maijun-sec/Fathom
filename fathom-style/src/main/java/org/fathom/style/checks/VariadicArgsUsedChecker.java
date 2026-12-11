@@ -21,19 +21,15 @@
  */
 package org.fathom.style.checks;
 
-import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
-import org.eclipse.cdt.core.dom.ast.ASTVisitor;
-import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
-import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
-import org.eclipse.cdt.core.dom.ast.IASTExpression;
+import org.eclipse.cdt.core.dom.ast.IASTElaboratedTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
-import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNamedTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
-import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
-import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTProblemStatement;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -41,101 +37,124 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "variadic-args-used".
  *
- * <p>Detects: the use of the variadic argument list of a function - a call
- * that passes arguments to the {@code ...} of a variadic parameter, and a
- * reference to a variadic function that is not a call.</p>
+ * <p>Detects: the use of a feature of the variadic argument header.</p>
  *
- * <p>Covers MISRA C++:2023 rule 21.10.1 (Required): the variadic argument
- * list is not type checked, so the values that reach it have to be read out
- * by hand.</p>
+ * <p>Covers MISRA C++:2023 rule 21.10.1 (Required): the features of
+ * {@code <cstdarg>} shall not be used. The header is the way a C++ program
+ * reaches the C convention of a trailing argument list, and nothing checks
+ * the values that travel through it: the caller and the callee have to
+ * agree on the number of arguments and on their types by hand.</p>
  *
- * <h2>Scope</h2>
+ * <h2>What is reported</h2>
  *
- * <p>Only the functions declared in this translation unit are known to be
- * variadic. A call to a variadic function that comes from an included header
- * is not reported, because the parser does not read the header.</p>
+ * <p>The features of the header by name: a call to {@code va_start},
+ * {@code va_arg}, {@code va_end} or {@code va_copy}, and a use of the type
+ * {@code va_list}.</p>
+ *
+ * <p>What is <em>not</em> reported:</p>
+ * <ul>
+ *   <li>the {@code #include} of the header. The directive itself is not a
+ *       use of a feature, and a finding on it points at the include rather
+ *       than at the code that needs the feature;</li>
+ *   <li>a variadic function. A function that declares a trailing argument
+ *       list is not a use of the header, and reporting every
+ *       {@code printf}-style wrapper in ordinary code would bury the rule
+ *       in false positives.</li>
+ * </ul>
+ *
+ * <p>The names are read from the source rather than from the type system:
+ * the header is not parsed, so a call to one of its macros resolves to
+ * nothing.</p>
+ *
+ * <p>One feature of the header does not survive the parser at all: the use
+ * of {@code va_arg} reads as a functional cast - {@code va_arg(ap, int)} has
+ * the shape of a cast to a type called {@code va_arg} - and the parser, which
+ * does not know that name, keeps the statement as a problem statement. The
+ * rule therefore reads the text of the statements the parser could not
+ * parse, the way the rule for a break with a value does. The text of such a
+ * statement is the text of the statement the parser gave up on, so a use the
+ * parser did read is never reported twice.</p>
  */
 public final class VariadicArgsUsedChecker extends AbstractStyleCheck {
 
-    /** The names of the variadic functions declared in the unit. */
-    private Set<String> variadicNames = Set.of();
+    /** The macros of the variadic argument header. */
+    private static final List<String> VARIADIC_FUNCTIONS = List.of(
+            "va_start", "va_arg", "va_end", "va_copy");
+
+    /** The type of the variadic argument header. */
+    private static final Set<String> VARIADIC_TYPES = Set.of("va_list");
 
     public VariadicArgsUsedChecker() {
-        super("variadic-args-used", "variadic argument list is used",
-                REQUIRED, IASTFunctionCallExpression.class, IASTName.class);
-    }
-
-    @Override
-    public void init(StyleContext ctx) {
-        Set<String> names = new LinkedHashSet<>();
-        ctx.unit().accept(new ASTVisitor() {
-            {
-                shouldVisitDeclarations = true;
-            }
-            @Override
-            public int visit(IASTDeclaration decl) {
-                if (decl instanceof IASTSimpleDeclaration sd) {
-                    for (IASTDeclarator d : sd.getDeclarators()) {
-                        if (!(d instanceof IASTStandardFunctionDeclarator fd)) continue;
-                        if (!fd.takesVarArgs()) continue;
-                        IASTName name = fd.getName();
-                        if (name == null) continue;
-                        String raw = name.getRawSignature();
-                        if (raw != null && !raw.isEmpty()) names.add(raw);
-                    }
-                }
-                return super.visit(decl);
-            }
-        });
-        variadicNames = names;
-    }
-
-    @Override
-    public void finish(StyleContext ctx) {
-        variadicNames = Set.of();
+        super("variadic-args-used", "feature of the variadic argument header is used",
+                REQUIRED, IASTFunctionCallExpression.class, IASTName.class,
+                IASTProblemStatement.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (node instanceof IASTFunctionCallExpression call) {
-            String name = calleeName(call);
-            if (name == null || !variadicNames.contains(name)) return;
-            flag(ctx, call, "call passes arguments to the variadic parameter of '"
-                    + name + "'");
+            String name = LibraryRuleSupport.calleeSimpleName(call);
+            if (!VARIADIC_FUNCTIONS.contains(name)) return;
+            flag(ctx, call, "the variadic argument feature '" + name + "' is used");
             return;
         }
         if (node instanceof IASTName name) {
-            if (!isUse(name)) return;
-            String raw = name.getRawSignature();
-            if (raw == null || !variadicNames.contains(raw)) return;
-            flag(ctx, name, "variadic function '" + raw + "' is used");
+            if (!isTypeUse(name)) return;
+            String spelled = LibraryRuleSupport.simpleName(
+                    LibraryRuleSupport.rawName(name));
+            if (!VARIADIC_TYPES.contains(spelled)) return;
+            flag(ctx, name, "the variadic argument type '" + spelled + "' is used");
+            return;
         }
+        if (node instanceof IASTProblemStatement problem) {
+            // The parser could not read the statement. A use of va_arg reads
+            // as a functional cast, and the parser does not know the name.
+            String text = problem.getRawSignature();
+            for (String feature : VARIADIC_FUNCTIONS) {
+                if (!mentions(text, feature)) continue;
+                flag(ctx, problem, "the variadic argument feature '" + feature + "' is used");
+            }
+        }
+    }
+
+    /**
+     * Whether the text names the given word.
+     *
+     * <p>The word has to stand on its own: a program that names a variable
+     * {@code my_va_arg_t} does not use a feature of the header.</p>
+     */
+    private static boolean mentions(String text, String word) {
+        if (text == null) return false;
+        int from = 0;
+        while (true) {
+            int at = text.indexOf(word, from);
+            if (at < 0) return false;
+            boolean before = at == 0 || !isIdentifierChar(text.charAt(at - 1));
+            int end = at + word.length();
+            boolean after = end >= text.length() || !isIdentifierChar(text.charAt(end));
+            if (before && after) return true;
+            from = at + 1;
+        }
+    }
+
+    /** Whether the character can be part of an identifier. */
+    private static boolean isIdentifierChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
     }
 
     // ─────────────────────────── helpers ───────────────────────────
 
-    /** The plain name a call resolves to, or {@code null}. */
-    private static String calleeName(IASTFunctionCallExpression call) {
-        IASTExpression fnExpr = call.getFunctionNameExpression();
-        if (!(fnExpr instanceof IASTIdExpression id)) return null;
-        IASTName name = id.getName();
-        if (name == null || name.isQualified()) return null;
-        String raw = name.getRawSignature();
-        return (raw == null || raw.isEmpty()) ? null : raw;
-    }
-
     /**
-     * Whether a name is a use of a function rather than its declaration, and
-     * is not the callee of a call - the call form is reported by the call
-     * visit.
+     * Whether a name is a use of a type rather than of a value.
+     *
+     * <p>A type name sits in a type specifier, a value name does not. The
+     * distinction is what keeps the declaration of a variable of the type
+     * {@code va_list} - the declaration names the type - apart from a
+     * variable that happens to be called {@code va_list}.</p>
      */
-    private static boolean isUse(IASTName name) {
+    private static boolean isTypeUse(IASTName name) {
         IASTNode parent = name.getParent();
-        if (!(parent instanceof IASTIdExpression id)) return false;
-        IASTNode grandParent = id.getParent();
-        if (grandParent instanceof IASTFunctionCallExpression call) {
-            return call.getFunctionNameExpression() != id;
-        }
-        return true;
+        return parent instanceof IASTNamedTypeSpecifier
+                || parent instanceof IASTElaboratedTypeSpecifier;
     }
 }

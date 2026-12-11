@@ -167,37 +167,60 @@ class ExpressionRulesCastTest {
     }
 
     @Test
-    @DisplayName("function-pointer-cast flags a cast between two function pointer types")
-    void functionPointerCast_flagsACastBetweenFunctionPointers() {
-        assertEquals(1, count(new FunctionPointerCastChecker(), """
+    @DisplayName("function-pointer-cast silent on a cast between two function pointer types")
+    void functionPointerCast_silentOnACastBetweenFunctionPointers() {
+        assertEquals(0, count(new FunctionPointerCastChecker(), """
                 void f() {
                     void (*a)(int) = 0;
                     void (*b)(double) = (void (*)(double))a;
-                    (void)b;
                 }
-                """));
+                """), "the clause forbids a cast between a pointer to function and "
+                        + "another type; two function pointers are not another type");
     }
 
     @Test
-    @DisplayName("function-pointer-cast flags a cast from a typedefed function pointer")
+    @DisplayName("function-pointer-cast silent on a cast between two function pointers")
     void functionPointerCast_flagsACastFromATypedefedFunctionPointer() {
-        assertEquals(1, count(new FunctionPointerCastChecker(), """
+        assertEquals(0, count(new FunctionPointerCastChecker(), """
                 typedef void (*Callback)(int);
                 void f() {
                     Callback a = 0;
                     void (*b)(double) = (void (*)(double))a;
-                    (void)b;
                 }
                 """));
     }
 
     @Test
-    @DisplayName("function-pointer-cast silent when the source is a pointer to data")
-    void functionPointerCast_silentWhenTheSourceIsADataPointer() {
-        assertEquals(0, count(new FunctionPointerCastChecker(), """
+    @DisplayName("function-pointer-cast flags a cast from a typedefed function pointer to an integer")
+    void functionPointerCast_flagsACastFromATypedefedFunctionPointerToAnInteger() {
+        assertEquals(1, count(new FunctionPointerCastChecker(), """
+                typedef void (*Callback)(int);
+                void f() {
+                    Callback a = 0;
+                    unsigned long n = (unsigned long)a;
+                    (void)n;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("function-pointer-cast flags a cast from a pointer to data to a function pointer")
+    void functionPointerCast_flagsACastFromADataPointerToAFunctionPointer() {
+        assertEquals(1, count(new FunctionPointerCastChecker(), """
                 void f(int* p) {
                     void (*b)(int) = (void (*)(int))p;
-                    (void)b;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("function-pointer-cast flags a cast of a function pointer to another type")
+    void functionPointerCast_flagsACastOfAFunctionPointerToAnotherType() {
+        assertEquals(1, count(new FunctionPointerCastChecker(), """
+                void f() {
+                    void (*a)(int) = 0;
+                    int i = (int)a;
+                    (void)i;
                 }
                 """));
     }

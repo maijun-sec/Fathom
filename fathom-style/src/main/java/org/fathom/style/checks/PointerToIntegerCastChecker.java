@@ -21,9 +21,15 @@
  */
 package org.fathom.style.checks;
 
+import java.util.Locale;
+import java.util.Set;
+
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTTypeId;
 import org.eclipse.cdt.core.dom.ast.IBasicType;
 import org.eclipse.cdt.core.dom.ast.IEnumeration;
 import org.eclipse.cdt.core.dom.ast.IPointerType;
@@ -38,15 +44,74 @@ import org.fathom.style.ast.StyleContext;
  *
  * <p>Detects: a cast from a pointer to an integer type.</p>
  *
- * <p>Turning a pointer into an integer drops the provenance of the value:
- * the compiler can no longer tell that the integer once denoted an address.
- * The reverse direction is reported by the {@code integer-to-pointer-cast}
- * rule.</p>
+ * <p>Covers MISRA C++:2023 rule 8.2.7 (Advisory): a cast should not convert
+ * a pointer type to an integral type. Turning a pointer into an integer
+ * drops the provenance of the value: the compiler can no longer tell that
+ * the integer once denoted an address. The reverse direction is reported
+ * by the {@code integer-to-pointer-cast} rule.</p>
  *
  * <p>An enumerated type counts as an integer type here: the value it holds
  * is the value of the integer type it is built on.</p>
+ *
+ * <h2>How the target type is read</h2>
+ *
+ * <p>The corpus is parsed without an include path, so every type that is
+ * named in a standard header - {@code int32_t}, {@code std::uintptr_t} -
+ * is unresolved: the type of the cast comes back as a problem type and
+ * the type system cannot answer the question. The rule therefore reads the
+ * target by the name the source <em>writes</em>, taken from the
+ * {@link IASTTypeId} of the cast, and falls back to the type system only
+ * for a target the parser could resolve (a built-in type or an
+ * enumeration declared in the translation unit).</p>
+ *
+ * <p>The integral test is strict on purpose. A cast whose target is spelled
+ * as anything but an integer type - a pointer type, a class type, a
+ * floating point type - is not a pointer-to-integer cast, and reporting
+ * every pointer-to-pointer cast would drown the rule in noise.</p>
  */
 public final class PointerToIntegerCastChecker extends AbstractStyleCheck {
+
+    /**
+     * The built-in integer type keywords.
+     *
+     * <p>A type written as a combination of these words - {@code unsigned
+     * long}, {@code long long}, {@code signed char} - is an integer type
+     * too.</p>
+     */
+    private static final Set<String> INTEGER_KEYWORDS = Set.of(
+            "int", "char", "short", "long", "unsigned", "signed");
+
+    /**
+     * The standard integer typedefs that count as an integral type.
+     *
+     * <p>The list is the integer typedefs of the C standard library: the
+     * exact-width, the least-width, the fastest-width and the
+     * pointer-width types of {@code <stdint.h>} (C99 section 7.18, C11
+     * section 7.20), together with {@code size_t}, {@code ssize_t} and
+     * {@code ptrdiff_t} of {@code <stddef.h>} and the C++ character types
+     * {@code char16_t}, {@code char32_t} and {@code wchar_t}.</p>
+     */
+    private static final Set<String> STANDARD_INTEGER_TYPES = Set.of(
+            "int8_t", "int16_t", "int32_t", "int64_t",
+            "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+            "int_least8_t", "int_least16_t", "int_least32_t", "int_least64_t",
+            "uint_least8_t", "uint_least16_t", "uint_least32_t", "uint_least64_t",
+            "int_fast8_t", "int_fast16_t", "int_fast32_t", "int_fast64_t",
+            "uint_fast8_t", "uint_fast16_t", "uint_fast32_t", "uint_fast64_t",
+            "intptr_t", "uintptr_t", "intmax_t", "uintmax_t",
+            "size_t", "ssize_t", "ptrdiff_t",
+            "char16_t", "char32_t", "wchar_t");
+
+    /**
+     * The integer types that exist to hold a pointer.
+     *
+     * <p>{@code uintptr_t} and {@code intptr_t} are the integer types the
+     * standard library defines for the very purpose of holding the value
+     * of a pointer, so a pointer cast to one of them is the portable way of
+     * doing it and is not reported.</p>
+     */
+    private static final Set<String> POINTER_SIZED_TYPES = Set.of(
+            "uintptr_t", "intptr_t");
 
     public PointerToIntegerCastChecker() {
         super("pointer-to-integer-cast", "pointer cast to an integer type",
@@ -56,10 +121,8 @@ public final class PointerToIntegerCastChecker extends AbstractStyleCheck {
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (!(node instanceof IASTCastExpression cast)) return;
-        IType from = operandType(cast);
-        IType to = targetType(cast);
-        if (from == null || to == null) return;
-        if (!isPointer(from) || !isIntegral(to)) return;
+        if (!isPointer(operandType(cast))) return;
+        if (!isIntegralTarget(cast)) return;
         flag(ctx, cast, "pointer cast to an integer type");
     }
 
@@ -86,7 +149,30 @@ public final class PointerToIntegerCastChecker extends AbstractStyleCheck {
     }
 
     /**
-     * Whether the type holds an integer value.
+     * Whether the target of the cast is an integer type.
+     *
+     * <p>A target the parser could resolve is judged by the type system: a
+     * basic type is judged by the kind it carries, an enumeration by the
+     * integer type it is built on. A target the parser could not resolve is
+     * judged by the name the source spells.</p>
+     */
+    private static boolean isIntegralTarget(IASTCastExpression cast) {
+        String spelled = spelledTarget(cast);
+        IType target = targetType(cast);
+        boolean integral;
+        if (target instanceof IEnumeration) {
+            integral = true;
+        } else if (target instanceof IBasicType basic) {
+            integral = isIntegralBasic(basic);
+        } else {
+            integral = isIntegralSpelling(spelled);
+        }
+        if (!integral) return false;
+        return spelled == null || !POINTER_SIZED_TYPES.contains(spelled);
+    }
+
+    /**
+     * Whether a basic type holds an integer value.
      *
      * <p>The kind of a basic type does not carry the width or the signedness:
      * an {@code int}, a {@code short}, a {@code long} and an
@@ -94,14 +180,9 @@ public final class PointerToIntegerCastChecker extends AbstractStyleCheck {
      * width and the signedness in its own properties, so a type is judged
      * by the value it holds and not by the name of its kind: an integer type
      * of any width and any signedness holds an integer value, a character
-     * type holds one as well, and an enumerated type holds the value of the
-     * integer type it is built on.</p>
+     * type holds one as well.</p>
      */
-    private static boolean isIntegral(IType type) {
-        IType resolved = resolve(type);
-        if (resolved instanceof IEnumeration) return true;
-        IBasicType basic = basicOf(resolved);
-        if (basic == null) return false;
+    private static boolean isIntegralBasic(IBasicType basic) {
         IBasicType.Kind kind = basic.getKind();
         if (kind == IBasicType.Kind.eBoolean
                 || kind == IBasicType.Kind.eVoid
@@ -122,10 +203,68 @@ public final class PointerToIntegerCastChecker extends AbstractStyleCheck {
                 || kind == IBasicType.Kind.eDecimal128;
     }
 
-    /** The basic type behind a type, with the typedefs stripped off. */
-    private static IBasicType basicOf(IType type) {
-        IType resolved = resolve(type);
-        return resolved instanceof IBasicType basic ? basic : null;
+    /**
+     * The name the cast writes its target type with.
+     *
+     * <p>The name is taken from the type specifier of the cast's
+     * {@link IASTTypeId}, with a namespace qualifier stripped: a cast to
+     * {@code std::uintptr_t} is written down as {@code uintptr_t}. A target
+     * that is spelled as a pointer has no name of its own and yields
+     * {@code null}, because a pointer is not an integer type.</p>
+     */
+    private static String spelledTarget(IASTCastExpression cast) {
+        IASTTypeId typeId = cast.getTypeId();
+        if (typeId == null) return null;
+        IASTDeclarator declarator = typeId.getAbstractDeclarator();
+        if (declarator != null && declarator.getPointerOperators().length > 0) {
+            return null;
+        }
+        IASTDeclSpecifier specifier = typeId.getDeclSpecifier();
+        if (specifier == null) return null;
+        String spelled = withoutQualifiers(LibraryRuleSupport.declSpecName(specifier));
+        if (spelled == null || spelled.isEmpty()) return null;
+        return LibraryRuleSupport.simpleName(spelled);
+    }
+
+    /**
+     * The written type name without its qualifiers.
+     *
+     * <p>{@code const}, {@code volatile} and {@code constexpr} say how the
+     * value is used, not what it holds, so they are dropped before the name
+     * is compared with the list of integer types.</p>
+     */
+    private static String withoutQualifiers(String spelled) {
+        if (spelled == null) return null;
+        StringBuilder sb = new StringBuilder();
+        for (String word : spelled.split("\\s+")) {
+            if (word.isEmpty()) continue;
+            String lower = word.toLowerCase(Locale.ROOT);
+            if (lower.equals("const") || lower.equals("volatile")
+                    || lower.equals("constexpr")) {
+                continue;
+            }
+            sb.append(word).append(' ');
+        }
+        return sb.toString().trim();
+    }
+
+    /**
+     * Whether a written type name names an integer type.
+     *
+     * <p>A name is an integer type when it is one of the standard integer
+     * typedefs, or when it is written as one of the built-in integer
+     * keywords or a combination of them.</p>
+     */
+    private static boolean isIntegralSpelling(String spelled) {
+        if (spelled == null || spelled.isEmpty()) return false;
+        if (STANDARD_INTEGER_TYPES.contains(spelled)) return true;
+        String[] words = spelled.toLowerCase(Locale.ROOT).split("\\s+");
+        if (words.length == 0) return false;
+        for (String word : words) {
+            if (word.isEmpty()) continue;
+            if (!INTEGER_KEYWORDS.contains(word)) return false;
+        }
+        return true;
     }
 
     /** Strip typedefs so the underlying type can be classified. */
