@@ -702,6 +702,16 @@ public final class ExpressionTranslator {
             return dst;
         }
         if (lhs instanceof IASTFieldReference fr) {
+            // R276: the field may sit inside another field, or inside an
+            // array element.  The chain writer rebuilds the aggregate
+            // from the leaf outwards and puts the result back where it
+            // came from; the legacy lowering below only knew the two
+            // shapes whose owner is a plain variable or a pointer, and
+            // for everything else it produced a value nobody ever read
+            // again - the write was simply lost.
+            if (writeThroughFieldChain(fr, r)) {
+                return r;
+            }
             TacOperand owner = translate(fr.getFieldOwner());
             String field = fr.getFieldName() == null ? "?" : fr.getFieldName().getRawSignature();
             TacType ownerType = owner.type();
@@ -789,6 +799,178 @@ public final class ExpressionTranslator {
         TacOperand.TacVar tmp = ctx.freshVersion("assign", type);
         ctx.emit(new TacInstruction.Assign(tmp, r));
         return tmp;
+    }
+
+    /**
+     * R276: write {@code value} into the field the reference chain names
+     * and put the rebuilt aggregate back where it came from.
+     *
+     * <p>The chain is walked from the root inwards, so every level of the
+     * aggregate is extracted first; the write then rebuilds the levels
+     * from the leaf outwards.  Three shapes are covered:</p>
+     * <ul>
+     *   <li>the field of a plain variable - the variable is re-versioned,
+     *       so the reads that follow see the write;</li>
+     *   <li>the field of a struct behind a pointer - the rebuilt
+     *       aggregate is stored back through the pointer;</li>
+     *   <li>the field of an array element - the rebuilt aggregate is
+     *       stored back into the element.</li>
+     * </ul>
+     *
+     * <p>Before R276 only the first two shapes were lowered, and only
+     * when the field sat directly under the variable: a write to
+     * {@code o.in.text} or to {@code boxes[0].text} produced an aggregate
+     * that nothing ever read again, so the write was gone.</p>
+     *
+     * @return true when the write was lowered, false when the shape is
+     *         not one this method knows and the caller has to fall back.
+     */
+    private boolean writeThroughFieldChain(IASTFieldReference leaf, TacOperand value) {
+        // The chain of field references, outermost first.
+        List<IASTFieldReference> refs = new ArrayList<>();
+        IASTExpression root = leaf;
+        while (root instanceof IASTFieldReference fr) {
+            refs.add(fr);
+            root = fr.getFieldOwner();
+        }
+        java.util.Collections.reverse(refs);
+        int n = refs.size();
+        if (n == 0) return false;
+
+        // The deepest step that reaches its field through a pointer.
+        int derefDepth = -1;
+        for (int i = 0; i < n; i++) {
+            if (refs.get(i).isPointerDereference()) derefDepth = i;
+        }
+
+        // The root: the value the first step selects from, and the way
+        // to write the rebuilt aggregate back.
+        TacOperand rootValue;
+        TacType rootType;
+        String rootId = null;
+        TacOperand rootAddress = null;
+        if (root instanceof IASTIdExpression id) {
+            rootValue = translate(id);
+            rootType = rootValue.type();
+            rootId = id.getName().getRawSignature();
+        } else if (root instanceof IASTArraySubscriptExpression ar) {
+            // The element lives in memory: load it, and remember the
+            // address so the rebuilt aggregate can be stored back.
+            TacOperand base = translate(ar.getArrayExpression());
+            TacOperand index = translate(ar.getSubscriptExpression());
+            TacOperand.TacVar addr = ctx.gep(base, List.of(index), TacType.UNKNOWN);
+            rootValue = ctx.load(addr, typeMapper.fromCDTType(ar.getExpressionType()));
+            rootType = rootValue.type();
+            rootAddress = addr;
+        } else {
+            return false;
+        }
+
+        // One entry per level: the aggregate the level selects from, the
+        // ordinal of the field inside it, and the pointer the level has
+        // to be written back through (null when it is not a dereference).
+        TacOperand[] aggAt = new TacOperand[n];
+        TacType[] aggTypeAt = new TacType[n];
+        int[] ordAt = new int[n];
+        TacOperand[] storePtrAt = new TacOperand[n];
+
+        TacOperand current = rootValue;
+        for (int i = 0; i < n; i++) {
+            IASTFieldReference fr = refs.get(i);
+            String field = fr.getFieldName() == null ? "?" : fr.getFieldName().getRawSignature();
+
+            TacOperand agg;
+            TacType aggType;
+            TacOperand storePtr = null;
+            if (fr.isPointerDereference()) {
+                // `->` means "dereference the pointer, then take the field".
+                TacType pointee = (current.type() instanceof TacType.Pointer p)
+                        ? p.pointee() : TacType.UNKNOWN;
+                agg = ctx.load(current, pointee);
+                aggType = pointee;
+                storePtr = current;
+            } else {
+                agg = current;
+                aggType = current.type() == null ? TacType.UNKNOWN : current.type();
+            }
+
+            // R607: the real ordinal instead of the legacy hard-coded 0.
+            // R235: a member whose position the layout does not know gets
+            // a synthetic ordinal of its own instead of the ordinal 0 that
+            // every unresolved member shared.
+            int index = typeMapper.resolvedFieldOrdinal(aggType, field);
+            if (index < 0) {
+                index = 0;
+                ctx.emitLimit("field " + field + ": ordinal unresolved, using 0");
+            } else if (FieldOrdinals.isSynthetic(index)) {
+                ctx.emitLimit("field " + field + ": ordinal unresolved, using synthetic "
+                        + index);
+            } else {
+                ctx.emitComment("field " + field + ": ordinal " + index);
+            }
+
+            aggAt[i] = agg;
+            aggTypeAt[i] = aggType;
+            ordAt[i] = index;
+            storePtrAt[i] = storePtr;
+
+            if (i < n - 1) {
+                // The value of this field is the aggregate the next
+                // level selects from.
+                TacType fieldType = typeMapper.fromCDTType(fr.getExpressionType());
+                TacOperand.TacVar val = ctx.freshVersion("field", fieldType);
+                ctx.emit(new TacInstruction.ExtractValue(val, agg, List.of(index)));
+                current = val;
+            }
+        }
+
+        // Rebuild the levels from the leaf outwards.
+        TacOperand cur = value;
+        if (derefDepth >= 0) {
+            // The write goes through a pointer: the rebuilt aggregate is
+            // stored back through it, and the levels above the pointer
+            // do not change.
+            for (int i = n - 1; i >= derefDepth; i--) {
+                TacOperand.TacVar rebuilt = ctx.freshVersion(
+                        "field_assign_" + fieldNameOf(refs.get(i)), aggTypeAt[i]);
+                ctx.emit(new TacInstruction.InsertValue(
+                        rebuilt, aggAt[i], cur, List.of(ordAt[i])));
+                cur = rebuilt;
+                if (i == derefDepth) {
+                    ctx.store(storePtrAt[i], rebuilt);
+                }
+            }
+            return true;
+        }
+
+        for (int i = n - 1; i >= 1; i--) {
+            TacOperand.TacVar rebuilt = ctx.freshVersion(
+                    "field_assign_" + fieldNameOf(refs.get(i)), aggTypeAt[i]);
+            ctx.emit(new TacInstruction.InsertValue(
+                    rebuilt, aggAt[i], cur, List.of(ordAt[i])));
+            cur = rebuilt;
+        }
+
+        // The root level.
+        if (rootId != null) {
+            // Re-version the variable so the reads that follow observe
+            // the write.
+            TacOperand.TacVar newRoot = ctx.freshVersion(rootId, rootType);
+            ctx.emit(new TacInstruction.InsertValue(
+                    newRoot, aggAt[0], cur, List.of(ordAt[0])));
+        } else {
+            TacOperand.TacVar rebuilt = ctx.freshVersion(
+                    "field_assign_" + fieldNameOf(refs.get(0)), rootType);
+            ctx.emit(new TacInstruction.InsertValue(
+                    rebuilt, aggAt[0], cur, List.of(ordAt[0])));
+            ctx.store(rootAddress, rebuilt);
+        }
+        return true;
+    }
+
+    /** The source-level name of the field a reference selects. */
+    private static String fieldNameOf(IASTFieldReference fr) {
+        return fr.getFieldName() == null ? "?" : fr.getFieldName().getRawSignature();
     }
 
     private TacOperand translateCompoundAssign(IASTBinaryExpression bin,

@@ -206,7 +206,28 @@ public sealed interface TacType extends java.io.Serializable
         @Override public String toString() {
             // R180: depth cap. Same as Pointer/Struct.
             if (toStringEnter()) return "arr[...]";
-            try { return element + "[" + length + "]"; }
+            try {
+                // R276: a multi-dimensional array is printed in C order,
+                // outermost dimension first: `char slot[4][64]` reads as
+                // `char[4][64]`.  The nested form would print the inner
+                // dimension first, which reads like the wrong type.
+                if (element instanceof Array) {
+                    StringBuilder sb = new StringBuilder();
+                    TacType base = element;
+                    java.util.List<Long> dims = new java.util.ArrayList<>();
+                    dims.add(length);
+                    while (base instanceof Array a) {
+                        dims.add(a.length());
+                        base = a.element();
+                    }
+                    sb.append(base);
+                    for (long d : dims) {
+                        sb.append('[').append(d).append(']');
+                    }
+                    return sb.toString();
+                }
+                return element + "[" + length + "]";
+            }
             finally { toStringExit(); }
         }
         @Override public boolean equals(Object o) {

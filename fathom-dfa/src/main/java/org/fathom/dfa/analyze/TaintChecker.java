@@ -430,6 +430,58 @@ public class TaintChecker extends TaintedChecker {
      *  its own analysis). */
     private final Map<TacFunction, java.util.Set<TacInstruction.Call>> exposedCallsByFunction = new java.util.LinkedHashMap<>();
 
+    /**
+     * R276: the call sites of every function, keyed by the name the
+     * caller writes at the call site.
+     *
+     * <p>An indirect call through a helper is only visible from the
+     * caller: the callee receives the function pointer as a formal
+     * parameter and cannot see what it names.  To find out what the
+     * pointer names, the callee's call sites have to be read from the
+     * caller's side - and that means knowing who calls whom, which is
+     * what this map holds.</p>
+     */
+    private final Map<String, java.util.List<CallSite>> callSitesByCallee =
+            new java.util.LinkedHashMap<>();
+
+    /**
+     * R276: the indirect calls of every function, keyed by the name of
+     * the function that makes them.
+     *
+     * <p>An entry says: the call goes through the function pointer
+     * that arrives as formal parameter {@code funcPtrParamIdx}, and the
+     * value that arrives as formal parameter {@code valueParamIdx} is
+     * passed to it at position {@code valuePos}.</p>
+     */
+    private final Map<String, java.util.List<IndirectCall>> indirectCallsByFunction =
+            new java.util.LinkedHashMap<>();
+
+    /** R276: one call site: the function that makes the call and the
+     *  call instruction itself. */
+    private static final class CallSite {
+        final TacFunction caller;
+        final TacInstruction.Call call;
+        CallSite(TacFunction caller, TacInstruction.Call call) {
+            this.caller = caller;
+            this.call = call;
+        }
+    }
+
+    /** R276: one indirect call through a function pointer parameter. */
+    private static final class IndirectCall {
+        /** The formal parameter the function pointer arrives as. */
+        final int funcPtrParamIdx;
+        /** The formal parameter whose value is passed on. */
+        final int valueParamIdx;
+        /** The position the value takes in the indirect call. */
+        final int valuePos;
+        IndirectCall(int funcPtrParamIdx, int valueParamIdx, int valuePos) {
+            this.funcPtrParamIdx = funcPtrParamIdx;
+            this.valueParamIdx = valueParamIdx;
+            this.valuePos = valuePos;
+        }
+    }
+
     /** The callee's contribution to the caller's taint set.
      *  {@code paramIdx == -1} means "the return value is tainted iff the same
      *  formal-parameter index is tainted". For an identity wrapper, param0's
@@ -445,6 +497,15 @@ public class TaintChecker extends TaintedChecker {
         }
         @Override public String toString() {
             return "SinkExposure(param=" + paramIdx + ", sink=" + sinkName + ")";
+        }
+        @Override public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof SinkExposure other)) return false;
+            return paramIdx == other.paramIdx
+                    && java.util.Objects.equals(sinkName, other.sinkName);
+        }
+        @Override public int hashCode() {
+            return java.util.Objects.hash(paramIdx, sinkName);
         }
     }
 
@@ -639,6 +700,10 @@ public class TaintChecker extends TaintedChecker {
                 taintedByTacFunction.clear();
                 r91Propagated.clear();
                 emittedFindingsFingerprint.clear();
+                // R276: the call-site index and the recorded indirect
+                // calls belong to this run only.
+                callSitesByCallee.clear();
+                indirectCallsByFunction.clear();
                 // R422: clear static global var taint state.
                 globalVarTaint.clear();
                 knownGlobalVarNames.clear();
@@ -753,6 +818,27 @@ public class TaintChecker extends TaintedChecker {
                                 // the relaxed detector only when the strict
                                 // one rejects the function.
                                 detectDataMutatingWrapper(fn);
+                            }
+                        }
+                    }
+                    // R276: index the call sites by the name the caller
+                    // writes at them.  An indirect call through a helper
+                    // can only be resolved from the caller's side: the
+                    // callee holds the function pointer as a formal
+                    // parameter and cannot see what it names, so the
+                    // name has to be read where the pointer is passed.
+                    for (var id : ctx.store().allFunctionIds()) {
+                        var fn = ctx.store().function(id).orElse(null);
+                        if (fn == null) continue;
+                        for (TacBasicBlock b : fn.blocks()) {
+                            for (TacInstruction ins : b.instructions()) {
+                                if (!(ins instanceof TacInstruction.Call cc)) continue;
+                                String callee = calleeOperandName(cc.function());
+                                if (callee == null) continue;
+                                callSitesByCallee
+                                        .computeIfAbsent(callee,
+                                                k -> new java.util.ArrayList<>())
+                                        .add(new CallSite(fn, cc));
                             }
                         }
                     }
@@ -1026,6 +1112,12 @@ public class TaintChecker extends TaintedChecker {
     @Override
     public void initFunction(DfaFunctionState fs) {
         TacFunction fn = fs.function();
+        // R276: record the calls this function makes through a function
+        // pointer that arrived as a formal parameter.  The function
+        // itself cannot see what the pointer names - only the caller
+        // can - so the shape is recorded here and resolved from the
+        // caller's side in the post-pass.
+        recordIndirectCalls(fn);
         // R29: reset currentContext. The full R29 has the engine dispatch
         // by instance (each function runs k times); here we treat it as
         // EMPTY for now; AnalysisEngine.runFunctionInstance will push
@@ -1043,6 +1135,33 @@ public class TaintChecker extends TaintedChecker {
         // "strict" mode reads it to suppress
         // cross-domain flows.
         Map<String, TaintDomain> taintedDomain = new java.util.HashMap<>();
+        // R275: the taint of a value that lives at a *path* - an
+        // array element - does not hang on the variable that holds
+        // the path, so it needs a side table: the root variable's
+        // SSA name -> the set of index paths whose element is
+        // tainted.  The key of an element is the SSA name of the
+        // index operand, so `arr[0]` reached through two different
+        // GEPs shares the key while `arr[1]` does not.
+        //
+        // R276: the key is the WHOLE index path, not just the first
+        // index: `slot[1][0]` is the element `1|0` of `slot`, while
+        // `slot[1][1]` is `1|1`.  Before R276 the two shared the key
+        // `1`, so a two-dimensional array could not tell its
+        // elements apart.
+        //
+        // The value says what the element HOLDS: either tainted data
+        // as a whole (`whole`) or an aggregate whose fields carry the
+        // taint (`fields`).  The second shape is what keeps the other
+        // field of the same struct element clean.
+        java.util.Map<String, java.util.Map<String, ElementTaint>> taintedElementByBase =
+                new java.util.LinkedHashMap<>();
+        // R276: the taint of a value that lives in a FIELD of an
+        // aggregate does not hang on the aggregate either: the
+        // aggregate's SSA name -> the fields that carry the taint.
+        // The aggregate itself stays clean, so the other field of the
+        // same struct is not dragged into the finding.
+        java.util.Map<String, FieldTaint> taintedFieldByAggregate =
+                new java.util.LinkedHashMap<>();
         // R24: detect "passthrough" wrappers — function bodies that are a
         // single call to one other function, with all call arguments
         // resolving through Assign/Cast to same-order formal parameters.
@@ -1296,6 +1415,31 @@ public class TaintChecker extends TaintedChecker {
             }
         }
 
+        // R276: the producer map for the element paths.  It carries the
+        // loads as well, because a two-dimensional element is a GEP of
+        // a load of a GEP - and the load is the step that joins the
+        // two paths into one.  The general producer map above is left
+        // alone: the rules that use it walk the chain for other
+        // reasons and must not see the loads.
+        java.util.Map<String, TacInstruction> elementProducerByName =
+                new java.util.LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar target = null;
+                if (ins instanceof TacInstruction.GetElementPtr g) {
+                    // The GEP's target is already a TacVar.
+                    target = g.target();
+                } else if (ins instanceof TacInstruction.Load ld) {
+                    if (ld.target() instanceof TacOperand.TacVar tv) target = tv;
+                } else if (ins instanceof TacInstruction.Cast c2) {
+                    if (c2.target() instanceof TacOperand.TacVar tv2) target = tv2;
+                }
+                if (target != null) {
+                    elementProducerByName.put(target.toString(), ins);
+                }
+            }
+        }
+
         // R395b (2026-08-08): C++ reference taint propagation.
         // When a Call's callee contains a source call and the
         // caller's local is passed (by value or by reference)
@@ -1406,6 +1550,21 @@ public class TaintChecker extends TaintedChecker {
                                 // domain (recv -> STRING,
                                 // strtol -> NUMERIC, etc.).
                                 mergeDomain(taintedDomain, base, classifySourceDomain(calleeName));
+                            }
+                            // R276: the source writes attacker data into
+                            // the place its argument names.  When that
+                            // place is an element of an array, the
+                            // element carries the taint - and only that
+                            // element, so the other elements of the
+                            // same array stay clean.  Without this the
+                            // two-dimensional shape (`read(0,
+                            // slot[1], 64)`) had no way to say that
+                            // the row the source filled is the row the
+                            // sink reads.
+                            ElementPath srcPath =
+                                    elementPathOf(arg, elementProducerByName);
+                            if (srcPath != null) {
+                                elementTaintEntry(srcPath, taintedElementByBase).whole = true;
                             }
                             // R126: alias-based taint propagation.
                             // The TAC builder lowers C's
@@ -1701,8 +1860,6 @@ public class TaintChecker extends TaintedChecker {
         // tainted.  The key of an element is the SSA name of the
         // index operand, so `arr[0]` reached through two different
         // GEPs shares the key while `arr[1]` does not.
-        java.util.Map<String, java.util.Set<String>> taintedElementByBase =
-                new java.util.LinkedHashMap<>();
         boolean changed = true;
         int iter = 0;
         // (Per-round debug print removed; live tracing lives in
@@ -1741,21 +1898,39 @@ public class TaintChecker extends TaintedChecker {
                         // written with a tainted value.  The store
                         // and the load go through two different GEPs,
                         // so the taint has to sit on the element
-                        // (base, index), not on the GEP result.
+                        // (root, path), not on the GEP result.
+                        //
+                        // R276: the element is named by the WHOLE
+                        // index path, so `slot[1][0]` and `slot[1][1]`
+                        // are two different elements.
+                        //
+                        // When the element holds an aggregate, the
+                        // fields of that aggregate carry the taint
+                        // and the element is not tainted as a whole -
+                        // otherwise the other field of the same
+                        // element would be dragged into the finding.
                         if (ld.target() instanceof TacOperand.TacVar ldDst2
-                                && ld.address() instanceof TacOperand.TacVar addr2
                                 && !tainted.contains(ldDst2.toString())) {
-                            TacInstruction.GetElementPtr gep2 =
-                                    gepProducerOf(producerByName, addr2.toString());
-                            if (gep2 != null
-                                    && gep2.base() instanceof TacOperand.TacVar baseVar2
-                                    && !gep2.indices().isEmpty()) {
-                                java.util.Set<String> elems =
-                                        taintedElementByBase.get(baseVar2.toString());
-                                if (elems != null
-                                        && elems.contains(gep2.indices().get(0).toString())) {
+                            ElementPath p2 =
+                                    elementPathOf(ld.address(), elementProducerByName);
+                            ElementTaint et = p2 == null ? null
+                                    : taintedElementByBase
+                                            .getOrDefault(p2.root(),
+                                                    java.util.Map.of())
+                                            .get(p2.key());
+                            if (et != null) {
+                                if (et.whole) {
                                     tainted.add(ldDst2.toString());
                                     changed = true;
+                                } else {
+                                    FieldTaint prev =
+                                            taintedFieldByAggregate.get(ldDst2.toString());
+                                    if (!et.fields.sameAs(prev)) {
+                                        taintedFieldByAggregate.put(
+                                                ldDst2.toString(),
+                                                copyFieldTaint(et.fields));
+                                        changed = true;
+                                    }
                                 }
                             }
                         }
@@ -1765,27 +1940,54 @@ public class TaintChecker extends TaintedChecker {
                         // to.  `arr[0] = buf` lowers to
                         // `*(gep_0) = buf_0`; the element is read
                         // back through a second GEP, so the taint
-                        // goes on the element (base, index).
+                        // goes on the element (root, path).
                         //
                         // The array itself stays clean: the other
                         // elements share it, and tainting it would
                         // report `arr[1]` as well.
-                        if (st.value() instanceof TacOperand.TacVar sv
-                                && tainted.contains(sv.toString())
-                                && st.address() instanceof TacOperand.TacVar av) {
-                            TacInstruction.GetElementPtr gep =
-                                    gepProducerOf(producerByName, av.toString());
-                            if (gep != null
-                                    && gep.base() instanceof TacOperand.TacVar baseVar
-                                    && !gep.indices().isEmpty()) {
-                                java.util.Set<String> elems =
-                                        taintedElementByBase.computeIfAbsent(
-                                                baseVar.toString(),
-                                                k -> new java.util.LinkedHashSet<>());
-                                if (elems.add(gep.indices().get(0).toString())) {
-                                    changed = true;
+                        if (st.address() instanceof TacOperand.TacVar av) {
+                            ElementPath p =
+                                    elementPathOf(st.address(), elementProducerByName);
+                            if (p != null) {
+                                FieldTaint valueFields =
+                                        st.value() instanceof TacOperand.TacVar vs
+                                                ? taintedFieldByAggregate.get(vs.toString())
+                                                : null;
+                                boolean valueWhole =
+                                        st.value() instanceof TacOperand.TacVar vs2
+                                                && tainted.contains(vs2.toString());
+                                boolean valueFieldsDirty = valueFields != null
+                                        && (valueFields.allTainted
+                                            || !valueFields.tainted.isEmpty());
+                                if (valueFieldsDirty || valueWhole) {
+                                    ElementTaint entry =
+                                            elementTaintEntry(p, taintedElementByBase);
+                                    if (valueFieldsDirty) {
+                                        // The element holds an
+                                        // aggregate: the fields that
+                                        // carry the taint are the
+                                        // fields of the aggregate.
+                                        if (!entry.fields.sameAs(valueFields)
+                                                || entry.whole) {
+                                            entry.fields.tainted.clear();
+                                            entry.fields.tainted.addAll(
+                                                    valueFields.tainted);
+                                            entry.fields.clean.clear();
+                                            entry.fields.clean.addAll(
+                                                    valueFields.clean);
+                                            entry.fields.allTainted =
+                                                    valueFields.allTainted;
+                                            entry.whole = false;
+                                            changed = true;
+                                        }
+                                    } else if (!entry.whole) {
+                                        entry.whole = true;
+                                        changed = true;
+                                    }
                                 }
-                            } else if (!tainted.contains(av.toString())) {
+                            } else if (st.value() instanceof TacOperand.TacVar sv3
+                                    && tainted.contains(sv3.toString())
+                                    && !tainted.contains(av.toString())) {
                                 // A plain pointer: the pointer
                                 // designates the tainted location
                                 // itself, so the read back through
@@ -1796,10 +1998,17 @@ public class TaintChecker extends TaintedChecker {
                         }
                     } else if (ins instanceof TacInstruction.ExtractValue ev) {
                         TacOperand evTgt = ev.target();
+                        // R276: a field read is field-precise when the
+                        // aggregate knows which of its fields carry the
+                        // taint: the other field of the same struct is
+                        // not dragged into the finding.  An aggregate
+                        // without a field map is tainted as a whole,
+                        // and then every field of it is tainted too.
                         if (ev.aggregate() instanceof TacOperand.TacVar agg
-                                && tainted.contains(agg.toString())
                                 && evTgt instanceof TacOperand.TacVar evDst
-                                && !tainted.contains(evDst.toString())) {
+                                && !tainted.contains(evDst.toString())
+                                && fieldIsTainted(ev, agg.toString(), tainted,
+                                        taintedFieldByAggregate)) {
                             tainted.add(evDst.toString());
                             changed = true;
                         }
@@ -1818,6 +2027,22 @@ public class TaintChecker extends TaintedChecker {
                                 && !tainted.contains(iv.target().toString())) {
                             tainted.add(iv.target().toString());
                             changed = true;
+                        }
+                        // R276: the write also says WHICH field of the
+                        // new aggregate carries the taint, and the new
+                        // aggregate keeps the taint of the fields it
+                        // did not touch.
+                        if (!iv.indices().isEmpty()) {
+                            String aggName = iv.aggregate() instanceof TacOperand.TacVar agg
+                                    ? agg.toString() : null;
+                            FieldTaint next = nextFieldTaint(iv, aggName,
+                                    tainted, taintedFieldByAggregate);
+                            String targetName = iv.target().toString();
+                            FieldTaint prev = taintedFieldByAggregate.get(targetName);
+                            if (!next.sameAs(prev)) {
+                                taintedFieldByAggregate.put(targetName, next);
+                                changed = true;
+                            }
                         }
                     } else if (ins instanceof TacInstruction.BinaryOp bo
                             && bo.target() instanceof TacOperand.TacVar boDst
@@ -2708,27 +2933,338 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
-     * R275: the GEP that names the element an address points at, or
-     * {@code null} when the address is not an element of an array.
+     * R276: record the calls {@code fn} makes through a function pointer
+     * that arrived as a formal parameter.
      *
-     * <p>A cast in between does not change the element: {@code *(char
-     * *)gep_0} designates the same element as {@code gep_0}. The cast
-     * is looked through so that a write through it lands on the
-     * element and not on the whole array.</p>
+     * <p>The pointer names a function only in the caller's scope, so
+     * what can be said here is the shape: the call goes through the
+     * pointer that arrives as parameter {@code p}, and the value that
+     * arrives as parameter {@code q} is passed to it at position
+     * {@code pos}.  The post-pass pairs that shape with the call sites
+     * and reads the name off the caller's side.</p>
      */
-    private static TacInstruction.GetElementPtr gepProducerOf(
-            java.util.Map<String, TacInstruction> producers, String name) {
-        if (producers == null || name == null) return null;
-        TacInstruction ins = producers.get(name);
-        for (int hop = 0; hop < 4; hop++) {
-            if (ins instanceof TacInstruction.GetElementPtr gep) return gep;
-            if (!(ins instanceof TacInstruction.Cast cast)
-                    || !(cast.source() instanceof TacOperand.TacVar csv)) {
-                return null;
+    private void recordIndirectCalls(TacFunction fn) {
+        if (fn == null || fn.name() == null) return;
+        java.util.List<TacOperand.TacVar> params = fn.parameters();
+        if (params.isEmpty()) return;
+        java.util.List<IndirectCall> found = new java.util.ArrayList<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call cc)) continue;
+                if (!(cc.function() instanceof TacOperand.TacVar fpVar)) continue;
+                int fpIdx = parameterIndexOf(params, fpVar, fn);
+                if (fpIdx < 0) continue;
+                for (int i = 0; i < cc.arguments().size(); i++) {
+                    if (!(cc.arguments().get(i) instanceof TacOperand.TacVar av)) continue;
+                    int valIdx = parameterIndexOf(params, av, fn);
+                    if (valIdx < 0) continue;
+                    found.add(new IndirectCall(fpIdx, valIdx, i));
+                }
             }
-            ins = producers.get(csv.toString());
+        }
+        if (!found.isEmpty()) {
+            indirectCallsByFunction
+                    .computeIfAbsent(fn.name(),
+                            k -> new java.util.ArrayList<>())
+                    .addAll(found);
+        }
+    }
+
+    /**
+     * R276: the index of the formal parameter the variable is, or -1.
+     *
+     * <p>A local that was assigned from a formal parameter counts as
+     * that parameter: {@code void (*local)(char *) = fp; local(v);} is
+     * the same indirect call as {@code fp(v);}.</p>
+     */
+    private static int parameterIndexOf(java.util.List<TacOperand.TacVar> params,
+                                        TacOperand.TacVar v, TacFunction fn) {
+        for (int i = 0; i < params.size(); i++) {
+            TacOperand.TacVar p = params.get(i);
+            if (p.name().equals(v.name()) && p.version() == v.version()) return i;
+        }
+        if (fn == null) return -1;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()
+                        && a.source() instanceof TacOperand.TacVar src) {
+                    for (int i = 0; i < params.size(); i++) {
+                        TacOperand.TacVar p = params.get(i);
+                        if (p.name().equals(src.name())
+                                && p.version() == src.version()) {
+                            return i;
+                        }
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * R276: the name of the function a call-site argument names.
+     *
+     * <p>Either the argument is the function name itself, or it is a
+     * variable the caller assigned the function name to - which is
+     * what {@code void (*fp)(char *) = run;} lowers to.</p>
+     */
+    private static String resolveFunctionPointerArg(TacOperand arg,
+                                                     TacFunction callerFn) {
+        if (arg instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            return s.startsWith("_") ? s.substring(1) : s;
+        }
+        if (arg instanceof TacOperand.TacVar tv) {
+            return resolveFunctionPointer(callerFn, tv);
         }
         return null;
+    }
+
+    /**
+     * R276: turn the recorded indirect calls into sink exposures.
+     *
+     * <p>An indirect call through a helper reaches a sink, but the
+     * helper does not know which sink: the function pointer arrives as
+     * a formal parameter and the name behind it lives in the caller.
+     * So the exposure is built from the caller's side: the caller says
+     * which function it passes, that function's own exposures say which
+     * sink it reaches, and the helper's exposure says that the value it
+     * forwards reaches that sink.</p>
+     *
+     * <p>Without this the value that enters the helper is invisible to
+     * the sink: the helper forwards it to a function the analysis
+     * cannot name, so the chain stops there and the finding is
+     * missed.</p>
+     */
+    private void addIndirectExposures() {
+        if (indirectCallsByFunction.isEmpty()) return;
+        for (java.util.Map.Entry<String, java.util.List<IndirectCall>> e
+                : indirectCallsByFunction.entrySet()) {
+            String helperName = e.getKey();
+            java.util.List<CallSite> sites =
+                    callSitesByCallee.get(helperName);
+            if (sites == null || sites.isEmpty()) continue;
+            java.util.List<SinkExposure> exps = exposureByName.get(helperName);
+            if (exps == null) {
+                exps = new java.util.ArrayList<>();
+            }
+            for (IndirectCall ic : e.getValue()) {
+                for (CallSite site : sites) {
+                    if (ic.funcPtrParamIdx >= site.call.arguments().size()) continue;
+                    String target = resolveFunctionPointerArg(
+                            site.call.arguments().get(ic.funcPtrParamIdx),
+                            site.caller);
+                    if (target == null) continue;
+                    java.util.List<SinkExposure> targetExps =
+                            exposureByName.get(target);
+                    if (targetExps == null) continue;
+                    for (SinkExposure te : targetExps) {
+                    if (te.paramIdx != ic.valuePos) continue;
+                        String terminal = resolveTerminalSink(
+                                te.sinkName, te.paramIdx);
+                        if (terminal == null) continue;
+                        SinkExposure addition =
+                                new SinkExposure(ic.valueParamIdx, terminal);
+                        if (!exps.contains(addition)) {
+                            exps.add(addition);
+                        }
+                    }
+                }
+            }
+            if (!exps.isEmpty()) {
+                exposureByName.put(helperName, exps);
+            }
+        }
+    }
+
+    /**
+     * R276: where an address points - the root variable of the array and
+     * the index path that leads to the element.
+     *
+     * <p>The path is what tells two elements of the same array apart.
+     * Before R276 only the first index was used, so {@code slot[1][0]}
+     * and {@code slot[1][1]} shared the key {@code 1} and a
+     * two-dimensional array could not tell its elements apart at all.</p>
+     *
+     * @param root    the SSA name of the variable the path starts at
+     * @param indices the index operands, outermost first
+     */
+    private record ElementPath(String root, java.util.List<String> indices) {
+        /** The key of the element in the element table. */
+        String key() { return String.join("|", indices); }
+    }
+
+    /**
+     * R276: the element an operand addresses, or {@code null} when the
+     * operand does not name an element of an array.
+     *
+     * <p>The walk follows the producer chain: a cast does not change the
+     * element, a load takes the element of the address it read from, and
+     * a GEP appends its indices to the path of its base.  A base that
+     * was itself loaded from memory therefore keeps the path of the
+     * place it came from, which is what makes {@code slot[1][0]} - a
+     * GEP of a load of a GEP - resolve to the single path
+     * {@code 1|0} of {@code slot}.</p>
+     */
+    private static ElementPath elementPathOf(TacOperand address,
+                                             java.util.Map<String, TacInstruction> producers) {
+        return elementPathOf(address, producers, 0);
+    }
+
+    private static ElementPath elementPathOf(TacOperand address,
+                                             java.util.Map<String, TacInstruction> producers,
+                                             int depth) {
+        if (address == null || depth > 8) return null;
+        if (producers == null) return null;
+        if (!(address instanceof TacOperand.TacVar av)) return null;
+        TacInstruction producer = producers.get(av.toString());
+        if (producer instanceof TacInstruction.Cast cast) {
+            // A cast in between does not change the element.
+            return elementPathOf(cast.source(), producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.GetElementPtr g) {
+            java.util.List<String> idx = new java.util.ArrayList<>();
+            for (TacOperand o : g.indices()) idx.add(o.toString());
+            if (g.base() instanceof TacOperand.TacVar bv) {
+                TacInstruction baseProducer = producers.get(bv.toString());
+                if (baseProducer instanceof TacInstruction.Load ld) {
+                    // The base is a value that was loaded from memory, so
+                    // the path continues from the place it came from.
+                    ElementPath inner = elementPathOf(
+                            ld.address(), producers, depth + 1);
+                    if (inner != null) {
+                        java.util.List<String> all =
+                                new java.util.ArrayList<>(inner.indices());
+                        all.addAll(idx);
+                        return new ElementPath(inner.root(), all);
+                    }
+                }
+                return new ElementPath(bv.toString(), idx);
+            }
+            return new ElementPath(g.base().toString(), idx);
+        }
+        if (producer instanceof TacInstruction.Load ld) {
+            // The value came from the element the address names.
+            return elementPathOf(ld.address(), producers, depth + 1);
+        }
+        return null;
+    }
+
+    /**
+     * R276: what one element of an array holds.
+     *
+     * <p>{@code whole} says the element holds tainted data as a whole -
+     * that is what a taint source writes into it, and what a tainted
+     * value stored into it leaves behind.  {@code fields} says the
+     * element holds an aggregate and names the fields of that aggregate
+     * that carry the taint; then the element itself is not tainted as a
+     * whole, so the other fields of the same element stay clean.</p>
+     */
+    private static final class ElementTaint {
+        boolean whole;
+        final FieldTaint fields = new FieldTaint();
+    }
+
+    /** R276: the entry of one element, created when it is first seen. */
+    private static ElementTaint elementTaintEntry(
+            ElementPath p,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> table) {
+        return table.computeIfAbsent(p.root(),
+                        k -> new java.util.LinkedHashMap<>())
+                .computeIfAbsent(p.key(), k -> new ElementTaint());
+    }
+
+    /** R276: a copy of a field map, so the two do not share state. */
+    private static FieldTaint copyFieldTaint(FieldTaint src) {
+        FieldTaint out = new FieldTaint();
+        out.tainted.addAll(src.tainted);
+        out.clean.addAll(src.clean);
+        out.allTainted = src.allTainted;
+        return out;
+    }
+
+    /**
+     * R276: which fields of an aggregate carry the taint.
+     *
+     * <p>{@code tainted} names the fields that carry it, {@code clean}
+     * names the fields that are known to be free of it, and
+     * {@code allTainted} says the aggregate was tainted as a whole - so
+     * every field except the clean ones carries it.</p>
+     */
+    private static final class FieldTaint {
+        final java.util.Set<Integer> tainted = new java.util.LinkedHashSet<>();
+        final java.util.Set<Integer> clean = new java.util.LinkedHashSet<>();
+        boolean allTainted;
+
+        boolean sameAs(FieldTaint other) {
+            if (other == null) return false;
+            return allTainted == other.allTainted
+                    && tainted.equals(other.tainted)
+                    && clean.equals(other.clean);
+        }
+    }
+
+    /**
+     * R276: the field map of the aggregate an insert-value writes into.
+     *
+     * <p>The new aggregate keeps the taint of the fields it did not
+     * touch, and the field the write names carries the taint of the
+     * written value - or loses it, when the value is clean.</p>
+     */
+    private static FieldTaint nextFieldTaint(TacInstruction.InsertValue iv,
+                                             String aggregateName,
+                                             Set<String> tainted,
+                                             java.util.Map<String, FieldTaint> table) {
+        FieldTaint next = new FieldTaint();
+        if (aggregateName != null) {
+            FieldTaint src = table.get(aggregateName);
+            if (src != null) {
+                next.tainted.addAll(src.tainted);
+                next.clean.addAll(src.clean);
+                next.allTainted = src.allTainted;
+            } else if (tainted.contains(aggregateName)) {
+                // The aggregate was tainted as a whole, so every field
+                // of it carries the taint.
+                next.allTainted = true;
+            }
+        }
+        int ord = iv.indices().get(0);
+        boolean valueTainted = iv.value() instanceof TacOperand.TacVar v
+                && tainted.contains(v.toString());
+        if (valueTainted) {
+            next.tainted.add(ord);
+            next.clean.remove(ord);
+        } else {
+            next.clean.add(ord);
+            next.tainted.remove(ord);
+        }
+        return next;
+    }
+
+    /**
+     * R276: does the field the extract-value names carry the taint?
+     *
+     * <p>An aggregate that knows its fields is judged field by field, so
+     * the other field of the same struct stays clean.  An aggregate
+     * without a field map is tainted as a whole, and then every field of
+     * it is tainted too.</p>
+     */
+    private static boolean fieldIsTainted(TacInstruction.ExtractValue ev,
+                                          String aggregateName,
+                                          Set<String> tainted,
+                                          java.util.Map<String, FieldTaint> table) {
+        if (aggregateName == null) return false;
+        if (ev.indices().isEmpty()) return tainted.contains(aggregateName);
+        int ord = ev.indices().get(0);
+        FieldTaint entry = table.get(aggregateName);
+        if (entry != null) {
+            if (entry.allTainted) return !entry.clean.contains(ord);
+            return entry.tainted.contains(ord);
+        }
+        return tainted.contains(aggregateName);
     }
 
     /**
@@ -4128,7 +4664,7 @@ public class TaintChecker extends TaintedChecker {
     @Override
     public void postPass(FindingReporter reporter) {
         // If the map is empty, this TaintChecker instance was
-        // called as the second (or later) postPass in this run — 
+        // called as the second (or later) postPass in this run —
         // the first TaintChecker instance has already cleared the
         // map and emitted findings. Skip work to avoid duplicate
         // reports.
@@ -4136,6 +4672,10 @@ public class TaintChecker extends TaintedChecker {
             // Map has been cleared; nothing to do.
             return;
         }
+        // R276: the indirect calls through a helper become exposures
+        // before the deferred candidates are re-evaluated, so that a
+        // caller of the helper sees the sink the helper reaches.
+        addIndirectExposures();
         // Build a per-function "already emitted" tracker by querying
         // the per-instance exposedCallsByFunction map (which holds
         // the calls emitted in checkFunction). For each deferred

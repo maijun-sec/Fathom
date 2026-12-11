@@ -142,11 +142,14 @@ public final class LayeredMiniCases {
                 .build());
 
         // The tainted value is handed to a helper that calls through
-        // the pointer.  The taint has to cross the indirect call.
+        // the pointer.  The taint has to cross the indirect call: the
+        // helper receives the function pointer as a formal parameter
+        // and cannot see what it names, so the name is read from the
+        // caller's side.
         out.add(MiniCase.builder("c78-layer-funcptr-arg-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(HEAD
                         + "static void run(char *c) { system(c); }\n"
                         + "static void call(void (*fp)(char *), char *v) { fp(v); }\n"

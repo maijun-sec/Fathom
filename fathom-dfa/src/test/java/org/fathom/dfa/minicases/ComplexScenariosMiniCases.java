@@ -117,12 +117,14 @@ public final class ComplexScenariosMiniCases {
                 .build());
 
         // ── CWE-78: the taint rides on an array element ──────────────
-        // The engine stays silent: the taint does not follow the value
-        // into the array element it is stored in.
+        // R276: the row the source filled is the row the sink reads.
+        // The element is named by its whole index path, so the source
+        // that writes into `slot[1]` taints that row and not the
+        // array.
         out.add(MiniCase.builder("c78-complex-array-element-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(io
                         + "void f(void) { char slot[4][64]; read(0, slot[1], 64); "
                         + "system(slot[1]); }\n")

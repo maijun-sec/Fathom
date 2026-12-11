@@ -27,6 +27,7 @@ import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
+import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTTypeId;
 import org.eclipse.cdt.core.dom.ast.IASTTypeIdExpression;
 import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
@@ -63,6 +64,36 @@ public final class DeclaratorTranslator {
         return sig;
     }
 
+    /**
+     * R276: the name of the variable a declarator declares, looking at
+     * the whole declarator chain.
+     *
+     * <p>For a pointer-to-function declarator the name does not sit on
+     * the declarator itself but on the nested one: {@code void (*fp)(char
+     * *)} arrives as a function declarator with an empty name whose
+     * nested declarator carries the {@code *} and the name {@code fp}.
+     * Looking only at the outer declarator loses the name, and then the
+     * parameter list says {@code ?} while the body says {@code fp} - so
+     * the two never meet, and the analysis cannot tell that the
+     * function pointer the body calls through is the parameter the
+     * caller filled in.</p>
+     *
+     * @return the name, or {@code null} when the declarator names no
+     *         variable
+     */
+    public static String declaratorName(IASTDeclarator d) {
+        IASTDeclarator cur = d;
+        for (int depth = 0; cur != null && depth < 8; depth++) {
+            IASTName n = cur.getName();
+            if (n != null) {
+                String sig = n.getRawSignature();
+                if (sig != null && !sig.isEmpty()) return sig;
+            }
+            cur = cur.getNestedDeclarator();
+        }
+        return null;
+    }
+
     /** Wrap {@code base} in any pointer/reference operators on {@code d}. */
     public TacType wrapType(IASTDeclarator d, TacType base) {
         if (d == null || base == null) return base;
@@ -81,6 +112,28 @@ public final class DeclaratorTranslator {
                 || nested instanceof IASTFunctionDeclarator) {
             List<TacType> paramTypes = extractParamTypes(nested);
             t = new TacType.Function(t, paramTypes);
+        } else if (d instanceof IASTFunctionDeclarator
+                && nested != null
+                && nested.getPointerOperators().length > 0) {
+            // R276: `void (*fp)(char *)` arrives the other way round -
+            // the function declarator is the outer node and the pointer
+            // belongs to the nested one.  The pointer applies to the
+            // function type, so the result is Pointer(Function(...))
+            // and not the bare decl-spec type.  Before R276 the
+            // parameter was typed `void`, which said nothing about the
+            // pointer the body calls through.
+            List<TacType> paramTypes = extractParamTypes(d);
+            t = new TacType.Function(t, paramTypes);
+            for (IASTPointerOperator op : nested.getPointerOperators()) {
+                if (op instanceof IASTPointer) {
+                    t = new TacType.Pointer(t);
+                } else if (op instanceof ICPPASTReferenceOperator) {
+                    t = new TacType.Reference(t);
+                } else {
+                    ctx.emitDegradation("unknown pointer-operator: "
+                            + op.getClass().getSimpleName());
+                }
+            }
         }
 
         for (IASTPointerOperator op : d.getPointerOperators()) {
@@ -96,8 +149,26 @@ public final class DeclaratorTranslator {
             }
         }
         if (d instanceof IASTArrayDeclarator ad) {
-            int len = extractArrayLength(ad);
-            t = new TacType.Array(t, len);
+            // R276: a multi-dimensional declarator carries one array
+            // modifier per dimension, in source order.  `char slot[4][64]`
+            // is an array of four arrays of 64 chars, so its type is
+            // Array(Array(char, 64), 4) - the FIRST modifier is the
+            // outer dimension and the type is built from the last
+            // modifier inwards.
+            //
+            // Before R276 only the first modifier was read and only one
+            // array wrapper was applied, so a two-dimensional array came
+            // out as `char[4]`: the inner dimension was gone, the
+            // element type of a row was wrong and the out-of-bounds
+            // checker saw a buffer four times too small.
+            IASTArrayModifier[] mods = ad.getArrayModifiers();
+            if (mods.length == 0) {
+                t = new TacType.Array(t, 0);
+            } else {
+                for (int i = mods.length - 1; i >= 0; i--) {
+                    t = new TacType.Array(t, extractArrayLength(mods[i]));
+                }
+            }
         }
         if (d instanceof IASTStandardFunctionDeclarator || d instanceof IASTFunctionDeclarator) {
             // Function-typed declarator: caller uses this for parameters; for
@@ -145,10 +216,22 @@ public final class DeclaratorTranslator {
     private static int extractArrayLength(IASTArrayDeclarator ad) {
         IASTArrayModifier[] mods = ad.getArrayModifiers();
         if (mods.length == 0) return 0;
-        IASTExpression expr = mods[0].getConstantExpression();
+        return extractArrayLength(mods[0]);
+    }
+
+    /**
+     * R276: the length of ONE array dimension.
+     *
+     * <p>Split out of {@link #extractArrayLength(IASTArrayDeclarator)}
+     * because a multi-dimensional declarator carries one modifier per
+     * dimension and each of them has to be read on its own.</p>
+     */
+    private static int extractArrayLength(IASTArrayModifier mod) {
+        if (mod == null) return 0;
+        IASTExpression expr = mod.getConstantExpression();
         if (expr == null) {
             // Some CDT nodes expose the size only via raw signature
-            String s = mods[0].getRawSignature();
+            String s = mod.getRawSignature();
             try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { }
             return 0;
         }
@@ -169,7 +252,7 @@ public final class DeclaratorTranslator {
         // Unary minus on a literal: [-N]
         if (expr instanceof IASTUnaryExpression ue
                 && ue.getOperand() instanceof IASTLiteralExpression inner) {
-            int v = extractArrayLength(makeFakeArrayDecl(ad, inner));
+            int v = literalValue(inner);
             if (ue.getOperator() == IASTUnaryExpression.op_minus) v = -v;
             return v;
         }
@@ -413,6 +496,26 @@ public final class DeclaratorTranslator {
     }
 
     /**
+     * R276: the numeric value of an integer or character literal, or 0
+     * when the expression is not one.
+     */
+    private static int literalValue(IASTExpression expr) {
+        if (!(expr instanceof IASTLiteralExpression le)) return 0;
+        if (le.getKind() == IASTLiteralExpression.lk_integer_constant) {
+            char[] v = le.getValue();
+            try { return Integer.parseInt(new String(v)); } catch (NumberFormatException ignored) { }
+            return 0;
+        }
+        if (le.getKind() == IASTLiteralExpression.lk_char_constant) {
+            char[] v = le.getValue();
+            if (v != null && v.length >= 3 && v[0] == '\'' && v[v.length - 1] == '\'') {
+                return v[1];
+            }
+        }
+        return 0;
+    }
+
+    /**
      * R5.E.6 / R6 fix-up: extract the parameter types from a
      * function-typed declarator. Conservative v1: returns an empty
      * list because (a) the exact param types are not needed by any
@@ -425,13 +528,5 @@ public final class DeclaratorTranslator {
      */
     private static List<TacType> extractParamTypes(IASTDeclarator fnDecl) {
         return java.util.List.of();
-    }
-
-    /** Internal helper: build a synthetic {@link IASTArrayDeclarator}
-     *  for a given inner expression. Used to recurse on unary-minus. */
-    private static IASTArrayDeclarator makeFakeArrayDecl(IASTArrayDeclarator outer, IASTExpression inner) {
-        // Not actually used beyond the inner expression extraction
-        // path above; kept for future expansion.
-        return outer;
     }
 }

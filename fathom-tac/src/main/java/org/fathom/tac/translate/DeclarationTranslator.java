@@ -210,8 +210,12 @@ public final class DeclarationTranslator {
         IASTStandardFunctionDeclarator fdecl = dtor instanceof IASTStandardFunctionDeclarator f ? f : null;
         if (fdecl != null) {
             for (IASTParameterDeclaration pd : fdecl.getParameters()) {
-                IASTName pn = pd.getDeclarator() == null ? null : pd.getDeclarator().getName();
-                String sig = pn == null ? null : pn.getRawSignature();
+                // R276: the name of a pointer-to-function parameter sits
+                // on the nested declarator, so the whole chain is
+                // searched.  Without this the parameter list said "?"
+                // while the body said "fp", and the two never met.
+                String sig = DeclaratorTranslator.declaratorName(
+                        pd.getDeclarator());
                 String pname = (sig == null || sig.isEmpty()) ? "?" : sig;
                 // R129: same wrap as retType — `int *p` and
                 // `int arr[10]` should be materialised as
@@ -569,9 +573,21 @@ public final class DeclarationTranslator {
                         // Emit init Assign: funcPtr_N = TacConst(badSink).
                         // The TacConst is what NullPtrDereferenceChecker
                         // .scanFuncPtrAssignments keys on.
-                        ctx.emit(new TacInstruction.Assign(
-                                v0,
-                                new TacOperand.TacConst(info.initRhs(), fpType)));
+                        //
+                        // R276: the initializer is not always a function
+                        // name.  `void (*local)(char *) = fp;` copies a
+                        // function pointer that is already in scope, and
+                        // a string constant would say that `local`
+                        // names a function called "fp" - so the copy
+                        // would be invisible to everything that reads
+                        // the assignment.
+                        TacOperand initValue;
+                        if (ctx.hasVisibleDefinition(info.initRhs())) {
+                            initValue = ctx.currentVersion(info.initRhs(), fpType);
+                        } else {
+                            initValue = new TacOperand.TacConst(info.initRhs(), fpType);
+                        }
+                        ctx.emit(new TacInstruction.Assign(v0, initValue));
                         ctx.emitLimit("rawSig-hack: funcptr "
                                 + name + " = " + info.initRhs());
                     } else {

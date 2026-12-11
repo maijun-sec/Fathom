@@ -246,13 +246,15 @@ public final class PathTaintMiniCases {
                 .build());
 
         // ── the gaps that are left ──────────────────────────────────
-        // The front end drops the write to a nested field: the value
-        // that comes out of the aggregate write is never put back, so
-        // the read that follows never sees it.
+        // The front end used to drop the write to a nested field: the
+        // value that comes out of the aggregate write was never put
+        // back, so the read that follows never saw it.  R276 rebuilds
+        // the aggregate from the leaf outwards and re-versions the
+        // variable the chain starts at.
         out.add(MiniCase.builder("c78-r275-nested-struct-member-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "struct inner { char *text; };\n"
                         + "struct outer { struct inner in; };\n"
@@ -260,11 +262,12 @@ public final class PathTaintMiniCases {
                         + "read(0, buf, 64); o.in.text = buf; system(o.in.text); }\n")
                 .build());
 
-        // The same, for an array of structs.
+        // The same, for an array of structs: the rebuilt aggregate is
+        // stored back into the element.
         out.add(MiniCase.builder("c78-r275-array-of-structs-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "struct box { char *text; };\n"
                         + "void f(void) { char buf[64]; struct box boxes[2]; "
@@ -309,11 +312,12 @@ public final class PathTaintMiniCases {
                         + "system(arr[0]); }\n")
                 .build());
 
-        // Two levels of array.
+        // Two levels of array: the element is named by its whole index
+        // path, so `arr[0][0]` is the element `0|0` of `arr`.
         out.add(MiniCase.builder("c78-r275-two-array-levels-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "void f(void) { char buf[64]; char *row[4]; "
                         + "char *arr[4][4]; read(0, buf, 64); row[0] = buf; "
@@ -322,11 +326,12 @@ public final class PathTaintMiniCases {
 
         // The sink is reached through a function pointer that the
         // callee received as a parameter: the callee cannot see what
-        // the pointer names.
+        // the pointer names, so the name is read from the caller's
+        // side and the chain continues.
         out.add(MiniCase.builder("c78-r275-funcptr-through-helper-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "static void run(char *c) { system(c); }\n"
                         + "static void call(void (*fp)(char *), char *v) { fp(v); }\n"
