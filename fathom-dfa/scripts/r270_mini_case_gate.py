@@ -255,7 +255,11 @@ def self_check():
     """
     if not os.path.isfile(SUITE):
         raise SystemExit('missing %s' % SUITE)
-    with io.open(SUITE, 'r', encoding='utf-8') as fh:
+    # newline='' keeps the line endings as they are.  The default
+    # universal newlines would turn a CRLF file into an LF one on the
+    # way out, and the "restored byte-exactly" check below would then
+    # fail for a reason that has nothing to do with the gate.
+    with io.open(SUITE, 'r', encoding='utf-8', newline='') as fh:
         original = fh.read()
     work = tempfile.mkdtemp(prefix='r270-mut-')
     backup = os.path.join(work, 'RuleMiniCases.java')

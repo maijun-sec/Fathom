@@ -60,6 +60,7 @@ public final class MiniCases {
         out.addAll(ComplexScenariosMiniCases.all());
         out.addAll(ReturnValueTaintMiniCases.all());
         out.addAll(LayeredMiniCases.all());
+        out.addAll(PathTaintMiniCases.all());
         return out;
     }
 

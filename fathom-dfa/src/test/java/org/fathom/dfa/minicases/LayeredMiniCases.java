@@ -68,10 +68,12 @@ public final class LayeredMiniCases {
         // ── behind a pointer ─────────────────────────────────────────
         // The taint has to survive the indirection: the pointer points
         // at the buffer, and the sink reads through the pointer.
+        // R275: the address-of assignment carries the taint, so this
+        // shape reports now.
         out.add(MiniCase.builder("c78-layer-pointer-to-pointer-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(HEAD
                         + "void f(void) { char buf[64]; char *p; char **pp; "
                         + "read(0, buf, 64); p = buf; pp = &p; system(*pp); }\n")
@@ -79,10 +81,11 @@ public final class LayeredMiniCases {
 
         // The pointer to the pointer is filled by a callee, so the
         // callee has to hand the slot back.
+        // R275: the write through the slot carries the taint.
         out.add(MiniCase.builder("c78-layer-pointer-to-pointer-callee-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(HEAD
                         + "static char **slot(void) { static char *p; return &p; }\n"
                         + "void f(void) { char buf[64]; char **pp; read(0, buf, 64); "
@@ -90,10 +93,12 @@ public final class LayeredMiniCases {
                 .build());
 
         // ── inside a struct ──────────────────────────────────────────
+        // R275: the write into the aggregate carries the taint, so the
+        // field reports now.
         out.add(MiniCase.builder("c78-layer-struct-member-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(HEAD
                         + "struct box { char *text; };\n"
                         + "void f(void) { char buf[64]; struct box b; "

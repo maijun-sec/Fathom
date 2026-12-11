@@ -173,12 +173,11 @@ public final class TaintMiniCases {
                 .build());
 
         // ── CWE-78: the tainted value is put in an array element ────
-        // The engine stays silent: the taint is a fact about a
-        // variable, and it does not follow the value into the array
-        // element it is stored in.
+        // R275: the taint follows the value into the array element it
+        // is stored in, so the element carries it to the sink.
         out.add(MiniCase.builder("c78-taint-array-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "void f(void) { char buf[64]; char *slot[4];\n"

@@ -1693,6 +1693,16 @@ public class TaintChecker extends TaintedChecker {
         // taint `data` (so a subsequent fprintf(stdout, data) is flagged).
         // Without it, only `data + dataLen` is tainted, and the downstream
         // fprintf is missed.
+        //
+        // R275: the taint of a value that lives at a *path* - an
+        // array element - does not hang on the variable that holds
+        // the path, so it needs a side table: the base variable's
+        // SSA name -> the set of index keys whose element is
+        // tainted.  The key of an element is the SSA name of the
+        // index operand, so `arr[0]` reached through two different
+        // GEPs shares the key while `arr[1]` does not.
+        java.util.Map<String, java.util.Set<String>> taintedElementByBase =
+                new java.util.LinkedHashMap<>();
         boolean changed = true;
         int iter = 0;
         // (Per-round debug print removed; live tracing lives in
@@ -1726,6 +1736,64 @@ public class TaintChecker extends TaintedChecker {
                             tainted.add(ldDst.toString());
                             changed = true;
                         }
+                        // R275: the address is an element of an
+                        // array whose element at this index was
+                        // written with a tainted value.  The store
+                        // and the load go through two different GEPs,
+                        // so the taint has to sit on the element
+                        // (base, index), not on the GEP result.
+                        if (ld.target() instanceof TacOperand.TacVar ldDst2
+                                && ld.address() instanceof TacOperand.TacVar addr2
+                                && !tainted.contains(ldDst2.toString())) {
+                            TacInstruction.GetElementPtr gep2 =
+                                    gepProducerOf(producerByName, addr2.toString());
+                            if (gep2 != null
+                                    && gep2.base() instanceof TacOperand.TacVar baseVar2
+                                    && !gep2.indices().isEmpty()) {
+                                java.util.Set<String> elems =
+                                        taintedElementByBase.get(baseVar2.toString());
+                                if (elems != null
+                                        && elems.contains(gep2.indices().get(0).toString())) {
+                                    tainted.add(ldDst2.toString());
+                                    changed = true;
+                                }
+                            }
+                        }
+                    } else if (ins instanceof TacInstruction.Store st) {
+                        // R275: a tainted value written through a
+                        // pointer taints the location it was written
+                        // to.  `arr[0] = buf` lowers to
+                        // `*(gep_0) = buf_0`; the element is read
+                        // back through a second GEP, so the taint
+                        // goes on the element (base, index).
+                        //
+                        // The array itself stays clean: the other
+                        // elements share it, and tainting it would
+                        // report `arr[1]` as well.
+                        if (st.value() instanceof TacOperand.TacVar sv
+                                && tainted.contains(sv.toString())
+                                && st.address() instanceof TacOperand.TacVar av) {
+                            TacInstruction.GetElementPtr gep =
+                                    gepProducerOf(producerByName, av.toString());
+                            if (gep != null
+                                    && gep.base() instanceof TacOperand.TacVar baseVar
+                                    && !gep.indices().isEmpty()) {
+                                java.util.Set<String> elems =
+                                        taintedElementByBase.computeIfAbsent(
+                                                baseVar.toString(),
+                                                k -> new java.util.LinkedHashSet<>());
+                                if (elems.add(gep.indices().get(0).toString())) {
+                                    changed = true;
+                                }
+                            } else if (!tainted.contains(av.toString())) {
+                                // A plain pointer: the pointer
+                                // designates the tainted location
+                                // itself, so the read back through
+                                // it carries the taint.
+                                tainted.add(av.toString());
+                                changed = true;
+                            }
+                        }
                     } else if (ins instanceof TacInstruction.ExtractValue ev) {
                         TacOperand evTgt = ev.target();
                         if (ev.aggregate() instanceof TacOperand.TacVar agg
@@ -1733,6 +1801,22 @@ public class TaintChecker extends TaintedChecker {
                                 && evTgt instanceof TacOperand.TacVar evDst
                                 && !tainted.contains(evDst.toString())) {
                             tainted.add(evDst.toString());
+                            changed = true;
+                        }
+                    } else if (ins instanceof TacInstruction.InsertValue iv) {
+                        // R275: a tainted value written into an
+                        // aggregate taints the aggregate.
+                        // `b.text = buf` lowers to
+                        //   b_1 = insertvalue b_0, buf_0, 0
+                        // and the field is read back with
+                        //   field_0 = extractvalue b_1, 0
+                        // The read side was already there; the
+                        // write side was missing, so the field never
+                        // carried the taint to the sink.
+                        if (iv.value() instanceof TacOperand.TacVar ivVal
+                                && tainted.contains(ivVal.toString())
+                                && !tainted.contains(iv.target().toString())) {
+                            tainted.add(iv.target().toString());
                             changed = true;
                         }
                     } else if (ins instanceof TacInstruction.BinaryOp bo
@@ -1960,10 +2044,7 @@ public class TaintChecker extends TaintedChecker {
                             changed = true;
                         }
                     } else if (ins instanceof TacInstruction.Assign a
-                            && a.target() instanceof TacOperand.TacVar dst
-                            && a.source() instanceof TacOperand.TacVar sv
-                            && tainted.contains(sv.toString())
-                            && !tainted.contains(dst.toString())) {
+                            && a.target() instanceof TacOperand.TacVar dst) {
                         // R274: the assignment that receives the
                         // value. The forward Assign rule runs before
                         // the fixpoint, so a taint that arrives
@@ -1971,8 +2052,32 @@ public class TaintChecker extends TaintedChecker {
                         // any other fixpoint rule - never reached the
                         // variable the assignment writes, and the
                         // sink that reads that variable saw nothing.
-                        tainted.add(dst.toString());
-                        changed = true;
+                        if (a.source() instanceof TacOperand.TacVar sv
+                                && tainted.contains(sv.toString())
+                                && !tainted.contains(dst.toString())) {
+                            tainted.add(dst.toString());
+                            changed = true;
+                        }
+                        // R275: a pointer to a tainted variable carries
+                        // the taint.  `pp = &p` lowers to `pp_1 = &p`,
+                        // where the right-hand side is an AddressOf
+                        // constant and not a variable - so the rule
+                        // above never fires and the pointer stays
+                        // clean even though the variable it points at
+                        // is tainted.
+                        if (!tainted.contains(dst.toString())) {
+                            String designated =
+                                    designatedVariableOf(a.source(), producerByName);
+                            if (designated != null) {
+                                for (String v : allVersionsOf(designated, fn)) {
+                                    if (tainted.contains(v)) {
+                                        tainted.add(dst.toString());
+                                        changed = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2600,6 +2705,30 @@ public class TaintChecker extends TaintedChecker {
         // re-implements them. The resolver carries its own depth
         // guard, so the `depth` argument is unused here.
         return designatedVariableOf(op, producerByName);
+    }
+
+    /**
+     * R275: the GEP that names the element an address points at, or
+     * {@code null} when the address is not an element of an array.
+     *
+     * <p>A cast in between does not change the element: {@code *(char
+     * *)gep_0} designates the same element as {@code gep_0}. The cast
+     * is looked through so that a write through it lands on the
+     * element and not on the whole array.</p>
+     */
+    private static TacInstruction.GetElementPtr gepProducerOf(
+            java.util.Map<String, TacInstruction> producers, String name) {
+        if (producers == null || name == null) return null;
+        TacInstruction ins = producers.get(name);
+        for (int hop = 0; hop < 4; hop++) {
+            if (ins instanceof TacInstruction.GetElementPtr gep) return gep;
+            if (!(ins instanceof TacInstruction.Cast cast)
+                    || !(cast.source() instanceof TacOperand.TacVar csv)) {
+                return null;
+            }
+            ins = producers.get(csv.toString());
+        }
+        return null;
     }
 
     /**
