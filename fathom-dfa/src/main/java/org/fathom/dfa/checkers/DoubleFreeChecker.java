@@ -33,6 +33,7 @@ import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 
+import org.fathom.dfa.cg.CallSite;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.reporter.Finding;
@@ -58,14 +59,41 @@ import org.fathom.reporter.Finding;
  * <h3>Strategy (v2 R5.B)</h3>
  *
  * <ul>
- *   <li>{@link #buildInterProcFirstFreesMap}: any callee in the
- *       global store that frees one of its parameters contributes a
- *       synthetic first-free for the current function's view of
- *       that parameter. This covers the Juliet 51a/51b cross-TU
- *       case — {@code bad()} calls {@code badSink(p)} (which frees
- *       p) and then {@code free(p)} directly — both across TUs
- *       and within the same TU.</li>
+ *   <li>any callee in the global store that frees one of its
+ *       parameters contributes a synthetic first-free for the current
+ *       function's view of that parameter. This covers the Juliet
+ *       51a/51b cross-TU case — {@code bad()} calls
+ *       {@code badSink(p)} (which frees p) and then {@code free(p)}
+ *       directly — both across TUs and within the same TU.</li>
  * </ul>
+ *
+ * <h3>Strategy (v3 R273): one ordered list of free sites</h3>
+ *
+ * <p>The R5.B summary is keyed by the <em>callee's</em> parameter
+ * name and looked up with the <em>caller's</em> variable name, so the
+ * two only meet when they happen to share a name; and neither summary
+ * knows which free came first.  A double free whose <em>both</em>
+ * halves happen inside a callee — {@code release(p); release(p);}
+ * where {@code release} frees its parameter — was therefore
+ * invisible, and a double free across a call could be reported twice:
+ * once by the order-blind summary and once by an order-aware
+ * one.</p>
+ *
+ * <p>R273 replaces both summaries with one list of <em>free sites</em>
+ * per variable name, in the order the frees happen:</p>
+ *
+ * <ul>
+ *   <li>a direct free — a {@code Free} instruction or a free-like
+ *       call — is a free of its argument;</li>
+ *   <li>a call whose callee frees one of its own parameters is a
+ *       free of the caller's variable at that argument position.</li>
+ * </ul>
+ *
+ * <p>The call sites are bound the way {@code UseAfterFreeChecker} has
+ * bound them since R269: by the argument position, to the caller's own
+ * variable.  The callee's parameter name and the caller's variable
+ * name are unrelated, and matching them by name was the accident that
+ * made the old summary work at all.</p>
  *
  * <h3>False-positive control</h3>
  *
@@ -80,13 +108,39 @@ public final class DoubleFreeChecker extends DfaChecker {
     private final FactKind freedKind = CommonKinds.FREED;
     private final FactKind freeSinkKind = CommonKinds.FREE_SINK;
 
-    /** {@code TacFunction -> { var-name -> first Free instruction }}. */
-    private final Map<TacFunction, Map<String, TacInstruction>> firstFreeByFunction = new LinkedHashMap<>();
+    /**
+     * R273: {@code TacFunction -> { var-name -> the free sites of that
+     *  variable, in the order they happen }}.
+     *
+     * <p>A free site is a direct free of the variable or a call whose
+     *  callee frees the caller's variable at that argument position.
+     *  The list is ordered, so "was this variable already freed
+     *  <em>before</em> this point" is a question the list can
+     *  answer.</p>
+     */
+    private final Map<TacFunction, Map<String, List<TacInstruction>>>
+            freeSitesByFunction = new LinkedHashMap<>();
 
-    /** {@code TacFunction -> { var-name -> list of (callee, free instruction) }}
-     *  accumulated from callee bodies that free a parameter of the
-     *  current function. Mirrors UseAfterFreeChecker.interProcFreesByFunction. */
-    private final Map<TacFunction, Map<String, List<InterProcFirstFree>>> interProcFirstFreesByFunction = new LinkedHashMap<>();
+    /**
+     * R273: {@code TacFunction -> { call instruction -> the caller's
+     *  variables that the callee frees at that call }}.
+     *
+     * <p>The key is the caller's own variable — the one the callee
+     *  frees because the caller passed it as the argument of the freed
+     *  parameter — and the value carries the call instruction, which is
+     *  where the free happens from the caller's point of view.</p>
+     */
+    private final Map<TacFunction, Map<TacInstruction, List<TacOperand.TacVar>>>
+            calleeFreedArgsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R273: {@code TacFunction -> { TacInstruction -> its index in the
+     *  function's instruction stream }}.  The index is what tells a
+     *  free that happened <em>before</em> the current one from a free
+     *  that happens after it.
+     */
+    private final Map<TacFunction, Map<TacInstruction, Integer>>
+            insnIdxByFunction = new LinkedHashMap<>();
 
     // ─── R180b+: per-callee "which params are freed" cache ─────
     // buildInterProcFirstFreesMap was previously O(F × B×I) per
@@ -126,35 +180,147 @@ public final class DoubleFreeChecker extends DfaChecker {
     @Override
     public void initFunction(DfaFunctionState fs) {
         TacFunction fn = fs.function();
-        Map<String, TacInstruction> map = new LinkedHashMap<>();
-        // The TAC builder lowers C `free(p)` as a Call whose
-        // callee name is the literal "free_0" (or "free"); C++
-        // `delete p` becomes TacInstruction.Free. Accept both.
+        // R273: the ordered list of free sites, and the two maps the
+        // check consults: the call sites whose callee frees one of the
+        // caller's variables, and the instruction index that orders the
+        // frees of one function against each other.
+        //
+        // The TAC builder lowers C `free(p)` as a Call whose callee
+        // name is the literal "free_0" (or "free"); C++ `delete p`
+        // becomes TacInstruction.Free. Both are free sites, and
+        // {@link #varNameOfFree} recognises them.
+        calleeFreedArgsByFunction.put(fn, buildCalleeFreedArgsMap(fn, fs));
+        insnIdxByFunction.put(fn, indexInstructions(fn));
+        freeSitesByFunction.put(fn, buildFreeSites(fn));
+    }
+
+    /**
+     * R273: the instruction index of a function.  The index is assigned
+     * in the order the engine walks the function (block order, then
+     * instruction order inside the block), which is the order the
+     * frees happen in.
+     */
+    private static Map<TacInstruction, Integer> indexInstructions(TacFunction fn) {
+        // R273: an identity map, not a LinkedHashMap.  The instruction
+        // records compare by value, so two equal instructions - the
+        // nops, two identical calls - share a key and the later one
+        // overwrites the earlier one's index.
+        Map<TacInstruction, Integer> out =
+                new java.util.IdentityHashMap<>();
+        int i = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                out.put(ins, i++);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R273: the caller's variables that a callee frees.
+     *
+     * <p>For every call site of {@code fn}, the callee's body is asked
+     * which of its own parameters it frees.  When the parameter at
+     * position {@code i} is freed and the caller passes a variable as
+     * argument {@code i}, that caller-side variable is freed by this
+     * call, and the call instruction is the position of the free.</p>
+     *
+     * <p>Binding at the call site is what makes this precise: the
+     * callee's parameter name and the caller's variable name are
+     * unrelated, and the R5.B summary's key — the callee's parameter
+     * name — only met its lookup key — the caller's variable name —
+     * by accident.</p>
+     */
+    private Map<TacInstruction, List<TacOperand.TacVar>> buildCalleeFreedArgsMap(
+            TacFunction fn, DfaFunctionState fs) {
+        Map<TacInstruction, List<TacOperand.TacVar>> out = new LinkedHashMap<>();
+        GlobalCallGraph cg = fs.callGraph();
+        if (cg == null || fs.functionId() == null) return out;
         java.util.Set<String> freeCall = java.util.Set.of(
                 "free", "free_0", "_free",
                 "delete", "operator delete", "operator delete[]");
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (ins instanceof TacInstruction.Free f
-                        && f.operand() instanceof TacOperand.TacVar v) {
-                    map.putIfAbsent(v.name(), ins);
-                } else if (ins instanceof TacInstruction.Call c
-                        && isFreeCall(c, freeCall)
-                        && !c.arguments().isEmpty()
-                        && c.arguments().get(0) instanceof TacOperand.TacVar cv) {
-                    map.putIfAbsent(cv.name(), ins);
+        for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
+            TacInstruction callIns = cs.callInstruction();
+            if (callIns == null) continue;   // synthetic call site
+            TacFunction callee = fs.store().function(cs.callee()).orElse(null);
+            if (callee == null || callee == fn) continue;
+            Map<String, TacInstruction> freedParams =
+                    calleeFreesParamByFunction.computeIfAbsent(callee,
+                            k -> computeCalleeFreesParam(k, freeCall));
+            if (freedParams.isEmpty()) continue;
+            List<TacOperand> args = argumentsOf(callIns);
+            List<TacOperand.TacVar> params = callee.parameters();
+            for (int i = 0; i < params.size() && i < args.size(); i++) {
+                if (!freedParams.containsKey(params.get(i).name())) continue;
+                if (args.get(i) instanceof TacOperand.TacVar v) {
+                    out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
+                            .add(v);
                 }
             }
         }
-        firstFreeByFunction.put(fn, map);
+        return out;
+    }
 
-        // Inter-procedural (R5.B): any callee in the store that
-        // frees one of its parameters contributes a synthetic
-        // first-free for the current function's view of that
-        // parameter. This catches Juliet 51a/51b split TUs
-        // where bad() calls badSink(p) (which frees p) and
-        // then free(p) directly.
-        interProcFirstFreesByFunction.put(fn, buildInterProcFirstFreesMap(fn, fs));
+    /**
+     * R273: the argument list of a call-like instruction.  A
+     * {@code VariadicCall} keeps its fixed arguments and its variadic
+     * arguments apart; only the fixed ones map to parameters.
+     */
+    private static List<TacOperand> argumentsOf(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Call c) return c.arguments();
+        if (ins instanceof TacInstruction.Invoke v) return v.arguments();
+        if (ins instanceof TacInstruction.VariadicCall v) return v.fixedArgs();
+        return List.of();
+    }
+
+    /**
+     * R273: the ordered free sites of every variable of the function.
+     *
+     * <p>Two kinds of site: the direct frees (passed in as
+     * {@code directFrees}) and the calls whose callee frees the
+     * caller's variable.  The list is built in the order the
+     * instructions appear, so a free that happens before the current
+     * one can be told from a free that happens after it.</p>
+     */
+    private Map<String, List<TacInstruction>> buildFreeSites(TacFunction fn) {
+        Map<String, List<TacInstruction>> out = new LinkedHashMap<>();
+        Map<TacInstruction, List<TacOperand.TacVar>> calleeFreed =
+                calleeFreedArgsByFunction.getOrDefault(fn, Map.of());
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                String direct = varNameOfFree(ins);
+                if (direct != null) {
+                    out.computeIfAbsent(direct,
+                            k -> new java.util.ArrayList<>()).add(ins);
+                }
+                for (TacOperand.TacVar v :
+                        calleeFreed.getOrDefault(ins, List.of())) {
+                    out.computeIfAbsent(v.name(),
+                            k -> new java.util.ArrayList<>()).add(ins);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R273: the name of the variable a free instruction frees, or null
+     * when the instruction is not a free.
+     */
+    private static String varNameOfFree(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Free f
+                && f.operand() instanceof TacOperand.TacVar v) {
+            return v.name();
+        }
+        if (ins instanceof TacInstruction.Call c
+                && isFreeCall(c, java.util.Set.of(
+                        "free", "free_0", "_free",
+                        "delete", "operator delete", "operator delete[]"))
+                && !c.arguments().isEmpty()
+                && c.arguments().get(0) instanceof TacOperand.TacVar cv) {
+            return cv.name();
+        }
+        return null;
     }
 
     @Override
@@ -175,55 +341,59 @@ public final class DoubleFreeChecker extends DfaChecker {
                     && c.arguments().get(0) instanceof TacOperand.TacVar tv) {
                 s.annotate(freeSinkKind);
                 checkFree(s, tv, ins);
+                return;
+            }
+            // R273: the callee frees one of its parameters and the
+            // caller passed this variable as that argument.  The call
+            // is a free of the variable, so a second free of it is a
+            // double free.
+            Map<TacInstruction, List<TacOperand.TacVar>> calleeFreed =
+                    calleeFreedArgsByFunction.get(s.functionState().function());
+            if (calleeFreed == null) return;
+            for (TacOperand.TacVar tv : calleeFreed.getOrDefault(ins, List.of())) {
+                checkFree(s, tv, ins);
             }
         }
     }
 
     private void checkFree(DfaState s, TacOperand.TacVar tv, TacInstruction ins) {
         TacFunction fn = s.functionState().function();
-        Map<String, TacInstruction> map = firstFreeByFunction.get(fn);
-        Map<String, List<InterProcFirstFree>> inter = interProcFirstFreesByFunction.get(fn);
 
         // R6.M4: build heap model lazily on first need.
         ensureHeapModel(s);
 
-        // Intra-function first free: report when there's a second
-        // free of the same var name with no re-allocation in between.
-        // The intra-function case always operates on the same SSA
-        // variable so the alloc site is trivially the same — no
-        // heap-model verification needed.
-        if (map != null) {
-            TacInstruction first = map.get(tv.name());
-            if (first != null && first != ins && !isReallocatedAfter(fn, first, tv)) {
-                reportDoubleFree(s, tv);
-                return;
-            }
+        // R273: the ordered free sites of this variable.  A second
+        // free of the same variable, with no re-allocation in between,
+        // is a double free.  The order matters: a free that happens
+        // after the current one is not a double free, and the old
+        // order-blind summary could not tell the two apart.
+        Map<String, List<TacInstruction>> sites = freeSitesByFunction.get(fn);
+        if (sites == null) return;
+        List<TacInstruction> list = sites.get(tv.name());
+        if (list == null) return;
+        Map<TacInstruction, Integer> idx = insnIdxByFunction.get(fn);
+        for (TacInstruction site : list) {
+            if (site == ins) continue;
+            if (!isEarlier(site, ins, idx)) continue;
+            if (isReallocatedAfter(fn, site, tv)) continue;
+            reportDoubleFree(s, tv);
+            return;
         }
 
-        // Inter-procedural first free via callee parameter (R5.B):
-        // be conservative — only report when the heap model can
-        // CONFIRM that the current free and the recorded callee-free
-        // share an alloc site. Without heap-model confirmation we
-        // cannot disambiguate "free in callee was of the same block
-        // we are now freeing" from "free in callee was of an
-        // unrelated block" — reporting the latter as a double-free
-        // is the dominant FPR source for the CWE-415 Juliet suite.
-        //
-        // FPR reduction note (R7 / Juliet baseline 2026-07-12):
-        // the previous `sameAllocSite(tv, tv)` call was a tautology
-        // (variable compared to itself) so the early-return branch
-        // never fired. Replacing with the heapModel == null guard
-        // removes the cross-proc false positives without affecting
-        // intra-proc findings.
-        if (inter != null && inter.containsKey(tv.name())) {
-            if (heapModel == null) {
-                return; // cannot confirm same alloc site → skip
-            }
-            if (!interprocSharesAllocSite(tv)) {
-                return; // confirmed different alloc site → skip
-            }
-            reportDoubleFree(s, tv);
-        }
+    }
+
+    /**
+     * R273: whether {@code first} comes before {@code second} in the
+     * function.  Without an index the answer is "no" — an unknown
+     * order is not evidence of a double free.
+     */
+    private static boolean isEarlier(TacInstruction first, TacInstruction second,
+            Map<TacInstruction, Integer> idx) {
+        if (idx == null) return false;
+        Integer a = idx.get(first);
+        Integer b = idx.get(second);
+        if (a == null || b == null) return false;
+        return a < b;
     }
 
     /**
@@ -300,69 +470,6 @@ public final class DoubleFreeChecker extends DfaChecker {
                 java.util.List.of(),
                 Condition.ANY,
                 SuspiciousPath.PathFlags.NONE));
-    }
-
-    /**
-     * R5.B: build the inter-procedural first-free map. For every
-     * callee in the global store that takes a parameter and
-     * frees it (either via {@code TacInstruction.Free} or a
-     * free-like {@code Call}), record a synthetic first-free for
-     * the current function's view of that parameter name. When
-     * the current function later frees the same var (directly or
-     * via another callee), {@link #checkFree} sees the entry and
-     * reports a double free.
-     *
-     * <p>This is conservative — we don't verify the callee is
-     * actually reachable from the current function via the call
-     * graph. The trade-off is "allow false positives" rather than
-     * "miss real double-frees".
-     */
-    private Map<String, List<InterProcFirstFree>> buildInterProcFirstFreesMap(
-            TacFunction fn, DfaFunctionState fs) {
-        Map<String, List<InterProcFirstFree>> out = new LinkedHashMap<>();
-        java.util.Set<String> freeCall = java.util.Set.of(
-                "free", "free_0", "_free",
-                "delete", "operator delete", "operator delete[]");
-        // R81: only record free-param summaries for callees
-        // that are reachable from `fn` in the call graph.
-        // The pre-R81 walk over every function in the
-        // store leaked free-param summaries from unrelated
-        // helpers (e.g. Cwe-415 41-family's `badSink` free
-        // showed up as a `data` callee-free for every
-        // function in the TU, even when the caller never
-        // actually called `badSink`). Without this filter
-        // the cross-function double-free check fired on
-        // the Juliet 41 / 44 / 65 family-split goodB2G
-        // patterns, where the caller frees the pointer
-        // once and then passes the (already-freed) pointer
-        // to a callee that does NOT free it again — a
-        // use-after-free path, not a double-free. The call
-        // graph prune (R81) restores precision without
-        // losing the genuine cross-function double-free
-        // signal: the Juliet bad pattern always reaches
-        // badSink via a direct call, so badSink survives
-        // the prune.
-        //
-        // R180b+: previously the loop below walked every
-        // callee body looking for Free / free-call instructions
-        // — O(F × B×I) per initFunction. Now uses
-        // calleeFreesParamByFunction to look up each reachable
-        // callee's pre-computed "freed param names" map in O(1).
-        java.util.Set<GlobalFunctionId> reachable = reachableFrom(fs.callGraph(), fn, fs.store());
-        for (GlobalFunctionId calleeId : reachable) {
-            TacFunction callee = fs.store().function(calleeId).orElse(null);
-            if (callee == null || callee == fn) continue;
-            Map<String, TacInstruction> freed =
-                    calleeFreesParamByFunction.computeIfAbsent(callee,
-                            k -> computeCalleeFreesParam(k, freeCall));
-            for (java.util.Map.Entry<String, TacInstruction> e : freed.entrySet()) {
-                if (calleeHasParameter(callee, e.getKey())) {
-                    out.computeIfAbsent(e.getKey(), kk -> new java.util.ArrayList<>())
-                            .add(new InterProcFirstFree(calleeId, e.getValue()));
-                }
-            }
-        }
-        return out;
     }
 
     /**
@@ -466,21 +573,9 @@ public final class DoubleFreeChecker extends DfaChecker {
                     } else if (ins instanceof TacInstruction.Call cc) {
                         source = cc.target();
                     }
-                    if (source instanceof TacOperand.TacVar srcVar) {
-                        // Look up the defining instruction for
-                        // srcVar; if it's an alloc Call (direct
-                        // or via Cast/Assign chain of depth 1),
-                        // mark reallocated.
-                        for (TacBasicBlock b2 : fn.blocks()) {
-                            for (TacInstruction i2 : b2.instructions()) {
-                                if (i2 instanceof TacInstruction.Call call
-                                        && call.target() instanceof TacOperand.TacVar ct
-                                        && ct.name().equals(srcVar.name())
-                                        && isAllocCall(call, alloc)) {
-                                    return true;
-                                }
-                            }
-                        }
+                    if (source instanceof TacOperand.TacVar srcVar
+                            && isAllocSource(fn, srcVar, alloc)) {
+                        return true;
                     }
                     if (ins instanceof TacInstruction.Call call
                             && isAllocCall(call, alloc)) {
@@ -490,6 +585,64 @@ public final class DoubleFreeChecker extends DfaChecker {
             }
         }
         return false;
+    }
+
+    /**
+     * R273: whether the value a variable holds comes from an
+     * allocation.
+     *
+     * <p>The assignment's source may be the allocation's result
+     * directly ({@code p = malloc(n)}) or one cast away — {@code p =
+     * (char *)malloc(n)} lowers to a call, a cast and an assignment,
+     * so the assignment's source is the cast.  The R7 fix looked for
+     * the allocation one level down but never followed the cast, so
+     * that shape did not count as a reallocation.</p>
+     */
+    private static boolean isAllocSource(TacFunction fn, TacOperand.TacVar srcVar,
+            Set<String> alloc) {
+        TacInstruction def = findDefOf(fn, srcVar);
+        if (def instanceof TacInstruction.Call call
+                && isAllocCall(call, alloc)) {
+            return true;
+        }
+        if (def instanceof TacInstruction.Cast ca
+                && ca.source() instanceof TacOperand.TacVar v2) {
+            TacInstruction def2 = findDefOf(fn, v2);
+            if (def2 instanceof TacInstruction.Call call2
+                    && isAllocCall(call2, alloc)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R273: the instruction that defines a variable, or null when there
+     * is none or when there is more than one.
+     *
+     * <p>The lookup compares the <em>SSA identity</em> — the name and
+     * the version — and not the name alone.  The TAC names every call
+     * target "call" and tells them apart by version, so a lookup by
+     * name is ambiguous: four instructions are called "call", and the
+     * definition of the third one is not found at all.</p>
+     */
+    private static TacInstruction findDefOf(TacFunction fn, TacOperand.TacVar v) {
+        TacInstruction found = null;
+        for (TacBasicBlock b : fn.blocks()) {
+            for (TacInstruction ins : b.instructions()) {
+                TacOperand target = null;
+                if (ins instanceof TacInstruction.Assign a) target = a.target();
+                else if (ins instanceof TacInstruction.Cast c) target = c.target();
+                else if (ins instanceof TacInstruction.Call c) target = c.target();
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
+                if (!tv.name().equals(v.name()) || tv.version() != v.version()) {
+                    continue;
+                }
+                if (found != null) return null;   // ambiguous
+                found = ins;
+            }
+        }
+        return found;
     }
 
     private static boolean isAllocCall(TacInstruction.Call c, Set<String> alloc) {
@@ -534,7 +687,4 @@ public final class DoubleFreeChecker extends DfaChecker {
         return false;
     }
 
-    /** R5.B: inter-procedural first-free tuple — a callee that
-     *  frees a parameter of the current function. */
-    private record InterProcFirstFree(GlobalFunctionId callee, TacInstruction freeAt) {}
 }

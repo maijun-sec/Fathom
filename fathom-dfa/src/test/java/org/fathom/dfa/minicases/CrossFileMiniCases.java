@@ -140,11 +140,12 @@ public final class CrossFileMiniCases {
                 .build());
 
         // ── CWE-415: the two frees are in the other unit ────────────
-        // The engine stays silent: the double-free summary does not
-        // reach the other file, and it does not reach the call either.
+        // R273: the free is bound to the call site now, and the call
+        // site carries the file it is in, so the other file's callee
+        // frees the caller's variable just as the same file's does.
         out.add(MiniCase.builder("c415-xtu-report", "CWE-415", DoubleFreeChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("FreeSink reached Freed")
                 .file("mem.c",
                         "extern void free(void *p);\n"
                         + "void release(void *p) { free(p); }\n")

@@ -167,16 +167,45 @@ public final class CrossProcMiniCases {
                 .build());
 
         // ── CWE-415: both frees happen in the callee ──────────────────
-        // The engine stays silent: the double-free summary is built per
-        // function, so the second free inside the callee is not seen as
-        // a second free of the same block.
+        // R273: the free is bound to the call site now, so the two
+        // calls that free the caller's variable are two frees of one
+        // block.
         out.add(MiniCase.builder("c415-xproc-report", "CWE-415", DoubleFreeChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("FreeSink reached Freed")
                 .source("extern void *malloc(unsigned long n);\n"
                         + "extern void free(void *p);\n"
                         + "static void release(void *p) { free(p); }\n"
                         + "void f(void) { char *p = malloc(10); release(p); release(p); }\n")
+                .build());
+
+        out.add(MiniCase.builder("c415-xproc-single-quiet", "CWE-415",
+                        DoubleFreeChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern void free(void *p);\n"
+                        + "static void release(void *p) { free(p); }\n"
+                        + "void f(void) { char *p = malloc(10); release(p); }\n")
+                .build());
+
+        out.add(MiniCase.builder("c415-xproc-realloc-quiet", "CWE-415",
+                        DoubleFreeChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern void free(void *p);\n"
+                        + "static void release(void *p) { free(p); }\n"
+                        + "void f(void) { char *p = malloc(10); release(p); "
+                        + "p = (char *)malloc(10); release(p); }\n")
+                .build());
+
+        out.add(MiniCase.builder("c415-xproc-use-quiet", "CWE-415",
+                        DoubleFreeChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern void free(void *p);\n"
+                        + "extern void use(char *p);\n"
+                        + "static void release(void *p) { free(p); }\n"
+                        + "void f(void) { char *p = malloc(10); release(p); use(p); }\n")
                 .build());
 
         // ── CWE-401: the allocation happens in the callee ────────────

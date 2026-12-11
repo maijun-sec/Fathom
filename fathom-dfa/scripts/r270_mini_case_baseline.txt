@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=139
-as-expected=103
-known-gaps=29
+cases=142
+as-expected=108
+known-gaps=27
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -86,8 +86,11 @@ case=c401narrow-quiet AS_EXPECTED 0
 case=c401narrow-report AS_EXPECTED 1
 case=c415-quiet AS_EXPECTED 0
 case=c415-report AS_EXPECTED 1
-case=c415-xproc-report KNOWN_GAP 0
-case=c415-xtu-report KNOWN_GAP 0
+case=c415-xproc-realloc-quiet AS_EXPECTED 0
+case=c415-xproc-report AS_EXPECTED 1
+case=c415-xproc-single-quiet AS_EXPECTED 0
+case=c415-xproc-use-quiet AS_EXPECTED 0
+case=c415-xtu-report AS_EXPECTED 1
 case=c415narrow-quiet AS_EXPECTED 0
 case=c415narrow-report AS_EXPECTED 1
 case=c416-quiet AS_EXPECTED 0
