@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.fathom.dfa.analyze.PointsToEngine;
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -69,6 +70,13 @@ public final class FieldSensitivePointsTo {
     private final Map<AccessPath, Set<AbstractLoc>> pointsTo = new HashMap<>();
     /** union-find over (path, AbstractLoc) pairs. */
     private final Map<String, AbstractLoc> parent = new HashMap<>();
+    /**
+     * R271: the function being scanned. A named object's storage is
+     * identified by (function, name), so two functions' locals that
+     * share a name stay two different objects.
+     */
+    private String currentFunction = "";
+
 
     public FieldSensitivePointsTo(GlobalTACStore store, FieldSensitivityConfig config) {
         this.store = Objects.requireNonNull(store, "store");
@@ -111,6 +119,7 @@ public final class FieldSensitivePointsTo {
         for (GlobalFunctionId fid : store.allFunctionIds()) {
             TacFunction fn = store.function(fid).orElse(null);
             if (fn == null) continue;
+            currentFunction = fn.name();
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     transfer(ins);
@@ -128,6 +137,25 @@ public final class FieldSensitivePointsTo {
                 && isAllocCall(c.function())) {
             unionAllocToPath(AccessPath.of(dst.name()), AbstractLoc.alloc(ins));
             return;
+        }
+        // R271: p = &x, and p = &obj.f, designate a storage. The
+        // pointer points at the named object, so the object's own
+        // storage is the location - and for a field, the field's
+        // storage on top of the object. Two pointers that take the
+        // address of two different objects' fields get two
+        // different locations, which is what the object dimension
+        // is for.
+        if (ins instanceof TacInstruction.Assign a
+                && a.target() instanceof TacOperand.TacVar dst) {
+            AbstractLoc designated = addressLocation(a.source());
+            if (designated != null) {
+                Set<AbstractLoc> ps = pointsTo.computeIfAbsent(
+                        AccessPath.of(dst.name()),
+                        k -> new LinkedHashSet<>());
+                ps.clear();
+                ps.add(designated);
+                return;
+            }
         }
         // p = q: copy pts(q) to pts(p) along the path
         if (ins instanceof TacInstruction.Assign a
@@ -172,6 +200,35 @@ public final class FieldSensitivePointsTo {
         // dimension. v1: no-op simplification.
         // Load(addr): like R29; bounds addr's path on the field
         // dimension. v1: no-op simplification.
+    }
+
+    /**
+     * R271: the location an address operand designates, or
+     * {@code null} when the operand is not an address.
+     *
+     * <p>{@code &x} designates the storage of {@code x}; and
+     * {@code &obj.f} designates the field's storage on top of the
+     * object. {@code &arr[3]} designates the array, because the
+     * buffer is the unit the array analyses reason about.</p>
+     */
+    private AbstractLoc addressLocation(TacOperand op) {
+        TacOperand.AddressOf a = TacAddresses.addressOf(op);
+        if (a != null) {
+            if (!a.designatesNamedObject()) return null;
+            String path = a.memberPath();
+            if (path.startsWith(".")) {
+                String field = path.substring(1);
+                if (field.isEmpty()) return null;
+                return AbstractLoc.field(
+                        AbstractLoc.storage(currentFunction, a.baseName()),
+                        field);
+            }
+            return AbstractLoc.storage(currentFunction, a.baseName());
+        }
+        // The legacy shape: a string constant that starts with "&".
+        String legacy = TacAddresses.rootVariable(op);
+        if (legacy == null) return null;
+        return AbstractLoc.storage(currentFunction, legacy);
     }
 
     private void unionAllocToPath(AccessPath path, AbstractLoc alloc) {

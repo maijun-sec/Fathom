@@ -35,11 +35,14 @@ import org.fathom.tac.ir.TacOperand;
  *       {@link TacInstruction} allocation site ({@code malloc} / {@code new}, etc.).
  *       The instruction reference is kept so that {@link Object#equals} /
  *       {@link Object#hashCode} remain stable across passes.</li>
- *   <li>{@link Kind#VAR} — the address of a named variable
- *       ({@link TacOperand.TacVar}). Used for {@code p = &x} as well as
- *       stack / global addresses.</li>
- *   <li>{@link Kind#FIELD} — a field offset on top of some abstract location
- *       (reserved for the R6.M3 heap model).</li>
+ *   <li>{@link Kind#VAR} — the address of a named variable. Two shapes exist:
+ *       {@link #var(TacOperand.TacVar)} keys the location by the variable's
+ *       SSA identity, and {@link #storage(String, String)} keys it by the
+ *       (function, name) pair — the shape the address-of reading produces,
+ *       because a <em>storage</em> is the same object whatever value the
+ *       variable holds, and two functions' locals that share a name are two
+ *       different objects.</li>
+ *   <li>{@link Kind#FIELD} — a field on top of some abstract location.</li>
  *   <li>{@link Kind#UNKNOWN} — fallback when no origin is available.</li>
  * </ul>
  *
@@ -50,6 +53,28 @@ import org.fathom.tac.ir.TacOperand;
 public final class AbstractLoc {
 
     public enum Kind { ALLOC, VAR, FIELD, UNKNOWN }
+
+    /**
+     * The origin of a <em>named object's storage</em>: the function it
+     * lives in and its name.
+     *
+     * <p>R271: the address-of reading needs a key for "the storage of
+     * {@code x}". {@link #var(TacOperand.TacVar)} is the wrong key for
+     * that, twice over: a storage is the same object whatever value the
+     * variable holds, so the SSA version does not belong in the key; and
+     * two functions' locals that happen to share a name are two
+     * different objects, so the function does.</p>
+     */
+    public record Storage(String function, String name) { }
+
+    /**
+     * The origin of a <em>field</em>: the location it sits on top of
+     * and the field's name.
+     *
+     * <p>R271: this was an {@code Object[]} before, which rendered as
+     * an array identity and could not be taken apart again.</p>
+     */
+    public record FieldOrigin(AbstractLoc base, String name) { }
 
     private final Kind kind;
     private final Object origin;
@@ -67,9 +92,47 @@ public final class AbstractLoc {
         return new AbstractLoc(Kind.VAR, v);
     }
 
+    /**
+     * R271: the storage of a named object inside one function.
+     *
+     * <p>This is what the address-of reading produces: {@code p = &x}
+     * makes {@code p} point at {@code x}'s storage. The key is the
+     * (function, name) pair, so the location survives a redefinition of
+     * the variable and does not collide with another function's local
+     * of the same name.</p>
+     */
+    public static AbstractLoc storage(String function, String name) {
+        if (function == null || name == null) return unknown();
+        return new AbstractLoc(Kind.VAR, new Storage(function, name));
+    }
+
+    /**
+     * The storage origin of this location, or {@code null} when the
+     * location is not a named object's storage.
+     */
+    public Storage storageOrigin() {
+        return (origin instanceof Storage s) ? s : null;
+    }
+
     public static AbstractLoc field(AbstractLoc base, String fieldName) {
         return new AbstractLoc(Kind.FIELD,
-                new Object[]{base, fieldName});
+                new FieldOrigin(base, fieldName));
+    }
+
+    /**
+     * The location a field sits on top of, or {@code null} when this
+     * location is not a field.
+     */
+    public AbstractLoc fieldBase() {
+        return (origin instanceof FieldOrigin f) ? f.base() : null;
+    }
+
+    /**
+     * The name of the field, or {@code null} when this location is not
+     * a field.
+     */
+    public String fieldName() {
+        return (origin instanceof FieldOrigin f) ? f.name() : null;
     }
 
     public static AbstractLoc unknown() {
@@ -111,8 +174,14 @@ public final class AbstractLoc {
     public String toString() {
         switch (kind) {
             case ALLOC: return "alloc(" + origin + ")";
-            case VAR:   return "var(" + origin + ")";
-            case FIELD: return "field(" + origin + ")";
+            case VAR:
+                return (origin instanceof Storage s)
+                        ? "storage(" + s.function() + "." + s.name() + ")"
+                        : "var(" + origin + ")";
+            case FIELD:
+                return (origin instanceof FieldOrigin f)
+                        ? "field(" + f.base() + "." + f.name() + ")"
+                        : "field(" + origin + ")";
             default:    return "unknown";
         }
     }

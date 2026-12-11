@@ -101,9 +101,17 @@ public final class HeapModel {
      *   <li><b>Non-empty with at least one ALLOC</b> → return {@code true}.
      *       Heap is possible.</li>
      *   <li><b>Non-empty but only non-ALLOC entries</b> (e.g. all VAR,
-     *       corresponding to stack addresses) → return {@code false}. The
-     *       variable is provably not a heap allocation, so UAF is impossible.</li>
-     * </ul>
+     *   <li><b>Non-empty but only named objects' storages</b> (the R271
+     *       address-of reading: the pointer points at a stack or static
+     *       slot) -> return {@code true}. The pointer is not a heap
+     *       block, but the heap model does not act on that fact yet, and
+     *       answering "not heap" would silence the use-after-free
+     *       reports that the empty-set rule deliberately keeps alive. A
+     *       pointer to a stack address that is freed and used afterwards
+     *       is a different weakness (CWE-590), not this one.</li>
+     *   <li><b>Non-empty but only other non-ALLOC entries</b> -> return
+     *       {@code false}. The variable is provably not a heap
+     *       allocation, so UAF is impossible.</li>
      *
      * <p>v1: a previous version returned {@code false} for the empty set,
      * causing a large-scale regression (most variables have empty points-to
@@ -117,6 +125,11 @@ public final class HeapModel {
         if (ps == null || ps.isEmpty()) return true;
         for (AbstractLoc l : ps) {
             if (l.kind() == AbstractLoc.Kind.ALLOC) return true;
+            // R271: a named object's storage is not a heap block, but
+            // nothing consumes that fact yet. Keep the conservative
+            // answer so that no checker's verdict changes with this
+            // round's address-of reading.
+            if (l.kind() == AbstractLoc.Kind.VAR) return true;
         }
         // Non-empty but no ALLOC → provably not heap (e.g. stack address or static global).
         return false;

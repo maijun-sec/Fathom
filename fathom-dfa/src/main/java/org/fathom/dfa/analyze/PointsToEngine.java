@@ -26,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -83,6 +84,20 @@ public final class PointsToEngine {
     /** Union-find over {@link AbstractLoc}: each loc's representative is
      *  itself, or its parent after a merge. */
     private final Map<AbstractLoc, AbstractLoc> parent = new HashMap<>();
+    /**
+     * R271: the latest definition of each variable name in the function
+     * being scanned, and the function's own name.
+     *
+     * <p>The address-of reading needs both. A pointer that points at a
+     * named object's storage does not say what that object <em>holds</em>;
+     * to answer that, the engine looks the object up by name and reads
+     * the value's own points-to set. The name alone is not enough (two
+     * functions may have a local of the same name) and the SSA version
+     * is not needed (a storage does not change when the variable is
+     * redefined).</p>
+     */
+    private final Map<String, TacOperand.TacVar> latestDef = new HashMap<>();
+    private String currentFunction = "";
 
     public PointsToEngine(GlobalTACStore store) {
         this.store = store;
@@ -189,6 +204,8 @@ public final class PointsToEngine {
         for (GlobalFunctionId fid : store.allFunctionIds()) {
             TacFunction fn = store.function(fid).orElse(null);
             if (fn == null) continue;
+            currentFunction = fn.name();
+            latestDef.clear();
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     transfer(ins);
@@ -197,7 +214,79 @@ public final class PointsToEngine {
         }
     }
 
+    /**
+     * R271: the location an address operand designates, or {@code null}
+     * when the operand is not an address.
+     *
+     * <p>{@code &x} designates the storage of {@code x}; {@code &obj.f}
+     * designates the field's storage on top of the object; and
+     * {@code &arr[3]} designates the <em>array</em>, because the buffer
+     * is the unit the array analyses reason about - the same convention
+     * {@link TacAddresses} uses.</p>
+     */
+    private AbstractLoc addressLocation(TacOperand op) {
+        TacOperand.AddressOf a = TacAddresses.addressOf(op);
+        if (a != null) {
+            if (!a.designatesNamedObject()) return null;
+            String path = a.memberPath();
+            if (path.startsWith(".")) {
+                String field = path.substring(1);
+                if (field.isEmpty()) return null;
+                return AbstractLoc.field(
+                        AbstractLoc.storage(currentFunction, a.baseName()),
+                        field);
+            }
+            return AbstractLoc.storage(currentFunction, a.baseName());
+        }
+        // The legacy shape: a string constant that starts with "&".
+        String legacy = TacAddresses.rootVariable(op);
+        if (legacy == null) return null;
+        return AbstractLoc.storage(currentFunction, legacy);
+    }
+
+    /**
+     * R271: what the storage of a named object holds, or {@code null}
+     * when that is not known.
+     *
+     * <p>The storage of {@code p} holds whatever {@code p} holds, so the
+     * answer is the points-to set of the variable of that name. A
+     * location that is not a named object's storage - an allocation
+     * site, say - has no such answer.</p>
+     */
+    private Set<AbstractLoc> contentOf(AbstractLoc loc) {
+        AbstractLoc.Storage s = loc.storageOrigin();
+        if (s == null) return null;
+        TacOperand.TacVar v = latestDef.get(s.name());
+        if (v == null) return null;
+        Set<AbstractLoc> pts = pointsTo.get(key(v));
+        return (pts == null || pts.isEmpty()) ? null : pts;
+    }
+
+    /** The variable an instruction defines, or {@code null}. */
+    private static TacOperand.TacVar definedBy(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Assign a) return asVar(a.target());
+        if (ins instanceof TacInstruction.UnaryOp u) return asVar(u.target());
+        if (ins instanceof TacInstruction.BinaryOp b) return asVar(b.target());
+        if (ins instanceof TacInstruction.Call c) return asVar(c.target());
+        if (ins instanceof TacInstruction.Alloca a) return asVar(a.target());
+        if (ins instanceof TacInstruction.GetElementPtr g) return asVar(g.target());
+        if (ins instanceof TacInstruction.ExtractValue e) return asVar(e.target());
+        if (ins instanceof TacInstruction.Cast c) return asVar(c.target());
+        if (ins instanceof TacInstruction.Load l) return asVar(l.target());
+        if (ins instanceof TacInstruction.Invoke i) return asVar(i.target());
+        return null;
+    }
+
+    private static TacOperand.TacVar asVar(TacOperand op) {
+        return (op instanceof TacOperand.TacVar v) ? v : null;
+    }
+
     private void transfer(TacInstruction ins) {
+        // R271: remember which variable this instruction defines, so
+        // that "what does the storage of x hold" can be answered later.
+        TacOperand.TacVar def = definedBy(ins);
+        if (def != null) latestDef.put(def.name(), def);
+
         // p = malloc(): pts(p) = { new alloc }
         if (ins instanceof TacInstruction.Call c
                 && c.target() instanceof TacOperand.TacVar dst
@@ -207,6 +296,26 @@ public final class PointsToEngine {
             return;
         }
         // p = q → merge pts(p) with pts(q)
+        // R271: p = &x  ->  pts(p) = { the storage of x }
+        if (ins instanceof TacInstruction.Assign a
+                && a.target() instanceof TacOperand.TacVar dst) {
+            AbstractLoc designated = addressLocation(a.source());
+            if (designated != null) {
+                pointSet(dst).clear();
+                pointSet(dst).add(designated);
+                return;
+            }
+        }
+        // R271: cast_0 = cast(char *) &x  ->  pts(cast_0) = { the storage of x }
+        if (ins instanceof TacInstruction.Cast c
+                && c.target() instanceof TacOperand.TacVar dst) {
+            AbstractLoc designated = addressLocation(c.source());
+            if (designated != null) {
+                pointSet(dst).clear();
+                pointSet(dst).add(designated);
+                return;
+            }
+        }
         if (ins instanceof TacInstruction.Assign a
                 && a.target() instanceof TacOperand.TacVar dst
                 && a.source() instanceof TacOperand.TacVar src) {
@@ -246,14 +355,31 @@ public final class PointsToEngine {
         }
         // p = *q → for each o in pts(q): unify pts(p) with pts(o)
         if (ins instanceof TacInstruction.Load ld
-                && ld.target() instanceof TacOperand.TacVar dst
-                && ld.address() instanceof TacOperand.TacVar addr) {
-            Set<AbstractLoc> pa = pointsTo.get(key(addr));
-            if (pa != null && !pa.isEmpty()) {
+                && ld.target() instanceof TacOperand.TacVar dst) {
+            // R271: *(&x) reads the named object directly.
+            AbstractLoc direct = addressLocation(ld.address());
+            if (direct != null) {
+                Set<AbstractLoc> held = contentOf(direct);
                 pointSet(dst).clear();
-                for (AbstractLoc o : pa) pointSet(dst).add(find(o));
+                if (held != null) pointSet(dst).addAll(held);
+                else pointSet(dst).add(direct);
+                return;
             }
-            return;
+            if (ld.address() instanceof TacOperand.TacVar addr) {
+                Set<AbstractLoc> pa = pointsTo.get(key(addr));
+                if (pa != null && !pa.isEmpty()) {
+                    pointSet(dst).clear();
+                    for (AbstractLoc o : pa) {
+                        // R271: when the address points at a named
+                        // object's storage, the value read is what that
+                        // object holds - one more hop than before.
+                        Set<AbstractLoc> held = contentOf(o);
+                        if (held != null) pointSet(dst).addAll(held);
+                        else pointSet(dst).add(find(o));
+                    }
+                }
+                return;
+            }
         }
     }
 

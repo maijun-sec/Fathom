@@ -255,19 +255,16 @@ class SensitivityDimensionTest {
     }
 
     /**
-     * The object-sensitive pointing itself.
+     * The object-sensitive pointing sees the program's own addresses.
      *
-     * <p>The TAC lowers {@code &amp;h.x} into an assignment whose source
-     * is an {@code AddressOf} operand, and the field-sensitive pointing
-     * does not read that operand: the points-to set of every path comes
-     * back empty at every depth.</p>
-     *
-     * <p>So the object-sensitive dimension is configured and its path
-     * algebra works, but it does not yet see the program's own
-     * allocations. That is the gap.</p>
+     * <p>{@code &amp;h.x} and {@code &amp;h.y} are two different places,
+     * each sitting on top of the same object's storage. Before R271 the
+     * field-sensitive pointing did not read the address-of operand, so
+     * every path came back empty at every depth and the object
+     * dimension was empty.</p>
      */
     @Test
-    void fieldSensitivePointingDoesNotYetSeeTheAddressOfOperand() {
+    void theFieldSensitivePointingSeesTheAddressOfOperand() {
         TacProgram p = parse("struct Holder { int x; int y; };\n"
                 + "void f() {\n"
                 + "    struct Holder h;\n"
@@ -281,11 +278,50 @@ class SensitivityDimensionTest {
                 .fieldDepthLimit(2).build();
         FieldSensitivePointsTo fsp = new FieldSensitivePointsTo(store, cfg);
         Set<AbstractLoc> px = fsp.pointsTo(AccessPath.of("px"));
-        Set<AbstractLoc> hx = fsp.pointsTo(AccessPath.of("h", "x"));
-        assertTrue(px.isEmpty(),
-                "expected the points-to set to stay empty - the address-of "
-                        + "operand is not read yet");
-        assertTrue(hx.isEmpty());
+        Set<AbstractLoc> py = fsp.pointsTo(AccessPath.of("py"));
+        assertEquals(1, px.size(),
+                "px points at the field x of h, got: " + px);
+        assertEquals(1, py.size(),
+                "py points at the field y of h, got: " + py);
+        assertTrue(!px.equals(py),
+                "two fields of one object are two different places");
+        AbstractLoc x = px.iterator().next();
+        assertEquals("x", x.fieldName());
+        AbstractLoc base = x.fieldBase();
+        assertNotNull(base, "the field sits on top of the object's storage");
+        assertEquals("h", base.storageOrigin().name());
+    }
+
+    /**
+     * Two pointers to fields are two different places.
+     *
+     * <p>The base of the field is the <em>pointer variable</em> the
+     * address was taken through, not the heap object it points at: the
+     * pointing analysis does not resolve a pointer to the object it
+     * designates yet, so the object dimension here is the access path,
+     * not the heap object.</p>
+     */
+    @Test
+    void twoPointersToFieldsAreDifferentPlaces() {
+        TacProgram p = parse("struct Holder { int x; };\n"
+                + "void f(struct Holder *g1, struct Holder *g2) {\n"
+                + "    int *p1 = &g1->x;\n"
+                + "    int *p2 = &g2->x;\n"
+                + "}\n");
+        GlobalTACStore store = storeOf(p);
+        FieldSensitivityConfig cfg = FieldSensitivityConfig.builder()
+                .fieldDepthLimit(2).build();
+        FieldSensitivePointsTo fsp = new FieldSensitivePointsTo(store, cfg);
+        Set<AbstractLoc> p1 = fsp.pointsTo(AccessPath.of("p1"));
+        Set<AbstractLoc> p2 = fsp.pointsTo(AccessPath.of("p2"));
+        assertEquals(1, p1.size(), "expected p1 to point somewhere: " + p1);
+        assertEquals(1, p2.size(), "expected p2 to point somewhere: " + p2);
+        assertTrue(!p1.equals(p2),
+                "the same field taken through two pointers is two places");
+        assertEquals("g1", p1.iterator().next().fieldBase()
+                .storageOrigin().name());
+        assertEquals("g2", p2.iterator().next().fieldBase()
+                .storageOrigin().name());
     }
 
     // ══════════════ 3. domain sensitivity ══════════════
@@ -428,15 +464,17 @@ class SensitivityDimensionTest {
     // ══════════════ 5. multi-level pointing ══════════════
 
     /**
-     * A pointer chain: {@code p -> &a}, {@code q -> &p},
+     * A pointer chain: {@code p -> &amp;a}, {@code q -> &amp;p},
      * {@code r -> *q}.
      *
-     * <p>The pointing engine does not read the address-of operand, so
-     * the set of every variable in the chain stays empty. The chain is
-     * three hops deep; nothing is resolved.</p>
+     * <p>The chain is three hops deep and all three resolve. Before
+     * R271 the engine did not read the address-of operand at all, so
+     * every variable of the chain had an empty points-to set: the
+     * analysis could not see the program's own addresses, and the
+     * multi-level pointing dimension was empty.</p>
      */
     @Test
-    void aPointerChainIsNotResolvedYet() {
+    void aPointerChainIsResolved() {
         TacProgram p = parse("void f() {\n"
                 + "    int a;\n"
                 + "    int b;\n"
@@ -448,18 +486,55 @@ class SensitivityDimensionTest {
         GlobalTACStore store = storeOf(p);
         PointsToEngine pts = new PointsToEngine(store);
         TacFunction f = fn(p, "f");
-        int resolved = 0;
-        for (TacBasicBlock block : f.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                TacOperand target = targetOf(ins);
-                if (!(target instanceof TacOperand.TacVar v)) continue;
-                if (!v.name().matches("p|q|r")) continue;
-                if (!pts.pointsToSet(v).isEmpty()) resolved++;
-            }
-        }
-        assertEquals(0, resolved,
-                "expected no variable of the chain to be resolved - the "
-                        + "address-of operand is not read yet");
+
+        Set<AbstractLoc> ofP = pointsToOf(pts, f, "p");
+        Set<AbstractLoc> ofQ = pointsToOf(pts, f, "q");
+        Set<AbstractLoc> ofR = pointsToOf(pts, f, "r");
+
+        assertEquals(1, ofP.size(),
+                "p points at the storage of a, got: " + ofP);
+        assertEquals(1, ofQ.size(),
+                "q points at the storage of p, got: " + ofQ);
+        assertEquals(1, ofR.size(),
+                "r points at what p points at, got: " + ofR);
+
+        assertEquals("a", storageName(ofP), "p points at a");
+        assertEquals("p", storageName(ofQ), "q points at p");
+        assertEquals("a", storageName(ofR),
+                "r reaches the far end of the chain");
+    }
+
+    /**
+     * A local of one function is not the local of another.
+     *
+     * <p>The storage is keyed by the (function, name) pair, so two
+     * functions' locals that happen to share a name stay two different
+     * objects.</p>
+     */
+    @Test
+    void aLocalOfOneFunctionIsNotTheLocalOfAnother() {
+        // The two pointers have different names on purpose: the
+        // variable key of the pointing engine is name + SSA version and
+        // does not carry the function, so two functions' pointers of
+        // the same name would share one points-to set. That is a
+        // separate, pre-existing limitation; what this case pins is the
+        // storage key, which does carry the function.
+        TacProgram p = parse("int *a(void) { int x; int *pa = &x; return pa; }\n"
+                + "int *b(void) { int x; int *pb = &x; return pb; }\n");
+        GlobalTACStore store = storeOf(p);
+        PointsToEngine pts = new PointsToEngine(store);
+        Set<AbstractLoc> ofA = pointsToOf(pts, fn(p, "a"), "pa");
+        Set<AbstractLoc> ofB = pointsToOf(pts, fn(p, "b"), "pb");
+        assertEquals(1, ofA.size(),
+                "expected a's pa to point somewhere: " + ofA);
+        assertEquals(1, ofB.size(),
+                "expected b's pb to point somewhere: " + ofB);
+        assertEquals("a", storageFunction(ofA));
+        assertEquals("b", storageFunction(ofB));
+        assertEquals("x", storageName(ofA));
+        assertEquals("x", storageName(ofB));
+        assertTrue(!ofA.equals(ofB),
+                "two functions' locals of the same name are two objects");
     }
 
     // ══════════════ 6. cross-procedural pointing ══════════════
@@ -526,6 +601,38 @@ class SensitivityDimensionTest {
     }
 
     /** The variable an instruction defines, or null. */
+    /** The points-to set of the variable with this name, or empty. */
+    private static Set<AbstractLoc> pointsToOf(PointsToEngine pts,
+                                               TacFunction f, String name) {
+        if (f == null) return Set.of();
+        for (TacBasicBlock block : f.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand target = targetOf(ins);
+                if (target instanceof TacOperand.TacVar v
+                        && v.name().equals(name)) {
+                    Set<AbstractLoc> s = pts.pointsToSet(v);
+                    if (!s.isEmpty()) return s;
+                }
+            }
+        }
+        return Set.of();
+    }
+
+    /** The name of the named object a location is the storage of. */
+    private static String storageName(Set<AbstractLoc> locs) {
+        if (locs.size() != 1) return null;
+        AbstractLoc.Storage s = locs.iterator().next().storageOrigin();
+        return s == null ? null : s.name();
+    }
+
+    /** The function a location's storage belongs to. */
+    private static String storageFunction(Set<AbstractLoc> locs) {
+        if (locs.size() != 1) return null;
+        AbstractLoc.Storage s = locs.iterator().next().storageOrigin();
+        return s == null ? null : s.function();
+    }
+
+
     private static TacOperand targetOf(TacInstruction ins) {
         if (ins instanceof TacInstruction.Assign a) return a.target();
         if (ins instanceof TacInstruction.UnaryOp u) return u.target();
