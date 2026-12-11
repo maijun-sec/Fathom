@@ -241,11 +241,26 @@ public class TaintChecker extends TaintedChecker {
      * 0 of {@code arr} and the relative path {@code [1]} moves one element
      * on, so the write lands on element 1 of {@code arr}.</p>
      *
+     * <p>R278: the caller does not have to pass the <em>address</em> of the
+     * array.  Passing the array itself is the same thing - the array
+     * decays to a pointer to its first element - so the relative path
+     * applies to the argument's own storage: {@code put(arr, v)} with
+     * {@code slot[0] = v} inside the callee writes element 0 of
+     * {@code arr}.</p>
+     *
      * <p>A relative path the caller cannot place - an index the caller did
-     * not pass as a literal, or a path of more than one step - leaves the
+     * not pass as a literal, or an index of its own storage that is not a
+     * number - leaves the
      * write unplaced.  The write is then not reported, which is the
      * conservative direction: a taint that is not placed does not reach
      * a sink.</p>
+     *
+     * <p>R278: the relative path may be more than one step deep.  The
+     * first step moves along the storage the address names; the steps
+     * after it are levels of their own, one below the element the first
+     * step lands on.  {@code &a[0]} with the relative path {@code [1, 2]}
+     * therefore lands on {@code a[1][2]}: the first step moves from row 0
+     * to row 1, and the second one names the element inside that row.</p>
      */
     private boolean taintRelativeLocation(
             TacOperand arg, ParamWriteTaintCauses.Link link,
@@ -253,29 +268,107 @@ public class TaintChecker extends TaintedChecker {
             java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
             java.util.Map<String, FieldTaint> fieldTable,
             java.util.Map<String, TacInstruction> elementProducers) {
-        TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
-        if (addr == null) return false;
-        String base = addr.baseName();
-        if (base == null || base.isEmpty()) return false;
-        String member = addr.memberPath();
-        if (member == null) member = "";
-        // The address has to name an element of an array: the relative
-        // path moves along the elements of that array.
-        if (!member.startsWith("[") || !member.endsWith("]")) return false;
-        int ownIndex = literalIndex(member.substring(1, member.length() - 1));
-        if (ownIndex < 0) return false;
         java.util.List<String> rel = link.path();
-        if (rel.size() != 1) return false;
-        int step = relativeIndex(rel.get(0), call);
-        if (step < 0) return false;
-        java.util.List<String> indices = java.util.List.of(
-                String.valueOf(ownIndex + step));
+        if (rel.isEmpty()) return false;
+        // Every step of the path has to be a number the call site knows.
+        java.util.List<Integer> steps = new java.util.ArrayList<>();
+        for (String text : rel) {
+            int step = relativeIndex(text, call);
+            if (step < 0) return false;
+            steps.add(step);
+        }
+        java.util.Set<String> roots;
+        java.util.List<String> own;
+        TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
+        if (addr != null) {
+            // The address of an object: the relative path moves along
+            // the elements of the array that starts there.
+            String base = addr.baseName();
+            if (base == null || base.isEmpty()) return false;
+            own = memberPathIndices(addr.memberPath());
+            if (own == null) return false;
+            roots = objectRootsOf(base, fn, elementProducers);
+        } else if (arg instanceof TacOperand.TacVar av) {
+            // R278: the array itself.  It decays to a pointer to its
+            // first element, so the relative path counts from there.
+            own = java.util.List.of();
+            roots = objectRootsOf(av.name(), fn, elementProducers);
+        } else {
+            return false;
+        }
+        java.util.List<String> indices = composeRelativePath(own, steps);
+        if (indices == null) return false;
+        if (roots.isEmpty()) return false;
         boolean changed = false;
-        for (String root : allVersionsOf(base, fn)) {
+        for (String root : roots) {
             changed |= taintElementLocation(
                     new ElementPath(root, indices), link.field(), elementTable);
         }
         return changed;
+    }
+
+    /**
+     * R278: the index path of an address, or {@code null} when the
+     * address does not name a path of elements.
+     *
+     * <p>An empty member path is the address of the object itself, and
+     * the path of an array of elements reads {@code "[3]"} or
+     * {@code "[1][2]"} - one index per level.  A member path that names a
+     * field is not a path of elements, and neither is a path the address
+     * does not spell out in full.</p>
+     */
+    private static java.util.List<String> memberPathIndices(String member) {
+        if (member == null || member.isEmpty()) return java.util.List.of();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        int i = 0;
+        while (i < member.length()) {
+            if (member.charAt(i) != '[') return null;
+            int close = member.indexOf(']', i);
+            if (close < 0) return null;
+            String index = member.substring(i + 1, close);
+            if (index.isEmpty()) return null;
+            out.add(index);
+            i = close + 1;
+        }
+        return out;
+    }
+
+    /**
+     * R278: the caller's storage with the callee's relative path applied.
+     *
+     * <p>The caller's own path says where the storage the callee was given
+     * lives: {@code &arr[1]} says element 1 of {@code arr}.  The first
+     * step of the relative path moves along that storage, so it adds to
+     * the last index of the caller's own path; the steps after it are
+     * levels of their own, one below the element the first step lands
+     * on.</p>
+     *
+     * <p>An own path whose last index is not a number cannot be moved
+     * along - the caller does not say which element it pointed at - so the
+     * path stays unplaced and nothing is reported.</p>
+     *
+     * @param own   the caller's own index path, empty when the address
+     *              names the object itself
+     * @param steps the relative path, as numbers
+     * @return the path of the written element, or null
+     */
+    private static java.util.List<String> composeRelativePath(
+            java.util.List<String> own, java.util.List<Integer> steps) {
+        if (own == null || steps == null || steps.isEmpty()) return null;
+        int last = 0;
+        java.util.List<String> prefix = java.util.List.of();
+        if (!own.isEmpty()) {
+            int v = literalIndex(own.get(own.size() - 1));
+            if (v < 0) return null;
+            last = v;
+            prefix = own.subList(0, own.size() - 1);
+        }
+        java.util.List<String> out = new java.util.ArrayList<>(prefix);
+        out.add(String.valueOf(last + steps.get(0)));
+        for (int i = 1; i < steps.size(); i++) {
+            out.add(String.valueOf(steps.get(i)));
+        }
+        return out;
     }
 
     /**
@@ -308,6 +401,24 @@ public class TaintChecker extends TaintedChecker {
         } catch (NumberFormatException e) {
             return -1;
         }
+    }
+
+    /**
+     * R278: the roots the elements of a named variable live under.
+     *
+     * <p>Every SSA version of the variable is a candidate, and each one
+     * resolves to the object it names - see {@link #objectRoot}.  The
+     * write side and the read side have to agree on the root, so both
+     * go through here.</p>
+     */
+    private java.util.Set<String> objectRootsOf(String varName, TacFunction fn,
+            java.util.Map<String, TacInstruction> producers) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String v : allVersionsOf(varName, fn)) {
+            String root = objectRootOfName(v, producers, 0);
+            if (root != null) out.add(root);
+        }
+        return out;
     }
 
     /**
@@ -358,7 +469,7 @@ public class TaintChecker extends TaintedChecker {
         if (member.startsWith("[") && member.endsWith("]")) {
             String index = member.substring(1, member.length() - 1);
             if (index.isEmpty()) return false;
-            for (String root : allVersionsOf(base, fn)) {
+            for (String root : objectRootsOf(base, fn, elementProducers)) {
                 changed |= taintElementLocation(
                         new ElementPath(root, java.util.List.of(index)),
                         field, elementTable);
@@ -366,6 +477,9 @@ public class TaintChecker extends TaintedChecker {
             return changed;
         }
         // The address of an object, and the callee wrote one field of it.
+        // The field table is keyed by the aggregate's own variable names,
+        // not by the object the path's root names - the field reads look
+        // the aggregate up by the name they extract from.
         if (member.isEmpty() && field >= 0) {
             for (String root : allVersionsOf(base, fn)) {
                 FieldTaint entry = fieldTable
@@ -1709,6 +1823,15 @@ public class TaintChecker extends TaintedChecker {
         // two paths into one.  The general producer map above is left
         // alone: the rules that use it walk the chain for other
         // reasons and must not see the loads.
+        //
+        // R278: it carries the assignments as well.  An assignment is
+        // what says "this variable holds a copy of that one's address",
+        // and the root of a path has to follow it: the element of
+        // `ap[0]` and the element of `arr[0]` are one location when
+        // `ap` was copied from `arr`.  An assignment is not one of the
+        // shapes {@link #elementPathOf} resolves a path through, so the
+        // map's new entries change no path of their own - they only
+        // give the root its alias.
         java.util.Map<String, TacInstruction> elementProducerByName =
                 new java.util.LinkedHashMap<>();
         for (TacBasicBlock block : fn.blocks()) {
@@ -1721,6 +1844,8 @@ public class TaintChecker extends TaintedChecker {
                     if (ld.target() instanceof TacOperand.TacVar tv) target = tv;
                 } else if (ins instanceof TacInstruction.Cast c2) {
                     if (c2.target() instanceof TacOperand.TacVar tv2) target = tv2;
+                } else if (ins instanceof TacInstruction.Assign a) {
+                    if (a.target() instanceof TacOperand.TacVar tv3) target = tv3;
                 }
                 if (target != null) {
                     elementProducerByName.put(target.toString(), ins);
@@ -3472,6 +3597,56 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
+     * R278: the root of the object a variable names.
+     *
+     * <p>A variable that holds a copy of another variable's address names
+     * the <em>same</em> object as the variable it was copied from: the
+     * element {@code ap[0]} and the element {@code arr[0]} are one
+     * location when {@code ap} was copied from {@code arr}.  Without
+     * this the two spellings are two locations, and a write through one
+     * of them is not seen by a read through the other.</p>
+     *
+     * <p>This is the shape of Plumb's {@code AccessPathBuilder}: the root
+     * of a path names the <em>object</em>, not the variable that happens
+     * to hold its address.  Plumb asks the points-to solver which objects
+     * a receiver may hold; Fathom follows the definition chain of the
+     * variable, which answers the same question for the shape the
+     * definition chain can see.  A chain that does not end at a named
+     * object keeps the variable's own name - the coarse answer, and the
+     * one the rules had before.</p>
+     *
+     * @param v         the variable
+     * @param producers the function's producer map
+     * @return the SSA name of the object the variable names
+     */
+    private static String objectRoot(TacOperand.TacVar v,
+                                     java.util.Map<String, TacInstruction> producers) {
+        if (v == null) return null;
+        return objectRootOfName(v.toString(), producers, 0);
+    }
+
+    /**
+     * R278: the root of the object a variable names, by SSA name.
+     */
+    private static String objectRootOfName(String ssaName,
+            java.util.Map<String, TacInstruction> producers, int depth) {
+        if (ssaName == null) return null;
+        if (depth > 8 || producers == null) return ssaName;
+        TacInstruction producer = producers.get(ssaName);
+        TacOperand source = null;
+        if (producer instanceof TacInstruction.Assign a) {
+            source = a.source();
+        } else if (producer instanceof TacInstruction.Cast c) {
+            source = c.source();
+        }
+        if (source instanceof TacOperand.TacVar sv) {
+            String root = objectRootOfName(sv.toString(), producers, depth + 1);
+            return root == null ? ssaName : root;
+        }
+        return ssaName;
+    }
+
+    /**
      * R276: the element an operand addresses, or {@code null} when the
      * operand does not name an element of an array.
      *
@@ -3482,6 +3657,10 @@ public class TaintChecker extends TaintedChecker {
      * place it came from, which is what makes {@code slot[1][0]} - a
      * GEP of a load of a GEP - resolve to the single path
      * {@code 1|0} of {@code slot}.</p>
+     *
+     * <p>R278: the root is the <em>object</em> the base names, so a base
+     * that holds a copy of another variable's address resolves to that
+     * variable - see {@link #objectRoot}.</p>
      */
     private static ElementPath elementPathOf(TacOperand address,
                                              java.util.Map<String, TacInstruction> producers) {
@@ -3516,7 +3695,7 @@ public class TaintChecker extends TaintedChecker {
                         return new ElementPath(inner.root(), all);
                     }
                 }
-                return new ElementPath(bv.toString(), idx);
+                return new ElementPath(objectRoot(bv, producers), idx);
             }
             return new ElementPath(g.base().toString(), idx);
         }

@@ -63,6 +63,7 @@ public final class MiniCases {
         out.addAll(PathTaintMiniCases.all());
         out.addAll(R276PathMiniCases.all());
         out.addAll(R277StorageMiniCases.all());
+        out.addAll(R278PathRootMiniCases.all());
         return out;
     }
 

@@ -212,17 +212,58 @@ final class ParamWriteTaintCauses {
     private GepWrite writtenThroughGep(TacFunction fn, TacInstruction.Store st,
                                        List<TacOperand.TacVar> params) {
         if (!(st.address() instanceof TacOperand.TacVar av)) return null;
+        return relativePathOf(fn, av, params, 0);
+    }
+
+    /**
+     * R278: the path of the written address, relative to a parameter.
+     *
+     * <p>The path is walked from the address outwards, the same way the
+     * element path of a read is: a GEP appends its indices to the path of
+     * its base, and a load continues the path of the address it read from.
+     * That is what makes a path of more than one step visible -
+     * {@code slot[1][2] = v;} lowers to</p>
+     *
+     * <pre>
+     *   gep_0 = gep slot_0, 1
+     *   load_0 = *(gep_0)
+     *   gep_1 = gep load_0, 2
+     *   *(gep_1) = v_0
+     * </pre>
+     *
+     * <p>and the path inside the pointee is {@code [1, 2]}: the outer GEP
+     * contributes the last step, because the path of a read is built the
+     * same way round.</p>
+     *
+     * <p>The walk only succeeds when it ends at a formal parameter.  A
+     * path through a local array is a path of the callee's own storage,
+     * which the caller has no say over, so it is not a write through a
+     * parameter at all.</p>
+     */
+    private GepWrite relativePathOf(TacFunction fn, TacOperand addr,
+                                    List<TacOperand.TacVar> params, int depth) {
+        if (addr == null || depth > 8) return null;
+        if (!(addr instanceof TacOperand.TacVar av)) return null;
         TacInstruction def = definitionOf(fn, av);
-        if (!(def instanceof TacInstruction.GetElementPtr g)) return null;
-        int base = parameterIndexOf(fn, g.base(), params, 0);
-        if (base < 0) return null;
-        java.util.List<String> rel = new java.util.ArrayList<>();
-        for (TacOperand idx : g.indices()) {
-            String text = indexText(fn, idx, params);
-            if (text == null) return null;
-            rel.add(text);
+        if (def instanceof TacInstruction.GetElementPtr g) {
+            GepWrite inner = relativePathOf(fn, g.base(), params, depth + 1);
+            if (inner == null) return null;
+            java.util.List<String> rel = new java.util.ArrayList<>(inner.path());
+            for (TacOperand idx : g.indices()) {
+                String text = indexText(fn, idx, params);
+                if (text == null) return null;
+                rel.add(text);
+            }
+            return new GepWrite(inner.parameter(), List.copyOf(rel));
         }
-        return new GepWrite(base, List.copyOf(rel));
+        if (def instanceof TacInstruction.Load ld) {
+            // The address was read from memory, so the path continues
+            // from the place it was read from.
+            return relativePathOf(fn, ld.address(), params, depth + 1);
+        }
+        int base = parameterIndexOf(fn, addr, params, 0);
+        if (base < 0) return null;
+        return new GepWrite(base, List.of());
     }
 
     /** R277: the parameter whose pointee is written, and the path inside it. */
@@ -381,6 +422,11 @@ final class ParamWriteTaintCauses {
         }
         if (ins instanceof TacInstruction.InsertValue iv) {
             return iv.target();
+        }
+        if (ins instanceof TacInstruction.Load ld) {
+            // R278: the path of a write may continue from a load - the
+            // address that was read from is where the path lives.
+            return ld.target() instanceof TacOperand.TacVar v ? v : null;
         }
         if (ins instanceof TacInstruction.Alloca a) return a.target();
         if (ins instanceof TacInstruction.GetElementPtr g) {
