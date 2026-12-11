@@ -436,11 +436,12 @@ public final class R276PathMiniCases {
         // ── the gaps that are left ──────────────────────────────────
         // Two helpers in a row: the outer helper forwards to the inner
         // one, and neither of them reaches a sink on its own - so the
-        // chain of exposures stops at the inner helper.
+        // chain of exposures used to stop at the inner helper.  R277
+        // gave the chain its pass-through.
         out.add(MiniCase.builder("c78-r276-funcptr-two-helpers-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "static void run(char *c) { system(c); }\n"
                         + "static void inner(void (*fp)(char *), char *v) { fp(v); }\n"
@@ -450,15 +451,14 @@ public final class R276PathMiniCases {
                 .build());
 
         // The source is in the other file and fills the row; the read
-        // is here.  What is missing is not the file boundary: the
+        // is here.  What was missing was not the file boundary: the
         // callee writes through its parameter, and the caller's actual
-        // argument does not see it.  The single-file shape of the same
-        // thing (c78-r275-array-element-from-callee-report) is a gap
-        // as well.
+        // argument did not see it.  R277 made the write land on the
+        // caller's storage.
         out.add(MiniCase.builder("c78-r276-xtu-2d-row-source-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .file("main.c",
                         "extern int system(const char *cmd);\n"
                         + "void f(void) { char slot[4][64]; load(slot[1]); "
@@ -469,11 +469,11 @@ public final class R276PathMiniCases {
                 .build());
 
         // The struct comes back from a callee: the summary of the
-        // return value does not carry the field-level taint.
+        // return value used to carry the value-level taint only.
         out.add(MiniCase.builder("c78-r276-xtu-struct-from-callee-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .file("main.c",
                         HEAD
                         + "struct box { char *text; };\n"

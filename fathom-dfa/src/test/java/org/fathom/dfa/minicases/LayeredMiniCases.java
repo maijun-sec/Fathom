@@ -105,10 +105,12 @@ public final class LayeredMiniCases {
                         + "read(0, buf, 64); b.text = buf; system(b.text); }\n")
                 .build());
 
+        // The struct comes back from a callee.  R277 gave the return
+        // summary the field-level taint, so the field reports now.
         out.add(MiniCase.builder("c78-layer-struct-returned-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(HEAD
                         + "struct box { char *text; };\n"
                         + "static struct box mk(char *p) { struct box b; b.text = p; "

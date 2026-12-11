@@ -35,6 +35,7 @@ import org.fathom.dfa.context.ContextSensitiveCallGraph;
 import org.fathom.dfa.cg.ReceiverAllocation;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.suppress.SuppressionRegistry;
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacCfg;
 import org.fathom.tac.ir.TacCfgBuilder;
@@ -68,6 +69,17 @@ public class TaintChecker extends TaintedChecker {
      *  Reset on every {@code initFunction}, so checker order matters: taint
      *  first, then sink. */
     private final Map<TacFunction, Set<String>> taintedByFunction = new LinkedHashMap<>();
+
+    /**
+     * R277: per function, the instruction that produced each variable -
+     * the GEPs, the loads and the casts.  The map is what turns an
+     * operand into the element path it names, so it has to outlive
+     * {@code initFunction}: the gate in {@code checkFunction} needs the
+     * path of a sink argument to tell two uses of the same element
+     * apart from two uses of different elements.
+     */
+    private final Map<TacFunction, Map<String, TacInstruction>>
+            elementProducerByFunction = new LinkedHashMap<>();
 
     /**
      * R89-6: per-function taint domain map. Each entry maps a
@@ -116,7 +128,8 @@ public class TaintChecker extends TaintedChecker {
      * @return true when the call result joined the taint set
      */
     private boolean taintFromReturnValue(TacInstruction.Call c,
-                                         Set<String> tainted) {
+                                         Set<String> tainted,
+                                         java.util.Map<String, FieldTaint> fieldTable) {
         if (c == null) return false;
         if (!(c.target() instanceof TacOperand.TacVar ret)) return false;
         if (tainted.contains(ret.toString())) return false;
@@ -137,7 +150,255 @@ public class TaintChecker extends TaintedChecker {
                 return true;
             }
         }
+        // R277: the fields of the returned aggregate that carry the
+        // taint.  The aggregate itself is NOT tainted as a whole: only
+        // the field the callee wrote carries the taint, so the other
+        // fields of the same struct stay clean.
+        if (!shape.fieldCauses().isEmpty()) {
+            boolean changed = false;
+            for (java.util.Map.Entry<Integer, ReturnTaintCauses.FieldShape> e
+                    : shape.fieldCauses().entrySet()) {
+                boolean dirty = e.getValue().fromElsewhere();
+                if (!dirty) {
+                    for (int pos : e.getValue().paramCauses()) {
+                        if (pos < 0 || pos >= c.arguments().size()) continue;
+                        if (c.arguments().get(pos) instanceof TacOperand.TacVar av
+                                && tainted.contains(av.toString())) {
+                            dirty = true;
+                            break;
+                        }
+                    }
+                }
+                if (!dirty) continue;
+                FieldTaint entry = fieldTable
+                        .computeIfAbsent(ret.toString(), k -> new FieldTaint());
+                if (!entry.tainted.contains(e.getKey())) {
+                    entry.tainted.add(e.getKey());
+                    entry.clean.remove(e.getKey());
+                    changed = true;
+                }
+            }
+            if (changed) return true;
+        }
         return false;
+    }
+
+    /**
+     * R277: the taint a callee writes through its formal parameters,
+     * applied to the caller's locations.
+     *
+     * <p>The summary says which parameter the callee writes through and
+     * where the taint of that write comes from.  A write of a value the
+     * callee received from a parameter matters only when the caller
+     * passed a tainted value there; a write of a value the callee read
+     * from a source of its own matters at every call site.</p>
+     */
+    private boolean applyParameterWrite(
+            TacInstruction.Call c, TacFunction fn, Set<String> tainted,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, FieldTaint> fieldTable,
+            java.util.Map<String, TacInstruction> elementProducers) {
+        if (c == null) return false;
+        String calleeName = calleeOperandName(c.function());
+        if (calleeName == null) return false;
+        TacFunction callee = ReverseTaintWalker.resolveCallee(calleeName);
+        if (callee == null) return false;
+        ParamWriteTaintCauses.Shape shape = paramWriteCauses().of(callee);
+        if (shape.isEmpty()) return false;
+        boolean changed = false;
+        for (ParamWriteTaintCauses.Link link : shape.links()) {
+            if (link.written() < 0 || link.written() >= c.arguments().size()) continue;
+            if (link.cause() >= 0) {
+                // The taint comes from another argument of this call:
+                // it has to be tainted here for the write to matter.
+                if (link.cause() >= c.arguments().size()) continue;
+                TacOperand src = c.arguments().get(link.cause());
+                if (!(src instanceof TacOperand.TacVar sv)
+                        || !tainted.contains(sv.toString())) continue;
+            }
+            TacOperand arg = c.arguments().get(link.written());
+            boolean touched = link.path().isEmpty()
+                    ? taintArgumentLocation(arg, link.field(), fn, tainted,
+                            elementTable, fieldTable, elementProducers)
+                    : taintRelativeLocation(arg, link, c, fn, tainted,
+                            elementTable, fieldTable, elementProducers);
+            if (touched) {
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * R277: the write lands on an element inside the storage the caller
+     * passed.
+     *
+     * <p>The callee computes the path relative to the pointee of its
+     * parameter: {@code slot[1] = v;} writes the element one past the one
+     * the address names.  The caller is the one that knows the address -
+     * it is the argument it passed - so the caller re-roots the relative
+     * path onto its own storage: the address {@code &arr[0]} names element
+     * 0 of {@code arr} and the relative path {@code [1]} moves one element
+     * on, so the write lands on element 1 of {@code arr}.</p>
+     *
+     * <p>A relative path the caller cannot place - an index the caller did
+     * not pass as a literal, or a path of more than one step - leaves the
+     * write unplaced.  The write is then not reported, which is the
+     * conservative direction: a taint that is not placed does not reach
+     * a sink.</p>
+     */
+    private boolean taintRelativeLocation(
+            TacOperand arg, ParamWriteTaintCauses.Link link,
+            TacInstruction.Call call, TacFunction fn, Set<String> tainted,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, FieldTaint> fieldTable,
+            java.util.Map<String, TacInstruction> elementProducers) {
+        TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
+        if (addr == null) return false;
+        String base = addr.baseName();
+        if (base == null || base.isEmpty()) return false;
+        String member = addr.memberPath();
+        if (member == null) member = "";
+        // The address has to name an element of an array: the relative
+        // path moves along the elements of that array.
+        if (!member.startsWith("[") || !member.endsWith("]")) return false;
+        int ownIndex = literalIndex(member.substring(1, member.length() - 1));
+        if (ownIndex < 0) return false;
+        java.util.List<String> rel = link.path();
+        if (rel.size() != 1) return false;
+        int step = relativeIndex(rel.get(0), call);
+        if (step < 0) return false;
+        java.util.List<String> indices = java.util.List.of(
+                String.valueOf(ownIndex + step));
+        boolean changed = false;
+        for (String root : allVersionsOf(base, fn)) {
+            changed |= taintElementLocation(
+                    new ElementPath(root, indices), link.field(), elementTable);
+        }
+        return changed;
+    }
+
+    /**
+     * R277: the value of a relative index at the call site.
+     *
+     * <p>A literal index keeps its value; an index the callee received as a
+     * formal parameter is the value the caller passed in that position -
+     * and the caller has to pass a literal for the path to be placeable.</p>
+     */
+    private int relativeIndex(String text, TacInstruction.Call call) {
+        if (text == null) return -1;
+        if (!text.startsWith("$")) return literalIndex(text);
+        int p;
+        try {
+            p = Integer.parseInt(text.substring(1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+        if (call == null || p < 0 || p >= call.arguments().size()) return -1;
+        TacOperand arg = call.arguments().get(p);
+        if (!(arg instanceof TacOperand.TacConst c)) return -1;
+        return literalIndex(c.toString());
+    }
+
+    /** The value of a literal index, or -1 when the text is not a number. */
+    private static int literalIndex(String text) {
+        if (text == null) return -1;
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * R277: the taint of a write lands on the location the argument
+     * names.
+     *
+     * <p>Three locations, and they are told apart by the shape of the
+     * argument:</p>
+     *
+     * <ul>
+     *   <li>a variable that reads an array element - the element is the
+     *       location, and only that element carries the taint;</li>
+     *   <li>the address of an array element - the element is the
+     *       location;</li>
+     *   <li>the address of an object, with the callee writing one field
+     *       of it - that field of the object is the location.</li>
+     * </ul>
+     *
+     * <p>Anything else - a plain variable - is the location itself, and
+     * that is the coarse answer the rules already gave.</p>
+     */
+    private boolean taintArgumentLocation(
+            TacOperand arg, int field, TacFunction fn, Set<String> tainted,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, FieldTaint> fieldTable,
+            java.util.Map<String, TacInstruction> elementProducers) {
+        if (arg == null) return false;
+        boolean changed = false;
+        if (arg instanceof TacOperand.TacVar av) {
+            ElementPath path = elementPathOf(av, elementProducers);
+            if (path != null) {
+                changed = taintElementLocation(path, field, elementTable);
+                return changed;
+            }
+            if (!tainted.contains(av.toString())) {
+                tainted.add(av.toString());
+                changed = true;
+            }
+            return changed;
+        }
+        TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
+        if (addr == null) return false;
+        String base = addr.baseName();
+        if (base == null || base.isEmpty()) return false;
+        String member = addr.memberPath();
+        if (member == null) member = "";
+        // The address of an array element: the element is the location.
+        if (member.startsWith("[") && member.endsWith("]")) {
+            String index = member.substring(1, member.length() - 1);
+            if (index.isEmpty()) return false;
+            for (String root : allVersionsOf(base, fn)) {
+                changed |= taintElementLocation(
+                        new ElementPath(root, java.util.List.of(index)),
+                        field, elementTable);
+            }
+            return changed;
+        }
+        // The address of an object, and the callee wrote one field of it.
+        if (member.isEmpty() && field >= 0) {
+            for (String root : allVersionsOf(base, fn)) {
+                FieldTaint entry = fieldTable
+                        .computeIfAbsent(root, k -> new FieldTaint());
+                if (!entry.tainted.contains(field)) {
+                    entry.tainted.add(field);
+                    entry.clean.remove(field);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+        return false;
+    }
+
+    /**
+     * R277: the taint of an element - the whole element, or one field of
+     * the aggregate it holds.
+     */
+    private boolean taintElementLocation(
+            ElementPath path, int field,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable) {
+        if (path == null) return false;
+        ElementTaint entry = elementTaintEntry(path, elementTable);
+        if (field >= 0) {
+            if (entry.fields.tainted.contains(field)) return false;
+            entry.fields.tainted.add(field);
+            entry.fields.clean.remove(field);
+            return true;
+        }
+        if (entry.whole) return false;
+        entry.whole = true;
+        return true;
     }
 
     /**
@@ -150,6 +411,23 @@ public class TaintChecker extends TaintedChecker {
                     globalWrittenByTainted);
         }
         return returnTaintCauses;
+    }
+
+    /**
+     * R277: the summary of the taint a callee writes through its formal
+     * parameters.
+     *
+     * <p>The shape is the same one Plumb keeps in
+     * {@code SideEffect.writesParamIndices}: which parameters the callee
+     * may mutate.  Fathom keeps the cause of the taint as well, because
+     * the cause decides whether the write matters at a given call site.</p>
+     */
+    private ParamWriteTaintCauses paramWriteCauses() {
+        if (paramWriteCauses == null) {
+            paramWriteCauses = new ParamWriteTaintCauses(
+                    SinkFamilyRegistry.defaults().family(sourceFamilyKey));
+        }
+        return paramWriteCauses;
     }
 
     /**
@@ -372,6 +650,16 @@ public class TaintChecker extends TaintedChecker {
      * before the first function is analysed.</p>
      */
     private ReturnTaintCauses returnTaintCauses;
+
+    /**
+     * R277: the taint a function writes into the storage its formal
+     * parameters name.
+     *
+     * <p>Created on first use, for the same reason as the return-value
+     * summary: the answer depends on the source family of this checker,
+     * which the engine settles before the first function is analysed.</p>
+     */
+    private ParamWriteTaintCauses paramWriteCauses;
 
     /**
      * R450 (2026-08-10): set of C++ class-field keys
@@ -2265,7 +2553,25 @@ public class TaintChecker extends TaintedChecker {
                         // fixpoint loop so that a taint arriving
                         // through a return value is visible to the
                         // propagators on the next round.
-                        if (taintFromReturnValue(cc, tainted)) {
+                        if (taintFromReturnValue(cc, tainted,
+                                taintedFieldByAggregate)) {
+                            changed = true;
+                        }
+                        // R277: a callee that writes tainted data
+                        // through one of its formal parameters writes
+                        // into the CALLER's storage, not into a
+                        // temporary.  The taint has to land on the
+                        // location the argument names - the array
+                        // element, the struct field - or the next read
+                        // of that location sees nothing.
+                        //
+                        // The rule lives inside the fixpoint loop
+                        // because the cause of the write may be a value
+                        // the caller passes in, and that value may
+                        // only become tainted later in the function.
+                        if (applyParameterWrite(cc, fn, tainted,
+                                taintedElementByBase, taintedFieldByAggregate,
+                                elementProducerByName)) {
                             changed = true;
                         }
                     } else if (ins instanceof TacInstruction.Assign a
@@ -2300,6 +2606,28 @@ public class TaintChecker extends TaintedChecker {
                                         changed = true;
                                         break;
                                     }
+                                }
+                            }
+                        }
+                        // R277: an aggregate copied to another variable
+                        // keeps its field taint.  `b = mk(buf)` lowers to
+                        // `b_1 = call_1`, and the field the callee wrote
+                        // is read back from `b_1` - so the field map has
+                        // to follow the copy, or the read sees nothing.
+                        if (a.source() instanceof TacOperand.TacVar sv2) {
+                            FieldTaint srcFields =
+                                    taintedFieldByAggregate.get(sv2.toString());
+                            if (srcFields != null) {
+                                FieldTaint dstFields = taintedFieldByAggregate
+                                        .computeIfAbsent(dst.toString(),
+                                                k -> new FieldTaint());
+                                if (!dstFields.sameAs(srcFields)) {
+                                    dstFields.tainted.clear();
+                                    dstFields.tainted.addAll(srcFields.tainted);
+                                    dstFields.clean.clear();
+                                    dstFields.clean.addAll(srcFields.clean);
+                                    dstFields.allTainted = srcFields.allTainted;
+                                    changed = true;
                                 }
                             }
                         }
@@ -2340,6 +2668,12 @@ public class TaintChecker extends TaintedChecker {
             }
         }
         taintedByFunction.put(fn, tainted);
+        // R277: keep the element producer map of this function, so the
+        // gate in checkFunction can resolve the element path of a sink
+        // argument.  The map is built from the function's instructions
+        // and does not change during the fixpoint, so one copy per
+        // function is enough.
+        elementProducerByFunction.put(fn, elementProducerByName);
         // R89-6: stash the per-variable taint domain map so
         // a future strict-mode check can read it from
         // outside initFunction. The map is empty for
@@ -3024,6 +3358,47 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
+     * R277: the function a function pointer names, looked for through the
+     * forwarding chain.
+     *
+     * <p>The pointer names a function in the scope of whoever passed it.
+     * When the caller passes a pointer it received as a formal parameter,
+     * the name is not in the caller's scope either - so the question moves
+     * up one frame: who called <em>this</em> function, and what did it
+     * pass as that parameter?</p>
+     *
+     * <p>Without the walk the chain stops at the first forwarding helper:
+     * {@code outer(fp, v)} hands {@code inner} a pointer it received, and
+     * the name behind the pointer is only known at the top of the chain,
+     * where a local was assigned a function name.</p>
+     */
+    private String resolveFunctionPointerThroughChain(CallSite site, int fpParamIdx,
+                                                       java.util.Set<String> visited) {
+        if (site == null || site.call == null) return null;
+        if (fpParamIdx < 0 || fpParamIdx >= site.call.arguments().size()) return null;
+        TacOperand arg = site.call.arguments().get(fpParamIdx);
+        // The pointer may name a function right here.
+        String target = resolveFunctionPointerArg(arg, site.caller);
+        if (target != null) return target;
+        // Or the caller received it as a formal parameter and forwarded
+        // it, so the question belongs to the caller's caller.
+        if (arg instanceof TacOperand.TacVar tv && site.caller != null) {
+            int k = parameterIndexOf(site.caller.parameters(), tv, site.caller);
+            if (k < 0) return null;
+            String key = site.caller.name() + "#" + k;
+            if (!visited.add(key)) return null;
+            java.util.List<CallSite> up =
+                    callSitesByCallee.get(site.caller.name());
+            if (up == null) return null;
+            for (CallSite s2 : up) {
+                String t2 = resolveFunctionPointerThroughChain(s2, k, visited);
+                if (t2 != null) return t2;
+            }
+        }
+        return null;
+    }
+
+    /**
      * R276: turn the recorded indirect calls into sink exposures.
      *
      * <p>An indirect call through a helper reaches a sink, but the
@@ -3054,9 +3429,8 @@ public class TaintChecker extends TaintedChecker {
             for (IndirectCall ic : e.getValue()) {
                 for (CallSite site : sites) {
                     if (ic.funcPtrParamIdx >= site.call.arguments().size()) continue;
-                    String target = resolveFunctionPointerArg(
-                            site.call.arguments().get(ic.funcPtrParamIdx),
-                            site.caller);
+                    String target = resolveFunctionPointerThroughChain(
+                            site, ic.funcPtrParamIdx, new java.util.HashSet<>());
                     if (target == null) continue;
                     java.util.List<SinkExposure> targetExps =
                             exposureByName.get(target);
@@ -3151,6 +3525,46 @@ public class TaintChecker extends TaintedChecker {
             return elementPathOf(ld.address(), producers, depth + 1);
         }
         return null;
+    }
+
+    /**
+     * R277: the element an operand names inside {@code fn}, or
+     * {@code null} when it does not name an element of an array.
+     */
+    private ElementPath elementPathInFunction(TacFunction fn, TacOperand op) {
+        if (fn == null) return null;
+        java.util.Map<String, TacInstruction> producers =
+                elementProducerByFunction.get(fn);
+        if (producers == null) return null;
+        return elementPathOf(op, producers);
+    }
+
+    /**
+     * R277: do two operands name the same storage?
+     *
+     * <p>The SSA name is the coarse answer, and it is enough for a plain
+     * local.  An element of an array is read into a fresh SSA variable
+     * every time it is used, so the two uses of {@code slot[1]} have two
+     * different SSA names while they still name the same element.  The
+     * element path is what tells them apart from each other and from
+     * {@code slot[2]}.</p>
+     *
+     * <p>This is the difference the R277 shapes turn on: the sink reads
+     * {@code slot[1]} into its own variable, while the callee received
+     * another variable that holds the same element.  Matching the two by
+     * name alone says "the callee never saw this storage" and the gate
+     * drops the finding.</p>
+     */
+    private boolean sameStorage(TacFunction fn, TacOperand a, TacOperand b) {
+        if (fn == null || a == null || b == null) return false;
+        if (!(a instanceof TacOperand.TacVar av)
+                || !(b instanceof TacOperand.TacVar bv)) return false;
+        if (av.name().equals(bv.name()) && av.version() == bv.version()) {
+            return true;
+        }
+        ElementPath pa = elementPathInFunction(fn, av);
+        ElementPath pb = elementPathInFunction(fn, bv);
+        return pa != null && pa.equals(pb);
     }
 
     /**
@@ -4011,7 +4425,9 @@ public class TaintChecker extends TaintedChecker {
                         taintedArgName = exposed;
                     }
                 }
-                if (taintedArgName == null) continue;
+                if (taintedArgName == null) {
+                    continue;
+                }
                 // R144: if we set the literal-format suppress flag,
                 // skip the emission entirely. This handles the
                 // `fprintf(stdout, "%s\n", data)` goodB2G pattern
@@ -5960,9 +6376,7 @@ public class TaintChecker extends TaintedChecker {
                     // Callee has a source. Check if cur is one
                     // of its arguments (passed by value or ref).
                     for (TacOperand arg : cc.arguments()) {
-                        if (arg instanceof TacOperand.TacVar av
-                                && av.name().equals(cur.name())
-                                && av.version() == cur.version()) {
+                        if (sameStorage(fn, cur, arg)) {
                             return true;
                         }
                     }

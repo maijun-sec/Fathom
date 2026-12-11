@@ -62,6 +62,7 @@ public final class MiniCases {
         out.addAll(LayeredMiniCases.all());
         out.addAll(PathTaintMiniCases.all());
         out.addAll(R276PathMiniCases.all());
+        out.addAll(R277StorageMiniCases.all());
         return out;
     }
 

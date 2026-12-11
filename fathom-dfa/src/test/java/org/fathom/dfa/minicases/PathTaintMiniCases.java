@@ -275,11 +275,12 @@ public final class PathTaintMiniCases {
                         + "system(boxes[0].text); }\n")
                 .build());
 
-        // The struct comes back from a callee.
+        // The struct comes back from a callee.  R277 gave the return
+        // summary the field-level taint.
         out.add(MiniCase.builder("c78-r275-struct-from-callee-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "struct box { char *text; };\n"
                         + "static struct box mk(char *p) { struct box b; "
@@ -291,8 +292,8 @@ public final class PathTaintMiniCases {
         // A callee writes the field through a pointer.
         out.add(MiniCase.builder("c78-r275-struct-member-from-callee-report",
                         "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "struct box { char *text; };\n"
                         + "static void fill(struct box *b, char *v) { b->text = v; }\n"
@@ -303,8 +304,8 @@ public final class PathTaintMiniCases {
         // A callee writes the element.
         out.add(MiniCase.builder("c78-r275-array-element-from-callee-report",
                         "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message(MSG)
                 .source(HEAD
                         + "static void fill(char **slot, char *v) { *slot = v; }\n"
                         + "void f(void) { char buf[64]; char *arr[4]; "

@@ -130,12 +130,40 @@ final class ReturnTaintCauses {
      * @param fromElsewhere whether the return value may carry a taint that
      *                      does not come from a formal parameter - the
      *                      "fires at every call site" case
+     * @param fieldCauses   the fields of the returned aggregate that carry
+     *                      the taint, by field ordinal.  An aggregate that
+     *                      comes back from a callee is not tainted as a
+     *                      whole: only the fields that were written carry
+     *                      the taint, so the other fields of the same
+     *                      struct stay clean.
      */
-    record Shape(Set<Integer> paramCauses, boolean fromElsewhere) {
+    record Shape(Set<Integer> paramCauses, boolean fromElsewhere,
+                 Map<Integer, FieldShape> fieldCauses) {
+
+        /** A shape that carries no taint at all. */
+        Shape(Set<Integer> paramCauses, boolean fromElsewhere) {
+            this(paramCauses, fromElsewhere, Map.of());
+        }
 
         /** The shape of a function whose return value carries no taint. */
         static Shape clean() {
             return new Shape(Set.of(), false);
+        }
+    }
+
+    /**
+     * The taint one field of the returned aggregate carries.
+     *
+     * @param paramCauses   the positions of the formal parameters whose
+     *                      taint reaches this field
+     * @param fromElsewhere whether this field may carry a taint that does
+     *                      not come from a formal parameter
+     */
+    record FieldShape(Set<Integer> paramCauses, boolean fromElsewhere) {
+
+        /** The shape of a field that carries no taint. */
+        static FieldShape clean() {
+            return new FieldShape(Set.of(), false);
         }
     }
 
@@ -196,6 +224,7 @@ final class ReturnTaintCauses {
         try {
             Set<Integer> causes = new LinkedHashSet<>();
             boolean fromElsewhere = false;
+            Map<Integer, FieldShape> fieldCauses = new java.util.LinkedHashMap<>();
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (!(ins instanceof TacInstruction.Return ret)) continue;
@@ -203,9 +232,23 @@ final class ReturnTaintCauses {
                     Shape one = walk(fn, rv, visiting, depth);
                     causes.addAll(one.paramCauses());
                     fromElsewhere |= one.fromElsewhere();
+                    for (Map.Entry<Integer, FieldShape> e
+                            : one.fieldCauses().entrySet()) {
+                        FieldShape prev = fieldCauses.get(e.getKey());
+                        if (prev == null) {
+                            fieldCauses.put(e.getKey(), e.getValue());
+                        } else {
+                            Set<Integer> both = new LinkedHashSet<>(
+                                    prev.paramCauses());
+                            both.addAll(e.getValue().paramCauses());
+                            fieldCauses.put(e.getKey(), new FieldShape(
+                                    both,
+                                    prev.fromElsewhere() || e.getValue().fromElsewhere()));
+                        }
+                    }
                 }
             }
-            return new Shape(causes, fromElsewhere);
+            return new Shape(causes, fromElsewhere, fieldCauses);
         } finally {
             visiting.remove(key);
         }
@@ -214,8 +257,12 @@ final class ReturnTaintCauses {
     /**
      * Follows one value back to the inputs it may carry.
      */
-    private Shape walk(TacFunction fn, TacOperand.TacVar v,
+    private Shape walk(TacFunction fn, TacOperand op,
                        Set<String> visiting, int depth) {
+        if (!(op instanceof TacOperand.TacVar v)) {
+            // A constant: the value carries nothing.
+            return Shape.clean();
+        }
         // A formal parameter: the caller's argument at this position
         // reaches the result.
         List<TacOperand.TacVar> params = fn.parameters();
@@ -236,17 +283,23 @@ final class ReturnTaintCauses {
             return Shape.clean();
         }
         if (def instanceof TacInstruction.Assign a) {
-            if (a.source() instanceof TacOperand.TacVar sv) {
-                return walk(fn, sv, visiting, depth);
-            }
-            // A constant: the value carries nothing.
-            return Shape.clean();
+            return walk(fn, a.source(), visiting, depth);
         }
         if (def instanceof TacInstruction.Cast ca) {
-            if (ca.source() instanceof TacOperand.TacVar sv) {
-                return walk(fn, sv, visiting, depth);
-            }
-            return Shape.clean();
+            return walk(fn, ca.source(), visiting, depth);
+        }
+        if (def instanceof TacInstruction.InsertValue iv) {
+            // R277: the returned value is an aggregate, and the write
+            // names the field that carries the taint.  The aggregate
+            // itself is NOT tainted as a whole - only that field is -
+            // so the other fields of the same struct stay clean at the
+            // call site.
+            if (iv.indices().isEmpty()) return Shape.clean();
+            Shape inner = walk(fn, iv.value(), visiting, depth);
+            Map<Integer, FieldShape> fields = new java.util.LinkedHashMap<>();
+            fields.put(iv.indices().get(0),
+                    new FieldShape(inner.paramCauses(), inner.fromElsewhere()));
+            return new Shape(Set.of(), false, fields);
         }
         if (def instanceof TacInstruction.Call c) {
             String cn = TaintChecker.calleeOperandName(c.function());
@@ -327,6 +380,9 @@ final class ReturnTaintCauses {
         }
         if (ins instanceof TacInstruction.Call c) {
             return c.target() instanceof TacOperand.TacVar v ? v : null;
+        }
+        if (ins instanceof TacInstruction.InsertValue iv) {
+            return iv.target();
         }
         if (ins instanceof TacInstruction.Alloc a) {
             return a.target() instanceof TacOperand.TacVar v ? v : null;
