@@ -1,5 +1,18 @@
 # R270：AST 规则在 MISRA C++:2023 示例语料上的基准
 
+> **⚠ 本文的数据已被 R271 订正，请勿再引用本文的总数。**
+>
+> 本文的口径与计数器有两处缺陷，会让基线**虚高**：
+>
+> 1. **规则之间串味** —— `MisraBaseline` 在**文件**循环外建 `StyleContext`，却在**规则**循环内读累积的
+>    `ctx.findings()`。同一章节里第一条产出 findings 的规则之后，每条规则都把别人的 findings 算成自己的。
+> 2. **真值数错 + 误报轴半盲** —— 语料里的实例有「题注块」与「行内标记」两种写法，旧计数器只认行内标记，
+>    漏掉约一半实例；合规侧只收标记所在单行，落在合规**代码块**里的 findings 不算误报。
+>
+> 订正后的权威数字见 [`R271-AST-STYLE-BASELINE-MISRA-2026-12-11.md`](R271-AST-STYLE-BASELINE-MISRA-2026-12-11.md)
+> （被测 215 / 吻合 93 / 多报 9 / 少报 113 / 沉默 99 / 有误报 10）。
+> 下文表格**保留原样**作为订正前的历史记录，不再更新。
+
 - 日期：2026-12-10
 - 语料：`fathom-rules/docs/misra-cpp-2023/testcases/`（179 个 `.cpp`，每个文件一个章节）
 - 工具：`fathom-style/src/main/java/org/fathom/style/ast/MisraBaseline.java`

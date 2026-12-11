@@ -1,5 +1,18 @@
 # R270：AST 规则在 Juliet C/C++ v1.3 全语料上的基准
 
+> **⚠ 本文的数据已被 R271 订正，请勿再引用本文的逐规则数字。**
+>
+> 本文表格里的逐规则 `other` 列来自一次**不确定的跑**：`AstCorpusBaseline` 的分数表是一个
+> `TreeMap`，而 8 个工作线程并发写它 —— 并发结构修改会损坏树，轻则丢一条规则的分，重则插入
+> 抛 `ConcurrentModificationException`、**那个文件的计分整个被丢掉**。表头的总数走的是另一条
+> 路径，所以总数看着稳（1589049，三次跑都一样），逐规则却在每次跑之间差 1~2。
+>
+> 同一份语料、同样 8 个线程，三次跑给出三张不同的表。修法与证据见
+> [`R271-AST-STYLE-AUDIT-2026-12-11.md`](R271-AST-STYLE-AUDIT-2026-12-11.md) §2.4。
+>
+> **家族内 TP / FN / FP / TN 那一组（26 / 301 / 0 / 383）不受影响** ——
+> 它不经过那张被并发写的表（每个规则的分是独立计数出来的）。
+
 - 日期：2026-12-10
 - 语料：`D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master\C\testcases`（118 个家族，101,231 个 `.c`/`.cpp`）
 - 工具：`fathom-style/src/main/java/org/fathom/style/ast/AstCorpusBaseline.java`

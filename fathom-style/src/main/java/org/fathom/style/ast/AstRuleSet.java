@@ -22,6 +22,7 @@
 package org.fathom.style.ast;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -63,6 +64,18 @@ public final class AstRuleSet {
             "/ast-standards.properties";
 
     /**
+     * The bundled soundness resource.
+     *
+     * <p>Records, for every rule, whether its verdict follows from the syntax
+     * tree alone ({@link RuleSoundness#SOUND}), whether it is a syntactic
+     * stand-in for a weakness that needs a value or a flow fact
+     * ({@link RuleSoundness#SHAPE}), or whether the weakness belongs to the
+     * dataflow track ({@link RuleSoundness#DFA}).</p>
+     */
+    public static final String SOUNDNESS_RESOURCE =
+            "/ast-rule-soundness.properties";
+
+    /**
      * The bundled rule-id mapping resource.
      *
      * <p>This is the legacy mapping file: the section it assigns to a rule
@@ -77,6 +90,9 @@ public final class AstRuleSet {
 
     /** The standards id of the MISRA C++:2023 guidelines. */
     private static final String MISRA_CPP_2023 = "misra-cpp-2023";
+
+    /** The soundness classes, loaded once. */
+    private static Map<String, RuleSoundness> SOUNDNESS_CACHE;
 
     /**
      * The MISRA C++:2023 rule-id mapping, built from the standards registry.
@@ -167,6 +183,54 @@ public final class AstRuleSet {
 
     /** The checkers in the set, in registration order. */
     public List<AstChecker> checkers() { return checkers; }
+
+    /**
+     * The soundness class of every rule, keyed by rule id.
+     *
+     * @return the class of every rule the resource names
+     */
+    public static Map<String, RuleSoundness> soundnessClasses() {
+        Map<String, RuleSoundness> cached = SOUNDNESS_CACHE;
+        if (cached != null) return cached;
+        try {
+            cached = RuleSoundness.loadAll(SOUNDNESS_RESOURCE);
+        } catch (java.io.IOException e) {
+            cached = java.util.Collections.emptyMap();
+        }
+        SOUNDNESS_CACHE = cached;
+        return cached;
+    }
+
+    /**
+     * The soundness class of one rule.
+     *
+     * @param ruleId the content-derived rule id
+     * @return the class, or {@code null} when the rule is not classified
+     */
+    public static RuleSoundness soundnessOf(String ruleId) {
+        if (ruleId == null) return null;
+        return soundnessClasses().get(ruleId);
+    }
+
+    /**
+     * How many rules of each soundness class the rule set holds.
+     *
+     * @return the number of rules per class
+     */
+    public Map<RuleSoundness, Integer> soundnessCounts() {
+        Map<RuleSoundness, Integer> counts = new LinkedHashMap<>();
+        for (RuleSoundness value : RuleSoundness.values()) {
+            counts.put(value, 0);
+        }
+        Map<String, RuleSoundness> classes = soundnessClasses();
+        for (AstChecker c : checkers) {
+            RuleSoundness value = classes.get(c.ruleId());
+            if (value != null) {
+                counts.merge(value, 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
 
     /**
      * Run the rule set over one translation unit.

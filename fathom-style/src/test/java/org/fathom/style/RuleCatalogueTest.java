@@ -41,6 +41,8 @@ import org.junit.jupiter.api.Test;
 
 import org.fathom.style.ast.AstChecker;
 import org.fathom.style.ast.AstCheckerRegistry;
+import org.fathom.style.ast.AstRuleSet;
+import org.fathom.style.ast.RuleSoundness;
 
 /**
  * The catalogue gate: every rule the inventory lists must have an
@@ -128,6 +130,40 @@ class RuleCatalogueTest {
             assertNotNull(impl, "missing implementation for " + row.className());
             assertTrue(!impl.nodeTypes().isEmpty(),
                     row.className() + " declares no node types, so it can never fire");
+        }
+    }
+
+    /**
+     * Every rule must say how strong its verdict is.
+     *
+     * <p>A rule that runs on the syntax tree can only decide what the syntax
+     * tree says. Whether that is enough for the weakness the rule claims is a
+     * property of the rule, not of the reader, so it is recorded per rule and
+     * checked here: a rule that is added without a class would be a rule whose
+     * findings nobody can interpret.</p>
+     */
+    @Test
+    void everyCatalogueRuleHasASoundnessClass() throws IOException {
+        List<Row> rows = catalogue();
+        Map<String, RuleSoundness> classes =
+                RuleSoundness.loadAll(AstRuleSet.SOUNDNESS_RESOURCE);
+        assertEquals(rows.size(), classes.size(),
+                "the soundness resource must hold exactly one class per catalogue "
+                        + "rule, and must not name a rule the catalogue does not list");
+
+        Set<String> catalogueIds = new LinkedHashSet<>();
+        for (Row row : rows) {
+            catalogueIds.add(row.ruleId());
+        }
+        for (String ruleId : classes.keySet()) {
+            assertTrue(catalogueIds.contains(ruleId),
+                    "the soundness resource names " + ruleId
+                            + ", which the catalogue does not list");
+        }
+        for (Row row : rows) {
+            assertNotNull(classes.get(row.ruleId()),
+                    row.ruleId() + " has no soundness class, so nobody can tell "
+                            + "whether its verdict follows from the syntax tree");
         }
     }
 }

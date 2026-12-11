@@ -73,6 +73,29 @@ class ClassBRulesTest {
                         + "};"));
     }
 
+    @Test
+    void virtualCallInConstructor_flagsVirtualCallInDestructor() {
+        assertEquals(1, count(new VirtualCallInConstructorChecker(),
+                "class Base { public: virtual void f() {} };\n"
+                        + "class Derived : public Base {\n"
+                        + "public:\n"
+                        + "    ~Derived() { f(); }\n"
+                        + "    void f() override {}\n"
+                        + "};"));
+    }
+
+    @Test
+    void virtualCallInConstructor_silentOnVirtualCallOfAnotherClass() {
+        assertEquals(0, count(new VirtualCallInConstructorChecker(),
+                "class Other { public: virtual void g() {} };\n"
+                        + "class Base { public: virtual void f() {} };\n"
+                        + "class Derived : public Base {\n"
+                        + "public:\n"
+                        + "    Derived() { Other o; o.g(); }\n"
+                        + "    void f() override {}\n"
+                        + "};"));
+    }
+
     // ─────────────────────── multiple inheritance ───────────────────────
 
     @Test
@@ -85,6 +108,18 @@ class ClassBRulesTest {
     void multipleInheritance_silentOnSingleBase() {
         assertEquals(0, count(new MultipleInheritanceChecker(),
                 "class A {}; class C : public A {};"));
+    }
+
+    @Test
+    void multipleInheritance_flagsClassWithThreeBases() {
+        assertEquals(1, count(new MultipleInheritanceChecker(),
+                "class A {}; class B {}; class C {}; class D : public A, public B, public C {};"));
+    }
+
+    @Test
+    void multipleInheritance_silentOnAClassWithoutABaseClass() {
+        assertEquals(0, count(new MultipleInheritanceChecker(),
+                "class C { public: void f() { } };"));
     }
 
     // ─────────────────────── new overload ───────────────────────
@@ -101,6 +136,21 @@ class ClassBRulesTest {
                 "void* my_allocate(unsigned long size) { return nullptr; }"));
     }
 
+    @Test
+    void newOverload_flagsOverloadedOperatorNewOfAClass() {
+        assertEquals(1, count(new NewOverloadChecker(),
+                "class Pool {\n"
+                        + "public:\n"
+                        + "    static void* operator new(unsigned long size) { return nullptr; }\n"
+                        + "};"));
+    }
+
+    @Test
+    void newOverload_silentOnOverloadedOperatorDelete() {
+        assertEquals(0, count(new NewOverloadChecker(),
+                "void operator delete(void* p) { (void)p; }"));
+    }
+
     // ─────────────────────── delete overload ───────────────────────
 
     @Test
@@ -115,6 +165,18 @@ class ClassBRulesTest {
                 "void my_release(void* p) { (void)p; }"));
     }
 
+    @Test
+    void deleteOverload_flagsTheArrayFormOfOperatorDelete() {
+        assertEquals(1, count(new DeleteOverloadChecker(),
+                "void operator delete[](void* p) { (void)p; }"));
+    }
+
+    @Test
+    void deleteOverload_silentOnOverloadedOperatorNew() {
+        assertEquals(0, count(new DeleteOverloadChecker(),
+                "void* operator new(unsigned long size) { return nullptr; }"));
+    }
+
     // ─────────────────────── exception specification ───────────────────────
 
     @Test
@@ -127,6 +189,18 @@ class ClassBRulesTest {
     void exceptionSpec_silentOnNoexceptAndOnPlainFunction() {
         assertEquals(0, count(new ExceptionSpecChecker(),
                 "void f() noexcept { } void g() { } void no_throw() { }"));
+    }
+
+    @Test
+    void exceptionSpec_flagsDynamicExceptionSpecificationOnADeclaration() {
+        assertEquals(1, count(new ExceptionSpecChecker(),
+                "void f() throw(int);"));
+    }
+
+    @Test
+    void exceptionSpec_silentOnANoexceptMemberFunction() {
+        assertEquals(0, count(new ExceptionSpecChecker(),
+                "struct S { void f() noexcept { } };"));
     }
 
     // ─────────────────────── data race ───────────────────────
@@ -150,6 +224,22 @@ class ClassBRulesTest {
                         + "int get_flag() { return g_flag; }\n"));
     }
 
+    @Test
+    void dataRace_silentWhenTwoFunctionsOnlyReadTheVariable() {
+        assertEquals(0, count(new DataRaceChecker(),
+                "int g_counter = 0;\n"
+                        + "int first() { return g_counter; }\n"
+                        + "int second() { return g_counter; }\n"));
+    }
+
+    @Test
+    void dataRace_flagsEveryWriteOfAVariableThatTwoFunctionsWrite() {
+        assertEquals(2, count(new DataRaceChecker(),
+                "int g_counter = 0;\n"
+                        + "void bump() { g_counter = g_counter + 1; }\n"
+                        + "void reset() { g_counter = 0; }\n"));
+    }
+
     // ─────────────────────── template specialization ───────────────────────
 
     @Test
@@ -163,6 +253,19 @@ class ClassBRulesTest {
     void templateSpecialization_silentOnPrimaryTemplate() {
         assertEquals(0, count(new TemplateSpecializationChecker(),
                 "template<typename T> struct Vec { T v; };\n"));
+    }
+
+    @Test
+    void templateSpecialization_flagsExplicitSpecializationOfAFunction() {
+        assertEquals(1, count(new TemplateSpecializationChecker(),
+                "template<typename T> T identity(T v) { return v; }\n"
+                        + "template<> int identity<int>(int v) { return v; }\n"));
+    }
+
+    @Test
+    void templateSpecialization_silentOnATemplateWithANonTypeParameter() {
+        assertEquals(0, count(new TemplateSpecializationChecker(),
+                "template<typename T, int N> struct Fixed { T v[N]; };\n"));
     }
 
     // ─────────────────────── implicit copy assignment ───────────────────────
@@ -183,6 +286,18 @@ class ClassBRulesTest {
                         + "};"));
     }
 
+    @Test
+    void implicitCopyAssignment_flagsClassWithADestructorButNoCopyAssignment() {
+        assertEquals(1, count(new ImplicitCopyAssignmentChecker(),
+                "class Holder { public: ~Holder() { } };"));
+    }
+
+    @Test
+    void implicitCopyAssignment_silentOnAClassWithoutCopyConstructorAndDestructor() {
+        assertEquals(0, count(new ImplicitCopyAssignmentChecker(),
+                "class Plain { public: int v; };"));
+    }
+
     // ─────────────────────── explicit constructor ───────────────────────
 
     @Test
@@ -197,6 +312,18 @@ class ClassBRulesTest {
                 "class Widget { public: explicit Widget(int value) { (void)value; } };"));
     }
 
+    @Test
+    void explicitConstructor_flagsConstructorWithAReferenceParameter() {
+        assertEquals(1, count(new ExplicitConstructorChecker(),
+                "class Widget { public: Widget(int& value) { (void)value; } };"));
+    }
+
+    @Test
+    void explicitConstructor_silentOnConstructorWithTwoParameters() {
+        assertEquals(0, count(new ExplicitConstructorChecker(),
+                "class Widget { public: Widget(int a, int b) { (void)a; (void)b; } };"));
+    }
+
     // ─────────────────────── base destructor not virtual ───────────────────────
 
     @Test
@@ -209,6 +336,18 @@ class ClassBRulesTest {
     void baseDtorNotVirtual_silentOnVirtualDestructor() {
         assertEquals(0, count(new BaseDtorNotVirtualChecker(),
                 "class Base { public: virtual void f() {} virtual ~Base() {} };"));
+    }
+
+    @Test
+    void baseDtorNotVirtual_flagsClassWithADeclaredVirtualFunction() {
+        assertEquals(1, count(new BaseDtorNotVirtualChecker(),
+                "class Base { public: virtual void f(); ~Base() {} };"));
+    }
+
+    @Test
+    void baseDtorNotVirtual_silentOnAClassWithoutAVirtualFunction() {
+        assertEquals(0, count(new BaseDtorNotVirtualChecker(),
+                "class Base { public: void f() {} ~Base() {} };"));
     }
 
     // ─────────────────────── member initializer order ───────────────────────
@@ -235,6 +374,29 @@ class ClassBRulesTest {
                         + "};"));
     }
 
+    @Test
+    void memberInitializerOrder_flagsInitializerBeforeALaterMember() {
+        assertEquals(1, count(new MemberInitializerOrderChecker(),
+                "class Triple {\n"
+                        + "public:\n"
+                        + "    Triple() : second(2), first(1), third(3) { }\n"
+                        + "    int first;\n"
+                        + "    int second;\n"
+                        + "    int third;\n"
+                        + "};"));
+    }
+
+    @Test
+    void memberInitializerOrder_silentOnAConstructorWithOneInitializer() {
+        assertEquals(0, count(new MemberInitializerOrderChecker(),
+                "class Pair {\n"
+                        + "public:\n"
+                        + "    Pair() : first(1) { }\n"
+                        + "    int first;\n"
+                        + "    int second;\n"
+                        + "};"));
+    }
+
     // ─────────────────────── static member in header ───────────────────────
 
     @Test
@@ -247,6 +409,18 @@ class ClassBRulesTest {
     void staticMemberInHeader_silentWhenTheDefinitionIsInASourceFile() {
         assertEquals(0, countIn("widget.cpp", new StaticMemberInHeaderChecker(),
                 "class Widget { public: static int count = 0; };"));
+    }
+
+    @Test
+    void staticMemberInHeader_flagsStaticConstMemberDefinedInAHeader() {
+        assertEquals(1, countIn("widget.h", new StaticMemberInHeaderChecker(),
+                "class Widget { public: static const int count = 0; };"));
+    }
+
+    @Test
+    void staticMemberInHeader_silentOnAnOrdinaryMemberDefinedInAHeader() {
+        assertEquals(0, countIn("widget.h", new StaticMemberInHeaderChecker(),
+                "class Widget { public: int count = 0; };"));
     }
 
     // ─────────────────────── new/delete mismatch ───────────────────────
@@ -263,6 +437,18 @@ class ClassBRulesTest {
                 "void f() { int* p = new int(4); delete p; }"));
     }
 
+    @Test
+    void newDeleteMismatch_flagsDeleteArrayOnASingleAllocation() {
+        assertEquals(1, count(new NewDeleteMismatchChecker(),
+                "void f() { int* p = new int(4); delete[] p; }"));
+    }
+
+    @Test
+    void newDeleteMismatch_silentOnMatchingArrayAllocationAndDeallocation() {
+        assertEquals(0, count(new NewDeleteMismatchChecker(),
+                "void f() { int* p = new int[4]; delete[] p; }"));
+    }
+
     // ─────────────────────── new without delete ───────────────────────
 
     @Test
@@ -275,6 +461,18 @@ class ClassBRulesTest {
     void newWithoutDelete_silentWhenThePointerIsDeleted() {
         assertEquals(0, count(new NewWithoutDeleteChecker(),
                 "void f() { int* p = new int(4); delete p; }"));
+    }
+
+    @Test
+    void newWithoutDelete_flagsAnAllocationThatIsDiscarded() {
+        assertEquals(1, count(new NewWithoutDeleteChecker(),
+                "void f() { new int(4); }"));
+    }
+
+    @Test
+    void newWithoutDelete_silentOnAnAllocationHeldByAnAutomaticVariable() {
+        assertEquals(0, count(new NewWithoutDeleteChecker(),
+                "void f() { auto holder = new int(4); (void)holder; }"));
     }
 
     // ─────────────────────── new in loop ───────────────────────
@@ -296,6 +494,29 @@ class ClassBRulesTest {
                 "void f(int n) { int* p = new int(n); delete p; }"));
     }
 
+    @Test
+    void newInLoop_flagsAllocationInsideAWhileLoop() {
+        assertEquals(1, count(new NewInLoopChecker(),
+                "void f(int n) {\n"
+                        + "    while (n > 0) {\n"
+                        + "        int* p = new int(n);\n"
+                        + "        delete p;\n"
+                        + "        n--;\n"
+                        + "    }\n"
+                        + "}"));
+    }
+
+    @Test
+    void newInLoop_silentOnAnAllocationInAFunctionTheLoopCalls() {
+        assertEquals(0, count(new NewInLoopChecker(),
+                "void g() { int* p = new int(1); delete p; }\n"
+                        + "void f(int n) {\n"
+                        + "    for (int i = 0; i < n; i++) {\n"
+                        + "        g();\n"
+                        + "    }\n"
+                        + "}"));
+    }
+
     // ─────────────────────── global new/delete ───────────────────────
 
     @Test
@@ -311,6 +532,18 @@ class ClassBRulesTest {
                         + "public:\n"
                         + "    static void* operator new(unsigned long size) { return nullptr; }\n"
                         + "};"));
+    }
+
+    @Test
+    void globalNewDelete_flagsNamespaceScopeOperatorDelete() {
+        assertEquals(1, count(new GlobalNewDeleteChecker(),
+                "void operator delete(void* p) { (void)p; }"));
+    }
+
+    @Test
+    void globalNewDelete_silentOnAnOrdinaryGlobalFunction() {
+        assertEquals(0, count(new GlobalNewDeleteChecker(),
+                "void* my_new(unsigned long size) { return nullptr; }"));
     }
 
     // ─────────────────────── new without exception safety ───────────────────────
@@ -330,6 +563,18 @@ class ClassBRulesTest {
                         + "}"));
     }
 
+    @Test
+    void newNoExceptionSafety_flagsRawNewInAMemberFunction() {
+        assertEquals(1, count(new NewNoExceptionSafetyChecker(),
+                "struct Widget { void f() { int* p = new int(4); (void)p; } };"));
+    }
+
+    @Test
+    void newNoExceptionSafety_silentOnARawNewAtNamespaceScope() {
+        assertEquals(0, count(new NewNoExceptionSafetyChecker(),
+                "int* g_pointer = new int(4);"));
+    }
+
     // ─────────────────────── raw new in constructor ───────────────────────
 
     @Test
@@ -347,6 +592,21 @@ class ClassBRulesTest {
                 "class Widget { public: Widget() { } };"));
     }
 
+    @Test
+    void rawNewInCtor_flagsAllocationInsideAConstructorWithAParameter() {
+        assertEquals(1, count(new RawNewInCtorChecker(),
+                "class Widget {\n"
+                        + "public:\n"
+                        + "    Widget(int size) { int* p = new int(size); delete p; }\n"
+                        + "};"));
+    }
+
+    @Test
+    void rawNewInCtor_silentOnAllocationInsideAnOrdinaryMemberFunction() {
+        assertEquals(0, count(new RawNewInCtorChecker(),
+                "class Widget { public: void setup() { int* p = new int(4); delete p; } };"));
+    }
+
     // ─────────────────────── throw from constructor ───────────────────────
 
     @Test
@@ -362,6 +622,18 @@ class ClassBRulesTest {
                         + "void f() { throw 1; }"));
     }
 
+    @Test
+    void throwFromCtor_flagsThrowInsideAConstructorWithAnInitializerList() {
+        assertEquals(1, count(new ThrowFromCtorChecker(),
+                "class Widget { public: Widget() : v(0) { throw 1; } int v; };"));
+    }
+
+    @Test
+    void throwFromCtor_silentOnThrowInsideAnOrdinaryMemberFunction() {
+        assertEquals(0, count(new ThrowFromCtorChecker(),
+                "class Widget { public: void setup() { throw 1; } };"));
+    }
+
     // ─────────────────────── throw from destructor ───────────────────────
 
     @Test
@@ -374,6 +646,18 @@ class ClassBRulesTest {
     void throwFromDtor_silentOnThrowOutsideADestructor() {
         assertEquals(0, count(new ThrowFromDtorChecker(),
                 "class Widget { public: Widget() { throw 1; } };"));
+    }
+
+    @Test
+    void throwFromDtor_flagsThrowInsideADestructorThatAlsoCalls() {
+        assertEquals(1, count(new ThrowFromDtorChecker(),
+                "class Widget { public: ~Widget() { cleanup(); throw 1; } };"));
+    }
+
+    @Test
+    void throwFromDtor_silentOnThrowInsideAnOrdinaryMemberFunction() {
+        assertEquals(0, count(new ThrowFromDtorChecker(),
+                "class Widget { public: void setup() { throw 1; } };"));
     }
 
     // ─────────────────────── throw from swap ───────────────────────
@@ -396,6 +680,24 @@ class ClassBRulesTest {
                         + "};"));
     }
 
+    @Test
+    void throwFromSwap_flagsThrowInsideAMemberSwapFunction() {
+        assertEquals(1, count(new ThrowFromSwapChecker(),
+                "class Widget {\n"
+                        + "public:\n"
+                        + "    void swap(Widget& other) { (void)other; throw 1; }\n"
+                        + "};"));
+    }
+
+    @Test
+    void throwFromSwap_silentOnThrowInsideAFunctionWhoseNameOnlyStartsWithSwap() {
+        assertEquals(0, count(new ThrowFromSwapChecker(),
+                "class Widget {\n"
+                        + "public:\n"
+                        + "    void swapWith(Widget& other) { (void)other; throw 1; }\n"
+                        + "};"));
+    }
+
     // ─────────────────────── catch-all without rethrow ───────────────────────
 
     @Test
@@ -410,6 +712,18 @@ class ClassBRulesTest {
                 "void f() { try { g(); } catch (...) { throw; } }"));
     }
 
+    @Test
+    void catchAllNoRethrow_flagsCatchAllHandlerThatSwallowsTheException() {
+        assertEquals(1, count(new CatchAllNoRethrowChecker(),
+                "void f() { try { g(); } catch (...) { report(); } }"));
+    }
+
+    @Test
+    void catchAllNoRethrow_silentOnAHandlerOfASpecificType() {
+        assertEquals(0, count(new CatchAllNoRethrowChecker(),
+                "void f() { try { g(); } catch (MyError e) { (void)e; } }"));
+    }
+
     // ─────────────────────── catch by value ───────────────────────
 
     @Test
@@ -422,6 +736,18 @@ class ClassBRulesTest {
     void catchByValue_silentOnExceptionCaughtByReference() {
         assertEquals(0, count(new CatchByValueChecker(),
                 "void f() { try { g(); } catch (const MyError& e) { (void)e; } }"));
+    }
+
+    @Test
+    void catchByValue_flagsAnotherExceptionCaughtByValue() {
+        assertEquals(1, count(new CatchByValueChecker(),
+                "void f() { try { g(); } catch (OtherError e) { (void)e; } }"));
+    }
+
+    @Test
+    void catchByValue_silentOnExceptionCaughtByNonConstReference() {
+        assertEquals(0, count(new CatchByValueChecker(),
+                "void f() { try { g(); } catch (MyError& e) { (void)e; } }"));
     }
 
     // ─────────────────────────── helpers ───────────────────────────

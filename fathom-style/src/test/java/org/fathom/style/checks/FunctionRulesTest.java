@@ -102,6 +102,15 @@ class FunctionRulesTest {
     }
 
     @Test
+    void noRecursion_silentOnACallThatIsNoCycle() {
+        String src = """
+                int a(int n) { return n; }
+                int b(int n) { return a(n); }
+                """;
+        assertEquals(0, count(new NoRecursionChecker(), src));
+    }
+
+    @Test
     void noRecursion_matchesMisraExample() throws IOException {
         String src = example("8.2.10");
         List<Finding> findings = run(new NoRecursionChecker(), src);
@@ -131,6 +140,17 @@ class FunctionRulesTest {
                 void f(int value) {
                     int other = value;
                     (void)other;
+                }
+                """;
+        assertEquals(0, count(new ParameterShadowingChecker(), src));
+    }
+
+    @Test
+    void parameterShadowing_silentOnALocalThatHidesASiblingScope() {
+        String src = """
+                void f() {
+                    { int value = 1; (void)value; }
+                    { int value = 2; (void)value; }
                 }
                 """;
         assertEquals(0, count(new ParameterShadowingChecker(), src));
@@ -210,6 +230,18 @@ class FunctionRulesTest {
     }
 
     @Test
+    void arrayParameterStatic_flagsStaticInTwoParameters() {
+        String src = "void f(int a[static 4], int b[static 8]);";
+        assertEquals(2, count(new ArrayParameterStaticChecker(), parseC(src)));
+    }
+
+    @Test
+    void arrayParameterStatic_silentOnAMultiDimensionalArrayWithoutStatic() {
+        String src = "void f(int a[10][20]);";
+        assertEquals(0, count(new ArrayParameterStaticChecker(), parseC(src)));
+    }
+
+    @Test
     void arrayParameterSize_flagsArrayParameterWithoutSize() {
         String src = "void f(int a[]);";
         assertEquals(1, count(new ArrayParameterSizeChecker(), src));
@@ -219,6 +251,12 @@ class FunctionRulesTest {
     void arrayParameterSize_silentOnArrayParameterWithSize() {
         String src = "void f(int a[10]);";
         assertEquals(0, count(new ArrayParameterSizeChecker(), src));
+    }
+
+    @Test
+    void arrayParameterSize_flagsASecondDimensionWithoutASize() {
+        String src = "void f(int a[10][]);";
+        assertEquals(1, count(new ArrayParameterSizeChecker(), src));
     }
 
     @Test
@@ -308,6 +346,14 @@ class FunctionRulesTest {
         assertEquals(0, count(new ParameterModifiedChecker(), src));
     }
 
+    @Test
+    void parameterModified_silentOnAnAssignmentToALocal() {
+        String src = """
+                void f(int x) { int y = 0; y += 1; (void)y; }
+                """;
+        assertEquals(0, count(new ParameterModifiedChecker(), src));
+    }
+
     // ─────────────────────── variadic arguments ───────────────────────
 
     @Test
@@ -326,6 +372,15 @@ class FunctionRulesTest {
                 void f() { plain(1); }
                 """;
         assertEquals(0, count(new VariadicArgsUsedChecker(), src));
+    }
+
+    @Test
+    void variadicArgsUsed_flagsTheAddressOfAVariadicFunction() {
+        String src = """
+                extern void vaf(int n, ...);
+                void f() { void (*p)(int, ...) = &vaf; (void)p; }
+                """;
+        assertEquals(1, count(new VariadicArgsUsedChecker(), src));
     }
 
     @Test
@@ -356,6 +411,23 @@ class FunctionRulesTest {
     void functionDeclaredAfterUse_silentOnCallAfterTheDeclaration() {
         String src = """
                 void g();
+                void f() { g(); }
+                """;
+        assertEquals(0, count(new FunctionDeclaredAfterUseChecker(), src));
+    }
+
+    @Test
+    void functionDeclaredAfterUse_flagsCallBeforeTheDefinition() {
+        String src = """
+                void f() { g(); }
+                void g() { }
+                """;
+        assertEquals(1, count(new FunctionDeclaredAfterUseChecker(), src));
+    }
+
+    @Test
+    void functionDeclaredAfterUse_silentOnACallToAnUndeclaredFunction() {
+        String src = """
                 void f() { g(); }
                 """;
         assertEquals(0, count(new FunctionDeclaredAfterUseChecker(), src));
@@ -443,6 +515,14 @@ class FunctionRulesTest {
         assertEquals(0, count(new EmptyFunctionBodyChecker(), src));
     }
 
+    @Test
+    void emptyFunctionBody_flagsBodyWithOnlyANullStatement() {
+        String src = """
+                void f() { ; }
+                """;
+        assertEquals(1, count(new EmptyFunctionBodyChecker(), src));
+    }
+
     // ─────────────────────── unused function ───────────────────────
 
     @Test
@@ -460,6 +540,15 @@ class FunctionRulesTest {
                 void caller() { helper(); }
                 """;
         assertEquals(0, count(new UnusedFunctionChecker(), src));
+    }
+
+    @Test
+    void unusedFunction_flagsTwoStaticFunctionsThatAreNeverCalled() {
+        String src = """
+                static void helper() { }
+                static void other() { }
+                """;
+        assertEquals(2, count(new UnusedFunctionChecker(), src));
     }
 
     @Test
@@ -495,6 +584,14 @@ class FunctionRulesTest {
     }
 
     @Test
+    void unusedParameter_silentOnAnUnnamedParameter() {
+        String src = """
+                int f(int) { return 1; }
+                """;
+        assertEquals(0, count(new UnusedParameterChecker(), src));
+    }
+
+    @Test
     void unusedParameter_matchesMisraExample() throws IOException {
         String src = example("0.2.2");
         List<Finding> findings = run(new UnusedParameterChecker(), src);
@@ -519,6 +616,22 @@ class FunctionRulesTest {
     void functionTooManyParams_silentOnShortParameterList() {
         String src = """
                 void f(int a, int b, int c, int d, int e) { }
+                """;
+        assertEquals(0, count(new FunctionTooManyParamsChecker(), src));
+    }
+
+    @Test
+    void functionTooManyParams_flagsAnEvenLongerParameterList() {
+        String src = """
+                void f(int a, int b, int c, int d, int e, int g, int h) { }
+                """;
+        assertEquals(1, count(new FunctionTooManyParamsChecker(), src));
+    }
+
+    @Test
+    void functionTooManyParams_silentOnAVariadicParameterList() {
+        String src = """
+                void f(int a, int b, int c, int d, int e, ...) { }
                 """;
         assertEquals(0, count(new FunctionTooManyParamsChecker(), src));
     }
@@ -553,6 +666,15 @@ class FunctionRulesTest {
     }
 
     @Test
+    void functionDefinedInHeader_flagsNonInlineDefinitionInAnotherHeader() {
+        String src = """
+                int f() { return 1; }
+                """;
+        IASTTranslationUnit tu = AstParser.parse(src, true, List.of(), "widget.hpp");
+        assertEquals(1, count(new FunctionDefinedInHeaderChecker(), tu));
+    }
+
+    @Test
     void functionDefinedInHeader_matchesMisraExample() throws IOException {
         String src = example("6.2.4");
         List<Finding> findings = run(new FunctionDefinedInHeaderChecker(), src);
@@ -583,6 +705,14 @@ class FunctionRulesTest {
                 S f() { return S(); }
                 """;
         assertEquals(0, count(new InconsistentReturnTypeChecker(), src));
+    }
+
+    @Test
+    void inconsistentReturnType_flagsAValueReturnedFromAPointerFunction() {
+        String src = """
+                int* f() { return 1; }
+                """;
+        assertEquals(1, count(new InconsistentReturnTypeChecker(), src));
     }
 
     @Test
@@ -661,6 +791,16 @@ class FunctionRulesTest {
     }
 
     @Test
+    void variableAsArgument_silentOnAClassTypePassedToAMatchingParameter() {
+        String src = """
+                struct S { int x; };
+                void takes(S s);
+                void f(S s) { takes(s); }
+                """;
+        assertEquals(0, count(new VariableAsArgumentChecker(), src));
+    }
+
+    @Test
     void variableAsArgument_matchesMisraExample() throws IOException {
         String src = example("8.2.11");
         List<Finding> findings = run(new VariableAsArgumentChecker(), src);
@@ -731,6 +871,17 @@ class FunctionRulesTest {
         String src = """
                 static int persistent = 0;
                 int* f() { return &persistent; }
+                """;
+        assertEquals(0, count(new ReturnLocalPointerChecker(), src));
+    }
+
+    @Test
+    void returnLocalPointer_silentOnAPointerToAMember() {
+        String src = """
+                struct S {
+                    int v;
+                    int* f() { return &v; }
+                };
                 """;
         assertEquals(0, count(new ReturnLocalPointerChecker(), src));
     }

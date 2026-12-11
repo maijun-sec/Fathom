@@ -76,6 +76,18 @@ class SecurityRulesTest {
                 "const char* password = \"changeme\";\nconst char* user = \"bob\";"));
     }
 
+    @Test
+    void hardCodedPassword_flagsPasswordUnderASecretName() {
+        assertEquals(1, count(new HardCodedPasswordChecker(),
+                "const char* db_secret = \"s3cr3t\";"));
+    }
+
+    @Test
+    void hardCodedPassword_silentOnALiteralUnderANameThatIsNotAPassword() {
+        assertEquals(0, count(new HardCodedPasswordChecker(),
+                "const char* nickname = \"hunter2\";"));
+    }
+
     // ─────────────────────── hard-coded crypto key ───────────────────────
 
     @Test
@@ -90,6 +102,18 @@ class SecurityRulesTest {
                 "const char* apiKey = \"short\";\nconst char* label = \"0123456789abcdef\";"));
     }
 
+    @Test
+    void hardCodedCryptoKey_flagsKeyInACamelCaseName() {
+        assertEquals(1, count(new HardCodedCryptoKeyChecker(),
+                "const char* encryptionKey = \"a1b2c3d4e5f6\";"));
+    }
+
+    @Test
+    void hardCodedCryptoKey_silentOnALongValueUnderANameThatIsNotAKey() {
+        assertEquals(0, count(new HardCodedCryptoKeyChecker(),
+                "const char* driveway = \"0123456789abcdef\";"));
+    }
+
     // ─────────────────────── plaintext password storage ───────────────────────
 
     @Test
@@ -102,6 +126,18 @@ class SecurityRulesTest {
     void plaintextPasswordStorage_silentWhenThePasswordIsOnlyCompared() {
         assertEquals(0, count(new PlaintextPasswordStorageChecker(),
                 "void f() { const char* password = \"secret\"; compare_password(password); }"));
+    }
+
+    @Test
+    void plaintextPasswordStorage_flagsPasswordHandedToAPersistingCall() {
+        assertEquals(1, count(new PlaintextPasswordStorageChecker(),
+                "void f() { const char* secret = \"hunter2\"; store_secret(secret); }"));
+    }
+
+    @Test
+    void plaintextPasswordStorage_silentWhenTheCallDoesNotPersist() {
+        assertEquals(0, count(new PlaintextPasswordStorageChecker(),
+                "void f() { const char* secret = \"hunter2\"; display_secret(secret); }"));
     }
 
     // ─────────────────────── weak crypto algorithm ───────────────────────
@@ -120,6 +156,18 @@ class SecurityRulesTest {
                 "void f() { unsigned char* digest = SHA256(data); (void)digest; }"));
     }
 
+    @Test
+    void weakCryptoAlgorithm_flagsAnotherBrokenAlgorithm() {
+        assertEquals(1, count(new WeakCryptoAlgorithmChecker(),
+                "void f() { unsigned char* digest = SHA1(data); (void)digest; }"));
+    }
+
+    @Test
+    void weakCryptoAlgorithm_silentOnAStrongerAlgorithm() {
+        assertEquals(0, count(new WeakCryptoAlgorithmChecker(),
+                "void f() { unsigned char* digest = SHA512(data); (void)digest; }"));
+    }
+
     // ─────────────────────── reversible hash ───────────────────────
 
     @Test
@@ -134,6 +182,18 @@ class SecurityRulesTest {
                 "void f() { std::string checksum = MD5(input); }"));
     }
 
+    @Test
+    void reversibleHash_flagsSha256DigestHeldUnderAPasswordName() {
+        assertEquals(1, count(new ReversibleHashChecker(),
+                "void f() { std::string secret_hash = SHA256(input); }"));
+    }
+
+    @Test
+    void reversibleHash_silentOnADigestOfAStrongerHash() {
+        assertEquals(0, count(new ReversibleHashChecker(),
+                "void f() { std::string password_hash = BLAKE2(input); }"));
+    }
+
     // ─────────────────────── weak prng ───────────────────────
 
     @Test
@@ -144,6 +204,16 @@ class SecurityRulesTest {
     @Test
     void weakPrng_silentOnPlainValue() {
         assertEquals(0, count(new WeakPrngChecker(), "void f() { int r = 42; (void)r; }"));
+    }
+
+    @Test
+    void weakPrng_flagsAnotherWeakGenerator() {
+        assertEquals(1, count(new WeakPrngChecker(), "void f() { int r = random(); (void)r; }"));
+    }
+
+    @Test
+    void weakPrng_silentOnAReseededGenerator() {
+        assertEquals(0, count(new WeakPrngChecker(), "void f() { int r = rand_r(0); (void)r; }"));
     }
 
     // ─────────────────────── predictable seed ───────────────────────
@@ -158,6 +228,18 @@ class SecurityRulesTest {
         assertEquals(0, count(new PredictableSeedChecker(), "void f(int seed) { srand(seed); }"));
     }
 
+    @Test
+    void predictableSeed_flagsGeneratorObjectSeededWithAConstant() {
+        assertEquals(1, count(new PredictableSeedChecker(),
+                "void f() { std::mt19937 rng{42}; (void)rng; }"));
+    }
+
+    @Test
+    void predictableSeed_silentOnGeneratorObjectSeededWithAVariable() {
+        assertEquals(0, count(new PredictableSeedChecker(),
+                "void f(int seed) { std::mt19937 rng{seed}; (void)rng; }"));
+    }
+
     // ─────────────────────── information exposure in a comment ───────────────────────
 
     @Test
@@ -170,6 +252,18 @@ class SecurityRulesTest {
     void infoExposureComment_silentOnOrdinaryComment() {
         assertEquals(0, count(new InfoExposureCommentChecker(),
                 "// a plain comment\nint x = 1;"));
+    }
+
+    @Test
+    void infoExposureComment_flagsCommentThatNamesAnApiKey() {
+        assertEquals(1, count(new InfoExposureCommentChecker(),
+                "// the api key is 0123456789abcdef\nint x = 1;"));
+    }
+
+    @Test
+    void infoExposureComment_silentOnCommentThatNamesAnOrdinaryKey() {
+        assertEquals(0, count(new InfoExposureCommentChecker(),
+                "// the key of the map is 0123456789abcdef\nint x = 1;"));
     }
 
     // ─────────────────────── information exposure through the environment ───────────────────────
@@ -192,6 +286,12 @@ class SecurityRulesTest {
                 "void f() { if (getenv(\"HOME\") != nullptr) { } }"));
     }
 
+    @Test
+    void infoExposureEnvVar_flagsValueCopiedWithSprintf() {
+        assertEquals(1, count(new InfoExposureEnvVarChecker(),
+                "void f() { char buf[64]; sprintf(buf, \"%s\", getenv(\"HOME\")); }"));
+    }
+
     // ─────────────────────── embedded malicious code ───────────────────────
 
     @Test
@@ -206,6 +306,18 @@ class SecurityRulesTest {
                 "void f(const char* user) { if (user == \"alice\") { } }"));
     }
 
+    @Test
+    void embeddedMaliciousCode_flagsComparisonAgainstRoot() {
+        assertEquals(1, count(new EmbeddedMaliciousCodeChecker(),
+                "void f(const char* user) { if (user == \"root\") { } }"));
+    }
+
+    @Test
+    void embeddedMaliciousCode_silentOnComparisonAgainstAnOrdinaryWord() {
+        assertEquals(0, count(new EmbeddedMaliciousCodeChecker(),
+                "void f(const char* user) { if (user == \"readonly\") { } }"));
+    }
+
     // ─────────────────────── trapdoor ───────────────────────
 
     @Test
@@ -216,6 +328,16 @@ class SecurityRulesTest {
     @Test
     void trapdoor_silentOnOrdinaryCondition() {
         assertEquals(0, count(new TrapdoorChecker(), "void f(int x) { if (x == 10) { } }"));
+    }
+
+    @Test
+    void trapdoor_flagsMagicConstantInAWhileCondition() {
+        assertEquals(1, count(new TrapdoorChecker(), "void f(int x) { while (x != 9999) { } }"));
+    }
+
+    @Test
+    void trapdoor_silentOnASmallConstantInAWhileCondition() {
+        assertEquals(0, count(new TrapdoorChecker(), "void f(int x) { while (x != 999) { } }"));
     }
 
     // ─────────────────────── logic time bomb ───────────────────────
@@ -232,6 +354,18 @@ class SecurityRulesTest {
                 "void f(int count) { if (count == 1700000000) { } }"));
     }
 
+    @Test
+    void logicTimeBomb_flagsTimeComparedAgainstAConstant() {
+        assertEquals(1, count(new LogicTimeBombChecker(),
+                "void f() { if (time(nullptr) > 1700000000) { } }"));
+    }
+
+    @Test
+    void logicTimeBomb_silentOnTimeComparedAgainstAVariable() {
+        assertEquals(0, count(new LogicTimeBombChecker(),
+                "void f() { if (time(nullptr) > now) { } }"));
+    }
+
     // ─────────────────────── dangerous function ───────────────────────
 
     @Test
@@ -244,6 +378,18 @@ class SecurityRulesTest {
     void dangerousFunction_silentOnBoundedCopy() {
         assertEquals(0, count(new DangerousFunctionChecker(),
                 "void f(char* d, const char* s) { strncpy(d, s, 4); }"));
+    }
+
+    @Test
+    void dangerousFunction_flagsAnotherDangerousCall() {
+        assertEquals(1, count(new DangerousFunctionChecker(),
+                "void f(char* d) { strcat(d, \"x\"); }"));
+    }
+
+    @Test
+    void dangerousFunction_silentOnACopyWithAKnownLength() {
+        assertEquals(0, count(new DangerousFunctionChecker(),
+                "void f(char* d, const char* s) { memcpy(d, s, 4); }"));
     }
 
     // ─────────────────────── obsolete function ───────────────────────
@@ -271,6 +417,12 @@ class SecurityRulesTest {
         assertNoFindingOnCompliantLine(findings, src);
     }
 
+    @Test
+    void obsoleteFunction_silentOnItsReplacementFunction() {
+        assertEquals(0, count(new ObsoleteFunctionChecker(),
+                "void f() { char buffer[8]; fgets(buffer, 8, stdin); }"));
+    }
+
     // ─────────────────────── format string ───────────────────────
 
     @Test
@@ -284,6 +436,18 @@ class SecurityRulesTest {
         assertEquals(0, count(new FormatStringChecker(), "void f() { printf(\"%d\\n\", 1); }"));
     }
 
+    @Test
+    void formatString_flagsVariableFormatInFprintf() {
+        assertEquals(1, count(new FormatStringChecker(),
+                "void f(FILE* out, const char* fmt) { fprintf(out, fmt, 1); }"));
+    }
+
+    @Test
+    void formatString_silentOnLiteralFormatInFprintf() {
+        assertEquals(0, count(new FormatStringChecker(),
+                "void f(FILE* out) { fprintf(out, \"%d\", 1); }"));
+    }
+
     // ─────────────────────── system command ───────────────────────
 
     @Test
@@ -294,6 +458,11 @@ class SecurityRulesTest {
     @Test
     void systemCommand_silentOnOrdinaryCall() {
         assertEquals(0, count(new SystemCommandChecker(), "void f() { std::cout << \"ls\"; }"));
+    }
+
+    @Test
+    void systemCommand_silentOnACallThatStartsNoShell() {
+        assertEquals(0, count(new SystemCommandChecker(), "void f() { fopen(\"ls\", \"r\"); }"));
     }
 
     @Test
@@ -319,6 +488,18 @@ class SecurityRulesTest {
                 "void f() { ldap_search(ld, dc, \"(uid=admin)\", 0, 0, 0, 0, 0, 0); }"));
     }
 
+    @Test
+    void ldapInjection_flagsConcatenatedFilterInAnotherLdapCall() {
+        assertEquals(1, count(new LdapInjectionChecker(),
+                "void f(const char* u) { ldap_modify(ld, dc, \"(uid=\" + u + \")\", 0, 0); }"));
+    }
+
+    @Test
+    void ldapInjection_silentOnLiteralFilterInAnotherLdapCall() {
+        assertEquals(0, count(new LdapInjectionChecker(),
+                "void f(const char* u) { ldap_modify(ld, dc, \"(uid=admin)\", 0, 0); }"));
+    }
+
     // ─────────────────────── absolute path ───────────────────────
 
     @Test
@@ -329,6 +510,16 @@ class SecurityRulesTest {
     @Test
     void absolutePath_silentOnRelativePath() {
         assertEquals(0, count(new AbsolutePathChecker(), "const char* p = \"etc/passwd\";"));
+    }
+
+    @Test
+    void absolutePath_flagsPathWithADriveLetter() {
+        assertEquals(1, count(new AbsolutePathChecker(), "const char* p = \"C:/data/file.txt\";"));
+    }
+
+    @Test
+    void absolutePath_silentOnPathThatOnlyLooksAbsolute() {
+        assertEquals(0, count(new AbsolutePathChecker(), "const char* p = \"./data/file.txt\";"));
     }
 
     // ─────────────────────── relative path ───────────────────────
@@ -345,6 +536,18 @@ class SecurityRulesTest {
                 "void f(int a) { int x = a + 1; (void)x; }"));
     }
 
+    @Test
+    void relativePath_flagsPathBuiltFromADirectoryAndAName() {
+        assertEquals(1, count(new RelativePathChecker(),
+                "void f(const char* name) { const char* p = \"data/\" + name; (void)p; }"));
+    }
+
+    @Test
+    void relativePath_silentOnAConcatenationWithoutAPathSeparator() {
+        assertEquals(0, count(new RelativePathChecker(),
+                "void f(const char* name) { const char* p = \"data\" + name; (void)p; }"));
+    }
+
     // ─────────────────────── uncontrolled search path ───────────────────────
 
     @Test
@@ -357,6 +560,18 @@ class SecurityRulesTest {
     void uncontrolledSearchPath_silentOnFullPath() {
         assertEquals(0, count(new UncontrolledSearchPathChecker(),
                 "void f() { system(\"/bin/ls\"); }"));
+    }
+
+    @Test
+    void uncontrolledSearchPath_flagsBareProgramNameWithArguments() {
+        assertEquals(1, count(new UncontrolledSearchPathChecker(),
+                "void f() { system(\"ls -l\"); }"));
+    }
+
+    @Test
+    void uncontrolledSearchPath_silentOnFullPathWithArguments() {
+        assertEquals(0, count(new UncontrolledSearchPathChecker(),
+                "void f() { system(\"/bin/ls -l\"); }"));
     }
 
     // ─────────────────────── insecure temporary file ───────────────────────
@@ -373,6 +588,18 @@ class SecurityRulesTest {
                 "void f() { FILE* fp = fopen(\"a.txt\", \"r\"); (void)fp; }"));
     }
 
+    @Test
+    void insecureTempFile_flagsMktemp() {
+        assertEquals(1, count(new InsecureTempFileChecker(),
+                "void f(char* t) { char* n = mktemp(t); (void)n; }"));
+    }
+
+    @Test
+    void insecureTempFile_silentOnTheSecureCounterpart() {
+        assertEquals(0, count(new InsecureTempFileChecker(),
+                "void f(char* t) { int fd = mkstemp(t); (void)fd; }"));
+    }
+
     // ─────────────────────── uninitialized variable ───────────────────────
 
     @Test
@@ -385,6 +612,12 @@ class SecurityRulesTest {
     void uninitializedVariable_silentOnInitialisedVariable() {
         assertEquals(0, count(new UninitializedVariableChecker(),
                 "int32_t f() { int32_t x = 0; return x; }"));
+    }
+
+    @Test
+    void uninitializedVariable_silentWhenOnlyTheAddressIsTaken() {
+        assertEquals(0, count(new UninitializedVariableChecker(),
+                "void f() { int x; g(&x); }"));
     }
 
     @Test
@@ -408,6 +641,12 @@ class SecurityRulesTest {
     void signedUnsignedMismatch_silentOnExplicitCast() {
         assertEquals(0, count(new SignedUnsignedMismatchChecker(),
                 "uint32_t f(int32_t a, uint32_t b) { return static_cast<uint32_t>(a) + b; }"));
+    }
+
+    @Test
+    void signedUnsignedMismatch_silentOnTwoUnsignedOperands() {
+        assertEquals(0, count(new SignedUnsignedMismatchChecker(),
+                "uint32_t f(uint32_t a, uint32_t b) { return a * b; }"));
     }
 
     @Test
@@ -435,6 +674,12 @@ class SecurityRulesTest {
     }
 
     @Test
+    void numericTruncation_silentOnAConversionOfTheSameWidth() {
+        assertEquals(0, count(new NumericTruncationChecker(),
+                "void f() { int32_t big = 300; int32_t same = big; (void)same; }"));
+    }
+
+    @Test
     void numericTruncation_matchesMisraExample() throws IOException {
         String src = example("7.0.6");
         List<Finding> findings = run(new NumericTruncationChecker(), src);
@@ -456,6 +701,12 @@ class SecurityRulesTest {
     void incorrectConversion_silentOnExplicitCast() {
         assertEquals(0, count(new IncorrectConversionChecker(),
                 "void f() { int32_t i = 7; int16_t s = static_cast<int16_t>(i); (void)s; }"));
+    }
+
+    @Test
+    void incorrectConversion_silentOnAnExplicitCastToAFloatingType() {
+        assertEquals(0, count(new IncorrectConversionChecker(),
+                "void f() { int32_t i = 7; double d = static_cast<double>(i); (void)d; }"));
     }
 
     @Test
@@ -489,6 +740,12 @@ class SecurityRulesTest {
     }
 
     @Test
+    void pointerScaling_silentOnADereferenceAndAnOffset() {
+        assertEquals(0, count(new PointerScalingChecker(),
+                "int32_t f(int32_t* p, int32_t n) { return *p + n; }"));
+    }
+
+    @Test
     void pointerScaling_matchesMisraExample() throws IOException {
         String src = example("8.7.1");
         List<Finding> findings = run(new PointerScalingChecker(), src);
@@ -510,6 +767,12 @@ class SecurityRulesTest {
     void pointerSubtractionSize_silentOnSameArray() {
         assertEquals(0, count(new PointerSubtractionSizeChecker(),
                 "int32_t f(int32_t arr[10], int32_t i, int32_t j) { return &arr[i] - &arr[j]; }"));
+    }
+
+    @Test
+    void pointerSubtractionSize_silentOnTwoPointersIntoTheSameObject() {
+        assertEquals(0, count(new PointerSubtractionSizeChecker(),
+                "int32_t f(int32_t* p) { return p - p; }"));
     }
 
     @Test
@@ -537,6 +800,12 @@ class SecurityRulesTest {
     }
 
     @Test
+    void mismatchedManagement_silentOnARawPointerThatIsNotReturned() {
+        assertEquals(0, count(new MismatchedManagementChecker(),
+                "int32_t* f() { int32_t* p = new int32_t(2); delete p; return nullptr; }"));
+    }
+
+    @Test
     void mismatchedManagement_matchesMisraExample() throws IOException {
         String src = example("21.6.2");
         List<Finding> findings = run(new MismatchedManagementChecker(), src);
@@ -560,6 +829,18 @@ class SecurityRulesTest {
                 "void f(int32_t* p) { free(p); }"));
     }
 
+    @Test
+    void freePointerNotAtStart_flagsDeleteAtAnOffset() {
+        assertEquals(1, count(new FreePointerNotAtStartChecker(),
+                "void f(int32_t* p) { delete (p - 1); }"));
+    }
+
+    @Test
+    void freePointerNotAtStart_silentOnPlainDelete() {
+        assertEquals(0, count(new FreePointerNotAtStartChecker(),
+                "void f(int32_t* p) { delete p; }"));
+    }
+
     // ─────────────────────── fixed address assignment ───────────────────────
 
     @Test
@@ -574,6 +855,18 @@ class SecurityRulesTest {
                 "void f() { int* p = nullptr; (void)p; }"));
     }
 
+    @Test
+    void fixedAddressAssignment_flagsAnotherHexadecimalAddress() {
+        assertEquals(1, count(new FixedAddressAssignmentChecker(),
+                "void f() { int* p = (int*)0x1000; (void)p; }"));
+    }
+
+    @Test
+    void fixedAddressAssignment_silentOnACastOfANonHexadecimalNumber() {
+        assertEquals(0, count(new FixedAddressAssignmentChecker(),
+                "void f() { int* p = (int*)0; (void)p; }"));
+    }
+
     // ─────────────────────── unverified password change ───────────────────────
 
     @Test
@@ -586,6 +879,18 @@ class SecurityRulesTest {
     void unverifiedPasswordChange_silentAfterAVerification() {
         assertEquals(0, count(new UnverifiedPasswordChangeChecker(),
                 "void f(const char* np) { verify_password(); change_password(np); }"));
+    }
+
+    @Test
+    void unverifiedPasswordChange_flagsAnotherChangeCall() {
+        assertEquals(1, count(new UnverifiedPasswordChangeChecker(),
+                "void f(const char* np) { set_password(np); }"));
+    }
+
+    @Test
+    void unverifiedPasswordChange_silentAfterAnotherVerification() {
+        assertEquals(0, count(new UnverifiedPasswordChangeChecker(),
+                "void f(const char* np) { check_password(np); set_password(np); }"));
     }
 
     // ─────────────────────── missing crypto step ───────────────────────
@@ -603,6 +908,19 @@ class SecurityRulesTest {
                         + " EVP_EncryptUpdate(ctx, out, &len, in, n); }"));
     }
 
+    @Test
+    void missingRequiredCryptoStep_flagsDecryptSequenceWithoutItsSteps() {
+        assertEquals(1, count(new MissingRequiredCryptoStepChecker(),
+                "void f() { EVP_DecryptInit(ctx, type, key, iv); }"));
+    }
+
+    @Test
+    void missingRequiredCryptoStep_silentOnCompleteDecryptSequence() {
+        assertEquals(0, count(new MissingRequiredCryptoStepChecker(),
+                "void f() { EVP_DecryptInit(ctx, type, key, iv);"
+                        + " EVP_DecryptFinal(ctx, out, &len); }"));
+    }
+
     // ─────────────────────── least privilege violation ───────────────────────
 
     @Test
@@ -614,6 +932,18 @@ class SecurityRulesTest {
     void leastPrivilegeViolation_silentWhenThePrivilegeIsRestored() {
         assertEquals(0, count(new LeastPrivilegeViolationChecker(),
                 "void f() { setuid(0); setuid(1000); }"));
+    }
+
+    @Test
+    void leastPrivilegeViolation_flagsPermissiveFileMode() {
+        assertEquals(1, count(new LeastPrivilegeViolationChecker(),
+                "void f(const char* p) { chmod(p, 0777); }"));
+    }
+
+    @Test
+    void leastPrivilegeViolation_silentOnARestrictiveFileMode() {
+        assertEquals(0, count(new LeastPrivilegeViolationChecker(),
+                "void f(const char* p) { chmod(p, 0644); }"));
     }
 
     // ─────────────────────── improper access control ───────────────────────
@@ -628,6 +958,18 @@ class SecurityRulesTest {
     void improperAccessControl_silentOnRestrictiveMode() {
         assertEquals(0, count(new ImproperAccessControlChecker(),
                 "void f(const char* p) { chmod(p, 0600); }"));
+    }
+
+    @Test
+    void improperAccessControl_flagsReadWriteForEverybody() {
+        assertEquals(1, count(new ImproperAccessControlChecker(),
+                "void f(const char* p) { chmod(p, 0666); }"));
+    }
+
+    @Test
+    void improperAccessControl_silentOnAGroupReadableMode() {
+        assertEquals(0, count(new ImproperAccessControlChecker(),
+                "void f(const char* p) { chmod(p, 0644); }"));
     }
 
     // ─────────────────────── public static field ───────────────────────
@@ -645,6 +987,18 @@ class SecurityRulesTest {
                         + "class T { static int counter; };"));
     }
 
+    @Test
+    void publicStaticField_flagsPublicStaticMemberOfAClass() {
+        assertEquals(1, count(new PublicStaticFieldChecker(),
+                "class C { public: static int counter; };"));
+    }
+
+    @Test
+    void publicStaticField_silentOnAConstexprStaticMember() {
+        assertEquals(0, count(new PublicStaticFieldChecker(),
+                "class C { public: static constexpr int counter = 0; };"));
+    }
+
     // ─────────────────────── sensitive data not cleared ───────────────────────
 
     @Test
@@ -657,6 +1011,18 @@ class SecurityRulesTest {
     void sensitiveDataNotCleared_silentWhenTheBufferIsClearedFirst() {
         assertEquals(0, count(new SensitiveDataNotClearedChecker(),
                 "void f(char* password) { memset(password, 0, 8); free(password); }"));
+    }
+
+    @Test
+    void sensitiveDataNotCleared_flagsUnclearedDelete() {
+        assertEquals(1, count(new SensitiveDataNotClearedChecker(),
+                "void f(char* pwd) { delete pwd; }"));
+    }
+
+    @Test
+    void sensitiveDataNotCleared_silentWhenTheBufferIsClearedBeforeTheDelete() {
+        assertEquals(0, count(new SensitiveDataNotClearedChecker(),
+                "void f(char* pwd) { bzero(pwd, 8); delete pwd; }"));
     }
 
     // ─────────────────────── improper cleanup ───────────────────────
@@ -673,6 +1039,19 @@ class SecurityRulesTest {
         assertEquals(0, count(new ImproperCleanupChecker(),
                 "int f() { FILE* fp = fopen(\"a\", \"r\");"
                         + " if (fp == nullptr) { fclose(fp); return -1; } fclose(fp); return 0; }"));
+    }
+
+    @Test
+    void improperCleanup_flagsEarlyReturnAfterAnAllocation() {
+        assertEquals(1, count(new ImproperCleanupChecker(),
+                "int f() { void* p = malloc(10);"
+                        + " if (p == NULL) { return -1; } free(p); return 0; }"));
+    }
+
+    @Test
+    void improperCleanup_silentWhenTheAllocationIsReleasedBeforeTheReturn() {
+        assertEquals(0, count(new ImproperCleanupChecker(),
+                "int f() { void* p = malloc(10); free(p); return 0; }"));
     }
 
     // ─────────────────────────── helpers ───────────────────────────

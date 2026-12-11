@@ -83,6 +83,18 @@ class LibraryRulesTest {
     // ─────────────────────── exit ───────────────────────
 
     @Test
+    void cLibraryMixed_flagsTheSecondCombinationOfLibraries() {
+        assertEquals(1, count(new CLibraryMixedChecker(),
+                "#include <string.h>\n#include <algorithm>\n"));
+    }
+
+    @Test
+    void cLibraryMixed_silentOnTwoCPlusPlusLibraries() {
+        assertEquals(0, count(new CLibraryMixedChecker(),
+                "#include <vector>\n#include <string>\n"));
+    }
+
+    @Test
     void exitCall_flagsTheCall() {
         assertEquals(1, count(new ExitCallChecker(), "void f() { exit(1); }"));
     }
@@ -105,6 +117,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── abort ───────────────────────
+
+    @Test
+    void exitCall_silentOnTheAddressOfTheFunction() {
+        assertEquals(0, count(new ExitCallChecker(),
+                "void f() { void (*p)() = &exit; (void)p; }"));
+    }
 
     @Test
     void abortCall_flagsTheCall() {
@@ -131,6 +149,12 @@ class LibraryRulesTest {
     // ─────────────────────── getenv ───────────────────────
 
     @Test
+    void abortCall_silentOnTheAddressOfTheFunction() {
+        assertEquals(0, count(new AbortCallChecker(),
+                "void f() { void (*p)() = &abort; (void)p; }"));
+    }
+
+    @Test
     void getenvCall_flagsAResultBoundToAMutablePointer() {
         assertEquals(1, count(new GetenvCallChecker(),
                 "void f() { char* p = getenv(\"PATH\"); (void)p; }"));
@@ -155,6 +179,12 @@ class LibraryRulesTest {
     // ─────────────────────── system ───────────────────────
 
     @Test
+    void getenvCall_silentOnAResultThatIsNotBoundToAVariable() {
+        assertEquals(0, count(new GetenvCallChecker(),
+                "void f(const char* n) { (void)getenv(n); }"));
+    }
+
+    @Test
     void systemCall_flagsTheCall() {
         assertEquals(1, count(new SystemCallChecker(), "void f() { system(\"ls\"); }"));
     }
@@ -174,6 +204,13 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── atof ───────────────────────
+
+    @Test
+    void systemCall_silentOnAMemberFunctionOfTheSameName() {
+        assertEquals(0, count(new SystemCallChecker(),
+                "struct S { int system(const char*); };\n"
+                        + "void f(S& s, const char* c) { s.system(c); }"));
+    }
 
     @Test
     void atofCall_flagsTheCall() {
@@ -201,6 +238,12 @@ class LibraryRulesTest {
     // ─────────────────────── atoi family ───────────────────────
 
     @Test
+    void atofCall_silentOnAnotherConversion() {
+        assertEquals(0, count(new AtofCallChecker(),
+                "double f(const char* s) { return strtod(s, nullptr); }"));
+    }
+
+    @Test
     void atoiFamilyCall_flagsTheCall() {
         assertEquals(1, count(new AtoiFamilyCallChecker(),
                 "int f(const char* s) { return atoi(s); }"));
@@ -224,6 +267,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── strtok ───────────────────────
+
+    @Test
+    void atoiFamilyCall_silentOnTheRecommendedAlternative() {
+        assertEquals(0, count(new AtoiFamilyCallChecker(),
+                "long f(const char* s) { return strtol(s, nullptr, 10); }"));
+    }
 
     @Test
     void strtokCall_flagsTheCall() {
@@ -251,6 +300,12 @@ class LibraryRulesTest {
     // ─────────────────────── errno ───────────────────────
 
     @Test
+    void strtokCall_flagsACallWhoseResultIsDiscarded() {
+        assertEquals(1, count(new StrtokCallChecker(),
+                "void f(char* s, const char* d) { strtok(s, d); }"));
+    }
+
+    @Test
     void errnoDirectAccess_flagsADirectAccess() {
         assertEquals(1, count(new ErrnoDirectAccessChecker(), "void f() { errno = 1; }"));
     }
@@ -271,6 +326,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── assert ───────────────────────
+
+    @Test
+    void errnoDirectAccess_silentOnTheAddressOfErrno() {
+        assertEquals(0, count(new ErrnoDirectAccessChecker(),
+                "void f(int* p) { p = &errno; }"));
+    }
 
     @Test
     void assertSideEffects_flagsAnArgumentWithACall() {
@@ -299,6 +360,12 @@ class LibraryRulesTest {
     // ─────────────────────── auto_ptr ───────────────────────
 
     @Test
+    void assertSideEffects_flagsAnArgumentWithACallThatIsNotAnAssignment() {
+        assertEquals(1, count(new AssertSideEffectsChecker(),
+                "int* next(int* p);\nvoid f(int* p) { assert(next(p) != nullptr); }"));
+    }
+
+    @Test
     void autoPtr_flagsTheType() {
         assertEquals(1, count(new AutoPtrChecker(),
                 "void f() { std::auto_ptr<int> p; (void)p; }"));
@@ -311,6 +378,18 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── C string function on a std::string ───────────────────────
+
+    @Test
+    void autoPtr_flagsTheTypeOfAParameter() {
+        assertEquals(1, count(new AutoPtrChecker(),
+                "void f(std::auto_ptr<int> p) { (void)p; }"));
+    }
+
+    @Test
+    void autoPtr_silentOnAnotherStandardTemplate() {
+        assertEquals(0, count(new AutoPtrChecker(),
+                "void f() { std::unique_ptr<int> p; (void)p; }"));
+    }
 
     @Test
     void cstringInStdString_flagsTheCall() {
@@ -338,6 +417,12 @@ class LibraryRulesTest {
     // ─────────────────────── c_str() modification ───────────────────────
 
     @Test
+    void cstringInStdString_flagsAnotherCallOnAStdString() {
+        assertEquals(1, count(new CStringInStdStringChecker(),
+                "void f(std::string s, char* out) { strcat(out, s); }"));
+    }
+
+    @Test
     void stringCStrModify_flagsASubscriptWrite() {
         assertEquals(1, count(new StringCStrModifyChecker(),
                 "void f(std::string s) { s.c_str()[0] = 'x'; }"));
@@ -350,6 +435,18 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── setlocale ───────────────────────
+
+    @Test
+    void stringCStrModify_flagsADereferenceWrite() {
+        assertEquals(1, count(new StringCStrModifyChecker(),
+                "void f(std::string s) { *s.c_str() = 'x'; }"));
+    }
+
+    @Test
+    void stringCStrModify_silentOnADereferenceRead() {
+        assertEquals(0, count(new StringCStrModifyChecker(),
+                "void f(std::string s) { char c = *s.c_str(); (void)c; }"));
+    }
 
     @Test
     void setlocaleMultithreaded_flagsTheCall() {
@@ -377,6 +474,12 @@ class LibraryRulesTest {
     // ─────────────────────── localeconv ───────────────────────
 
     @Test
+    void setlocaleMultithreaded_silentOnAMemberFunctionOfTheSameName() {
+        assertEquals(0, count(new SetlocaleMultithreadedChecker(),
+                "struct S { void setlocale(int); };\nvoid f(S& s) { s.setlocale(0); }"));
+    }
+
+    @Test
     void localeconvCall_flagsTheCall() {
         assertEquals(1, count(new LocaleconvCallChecker(),
                 "void f() { struct lconv* p = localeconv(); (void)p; }"));
@@ -399,6 +502,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── ctime pointer reuse ───────────────────────
+
+    @Test
+    void localeconvCall_flagsACallWhoseResultIsDiscarded() {
+        assertEquals(1, count(new LocaleconvCallChecker(),
+                "void f() { (void)localeconv(); }"));
+    }
 
     @Test
     void ctimePointerReuse_flagsTheUseAfterTheSecondCall() {
@@ -435,6 +544,18 @@ class LibraryRulesTest {
     // ─────────────────────── vector<bool> ───────────────────────
 
     @Test
+    void ctimePointerReuse_silentWhenTheUseComesBeforeTheSecondCall() {
+        assertEquals(0, count(new CtimePointerReuseChecker(),
+                "void f() {\n"
+                        + "    time_t t = time(nullptr);\n"
+                        + "    char* p = ctime(&t);\n"
+                        + "    (void)p;\n"
+                        + "    char* q = ctime(&t);\n"
+                        + "    (void)q;\n"
+                        + "}"));
+    }
+
+    @Test
     void vectorBool_flagsTheType() {
         assertEquals(1, count(new VectorBoolChecker(), "std::vector<bool> flags;"));
     }
@@ -455,6 +576,11 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── mutating algorithm over the loop's range ───────────────────────
+
+    @Test
+    void vectorBool_silentOnAPointerElementType() {
+        assertEquals(0, count(new VectorBoolChecker(), "std::vector<bool*> flags;"));
+    }
 
     @Test
     void mutatingOverlappingRange_flagsTheAlgorithm() {
@@ -493,6 +619,17 @@ class LibraryRulesTest {
     // ─────────────────────── find_if ───────────────────────
 
     @Test
+    void mutatingOverlappingRange_flagsAnotherAlgorithm() {
+        assertEquals(1, count(new MutatingOverlappingRangeChecker(),
+                "void f(std::vector<int>& v) {\n"
+                        + "    for (int x : v) {\n"
+                        + "        std::reverse(v.begin(), v.end());\n"
+                        + "        (void)x;\n"
+                        + "    }\n"
+                        + "}"));
+    }
+
+    @Test
     void predicatedFind_flagsTheCall() {
         assertEquals(1, count(new PredicatedFindChecker(),
                 "void f(std::vector<int>& v) {\n"
@@ -525,6 +662,16 @@ class LibraryRulesTest {
     // ─────────────────────── count_if ───────────────────────
 
     @Test
+    void predicatedFind_flagsAPredicateWithAnExplicitReturnType() {
+        assertEquals(1, count(new PredicatedFindChecker(),
+                "void f(std::vector<int>& v) {\n"
+                        + "    auto it = std::find_if(v.begin(), v.end(), "
+                        + "[](int x) -> bool { return true; });\n"
+                        + "    (void)it;\n"
+                        + "}"));
+    }
+
+    @Test
     void predicatedCount_flagsTheCall() {
         assertEquals(1, count(new PredicatedCountChecker(),
                 "void f(std::vector<int>& v) {\n"
@@ -555,6 +702,16 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── moved-from state ───────────────────────
+
+    @Test
+    void predicatedCount_flagsAPredicateWithAnExplicitReturnType() {
+        assertEquals(1, count(new PredicatedCountChecker(),
+                "void f(std::vector<int>& v) {\n"
+                        + "    int n = std::count_if(v.begin(), v.end(), "
+                        + "[](int x) -> bool { return true; });\n"
+                        + "    (void)n;\n"
+                        + "}"));
+    }
 
     @Test
     void movedFromState_flagsTheUseAfterTheMove() {
@@ -591,6 +748,16 @@ class LibraryRulesTest {
     // ─────────────────────── range-based loop over a changed container ───────────────────────
 
     @Test
+    void movedFromState_silentWhenTheObjectIsNotUsedAfterTheMove() {
+        assertEquals(0, count(new MovedFromStateChecker(),
+                "void f(const char* c) {\n"
+                        + "    std::string s = c;\n"
+                        + "    std::string o = std::move(s);\n"
+                        + "    (void)o;\n"
+                        + "}"));
+    }
+
+    @Test
     void predicatedForeach_flagsTheMutatingCall() {
         assertEquals(1, count(new PredicatedForeachChecker(),
                 "void f(std::vector<int>& v) {\n"
@@ -625,6 +792,17 @@ class LibraryRulesTest {
     // ─────────────────────── C stdio mixed with C++ streams ───────────────────────
 
     @Test
+    void predicatedForeach_flagsAnotherMutatingMember() {
+        assertEquals(1, count(new PredicatedForeachChecker(),
+                "void f(std::vector<int>& v) {\n"
+                        + "    for (int x : v) {\n"
+                        + "        v.clear();\n"
+                        + "        (void)x;\n"
+                        + "    }\n"
+                        + "}"));
+    }
+
+    @Test
     void cstdioMixed_flagsTheFile() {
         assertEquals(1, count(new CStdioMixedChecker(),
                 "#include <stdio.h>\nvoid f() { std::cout << 1; }"));
@@ -649,6 +827,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── stream positioning ───────────────────────
+
+    @Test
+    void cstdioMixed_flagsTheFileWithAnotherStream() {
+        assertEquals(1, count(new CStdioMixedChecker(),
+                "#include <stdio.h>\nvoid f() { std::cerr << 1; }"));
+    }
 
     @Test
     void fstreamPositioning_flagsTheReadAfterTheWrite() {
@@ -686,6 +870,18 @@ class LibraryRulesTest {
     // ─────────────────────── standard library allocation ───────────────────────
 
     @Test
+    void fstreamPositioning_silentOnAReadOfAnotherStream() {
+        assertEquals(0, count(new FstreamPositioningChecker(),
+                "void f(int x) {\n"
+                        + "    std::stringstream s;\n"
+                        + "    std::stringstream t;\n"
+                        + "    s << x;\n"
+                        + "    std::string line;\n"
+                        + "    std::getline(t, line);\n"
+                        + "}"));
+    }
+
+    @Test
     void stdlibAllocUsed_flagsTheAllocation() {
         assertEquals(1, count(new StdlibAllocUsedChecker(),
                 "void f() { int* p = (int*)malloc(10); (void)p; }"));
@@ -708,6 +904,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── C input/output ───────────────────────
+
+    @Test
+    void stdlibAllocUsed_silentOnAMemberFunctionOfTheSameName() {
+        assertEquals(0, count(new StdlibAllocUsedChecker(),
+                "struct S { void* malloc(int); };\nvoid f(S& s) { s.malloc(10); }"));
+    }
 
     @Test
     void stdioUsed_flagsTheCall() {
@@ -734,6 +936,13 @@ class LibraryRulesTest {
     // ─────────────────────── signal header ───────────────────────
 
     @Test
+    void stdioUsed_silentOnAMemberFunctionOfTheSameName() {
+        assertEquals(0, count(new StdioUsedChecker(),
+                "struct S { void printf(const char*); };\n"
+                        + "void f(S& s, const char* c) { s.printf(c); }"));
+    }
+
+    @Test
     void signalHeaderUsed_flagsTheInclude() {
         assertEquals(1, count(new SignalHeaderUsedChecker(), "#include <csignal>\n"));
     }
@@ -754,6 +963,12 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── setjmp header ───────────────────────
+
+    @Test
+    void signalHeaderUsed_silentOnTheHeaderNameInAComment() {
+        assertEquals(0, count(new SignalHeaderUsedChecker(),
+                "// <csignal> is not needed here\nvoid f() { }"));
+    }
 
     @Test
     void setjmpUsed_flagsTheInclude() {
@@ -780,6 +995,12 @@ class LibraryRulesTest {
     // ─────────────────────── time functions ───────────────────────
 
     @Test
+    void setjmpUsed_silentOnTheHeaderNameInAComment() {
+        assertEquals(0, count(new SetjmpUsedChecker(),
+                "// <csetjmp> is not needed here\nvoid f() { }"));
+    }
+
+    @Test
     void timeFunctionsUsed_flagsTheCall() {
         assertEquals(1, count(new TimeFunctionsUsedChecker(),
                 "void f() { time_t t = time(nullptr); (void)t; }"));
@@ -794,6 +1015,18 @@ class LibraryRulesTest {
     // ─────────────────────── tgmath header ───────────────────────
 
     @Test
+    void timeFunctionsUsed_flagsAnotherRoutine() {
+        assertEquals(1, count(new TimeFunctionsUsedChecker(),
+                "void f() { clock_t c = clock(); (void)c; }"));
+    }
+
+    @Test
+    void timeFunctionsUsed_silentOnAMemberFunctionOfTheSameName() {
+        assertEquals(0, count(new TimeFunctionsUsedChecker(),
+                "struct S { time_t time(); };\nvoid f(S& s) { (void)s.time(); }"));
+    }
+
+    @Test
     void tgmathUsed_flagsTheInclude() {
         assertEquals(1, count(new TgmathUsedChecker(), "#include <tgmath.h>\n"));
     }
@@ -804,6 +1037,17 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── fenv header ───────────────────────
+
+    @Test
+    void tgmathUsed_flagsTheCPlusPlusHeader() {
+        assertEquals(1, count(new TgmathUsedChecker(), "#include <ctgmath>\n"));
+    }
+
+    @Test
+    void tgmathUsed_silentOnTheHeaderNameInAComment() {
+        assertEquals(0, count(new TgmathUsedChecker(),
+                "// <tgmath.h> is not needed here\nvoid f() { }"));
+    }
 
     @Test
     void fenvUsed_flagsTheInclude() {
@@ -818,6 +1062,17 @@ class LibraryRulesTest {
     // ─────────────────────── bsearch and qsort ───────────────────────
 
     @Test
+    void fenvUsed_flagsTheCPlusPlusHeader() {
+        assertEquals(1, count(new FenvUsedChecker(), "#include <cfenv>\n"));
+    }
+
+    @Test
+    void fenvUsed_silentOnTheHeaderNameInAComment() {
+        assertEquals(0, count(new FenvUsedChecker(),
+                "// <fenv.h> is not needed here\nvoid f() { }"));
+    }
+
+    @Test
     void bsearchQsortUsed_flagsTheCall() {
         assertEquals(1, count(new BsearchQsortUsedChecker(),
                 "void f(int* a, int n) { qsort(a, n, sizeof(int), compare); }"));
@@ -830,6 +1085,19 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── file handle that is never closed ───────────────────────
+
+    @Test
+    void bsearchQsortUsed_flagsTheSearchRoutine() {
+        assertEquals(1, count(new BsearchQsortUsedChecker(),
+                "void* f(int* a, int n, int key) { "
+                        + "return bsearch(&key, a, n, sizeof(int), compare); }"));
+    }
+
+    @Test
+    void bsearchQsortUsed_silentOnAMemberFunctionOfTheSameName() {
+        assertEquals(0, count(new BsearchQsortUsedChecker(),
+                "struct S { void qsort(int* a); };\nvoid f(S& s, int* a) { s.qsort(a); }"));
+    }
 
     @Test
     void fileNotFreed_flagsTheOpen() {
@@ -850,6 +1118,26 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── free of a pointer that is not from the allocator ───────────────────────
+
+    @Test
+    void fileNotFreed_flagsTheHandleThatIsNeverClosed() {
+        assertEquals(1, count(new FileNotFreedChecker(),
+                "void f(const char* n, const char* m) {\n"
+                        + "    FILE* a = fopen(n, m);\n"
+                        + "    FILE* b = fopen(n, m);\n"
+                        + "    fclose(a);\n"
+                        + "    (void)b;\n"
+                        + "}"));
+    }
+
+    @Test
+    void fileNotFreed_silentOnAHandleThatIsReturned() {
+        assertEquals(0, count(new FileNotFreedChecker(),
+                "FILE* f(const char* n, const char* m) {\n"
+                        + "    FILE* fp = fopen(n, m);\n"
+                        + "    return fp;\n"
+                        + "}"));
+    }
 
     @Test
     void freeNonHeap_flagsTheRelease() {
@@ -884,6 +1172,15 @@ class LibraryRulesTest {
     // ─────────────────────── double free ───────────────────────
 
     @Test
+    void freeNonHeap_flagsAFileHandle() {
+        assertEquals(1, count(new FreeNonHeapChecker(),
+                "void f(const char* n, const char* m) {\n"
+                        + "    FILE* p = fopen(n, m);\n"
+                        + "    free(p);\n"
+                        + "}"));
+    }
+
+    @Test
     void doubleFree_flagsTheSecondRelease() {
         assertEquals(1, count(new DoubleFreeChecker(),
                 "void f() {\n"
@@ -914,6 +1211,18 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── use after free ───────────────────────
+
+    @Test
+    void doubleFree_flagsAReleaseInAnotherBranch() {
+        assertEquals(1, count(new DoubleFreeChecker(),
+                "void f(int a) {\n"
+                        + "    char* p = (char*)malloc(10);\n"
+                        + "    if (a > 0) {\n"
+                        + "        free(p);\n"
+                        + "    }\n"
+                        + "    free(p);\n"
+                        + "}"));
+    }
 
     @Test
     void useAfterFree_flagsTheUseAfterTheRelease() {
@@ -949,6 +1258,16 @@ class LibraryRulesTest {
     // ─────────────────────── memory leak ───────────────────────
 
     @Test
+    void useAfterFree_silentWhenTheUseComesBeforeTheRelease() {
+        assertEquals(0, count(new UseAfterFreeChecker(),
+                "void f() {\n"
+                        + "    char* p = (char*)malloc(10);\n"
+                        + "    *p = 0;\n"
+                        + "    free(p);\n"
+                        + "}"));
+    }
+
+    @Test
     void memoryLeak_flagsThePointerThatIsNeverReleased() {
         assertEquals(1, count(new MemoryLeakChecker(),
                 "void f() { int* p = (int*)malloc(10); (void)p; }"));
@@ -972,6 +1291,11 @@ class LibraryRulesTest {
     }
 
     // ─────────────────────── unchecked return value ───────────────────────
+
+    @Test
+    void memoryLeak_flagsADiscardedNew() {
+        assertEquals(1, count(new MemoryLeakChecker(), "void f() { new int(1); }"));
+    }
 
     @Test
     void uncheckedReturnValue_flagsTheDiscardedResult() {
@@ -1001,6 +1325,11 @@ class LibraryRulesTest {
     // ─────────────────────── incorrect return value check ───────────────────────
 
     @Test
+    void uncheckedReturnValue_flagsAnotherDiscardedResult() {
+        assertEquals(1, count(new UncheckedReturnValueChecker(), "void f() { close(1); }"));
+    }
+
+    @Test
     void incorrectReturnValueCheck_flagsTheComparisonAgainstZero() {
         assertEquals(1, count(new IncorrectReturnValueCheckChecker(),
                 "int f() { return write(1, \"x\", 1) == 0; }"));
@@ -1010,6 +1339,18 @@ class LibraryRulesTest {
     void incorrectReturnValueCheck_silentOnTheComparisonAgainstMinusOne() {
         assertEquals(0, count(new IncorrectReturnValueCheckChecker(),
                 "int f() { return write(1, \"x\", 1) == -1; }"));
+    }
+
+    @Test
+    void incorrectReturnValueCheck_flagsAnotherRoutineComparedAgainstZero() {
+        assertEquals(1, count(new IncorrectReturnValueCheckChecker(),
+                "int f() { return close(1) == 0; }"));
+    }
+
+    @Test
+    void incorrectReturnValueCheck_silentOnARoutineOfTheOtherConvention() {
+        assertEquals(0, count(new IncorrectReturnValueCheckChecker(),
+                "int f(const char* n, const char* m) { return fopen(n, m) == 0; }"));
     }
 
     // ─────────────────────── helpers ───────────────────────

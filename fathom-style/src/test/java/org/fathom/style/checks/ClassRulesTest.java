@@ -81,6 +81,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void publicDataMember_silentOnAPublicMethodBesideAPrivateMember() {
+        assertEquals(0, count(new PublicDataMemberChecker(),
+                "class C { public: int get() const { return 1; } private: int b; };"));
+    }
+
+    @Test
     void publicDataMember_matchesMisraExample() throws IOException {
         String src = example("14.1.1");
         List<Finding> findings = run(new PublicDataMemberChecker(), src);
@@ -102,6 +108,12 @@ class ClassRulesTest {
     void protectedDataMember_silentOnAClassWithOneAccessLevel() {
         assertEquals(0, count(new ProtectedDataMemberChecker(),
                 "class C { protected: int a; int b; }; class D { int a; };"));
+    }
+
+    @Test
+    void protectedDataMember_flagsProtectedMemberBesideAPublicMember() {
+        assertEquals(1, count(new ProtectedDataMemberChecker(),
+                "class C { protected: int a; public: int b; };"));
     }
 
     @Test
@@ -130,6 +142,18 @@ class ClassRulesTest {
                 "class A { friend void helper(); };"));
     }
 
+    @Test
+    void friendClassDeclaration_flagsFriendStruct() {
+        assertEquals(1, count(new FriendClassDeclarationChecker(),
+                "class A { friend struct B; };"));
+    }
+
+    @Test
+    void friendClassDeclaration_silentOnAFriendFunctionDefinition() {
+        assertEquals(0, count(new FriendClassDeclarationChecker(),
+                "class A { friend void helper() { } };"));
+    }
+
     // ─────────────────────── mutable data member ───────────────────────
 
     @Test
@@ -144,6 +168,18 @@ class ClassRulesTest {
                 "struct S { int count; };"));
     }
 
+    @Test
+    void mutableDataMember_flagsMutableMemberOfAClass() {
+        assertEquals(1, count(new MutableDataMemberChecker(),
+                "class C { public: mutable int cache; };"));
+    }
+
+    @Test
+    void mutableDataMember_silentOnAMutableLocal() {
+        assertEquals(0, count(new MutableDataMemberChecker(),
+                "void f() { mutable int counter = 0; (void)counter; }"));
+    }
+
     // ─────────────────────── virtual base class ───────────────────────
 
     @Test
@@ -156,6 +192,12 @@ class ClassRulesTest {
     void virtualBaseClass_silentOnOrdinaryBase() {
         assertEquals(0, count(new VirtualBaseClassChecker(),
                 "struct A {}; struct B : A {};"));
+    }
+
+    @Test
+    void virtualBaseClass_silentOnAPolymorphicBaseThatIsNotVirtual() {
+        assertEquals(0, count(new VirtualBaseClassChecker(),
+                "struct A { virtual void f(); }; struct B : A {};"));
     }
 
     @Test
@@ -181,6 +223,18 @@ class ClassRulesTest {
                 "struct F { virtual ~F() {} }; struct G final { ~G() {} };"));
     }
 
+    @Test
+    void virtualDtorInFinalClass_flagsVirtualDestructorOfAFinalClassWithAPublicSection() {
+        assertEquals(1, count(new VirtualDtorInFinalClassChecker(),
+                "class C final { public: virtual ~C() {} };"));
+    }
+
+    @Test
+    void virtualDtorInFinalClass_silentOnAPlainDestructorOfAFinalClass() {
+        assertEquals(0, count(new VirtualDtorInFinalClassChecker(),
+                "struct F final { ~F() {} };"));
+    }
+
     // ─────────────────────── virtual function hiding ───────────────────────
 
     @Test
@@ -194,6 +248,13 @@ class ClassRulesTest {
         assertEquals(0, count(new VirtualFunctionHidingChecker(),
                 "struct Base { virtual void process(); }; "
                         + "struct Derived : Base { void process() override; };"));
+    }
+
+    @Test
+    void virtualFunctionHiding_silentOnADerivedFunctionOfAnotherName() {
+        assertEquals(0, count(new VirtualFunctionHidingChecker(),
+                "struct Base { void process(); }; "
+                        + "struct Derived : Base { void other(); };"));
     }
 
     @Test
@@ -221,6 +282,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void overrideWithoutKeyword_silentOnAnotherDerivedFunction() {
+        assertEquals(0, count(new OverrideWithoutKeywordChecker(),
+                "struct Base { virtual void f(); }; struct Other : Base { void g(); };"));
+    }
+
+    @Test
     void overrideWithoutKeyword_matchesMisraExample() throws IOException {
         String src = example("13.3.1");
         List<Finding> findings = run(new OverrideWithoutKeywordChecker(), src);
@@ -242,6 +309,12 @@ class ClassRulesTest {
     void finalMethodInNonFinalClass_silentOnAFinalClass() {
         assertEquals(0, count(new FinalMethodInNonFinalClassChecker(),
                 "struct S final { void g() final; };"));
+    }
+
+    @Test
+    void finalMethodInNonFinalClass_silentOnAPlainMethod() {
+        assertEquals(0, count(new FinalMethodInNonFinalClassChecker(),
+                "struct S { void g(); };"));
     }
 
     @Test
@@ -269,6 +342,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void protectedAccess_flagsAccessThroughAPointer() {
+        assertEquals(1, count(new ProtectedAccessChecker(),
+                "class C { protected: int a; }; void use(C* c) { int x = c->a; }"));
+    }
+
+    @Test
     void protectedAccess_matchesMisraExample() throws IOException {
         String src = example("14.1.1");
         List<Finding> findings = run(new ProtectedAccessChecker(), src);
@@ -290,6 +369,12 @@ class ClassRulesTest {
     void copyCtorWithoutCopyAssign_silentOnTheCompleteSet() {
         assertEquals(0, count(new CopyCtorWithoutCopyAssignChecker(),
                 "struct S { S(const S& other); S& operator=(const S& other); };"));
+    }
+
+    @Test
+    void copyCtorWithoutCopyAssign_flagsCopyConstructorBesideAnotherMember() {
+        assertEquals(1, count(new CopyCtorWithoutCopyAssignChecker(),
+                "class C { public: C(const C& other); void copyFrom(const C& other); };"));
     }
 
     @Test
@@ -319,6 +404,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void copyAssignWithoutCopyCtor_flagsCopyAssignmentBesideAnotherMember() {
+        assertEquals(1, count(new CopyAssignWithoutCopyCtorChecker(),
+                "class C { public: C& operator=(const C& other); void copyFrom(const C& other); };"));
+    }
+
+    @Test
     void copyAssignWithoutCopyCtor_matchesMisraExample() throws IOException {
         String src = example("15.0.1");
         List<Finding> findings = run(new CopyAssignWithoutCopyCtorChecker(), src);
@@ -342,6 +433,12 @@ class ClassRulesTest {
     void dtorNonPolymorphic_silentOnAVirtualDestructorAndOnANonPolymorphicClass() {
         assertEquals(0, count(new DtorNonPolymorphicChecker(),
                 "struct S { virtual void f(); virtual ~S(); }; struct T { ~T(); };"));
+    }
+
+    @Test
+    void dtorNonPolymorphic_flagsNonVirtualDestructorDefinedInTheClass() {
+        assertEquals(1, count(new DtorNonPolymorphicChecker(),
+                "struct S { virtual void f(); ~S() {} };"));
     }
 
     @Test
@@ -371,6 +468,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void dtorUnionLike_flagsDestructorInAUnionWithOneMember() {
+        assertEquals(1, count(new DtorUnionLikeChecker(),
+                "union U { int i; ~U() {} };"));
+    }
+
+    @Test
     void dtorUnionLike_matchesMisraExample() throws IOException {
         String src = example("12.3.1");
         List<Finding> findings = run(new DtorUnionLikeChecker(), src);
@@ -393,6 +496,12 @@ class ClassRulesTest {
     void throwingMove_silentOnAssignmentByConstReference() {
         assertEquals(0, count(new ThrowingMoveChecker(),
                 "struct S { S& operator=(const S& other) { return *this; } };"));
+    }
+
+    @Test
+    void throwingMove_silentOnANoexceptMoveAssignment() {
+        assertEquals(0, count(new ThrowingMoveChecker(),
+                "struct S { S& operator=(S&& other) noexcept { return *this; } };"));
     }
 
     @Test
@@ -420,6 +529,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void throwingDtor_flagsDestructorThatThrowsInsideATryBlock() {
+        assertEquals(1, count(new ThrowingDtorChecker(),
+                "struct S { ~S() { try { throw 1; } catch (...) { } } };"));
+    }
+
+    @Test
     void throwingDtor_matchesMisraExample() throws IOException {
         String src = example("18.5.1");
         List<Finding> findings = run(new ThrowingDtorChecker(), src);
@@ -443,6 +558,18 @@ class ClassRulesTest {
                 "struct S { ~S() { int tmp = 0; } };"));
     }
 
+    @Test
+    void defaultCtorInDtor_flagsSelfConstructionWithBraces() {
+        assertEquals(1, count(new DefaultCtorInDtorChecker(),
+                "struct S { ~S() { S tmp{}; } };"));
+    }
+
+    @Test
+    void defaultCtorInDtor_silentOnALocalOfAnotherClass() {
+        assertEquals(0, count(new DefaultCtorInDtorChecker(),
+                "struct T { int v; }; struct S { ~S() { T tmp; (void)tmp; } };"));
+    }
+
     // ─────────────────────── side effect in a special member function ───────────────────────
 
     @Test
@@ -455,6 +582,12 @@ class ClassRulesTest {
     void specialMemfnSideEffect_silentOnACallToAMemberOfTheClass() {
         assertEquals(0, count(new SpecialMemfnSideEffectChecker(),
                 "struct S { S() { helper(); } void helper() {} };"));
+    }
+
+    @Test
+    void specialMemfnSideEffect_flagsCallOutsideTheClassFromADestructor() {
+        assertEquals(1, count(new SpecialMemfnSideEffectChecker(),
+                "struct S { ~S() { release(); } };"));
     }
 
     @Test
@@ -483,6 +616,18 @@ class ClassRulesTest {
                 "struct S { int f() const { return 1; } int g() const { return 2; } };"));
     }
 
+    @Test
+    void singleMethodClass_flagsClassWithOneMethodAndNothingElse() {
+        assertEquals(1, count(new SingleMethodClassChecker(),
+                "class C { public: void run() { } };"));
+    }
+
+    @Test
+    void singleMethodClass_silentOnAClassWithOneMethodAndADataMember() {
+        assertEquals(0, count(new SingleMethodClassChecker(),
+                "struct S { int f() const { return 1; } int v; };"));
+    }
+
     // ─────────────────────── virtual function in a final class ───────────────────────
 
     @Test
@@ -495,6 +640,12 @@ class ClassRulesTest {
     void virtualInFinalClass_silentOnANonFinalClass() {
         assertEquals(0, count(new VirtualInFinalClassChecker(),
                 "struct F { virtual void f(); };"));
+    }
+
+    @Test
+    void virtualInFinalClass_flagsVirtualFunctionOfAFinalClassWithABody() {
+        assertEquals(1, count(new VirtualInFinalClassChecker(),
+                "class C final { public: virtual void f() { } };"));
     }
 
     @Test
@@ -521,6 +672,18 @@ class ClassRulesTest {
                 "struct S { S operator+(const S& o) const; };"));
     }
 
+    @Test
+    void overloadBuiltin_flagsOperatorWithAnotherBuiltinParameter() {
+        assertEquals(1, count(new OverloadBuiltinTypesChecker(),
+                "struct S { S operator-(double d) const; };"));
+    }
+
+    @Test
+    void overloadBuiltin_silentOnOperatorWithAnotherClassType() {
+        assertEquals(0, count(new OverloadBuiltinTypesChecker(),
+                "struct T { int v; }; struct S { S operator+(const T& o) const; };"));
+    }
+
     // ─────────────────────── conversion to bool ───────────────────────
 
     @Test
@@ -533,6 +696,12 @@ class ClassRulesTest {
     void conversionToBool_silentOnConversionToAnotherType() {
         assertEquals(0, count(new ConversionToBoolChecker(),
                 "struct S { operator int() const { return 1; } };"));
+    }
+
+    @Test
+    void conversionToBool_flagsConversionOperatorOfAClass() {
+        assertEquals(1, count(new ConversionToBoolChecker(),
+                "class C { public: operator bool() const { return true; } };"));
     }
 
     @Test
@@ -561,6 +730,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void logicalOperatorOverload_silentOnTheBitwiseAnd() {
+        assertEquals(0, count(new LogicalOperatorOverloadChecker(),
+                "struct S { bool operator&(const S& o) const { return true; } };"));
+    }
+
+    @Test
     void logicalOperatorOverload_matchesMisraExample() throws IOException {
         String src = example("16.5.1");
         List<Finding> findings = run(new LogicalOperatorOverloadChecker(), src);
@@ -584,6 +759,12 @@ class ClassRulesTest {
     }
 
     @Test
+    void overloadLogical_silentOnTheBitwiseExclusiveOr() {
+        assertEquals(0, count(new OverloadLogicalChecker(),
+                "struct S { bool operator^(const S& o) const { return true; } };"));
+    }
+
+    @Test
     void overloadLogical_matchesMisraExample() throws IOException {
         String src = example("16.5.1");
         List<Finding> findings = run(new OverloadLogicalChecker(), src);
@@ -604,6 +785,18 @@ class ClassRulesTest {
     void pointerOperatorOverload_silentOnOperatorBetweenClassTypes() {
         assertEquals(0, count(new PointerOperatorOverloadChecker(),
                 "struct S { S operator+(const S& o) const; };"));
+    }
+
+    @Test
+    void pointerOperatorOverload_flagsAnotherOperatorWithAPointerParameter() {
+        assertEquals(1, count(new PointerOperatorOverloadChecker(),
+                "struct S { S operator-(int* p) const; };"));
+    }
+
+    @Test
+    void pointerOperatorOverload_silentOnOperatorWithoutAPointerParameter() {
+        assertEquals(0, count(new PointerOperatorOverloadChecker(),
+                "struct S { S operator+(double d) const; };"));
     }
 
     // ─────────────────────── helpers ───────────────────────

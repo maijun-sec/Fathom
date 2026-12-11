@@ -53,13 +53,17 @@ import org.fathom.rules.StandardRef;
  * <p>The baseline has three numbers per rule:</p>
  * <ul>
  *   <li><b>expected</b> - the number of non-compliant <em>instances</em> in the
- *       file. An instance is a line that carries both code and the marker; the
- *       section header at the top of the file carries the same words without
- *       being an instance, so a plain marker count is one too high;</li>
+ *       file. An instance is a non-compliant <em>block</em>: a marker that sits
+ *       on a line of its own introduces the block below it, and that block runs
+ *       until the next marker. A block does not have to hold code - some
+ *       clauses demonstrate an absence, a file without an include guard for
+ *       instance, and then the instance is the file itself. The section header
+ *       at the top of the file carries the same words without being a marker,
+ *       so a plain marker count is one too high;</li>
  *   <li><b>actual</b> - the number of findings the rule produced;</li>
- *   <li><b>onCompliant</b> - the number of findings that landed on a line
- *       marked {@code // Compliant}. This is the false-positive axis, and it is
- *       the number that matters even when the counts do not line up exactly.</li>
+ *   <li><b>onCompliant</b> - the number of findings that landed inside a
+ *       compliant block. This is the false-positive axis, and it is the number
+ *       that matters even when the counts do not line up exactly.</li>
  * </ul>
  *
  * <p>Which rule covers which section is read from the standards registry, so
@@ -135,33 +139,102 @@ public final class MisraBaseline {
     }
 
     /**
+     * A block of the example file that the markers describe.
+     *
+     * <p>{@code compliant} tells whether the block is the compliant example
+     * or the non-compliant one; {@code lines} holds the lines the block
+     * covers, so that a finding can be placed inside it.</p>
+     */
+    public static final class Region {
+        private boolean compliant;
+        private final Set<Integer> lines = new LinkedHashSet<>();
+
+        Region(boolean compliant) {
+            this.compliant = compliant;
+        }
+    }
+
+    /**
+     * The blocks the markers of an example file describe.
+     *
+     * <p>The corpus writes an instance in one of two ways. A caption on a
+     * line of its own introduces the block below it, and that block runs
+     * until the next caption. A marker that shares its line with code
+     * annotates that code: inside a captioned block it refines the same
+     * construct, so it does not add an instance, and on its own it is an
+     * instance of one line.</p>
+     *
+     * <p>The header of the file is the leading comment block, and it carries
+     * the text of the clause - which often contains the word "compliant" -
+     * so a marker in the header is prose and not a marker.</p>
+     *
+     * @param source the example file
+     * @return the blocks, in file order
+     */
+    public static List<Region> regions(String source) {
+        String[] lines = source.split("\r\n|\n|\r", -1);
+        int header = headerEnd(lines);
+        List<Region> regions = new ArrayList<>();
+        Region block = null;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            int at = line.indexOf("//");
+            String code = at >= 0 ? line.substring(0, at) : line;
+            boolean hasCode = !code.trim().isEmpty();
+            boolean nonCompliant = NON_COMPLIANT.matcher(line).find();
+            boolean compliant = !nonCompliant && COMPLIANT.matcher(line).find();
+            if (!nonCompliant && !compliant) {
+                if (block != null) {
+                    block.lines.add(i + 1);
+                }
+                continue;
+            }
+            if (i < header) continue;
+            if (!hasCode) {
+                block = new Region(compliant);
+                regions.add(block);
+                continue;
+            }
+            if (block != null) {
+                block.lines.add(i + 1);
+                if (nonCompliant && block.compliant) block.compliant = false;
+            } else {
+                Region inline = new Region(compliant);
+                inline.lines.add(i + 1);
+                regions.add(inline);
+            }
+        }
+        return regions;
+    }
+
+    /** The end of the leading comment block, which is the header of the file. */
+    private static int headerEnd(String[] lines) {
+        for (int i = 0; i < lines.length; i++) {
+            if (!lines[i].trim().startsWith("//")) return i;
+        }
+        return lines.length;
+    }
+
+    /**
      * The number of non-compliant instances in a source text.
      *
-     * <p>An instance is a line that carries code <em>and</em> the marker. The
-     * section header at the top of the file carries the same words without
-     * being an instance.</p>
+     * <p>An instance is a non-compliant block. A block does not have to hold
+     * code: some clauses demonstrate an absence - a file without an include
+     * guard, for instance - and the instance is the file itself.</p>
      */
     public static int countExpected(String source) {
         int n = 0;
-        for (String line : source.split("\n", -1)) {
-            if (!NON_COMPLIANT.matcher(line).find()) continue;
-            String code = line;
-            int at = line.indexOf("//");
-            if (at >= 0) code = line.substring(0, at);
-            if (!code.trim().isEmpty()) n++;
+        for (Region region : regions(source)) {
+            if (!region.compliant) n++;
         }
         return n;
     }
 
-    /** The lines of a source text that are marked compliant. */
+    /** The lines of a source text that lie inside a compliant block. */
     public static Set<Integer> compliantLines(String source) {
         Set<Integer> out = new LinkedHashSet<>();
-        String[] lines = source.split("\n", -1);
-        for (int i = 0; i < lines.length; i++) {
-            if (COMPLIANT.matcher(lines[i]).find()
-                    && !NON_COMPLIANT.matcher(lines[i]).find()) {
-                out.add(i + 1);
-            }
+        for (Region region : regions(source)) {
+            if (region.compliant) out.addAll(region.lines);
         }
         return out;
     }
@@ -208,7 +281,6 @@ public final class MisraBaseline {
                 result.rows.add(new Row(String.join(",", ruleIds), section, expected));
                 continue;
             }
-            StyleContext ctx = new StyleContext(tu, file.toString(), source);
             for (String ruleId : ruleIds) {
                 AstChecker rule = byRuleId.get(ruleId);
                 if (rule == null) {
@@ -216,7 +288,11 @@ public final class MisraBaseline {
                     continue;
                 }
                 Row row = new Row(ruleId, section, expected);
-                FindingReporter reporter = new FindingReporter();
+                // A context per rule: the findings list of a context accumulates,
+                // so a shared context would hand every rule the findings of the
+                // rules that ran before it and make them look like they fired
+                // on their own.
+                StyleContext ctx = new StyleContext(tu, file.toString(), source);
                 new AstDispatcher().register(rule).run(ctx);
                 for (Finding f : ctx.findings()) {
                     row.actual++;

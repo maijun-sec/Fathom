@@ -29,10 +29,13 @@ import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTStatement;
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamespaceDefinition;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -43,11 +46,12 @@ import org.fathom.style.ast.StyleContext;
  * <p>Detects: a local declaration that hides a name declared in an enclosing
  * scope.</p>
  *
- * <p>Two enclosing scopes are considered: a parameter of the enclosing
- * function, and a variable declared in an enclosing block before the block
- * that holds the declaration. Both are names the reader already has in mind
- * when they reach the declaration, so the shadowing declaration silently
- * changes which object a later statement talks about.</p>
+ * <p>Three enclosing scopes are considered: a parameter of the enclosing
+ * function, a variable declared in an enclosing block before the block
+ * that holds the declaration, and a variable declared at file or namespace
+ * scope. All three are names the reader already has in mind when they reach
+ * the declaration, so the shadowing declaration silently changes which
+ * object a later statement talks about.</p>
  *
  * <p>A declaration that repeats a name from the <em>same</em> block is not
  * reported: that is a redeclaration, not a hiding.</p>
@@ -90,6 +94,12 @@ public final class LocalVarHidingChecker extends AbstractStyleCheck {
      * <p>The walk goes outwards; {@code child} is the node the current
      * scope was reached through, which tells a block whether the name was
      * declared before the block that holds the declaration.</p>
+     *
+     * <p>Three kinds of enclosing scope carry a name the reader already has
+     * in mind: a parameter of the enclosing function, a declaration in an
+     * enclosing block, and a declaration at file or namespace scope. The
+     * last one is the one a reader is most likely to miss, because the
+     * declaration is far away from the block that hides it.</p>
      */
     private static boolean hidesOuterName(IASTNode decl, String name) {
         IASTNode child = decl;
@@ -99,6 +109,35 @@ public final class LocalVarHidingChecker extends AbstractStyleCheck {
                 if (parameterNamed(fn, name)) return true;
             } else if (cur instanceof IASTCompoundStatement block) {
                 if (declaredEarlierIn(block, child, name)) return true;
+            } else if (cur instanceof ICPPASTNamespaceDefinition ns) {
+                if (declaresVariableNamed(ns.getDeclarations(), name)) return true;
+            } else if (cur instanceof IASTTranslationUnit unit) {
+                if (declaresVariableNamed(unit.getDeclarations(), name)) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether one of the declarations introduces a variable with this name.
+     *
+     * <p>Only variables count. The clause is about a variable hiding a
+     * variable, so a name that belongs to something else in the outer scope
+     * is left alone: a function (a local variable may share the name of a
+     * function, and that is not what the clause is about), a typedef, and a
+     * type.</p>
+     */
+    private static boolean declaresVariableNamed(IASTDeclaration[] declarations,
+                                                 String name) {
+        if (declarations == null) return false;
+        for (IASTDeclaration declaration : declarations) {
+            if (!(declaration instanceof IASTSimpleDeclaration decl)) continue;
+            IASTDeclSpecifier spec = decl.getDeclSpecifier();
+            if (spec == null) continue;
+            if (spec.getStorageClass() == IASTDeclSpecifier.sc_typedef) continue;
+            for (IASTDeclarator declarator : decl.getDeclarators()) {
+                if (declarator instanceof IASTFunctionDeclarator) continue;
+                if (name.equals(nameOf(declarator))) return true;
             }
         }
         return false;
@@ -135,6 +174,7 @@ public final class LocalVarHidingChecker extends AbstractStyleCheck {
             IASTDeclaration declaration = ds.getDeclaration();
             if (!(declaration instanceof IASTSimpleDeclaration decl)) continue;
             for (IASTDeclarator declarator : decl.getDeclarators()) {
+                if (declarator instanceof IASTFunctionDeclarator) continue;
                 if (name.equals(nameOf(declarator))) return true;
             }
         }

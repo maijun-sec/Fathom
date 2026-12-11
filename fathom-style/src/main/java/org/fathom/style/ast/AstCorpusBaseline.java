@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
@@ -99,7 +99,25 @@ public final class AstCorpusBaseline {
 
     /** The whole measurement. */
     public static final class Baseline {
-        public final Map<String, RuleScore> scores = new TreeMap<>();
+        /**
+         * The score of every rule.
+         *
+         * <p>This map is written by every worker thread, so it has to be a
+         * concurrent map. A plain {@code TreeMap} is not safe here: the
+         * workers insert into it while they score their files, and a
+         * concurrent structural modification corrupts the tree - at best an
+         * entry is lost, at worst the insertion throws and the file that
+         * triggered it is dropped from the measurement altogether. Either way
+         * the per-rule counts stop being a function of the corpus and start
+         * being a function of the thread schedule, which makes two runs of the
+         * same corpus disagree. The report sorts the rule ids, so the map
+         * itself does not have to keep them in order.</p>
+         */
+        public final Map<String, RuleScore> scores = new ConcurrentHashMap<>();
+
+        /** The files whose scoring was aborted, with the reason. */
+        public final Map<String, String> failures = new ConcurrentHashMap<>();
+
         public long files;
         public long parsed;
         public long failedToParse;
@@ -192,8 +210,14 @@ public final class AstCorpusBaseline {
                         measureFile(f, includePaths, rules.get(), baseline, familyOfRule);
                     } catch (RuntimeException ex) {
                         // A file that cannot be scored is counted, not fatal.
+                        // The reason is kept as well: a count without a reason
+                        // is a number nobody can act on, and a file that drops
+                        // out of the measurement shifts every rule's count.
                         synchronized (baseline) {
                             baseline.errors++;
+                            baseline.failures.put(f.toString(),
+                                    ex.getClass().getSimpleName() + ": "
+                                            + String.valueOf(ex.getMessage()));
                         }
                     }
                 });
@@ -324,7 +348,11 @@ public final class AstCorpusBaseline {
           .append('\n');
         sb.append(String.format("%-42s %-10s %6s %6s %6s %6s %8s%n",
                 "rule", "family", "TP", "FN", "FP", "TN", "other"));
-        for (RuleScore s : b.scores.values()) {
+        // The score map is concurrent, so the rule ids are sorted here rather
+        // than by the map: two runs of the same corpus have to print the same
+        // table in the same order.
+        for (String ruleId : new java.util.TreeSet<>(b.scores.keySet())) {
+            RuleScore s = b.scores.get(ruleId);
             long tp = s.bad.get();
             long fp = s.good.get();
             long fn = s.badMissed.get();
@@ -332,6 +360,12 @@ public final class AstCorpusBaseline {
             sb.append(String.format("%-42s %-10s %6d %6d %6d %6d %8d%n",
                     s.ruleId, s.family.isEmpty() ? "-" : s.family,
                     tp, fn, fp, tn, s.other.get()));
+        }
+        if (!b.failures.isEmpty()) {
+            sb.append("--- files that could not be scored ---\n");
+            for (Map.Entry<String, String> e : new java.util.TreeMap<>(b.failures).entrySet()) {
+                sb.append(e.getKey()).append("  ").append(e.getValue()).append('\n');
+            }
         }
         return sb.toString();
     }

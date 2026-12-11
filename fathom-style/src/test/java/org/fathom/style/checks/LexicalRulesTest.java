@@ -78,6 +78,11 @@ class LexicalRulesTest {
     }
 
     @Test
+    void octalConstant_silentOnAPlainZero() {
+        assertEquals(0, count(new OctalConstantChecker(), "int x = 0;"));
+    }
+
+    @Test
     void octalConstant_matchesMisraExample() throws IOException {
         String src = example("5.13.3");
         List<Finding> findings = run(new OctalConstantChecker(), src);
@@ -101,6 +106,16 @@ class LexicalRulesTest {
                 "char c = 'a'; char e = '\\n'; char h = '\\x41';"));
     }
 
+    @Test
+    void multiCharLiteral_flagsMultiCharacterConstantInACharVariable() {
+        assertEquals(1, count(new MultiCharLiteralChecker(), "char c = 'ab';"));
+    }
+
+    @Test
+    void multiCharLiteral_silentOnASingleCharacter() {
+        assertEquals(0, count(new MultiCharLiteralChecker(), "char c = 'a';"));
+    }
+
     // ─────────────────────── integer literal suffix ───────────────────────
 
     @Test
@@ -113,6 +128,12 @@ class LexicalRulesTest {
     void integerLiteralSuffix_silentOnSuffixedOrSignedTarget() {
         assertEquals(0, count(new IntegerLiteralSuffixChecker(),
                 "unsigned int x = 1U; int y = 1;"));
+    }
+
+    @Test
+    void integerLiteralSuffix_silentOnTheLowercaseUnsignedSuffix() {
+        assertEquals(0, count(new IntegerLiteralSuffixChecker(),
+                "unsigned int x = 1u;"));
     }
 
     @Test
@@ -139,6 +160,11 @@ class LexicalRulesTest {
     }
 
     @Test
+    void longLiteralSuffix_silentOnALiteralWithoutASuffix() {
+        assertEquals(0, count(new LongLiteralSuffixChecker(), "int x = 100;"));
+    }
+
+    @Test
     void longLiteralSuffix_matchesMisraExample() throws IOException {
         String src = example("5.13.5");
         List<Finding> findings = run(new LongLiteralSuffixChecker(), src);
@@ -162,6 +188,16 @@ class LexicalRulesTest {
                 "double x = 1.5f; double y = 1.5L;"));
     }
 
+    @Test
+    void floatingSuffixMixing_flagsMixedSuffixInUpperCase() {
+        assertEquals(1, count(new FloatingSuffixMixingChecker(), "double x = 1.5LF;"));
+    }
+
+    @Test
+    void floatingSuffixMixing_silentOnAFloatWithASingleSuffix() {
+        assertEquals(0, count(new FloatingSuffixMixingChecker(), "float x = 1.5F;"));
+    }
+
     // ─────────────────────── bare zero literal ───────────────────────
 
     @Test
@@ -173,6 +209,12 @@ class LexicalRulesTest {
     void bareZeroLiteral_silentOnNullptrAndOnIntegerZero() {
         assertEquals(0, count(new BareZeroLiteralChecker(),
                 "int* p = nullptr; int q = 0;"));
+    }
+
+    @Test
+    void bareZeroLiteral_silentOnAComparisonAgainstANonZeroValue() {
+        assertEquals(0, count(new BareZeroLiteralChecker(),
+                "void f(int* p) { if (p == 1) { } }"));
     }
 
     @Test
@@ -198,6 +240,16 @@ class LexicalRulesTest {
         assertEquals(0, count(new HexFloatLiteralChecker(), "double x = 1.5;"));
     }
 
+    @Test
+    void hexFloatLiteral_flagsHexadecimalFloatInUpperCase() {
+        assertEquals(1, count(new HexFloatLiteralChecker(), "double x = 0X1p3;"));
+    }
+
+    @Test
+    void hexFloatLiteral_silentOnAHexadecimalInteger() {
+        assertEquals(0, count(new HexFloatLiteralChecker(), "long x = 0x1F;"));
+    }
+
     // ─────────────────────── magic number ───────────────────────
 
     @Test
@@ -209,6 +261,16 @@ class LexicalRulesTest {
     void numericLiteral_silentOnSmallConstants() {
         assertEquals(0, count(new NumericLiteralChecker(),
                 "int count = 0; int one = 1; int two = 2;"));
+    }
+
+    @Test
+    void numericLiteral_flagsAnotherMagicNumber() {
+        assertEquals(1, count(new NumericLiteralChecker(), "int timeout = 60;"));
+    }
+
+    @Test
+    void numericLiteral_silentOnAValueBelowTheThreshold() {
+        assertEquals(0, count(new NumericLiteralChecker(), "int count = 9;"));
     }
 
     // ─────────────────────── C-style comment ───────────────────────
@@ -223,6 +285,18 @@ class LexicalRulesTest {
         assertEquals(0, count(new CStyleCommentChecker(), "// a line comment\nint x = 1;"));
     }
 
+    @Test
+    void cStyleComment_flagsBlockCommentInsideAFunction() {
+        assertEquals(1, count(new CStyleCommentChecker(),
+                "void f() { /* a block */ int x = 1; (void)x; }"));
+    }
+
+    @Test
+    void cStyleComment_silentOnTwoLineComments() {
+        assertEquals(0, count(new CStyleCommentChecker(),
+                "// one\n// two\nint x = 1;"));
+    }
+
     // ─────────────────────── nested comment ───────────────────────
 
     @Test
@@ -234,6 +308,11 @@ class LexicalRulesTest {
     @Test
     void nestedComment_silentOnPlainBlockComment() {
         assertEquals(0, count(new NestedCommentChecker(), "/* outer */ int x = 1;"));
+    }
+
+    @Test
+    void nestedComment_silentOnTwoBlockComments() {
+        assertEquals(0, count(new NestedCommentChecker(), "/* one */ /* two */ int x = 1;"));
     }
 
     @Test
@@ -262,6 +341,12 @@ class LexicalRulesTest {
     }
 
     @Test
+    void lineSpliceInComment_silentOnASpliceInCode() {
+        assertEquals(0, count(new LineSpliceInCommentChecker(),
+                "int x = 1 + \\\n2;"));
+    }
+
+    @Test
     void lineSpliceInComment_matchesMisraExample() throws IOException {
         String src = example("5.7.3");
         List<Finding> findings = run(new LineSpliceInCommentChecker(), src);
@@ -286,6 +371,12 @@ class LexicalRulesTest {
     }
 
     @Test
+    void unterminatedOctalEscape_silentOnALiteralWithAValidEscape() {
+        assertEquals(0, count(new UnterminatedOctalEscapeChecker(),
+                "const char* s = \"a\\tb\";"));
+    }
+
+    @Test
     void unterminatedOctalEscape_matchesMisraExample() throws IOException {
         String src = example("5.13.2");
         List<Finding> findings = run(new UnterminatedOctalEscapeChecker(), src);
@@ -306,6 +397,11 @@ class LexicalRulesTest {
     @Test
     void trigraph_silentOnPlainSource() {
         assertEquals(0, count(new TrigraphChecker(), "int a = 1;\nint b = (a | 2);\n"));
+    }
+
+    @Test
+    void trigraph_silentOnAQuestionMarkAndAColon() {
+        assertEquals(0, count(new TrigraphChecker(), "int a = 1;\nint b = (a ? 2 : 3);\n"));
     }
 
     @Test
@@ -334,6 +430,12 @@ class LexicalRulesTest {
     }
 
     @Test
+    void plainCharArithmetic_silentOnWiderOperandWithAnotherOperator() {
+        assertEquals(0, count(new PlainCharArithmeticChecker(),
+                "int f(int c) { return c * 2; }"));
+    }
+
+    @Test
     void plainCharArithmetic_matchesMisraExample() throws IOException {
         String src = example("7.0.3");
         List<Finding> findings = run(new PlainCharArithmeticChecker(), src);
@@ -357,6 +459,12 @@ class LexicalRulesTest {
         assertEquals(0, count(new SignedUnsignedComparisonChecker(),
                 "int f(int a, int b) { return a < b; } "
                         + "int g(unsigned a, unsigned b) { return a < b; }"));
+    }
+
+    @Test
+    void signedUnsignedComparison_silentOnSameSignednessWithAnotherOperator() {
+        assertEquals(0, count(new SignedUnsignedComparisonChecker(),
+                "int f(int a, int b) { return a >= b; }"));
     }
 
     @Test
@@ -387,6 +495,12 @@ class LexicalRulesTest {
     }
 
     @Test
+    void bitwiseOnSigned_silentOnAnUnsignedFirstOperand() {
+        assertEquals(0, count(new BitwiseOnSignedChecker(),
+                "unsigned f(unsigned a, int b) { return a & b; }"));
+    }
+
+    @Test
     void bitwiseOnSigned_matchesMisraExample() throws IOException {
         String src = example("7.0.4");
         List<Finding> findings = run(new BitwiseOnSignedChecker(), src);
@@ -409,6 +523,12 @@ class LexicalRulesTest {
     void implicitConversionToBool_silentOnBooleanInitialiser() {
         assertEquals(0, count(new ImplicitConversionToBoolChecker(),
                 "bool f(int x) { bool b = (x != 0); return b; }"));
+    }
+
+    @Test
+    void implicitConversionToBool_silentOnABoolVariable() {
+        assertEquals(0, count(new ImplicitConversionToBoolChecker(),
+                "bool f(bool x) { bool b = x; return b; }"));
     }
 
     @Test
@@ -436,6 +556,18 @@ class LexicalRulesTest {
                 "int local = 1; int other = 2;"));
     }
 
+    @Test
+    void identifierLeadingUnderscore_flagsAParameterName() {
+        assertEquals(1, count(new IdentifierLeadingUnderscoreChecker(),
+                "void f(int _param) { (void)_param; }"));
+    }
+
+    @Test
+    void identifierLeadingUnderscore_silentOnAnUnderscoreInsideTheName() {
+        assertEquals(0, count(new IdentifierLeadingUnderscoreChecker(),
+                "int my_local = 1;"));
+    }
+
     // ─────────────────────── identifier with a reserved name ───────────────────────
 
     @Test
@@ -448,6 +580,12 @@ class LexicalRulesTest {
     void identifierReservedWord_silentOnAllowedName() {
         assertEquals(0, count(new IdentifierReservedWordChecker(),
                 "int _allowed = 1; int ordinary = 2;"));
+    }
+
+    @Test
+    void identifierReservedWord_silentOnAnUnderscoreInsideTheName() {
+        assertEquals(0, count(new IdentifierReservedWordChecker(),
+                "int my_name = 1;"));
     }
 
     @Test
@@ -476,6 +614,18 @@ class LexicalRulesTest {
                 "void f(int x) { switch (x) { case 1: break; case 2: break; } }"));
     }
 
+    @Test
+    void duplicateCaseLabel_flagsALabelThatRepeatsTheFirstOne() {
+        assertEquals(1, count(new DuplicateCaseLabelChecker(),
+                "void f(int x) { switch (x) { case 1: break; case 2: break; case 1: break; } }"));
+    }
+
+    @Test
+    void duplicateCaseLabel_silentOnASwitchWithADefaultLabel() {
+        assertEquals(0, count(new DuplicateCaseLabelChecker(),
+                "void f(int x) { switch (x) { case 1: break; default: break; } }"));
+    }
+
     // ─────────────────────── case label outside a switch ───────────────────────
 
     @Test
@@ -490,6 +640,18 @@ class LexicalRulesTest {
                 "void f(int x) { switch (x) { case 1: break; } }"));
     }
 
+    @Test
+    void caseOutsideSwitch_flagsLabelInANestedBlock() {
+        assertEquals(1, count(new CaseOutsideSwitchChecker(),
+                "void f(int x) { { case 1: x = 2; break; } }"));
+    }
+
+    @Test
+    void caseOutsideSwitch_silentOnADefaultLabelOutsideASwitch() {
+        assertEquals(0, count(new CaseOutsideSwitchChecker(),
+                "void f(int x) { default: x = 2; break; }"));
+    }
+
     // ─────────────────────── macro name collision ───────────────────────
 
     @Test
@@ -502,6 +664,18 @@ class LexicalRulesTest {
     void macroNameCollision_silentOnDistinctName() {
         assertEquals(0, count(new MacroNameCollisionChecker(),
                 "#define LIMIT 10\nint other = 3;\n"));
+    }
+
+    @Test
+    void macroNameCollision_flagsAFunctionNamedLikeAMacro() {
+        assertEquals(1, count(new MacroNameCollisionChecker(),
+                "void LIMIT() { }\n#define LIMIT 10\n"));
+    }
+
+    @Test
+    void macroNameCollision_silentOnANameThatDiffersInCase() {
+        assertEquals(0, count(new MacroNameCollisionChecker(),
+                "#define LIMIT 10\nint limit = 3;\n"));
     }
 
     // ─────────────────────── helpers ───────────────────────

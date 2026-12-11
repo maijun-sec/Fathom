@@ -129,6 +129,12 @@ class QualityRulesTest {
     }
 
     @Test
+    void unusedType_flagsAClassThatIsNeverUsed() {
+        assertEquals(1, count(new UnusedTypeChecker(),
+                "namespace { class NeverUsed { int value; }; }"));
+    }
+
+    @Test
     void unusedType_matchesMisraExample() throws IOException {
         String src = example("0.2.3");
         List<Finding> findings = run(new UnusedTypeChecker(), src);
@@ -164,6 +170,12 @@ class QualityRulesTest {
                 "#define GUARD_H\n#ifndef GUARD_H\n#define GUARD_H\n#endif\n"));
     }
 
+    @Test
+    void unusedMacro_flagsFunctionLikeMacroThatIsNeverUsed() {
+        assertEquals(1, count(new UnusedMacroChecker(),
+                "#define UNUSED_HELPER(x) ((x) + 1)\n"));
+    }
+
     // ─────────────────────── unused label ───────────────────────
 
     @Test
@@ -176,6 +188,18 @@ class QualityRulesTest {
     void unusedLabel_silentOnJumpedLabel() {
         assertEquals(0, count(new UnusedLabelChecker(),
                 "void f() { done: return; goto done; }"));
+    }
+
+    @Test
+    void unusedLabel_flagsLabelOnAStatement() {
+        assertEquals(1, count(new UnusedLabelChecker(),
+                "void f() { start: g(); }"));
+    }
+
+    @Test
+    void unusedLabel_silentOnALabelThatIsJumpedTo() {
+        assertEquals(0, count(new UnusedLabelChecker(),
+                "void f() { start: g(); goto start; }"));
     }
 
     // ─────────────────────── empty block ───────────────────────
@@ -202,6 +226,12 @@ class QualityRulesTest {
                 "the empty catch body belongs to the empty-catch rule");
     }
 
+    @Test
+    void emptyBlock_flagsEmptyLoopBody() {
+        assertEquals(1, count(new EmptyBlockChecker(),
+                "void f(int x) { while (x > 0) { } }"));
+    }
+
     // ─────────────────────── empty catch ───────────────────────
 
     @Test
@@ -214,6 +244,18 @@ class QualityRulesTest {
     void emptyCatch_silentOnHandlerWithBody() {
         assertEquals(0, count(new EmptyCatchChecker(),
                 "void f() { try { g(); } catch (int e) { use(e); } }"));
+    }
+
+    @Test
+    void emptyCatch_flagsHandlerOnAStandardException() {
+        assertEquals(1, count(new EmptyCatchChecker(),
+                "void f() { try { g(); } catch (std::exception& e) { } }"));
+    }
+
+    @Test
+    void emptyCatch_silentOnHandlerOnAStandardExceptionWithABody() {
+        assertEquals(0, count(new EmptyCatchChecker(),
+                "void f() { try { g(); } catch (std::exception& e) { h(); } }"));
     }
 
     // ─────────────────────── swallowed exception ───────────────────────
@@ -236,6 +278,12 @@ class QualityRulesTest {
                 "void f() { try { g(); } catch (int e) { throw e; } }"));
     }
 
+    @Test
+    void swallowedException_flagsCatchAllHandlerThatDoesNotRethrow() {
+        assertEquals(1, count(new SwallowedExceptionChecker(),
+                "void f() { try { g(); } catch (...) { h(); } }"));
+    }
+
     // ─────────────────────── catch generic exception ───────────────────────
 
     @Test
@@ -248,6 +296,12 @@ class QualityRulesTest {
     void catchGenericException_silentOnSpecificHandler() {
         assertEquals(0, count(new CatchGenericExceptionChecker(),
                 "void f() { try { g(); } catch (int e) { use(e); } }"));
+    }
+
+    @Test
+    void catchGenericException_silentOnAnApplicationException() {
+        assertEquals(0, count(new CatchGenericExceptionChecker(),
+                "void f() { try { g(); } catch (MyError e) { use(e); } }"));
     }
 
     @Test
@@ -280,6 +334,18 @@ class QualityRulesTest {
                 "void f() { throw MyError(); }"));
     }
 
+    @Test
+    void throwGenericException_flagsTheStandardGenericType() {
+        assertEquals(1, count(new ThrowGenericExceptionChecker(),
+                "void f() { throw std::exception(); }"));
+    }
+
+    @Test
+    void throwGenericException_silentOnAnotherStandardExceptionType() {
+        assertEquals(0, count(new ThrowGenericExceptionChecker(),
+                "void f() { throw std::runtime_error(\"boom\"); }"));
+    }
+
     // ─────────────────────── suspicious comment ───────────────────────
 
     @Test
@@ -292,6 +358,18 @@ class QualityRulesTest {
     void suspiciousComment_silentOnPlainComment() {
         assertEquals(0, count(new SuspiciousCommentChecker(),
                 "// the value of the counter\nint x = 1;\n"));
+    }
+
+    @Test
+    void suspiciousComment_flagsAnotherMarkerComment() {
+        assertEquals(1, count(new SuspiciousCommentChecker(),
+                "// FIXME: the parser still loses the type\nint x = 1;\n"));
+    }
+
+    @Test
+    void suspiciousComment_silentOnAWorkMarkerThatIsNotItsOwn() {
+        assertEquals(0, count(new SuspiciousCommentChecker(),
+                "// TODO: rewrite this later\nint x = 1;\n"));
     }
 
     // ─────────────────────── todo comment ───────────────────────
@@ -308,6 +386,18 @@ class QualityRulesTest {
                 "// the value of the counter\nint x = 1;\n"));
     }
 
+    @Test
+    void todoComment_flagsAnotherMarkerComment() {
+        assertEquals(1, count(new TodoCommentChecker(),
+                "// FIXME: the parser still loses the type\nint x = 1;\n"));
+    }
+
+    @Test
+    void todoComment_silentOnAWorkaroundNote() {
+        assertEquals(0, count(new TodoCommentChecker(),
+                "// the workaround is tracked in the issue list\nint x = 1;\n"));
+    }
+
     // ─────────────────────── debug print left ───────────────────────
 
     @Test
@@ -322,6 +412,18 @@ class QualityRulesTest {
                 "void f() { printf(\"value: %d\\n\", 1); }"));
     }
 
+    @Test
+    void debugPrintLeft_flagsStreamWriteWithAMarker() {
+        assertEquals(1, count(new DebugPrintLeftChecker(),
+                "void f() { std::cout << \"TRACE: entering\"; }"));
+    }
+
+    @Test
+    void debugPrintLeft_silentOnStreamWriteWithoutAMarker() {
+        assertEquals(0, count(new DebugPrintLeftChecker(),
+                "void f() { std::cout << \"entering the module\"; }"));
+    }
+
     // ─────────────────────── self assignment ───────────────────────
 
     @Test
@@ -334,6 +436,12 @@ class QualityRulesTest {
     void selfAssignment_silentOnOrdinaryAssignment() {
         assertEquals(0, count(new SelfAssignmentChecker(),
                 "void f() { int x = 1; int y = 2; x = y; }"));
+    }
+
+    @Test
+    void selfAssignment_flagsMemberAssignedToItself() {
+        assertEquals(1, count(new SelfAssignmentChecker(),
+                "struct S { int value; void set() { value = value; } };"));
     }
 
     @Test
@@ -366,6 +474,18 @@ class QualityRulesTest {
                 "void f(int a, int b) { if (a == b) { g(); } }"));
     }
 
+    @Test
+    void assignInsteadOfCompare_flagsAssignmentInWhileCondition() {
+        assertEquals(1, count(new AssignInsteadOfCompareChecker(),
+                "void f(int a, int b) { while (a = b) { g(); } }"));
+    }
+
+    @Test
+    void assignInsteadOfCompare_silentOnComparisonInWhileCondition() {
+        assertEquals(0, count(new AssignInsteadOfCompareChecker(),
+                "void f(int a, int b) { while (a == b) { g(); } }"));
+    }
+
     // ─────────────────────── compare instead of assign ───────────────────────
 
     @Test
@@ -378,6 +498,18 @@ class QualityRulesTest {
     void compareInsteadOfAssign_silentOnComparisonWithValue() {
         assertEquals(0, count(new CompareInsteadOfAssignChecker(),
                 "void f(int a, int b) { bool same = (a == b); (void)same; }"));
+    }
+
+    @Test
+    void compareInsteadOfAssign_flagsInequalityAsStatement() {
+        assertEquals(1, count(new CompareInsteadOfAssignChecker(),
+                "void f(int a, int b) { a != b; }"));
+    }
+
+    @Test
+    void compareInsteadOfAssign_silentOnComparisonInsideAConditionalExpression() {
+        assertEquals(0, count(new CompareInsteadOfAssignChecker(),
+                "void f(int a, int b) { a != b ? g() : h(); }"));
     }
 
     // ─────────────────────── incorrect operator ───────────────────────
@@ -400,6 +532,12 @@ class QualityRulesTest {
                 "bool f(bool b) { return ~b; }"));
     }
 
+    @Test
+    void incorrectOperator_silentOnLogicalOperatorOnBooleans() {
+        assertEquals(0, count(new IncorrectOperatorChecker(),
+                "bool f(bool a, bool b) { return a && b; }"));
+    }
+
     // ─────────────────────── constant condition ───────────────────────
 
     @Test
@@ -412,6 +550,12 @@ class QualityRulesTest {
     void constantCondition_silentOnVariableCondition() {
         assertEquals(0, count(new ConstantConditionChecker(),
                 "void f(int x) { if (x > 0) { g(); } }"));
+    }
+
+    @Test
+    void constantCondition_silentOnDoWhileWithAVariableCondition() {
+        assertEquals(0, count(new ConstantConditionChecker(),
+                "void f(int x) { do { g(); } while (x > 0); }"));
     }
 
     @Test
@@ -443,6 +587,12 @@ class QualityRulesTest {
     }
 
     @Test
+    void expressionAlwaysTrue_silentOnComparisonOfTwoDifferentOperands() {
+        assertEquals(0, count(new ExpressionAlwaysTrueChecker(),
+                "void f(int x, int y) { if (x <= y) { g(); } }"));
+    }
+
+    @Test
     void expressionAlwaysTrue_matchesMisraExample() throws IOException {
         String src = example("0.0.2");
         List<Finding> findings = run(new ExpressionAlwaysTrueChecker(), src);
@@ -466,6 +616,12 @@ class QualityRulesTest {
     void expressionAlwaysFalse_silentOnOrdinaryCondition() {
         assertEquals(0, count(new ExpressionAlwaysFalseChecker(),
                 "void f(int x) { if (x > 0) { g(); } }"));
+    }
+
+    @Test
+    void expressionAlwaysFalse_flagsComparisonOfIdenticalOperandsWithGreater() {
+        assertEquals(1, count(new ExpressionAlwaysFalseChecker(),
+                "void f(int x) { if (x > x) { g(); } }"));
     }
 
     @Test
@@ -496,6 +652,18 @@ class QualityRulesTest {
                 "void f(int x) { assert(x > 0); }"));
     }
 
+    @Test
+    void unreachableAssertion_flagsNonZeroLiteralAssertion() {
+        assertEquals(1, count(new UnreachableAssertionChecker(),
+                "void f() { assert(1); }"));
+    }
+
+    @Test
+    void unreachableAssertion_silentOnAnAssertionThatCompares() {
+        assertEquals(0, count(new UnreachableAssertionChecker(),
+                "void f(int x) { assert(x != 0); }"));
+    }
+
     // ─────────────────────── redundant cast ───────────────────────
 
     @Test
@@ -508,6 +676,12 @@ class QualityRulesTest {
     void redundantCast_silentOnCastThatChangesTheType() {
         assertEquals(0, count(new RedundantCastChecker(),
                 "void f() { double d = 1.0; int e = (int)d; (void)e; }"));
+    }
+
+    @Test
+    void redundantCast_flagsCastOfAnIntegerToAnInteger() {
+        assertEquals(1, count(new RedundantCastChecker(),
+                "void f() { int i = 1; int j = (int)i; (void)j; }"));
     }
 
     @Test
@@ -539,6 +713,12 @@ class QualityRulesTest {
     }
 
     @Test
+    void missingDefaultCase_flagsSwitchWithSeveralClauses() {
+        assertEquals(1, count(new MissingDefaultCaseChecker(),
+                "void f(int x) { switch (x) { case 1: break; case 2: break; } }"));
+    }
+
+    @Test
     void missingDefaultCase_matchesMisraExample() throws IOException {
         String src = example("9.4.2");
         List<Finding> findings = run(new MissingDefaultCaseChecker(), src);
@@ -567,6 +747,12 @@ class QualityRulesTest {
     }
 
     @Test
+    void omittedBreak_silentOnClauseThatReturns() {
+        assertEquals(0, count(new OmittedBreakChecker(),
+                "void f(int x) { switch (x) { case 1: g(); return; case 2: break; } }"));
+    }
+
+    @Test
     void omittedBreak_matchesMisraExample() throws IOException {
         String src = example("9.4.2");
         List<Finding> findings = run(new OmittedBreakChecker(), src);
@@ -590,6 +776,12 @@ class QualityRulesTest {
     void uncheckedMalloc_silentOnDereferenceAfterNullTest() {
         assertEquals(0, count(new UncheckedMallocChecker(),
                 "void f() { int* p = (int*)malloc(10); if (p == NULL) { return; } *p = 1; }"));
+    }
+
+    @Test
+    void uncheckedMalloc_flagsCallocWithoutANullTest() {
+        assertEquals(1, count(new UncheckedMallocChecker(),
+                "void f() { int* p = (int*)calloc(4, 4); *p = 1; }"));
     }
 
     @Test
@@ -627,6 +819,12 @@ class QualityRulesTest {
     }
 
     @Test
+    void infiniteLoop_silentOnForLoopWithABreak() {
+        assertEquals(0, count(new InfiniteLoopChecker(),
+                "void f() { for (;;) { break; } }"));
+    }
+
+    @Test
     void infiniteLoop_matchesMisraExample() throws IOException {
         String src = example("0.0.2");
         List<Finding> findings = run(new InfiniteLoopChecker(), src);
@@ -652,6 +850,19 @@ class QualityRulesTest {
     void cinUnbounded_silentOnExtractionAfterWidth() {
         assertEquals(0, count(new CinUnboundedChecker(),
                 "void f() { char buffer[10]; std::cin.width(10); std::cin >> buffer; }"));
+    }
+
+    @Test
+    void cinUnbounded_flagsEveryUnboundedExtraction() {
+        assertEquals(2, count(new CinUnboundedChecker(),
+                "void f() { char first[10]; char second[20];"
+                        + " std::cin >> first; std::cin >> second; }"));
+    }
+
+    @Test
+    void cinUnbounded_silentOnExtractionIntoANonCharacterVariable() {
+        assertEquals(0, count(new CinUnboundedChecker(),
+                "void f() { int number; std::cin >> number; }"));
     }
 
     // ─────────────────────── magic number ───────────────────────
@@ -681,6 +892,12 @@ class QualityRulesTest {
                 "an array bound states a size, and an assignment states a value");
     }
 
+    @Test
+    void magicNumber_flagsNumberAsAMultiplicand() {
+        assertEquals(1, count(new MagicNumberChecker(),
+                "void f(int x) { x = x * 42; }"));
+    }
+
     // ─────────────────────── long parameter list ───────────────────────
 
     @Test
@@ -693,6 +910,19 @@ class QualityRulesTest {
     void longParameterList_silentOnFunctionWithSevenParameters() {
         assertEquals(0, count(new LongParameterListChecker(),
                 "void f(int a, int b, int c, int d, int e, int g, int h) { }"));
+    }
+
+    @Test
+    void longParameterList_flagsFunctionWithNineParameters() {
+        assertEquals(1, count(new LongParameterListChecker(),
+                "void f(int a, int b, int c, int d, int e, int g, int h, int i, int j) { }"));
+    }
+
+    @Test
+    void longParameterList_silentOnFunctionWithSevenParametersOfMixedTypes() {
+        assertEquals(0, count(new LongParameterListChecker(),
+                "void f(int a, const char* b, double c, int& d, int e, int g, int h) { }"),
+                "the list of seven parameters is the longest that is still readable");
     }
 
     // ─────────────────────── deep nesting ───────────────────────
@@ -725,6 +955,38 @@ class QualityRulesTest {
                         + "}\n"));
     }
 
+    @Test
+    void deepNesting_flagsTheTwoDeepestBlocks() {
+        assertEquals(2, count(new DeepNestingChecker(),
+                "void f() {\n"
+                        + "  {\n"
+                        + "    {\n"
+                        + "      {\n"
+                        + "        {\n"
+                        + "          {\n"
+                        + "            { }\n"
+                        + "          }\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "  }\n"
+                        + "}\n"));
+    }
+
+    @Test
+    void deepNesting_silentOnNestingOneLevelShallower() {
+        assertEquals(0, count(new DeepNestingChecker(),
+                "void f() {\n"
+                        + "  {\n"
+                        + "    {\n"
+                        + "      {\n"
+                        + "        { }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "  }\n"
+                        + "}\n"));
+    }
+
     // ─────────────────────── duplicate condition ───────────────────────
 
     @Test
@@ -737,6 +999,18 @@ class QualityRulesTest {
     void duplicateCondition_silentOnDistinctConditions() {
         assertEquals(0, count(new DuplicateConditionChecker(),
                 "void f(int x) { if (x > 0) { g(); } else if (x < 0) { h(); } }"));
+    }
+
+    @Test
+    void duplicateCondition_flagsNestedBranchWithTheSameCondition() {
+        assertEquals(1, count(new DuplicateConditionChecker(),
+                "void f(int x) { if (x > 0) { if (x > 0) { g(); } } }"));
+    }
+
+    @Test
+    void duplicateCondition_silentOnNestedBranchWithADifferentCondition() {
+        assertEquals(0, count(new DuplicateConditionChecker(),
+                "void f(int x, int y) { if (x > 0) { if (y > 0) { g(); } } }"));
     }
 
     // ─────────────────────── inconsistent tab indent ───────────────────────
@@ -753,6 +1027,18 @@ class QualityRulesTest {
                 "void f() {\n    int x = 1;\n    int y = 2;\n}\n"));
     }
 
+    @Test
+    void inconsistentIndent_flagsSpacesFollowedByATab() {
+        assertEquals(1, count(new InconsistentIndentChecker(),
+                "void f() {\n    int x = 1;\n\tint y = 2;\n}\n"));
+    }
+
+    @Test
+    void inconsistentIndent_silentOnUniformTabIndentation() {
+        assertEquals(0, count(new InconsistentIndentChecker(),
+                "void f() {\n\tint x = 1;\n\tint y = 2;\n}\n"));
+    }
+
     // ─────────────────────── empty file ───────────────────────
 
     @Test
@@ -763,6 +1049,16 @@ class QualityRulesTest {
     @Test
     void emptyFile_silentOnFileWithDeclaration() {
         assertEquals(0, count(new EmptyFileChecker(), "int value = 1;\n"));
+    }
+
+    @Test
+    void emptyFile_flagsFileWithOnlyWhitespace() {
+        assertEquals(1, count(new EmptyFileChecker(), "   \n"));
+    }
+
+    @Test
+    void emptyFile_silentOnFileWithOnlyAComment() {
+        assertEquals(0, count(new EmptyFileChecker(), "// only a comment\n"));
     }
 
     // ─────────────────────── helpers ───────────────────────

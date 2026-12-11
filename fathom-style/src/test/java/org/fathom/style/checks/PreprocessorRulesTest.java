@@ -96,6 +96,22 @@ class PreprocessorRulesTest {
     // ─────────────────────── nested ifdef ───────────────────────
 
     @Test
+    void ifdefInImplementation_flagsAnIfDirectiveInASourceFile() {
+        // The rule covers the #if directive as well as #ifdef and
+        // #ifndef.
+        assertEquals(1, countAs("unit.cpp", new IfdefInImplementationChecker(),
+                "#if FEATURE\nint x = 1;\n#endif\n"));
+    }
+
+    @Test
+    void ifdefInImplementation_silentInACHeader() {
+        // The same directive in a header is where the conditional
+        // compilation belongs.
+        assertEquals(0, countAs("unit.h", new IfdefInImplementationChecker(),
+                "#ifdef FEATURE\nint x = 1;\n#endif\n"));
+    }
+
+    @Test
     void nestedIfdef_flagsConditionalCompilationInsideAnother() {
         assertEquals(1, count(new NestedIfdefChecker(),
                 "#ifdef OUTER\n#ifdef INNER\n#endif\n#endif\n"));
@@ -110,6 +126,21 @@ class PreprocessorRulesTest {
     // ─────────────────────── ifndef directive ───────────────────────
 
     @Test
+    void nestedIfdef_flagsEveryNestedDirective() {
+        // Every directive that sits inside another one is reported, so a
+        // group of three produces two findings.
+        assertEquals(2, count(new NestedIfdefChecker(),
+                "#ifdef A\n#ifdef B\n#ifdef C\n#endif\n#endif\n#endif\n"));
+    }
+
+    @Test
+    void nestedIfdef_silentOnTwoSiblingGroups() {
+        // Two groups one after the other are not nested in each other.
+        assertEquals(0, count(new NestedIfdefChecker(),
+                "#ifdef A\nint x = 1;\n#endif\n#ifdef B\nint y = 2;\n#endif\n"));
+    }
+
+    @Test
     void ifndefDirective_flagsIfndefThatDefinesNothing() {
         assertEquals(1, count(new IfndefDirectiveChecker(),
                 "#ifndef FEATURE\nint x = 1;\n#endif\n"));
@@ -122,6 +153,22 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── else without endif ───────────────────────
+
+    @Test
+    void ifndefDirective_flagsAnIfndefThatDefinesAnotherMacro() {
+        // The guarded region defines a macro, but not the one the
+        // directive tests.
+        assertEquals(1, count(new IfndefDirectiveChecker(),
+                "#ifndef FEATURE\n#define OTHER 1\n#endif\n"));
+    }
+
+    @Test
+    void ifndefDirective_silentOnAGuardThatOnlyDefinesTheMacro() {
+        // The include guard in its shortest form: the region defines the
+        // macro the directive tests.
+        assertEquals(0, count(new IfndefDirectiveChecker(),
+                "#ifndef GUARD_H\n#define GUARD_H\n#endif\n"));
+    }
 
     @Test
     void elseWithoutEndif_flagsAnUnclosedBranch() {
@@ -152,6 +199,21 @@ class PreprocessorRulesTest {
     // ─────────────────────── include of a C header ───────────────────────
 
     @Test
+    void elseWithoutEndif_flagsAnUnclosedBranchOfAnIfDirective() {
+        // The group is opened by an #if directive, and the file never
+        // closes it.
+        assertEquals(1, count(new ElseWithoutEndifChecker(),
+                "#if VERSION > 1\nint x = 1;\n#else\nint y = 2;\n"));
+    }
+
+    @Test
+    void elseWithoutEndif_silentOnAClosedBranchOfAnIfDirective() {
+        // The same branch, closed in the same file.
+        assertEquals(0, count(new ElseWithoutEndifChecker(),
+                "#if VERSION > 1\nint x = 1;\n#else\nint y = 2;\n#endif\n"));
+    }
+
+    @Test
     void includeCFile_flagsTheStandardCHeaderInCppCode() {
         assertEquals(1, count(new IncludeCFileChecker(), "#include <stdio.h>\n"));
     }
@@ -170,6 +232,12 @@ class PreprocessorRulesTest {
     // ─────────────────────── relative include ───────────────────────
 
     @Test
+    void includeCFile_flagsAnotherStandardCHeaderInCppCode() {
+        // Another header of the C standard library, reached the same way.
+        assertEquals(1, count(new IncludeCFileChecker(), "#include <string.h>\n"));
+    }
+
+    @Test
     void relativeInclude_flagsAnIncludeWithADirectory() {
         assertEquals(1, count(new RelativeIncludeChecker(),
                 "#include \"util/parser.h\"\n"));
@@ -183,6 +251,20 @@ class PreprocessorRulesTest {
     // ─────────────────────── include of a source file ───────────────────────
 
     @Test
+    void relativeInclude_flagsADeepIncludePath() {
+        // A quoted include with a directory in it, however deep.
+        assertEquals(1, count(new RelativeIncludeChecker(),
+                "#include \"vendor/lib/parser.h\"\n"));
+    }
+
+    @Test
+    void relativeInclude_silentOnASystemIncludeWithADirectory() {
+        // An angle-bracket include is resolved through the include
+        // search path, so the directory is not a relative path.
+        assertEquals(0, count(new RelativeIncludeChecker(), "#include <util/parser.h>\n"));
+    }
+
+    @Test
     void includeInSource_flagsAnIncludeOfASourceFile() {
         assertEquals(1, count(new IncludeInSourceChecker(),
                 "#include \"helper.c\"\n"));
@@ -194,6 +276,19 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── macro with side effects ───────────────────────
+
+    @Test
+    void includeInSource_flagsAnIncludeOfACppSourceFile() {
+        // Another extension of an implementation file.
+        assertEquals(1, count(new IncludeInSourceChecker(),
+                "#include \"impl.cpp\"\n"));
+    }
+
+    @Test
+    void includeInSource_silentOnAnIncludeOfACppHeader() {
+        // A header of the same language, so it carries no definitions.
+        assertEquals(0, count(new IncludeInSourceChecker(), "#include \"helper.hpp\"\n"));
+    }
 
     @Test
     void macroWithSideEffects_flagsAMacroThatCalls() {
@@ -217,6 +312,13 @@ class PreprocessorRulesTest {
     // ─────────────────────── function macro with side effects ───────────────────────
 
     @Test
+    void macroWithSideEffects_flagsAMacroThatAssigns() {
+        // An increment in the replacement list is a side effect as well.
+        assertEquals(1, count(new MacroWithSideEffectsChecker(),
+                "#define INCREMENT (counter++)\n"));
+    }
+
+    @Test
     void macroFunctionSideEffect_flagsAMacroThatCalls() {
         assertEquals(1, count(new MacroFunctionSideEffectChecker(),
                 "#define CALL(x) f(x)\n"));
@@ -229,6 +331,21 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── token pasting ───────────────────────
+
+    @Test
+    void macroFunctionSideEffect_flagsAMacroThatCallsAnotherFunction() {
+        // The call is not to one of the macro's own parameters, so the
+        // work happens at every use of the macro.
+        assertEquals(1, count(new MacroFunctionSideEffectChecker(),
+                "#define CALL(x) transform(x)\n"));
+    }
+
+    @Test
+    void macroFunctionSideEffect_silentOnAMacroThatOnlyUsesSizeof() {
+        // sizeof does not evaluate its operand, so it has no effect.
+        assertEquals(0, count(new MacroFunctionSideEffectChecker(),
+                "#define SIZE(x) (sizeof(x))\n"));
+    }
 
     @Test
     void tokenPastingMacro_flagsThePastingOperator() {
@@ -255,6 +372,20 @@ class PreprocessorRulesTest {
     // ─────────────────────── undef directive ───────────────────────
 
     @Test
+    void tokenPastingMacro_flagsThePastingOperatorInAnObjectLikeMacro() {
+        // The rule covers object-like macros as well.
+        assertEquals(1, count(new TokenPastingMacroChecker(),
+                "#define PREFIX name ## suffix\n"));
+    }
+
+    @Test
+    void tokenPastingMacro_silentOnTheStringificationOperator() {
+        // A single hash is the stringification operator, which belongs to
+        // another rule.
+        assertEquals(0, count(new TokenPastingMacroChecker(), "#define STRINGIFY(x) #x\n"));
+    }
+
+    @Test
     void undefDirective_flagsAnUndefOfAMacroTheFileDoesNotDefine() {
         assertEquals(1, count(new UndefDirectiveChecker(), "#undef FROM_ELSEWHERE\n"));
     }
@@ -277,6 +408,21 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── nested macro expansion ───────────────────────
+
+    @Test
+    void undefDirective_flagsAnUndefOfAForeignMacroAmongLocalOnes() {
+        // The file defines a macro of its own, but not the one the
+        // directive removes.
+        assertEquals(1, count(new UndefDirectiveChecker(),
+                "#define LOCAL 1\n#undef FROM_ELSEWHERE\n"));
+    }
+
+    @Test
+    void undefDirective_silentOnAnUndefOfALocalMacroAmongOthers() {
+        // The file defines the macro it removes, among other macros.
+        assertEquals(0, count(new UndefDirectiveChecker(),
+                "#define LOCAL 1\n#define HELPER 2\n#undef LOCAL\n"));
+    }
 
     @Test
     void nestedMacroExpansion_flagsAMixedUseOfAParameter() {
@@ -304,6 +450,22 @@ class PreprocessorRulesTest {
     // ─────────────────────── object macro constant ───────────────────────
 
     @Test
+    void nestedMacroExpansion_flagsAnObjectMacroThatStandsForAnotherMacro() {
+        // An object-like macro whose whole body is the name of another
+        // macro of the same file.
+        assertEquals(1, count(new NestedMacroExpansionChecker(),
+                "#define BASE 10\n#define LIMIT BASE\n"));
+    }
+
+    @Test
+    void nestedMacroExpansion_silentOnAnObjectMacroThatStandsForAnUndefinedName() {
+        // The name the macro stands for is not defined in this file, so
+        // there is no second level to chase.
+        assertEquals(0, count(new NestedMacroExpansionChecker(),
+                "#define LIMIT BASE\n"));
+    }
+
+    @Test
     void objectMacroConstant_flagsAMacroThatStandsForAName() {
         assertEquals(1, count(new ObjectMacroConstantChecker(), "#define LIMIT MAX_SIZE\n"));
     }
@@ -324,6 +486,14 @@ class PreprocessorRulesTest {
     // ─────────────────────── macro hiding control flow ───────────────────────
 
     @Test
+    void objectMacroConstant_flagsAMacroThatStandsForAnotherName() {
+        // The body of the macro is a name, so the reader has to look it
+        // up before the macro means anything.
+        assertEquals(1, count(new ObjectMacroConstantChecker(),
+                "#define ENABLED FEATURE_ON\n"));
+    }
+
+    @Test
     void macroHidingControlFlow_flagsAMacroThatBranches() {
         assertEquals(1, count(new MacroHidingControlFlowChecker(),
                 "#define CTRL(x) if (x) { return; }\n"));
@@ -337,6 +507,20 @@ class PreprocessorRulesTest {
     // ─────────────────────── macro for a type ───────────────────────
 
     @Test
+    void macroHidingControlFlow_flagsAMacroThatLoops() {
+        // A loop in the replacement list is control flow as well.
+        assertEquals(1, count(new MacroHidingControlFlowChecker(),
+                "#define LOOP(x) while (x) { }\n"));
+    }
+
+    @Test
+    void macroHidingControlFlow_silentOnAMacroThatOnlyComputes() {
+        // An expression in the replacement list steers no execution.
+        assertEquals(0, count(new MacroHidingControlFlowChecker(),
+                "#define DOUBLE(x) ((x) * 2)\n"));
+    }
+
+    @Test
     void macroForType_flagsAMacroThatStandsForAType() {
         assertEquals(1, count(new MacroForTypeChecker(), "#define MY_SIZE size_t\n"));
     }
@@ -347,6 +531,18 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── pragma directive ───────────────────────
+
+    @Test
+    void macroForType_flagsAMacroThatStandsForAnotherType() {
+        // Another type name in place of the type itself.
+        assertEquals(1, count(new MacroForTypeChecker(), "#define MY_FLAG bool\n"));
+    }
+
+    @Test
+    void macroForType_silentOnAMacroThatStandsForANonType() {
+        // The name is a name, not a type, so it hides nothing.
+        assertEquals(0, count(new MacroForTypeChecker(), "#define LIMIT MAX_SIZE\n"));
+    }
 
     @Test
     void pragmaDirective_flagsThePragma() {
@@ -370,6 +566,19 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── include guard missing ───────────────────────
+
+    @Test
+    void pragmaDirective_flagsAnotherPragma() {
+        // Another pragma, with a compiler specific name.
+        assertEquals(1, count(new PragmaDirectiveChecker(),
+                "#pragma GCC diagnostic ignored \"-Wall\"\n"));
+    }
+
+    @Test
+    void pragmaDirective_silentOnAnIncludeDirective() {
+        // A directive that is not a pragma.
+        assertEquals(0, count(new PragmaDirectiveChecker(), "#include <cstdint>\n"));
+    }
 
     @Test
     void includeGuardMissing_flagsAHeaderWithoutAGuard() {
@@ -399,6 +608,21 @@ class PreprocessorRulesTest {
     // ─────────────────────── include not at the top ───────────────────────
 
     @Test
+    void includeGuardMissing_flagsAHeaderWithAnIfdefButNoGuard() {
+        // A conditional block is not an include guard: it does not
+        // define the macro it tests.
+        assertEquals(1, countAs("unit.hpp", new IncludeGuardMissingChecker(),
+                "#ifdef FEATURE\nint x = 1;\n#endif\n"));
+    }
+
+    @Test
+    void includeGuardMissing_silentOnASourceFileWithoutAGuard() {
+        // A source file has nothing to guard against.
+        assertEquals(0, countAs("unit.cpp", new IncludeGuardMissingChecker(),
+                "#include <cstdint>\nint x = 1;\n"));
+    }
+
+    @Test
     void includeNotAtTop_flagsAnIncludeAfterCode() {
         assertEquals(1, count(new IncludeNotAtTopChecker(),
                 "int x = 1;\n#include <cstdint>\n"));
@@ -424,6 +648,20 @@ class PreprocessorRulesTest {
     // ─────────────────────── macro parameter not parenthesised ───────────────────────
 
     @Test
+    void includeNotAtTop_flagsAnIncludeAfterAFunction() {
+        // A function definition before the include is code as well.
+        assertEquals(1, count(new IncludeNotAtTopChecker(),
+                "int f() { return 1; }\n#include <cstdint>\n"));
+    }
+
+    @Test
+    void includeNotAtTop_silentOnAnIncludeAfterADirective() {
+        // A directive before the include is allowed.
+        assertEquals(0, count(new IncludeNotAtTopChecker(),
+                "#define MAX 100\n#include <cstdint>\n"));
+    }
+
+    @Test
     void macroParamNotParenthesised_flagsAnUnparenthesisedParameter() {
         assertEquals(1, count(new MacroParamNotParenthesisedChecker(),
                 "#define ADD(a, b) a + b\n"));
@@ -447,6 +685,20 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── directive in a macro argument ───────────────────────
+
+    @Test
+    void macroParamNotParenthesised_flagsAnUnparenthesisedParameterInAnotherMacro() {
+        // The same defect in a macro with another operator.
+        assertEquals(1, count(new MacroParamNotParenthesisedChecker(),
+                "#define MUL(a, b) a * b\n"));
+    }
+
+    @Test
+    void macroParamNotParenthesised_silentOnASingleParenthesisedParameter() {
+        // The one use of the parameter is bracketed.
+        assertEquals(0, count(new MacroParamNotParenthesisedChecker(),
+                "#define IDENTITY(x) (x)\n"));
+    }
 
     @Test
     void directiveInMacroArg_flagsADirectiveInTheBody() {
@@ -477,6 +729,21 @@ class PreprocessorRulesTest {
     // ─────────────────────── hash in a macro ───────────────────────
 
     @Test
+    void directiveInMacroArg_flagsAnotherDirectiveInTheBody() {
+        // Another directive name behind the hash.
+        assertEquals(1, count(new DirectiveInMacroArgChecker(),
+                "#define BAD(x) #endif\n"));
+    }
+
+    @Test
+    void directiveInMacroArg_silentOnTheTokenPastingOperator() {
+        // A pair of hashes is the pasting operator, which names no
+        // directive.
+        assertEquals(0, count(new DirectiveInMacroArgChecker(),
+                "#define CONCAT(a, b) a ## b\n"));
+    }
+
+    @Test
     void hashInMacro_flagsTheStringificationOperator() {
         assertEquals(1, count(new HashInMacroChecker(), "#define STRINGIFY(x) #x\n"));
     }
@@ -505,6 +772,20 @@ class PreprocessorRulesTest {
     // ─────────────────────── hash hash adjacent ───────────────────────
 
     @Test
+    void hashInMacro_flagsTheStringificationOperatorBesideText() {
+        // The stringified parameter sits between two string literals.
+        assertEquals(1, count(new HashInMacroChecker(),
+                "#define WRAP(x) \"(\" #x \")\"\n"));
+    }
+
+    @Test
+    void hashInMacro_silentOnTheTokenPastingOperator() {
+        // A pair of hashes is the pasting operator, which belongs to
+        // another rule.
+        assertEquals(0, count(new HashInMacroChecker(), "#define CONCAT(a, b) a ## b\n"));
+    }
+
+    @Test
     void hashHashAdjacent_flagsAParameterUsedWithBothOperators() {
         assertEquals(1, count(new HashHashAdjacentChecker(),
                 "#define STR_CONCAT(x) #x ## \"!\"\n"));
@@ -529,6 +810,21 @@ class PreprocessorRulesTest {
     // ─────────────────────── undef of a reserved identifier ───────────────────────
 
     @Test
+    void hashHashAdjacent_flagsAParameterUsedWithBothOperatorsInAnotherMacro() {
+        // The same construct in a macro with two parameters.
+        assertEquals(1, count(new HashHashAdjacentChecker(),
+                "#define STR_PAIR(a, b) #a ## b\n"));
+    }
+
+    @Test
+    void hashHashAdjacent_silentOnAMacroThatOnlyPastes() {
+        // The parameter is pasted, never stringified, so the two
+        // operators do not disagree.
+        assertEquals(0, count(new HashHashAdjacentChecker(),
+                "#define CONCAT(a, b) a ## b\n"));
+    }
+
+    @Test
     void undefOfReserved_flagsAnUnderscorePrefixedMacro() {
         assertEquals(1, count(new UndefOfReservedChecker(), "#undef __INTERNAL\n"));
     }
@@ -539,6 +835,19 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── macro named after a keyword ───────────────────────
+
+    @Test
+    void undefOfReserved_flagsAnotherUnderscorePrefixedMacro() {
+        // Another name the implementation reserves.
+        assertEquals(1, count(new UndefOfReservedChecker(), "#undef _DEBUG\n"));
+    }
+
+    @Test
+    void undefOfReserved_silentOnAMacroNameWithoutAnUnderscore() {
+        // The name does not start with an underscore, so it belongs to
+        // the program.
+        assertEquals(0, count(new UndefOfReservedChecker(), "#undef MyMacro\n"));
+    }
 
     @Test
     void macroNamedKeyword_flagsAKeywordAsAMacroName() {
@@ -553,6 +862,18 @@ class PreprocessorRulesTest {
     // ─────────────────────── if expression not zero or one ───────────────────────
 
     @Test
+    void macroNamedKeyword_flagsAnotherKeywordAsAMacroName() {
+        // Another keyword of the language.
+        assertEquals(1, count(new MacroNamedKeywordChecker(), "#define class Widget\n"));
+    }
+
+    @Test
+    void macroNamedKeyword_silentOnAMacroNameThatLooksLikeAType() {
+        // The name looks like a type name, but it is not a keyword.
+        assertEquals(0, count(new MacroNamedKeywordChecker(), "#define INTEGER int\n"));
+    }
+
+    @Test
     void ifExpressionNotZeroOrOne_flagsANonLiteralCondition() {
         assertEquals(1, count(new IfExpressionNotZeroOrOneChecker(), "#if FEATURE\n#endif\n"));
     }
@@ -563,6 +884,19 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── else after else ───────────────────────
+
+    @Test
+    void ifExpressionNotZeroOrOne_flagsALiteralOtherThanZeroOrOne() {
+        // A literal that is neither zero nor one says nothing about what
+        // the branch means.
+        assertEquals(1, count(new IfExpressionNotZeroOrOneChecker(), "#if 2\n#endif\n"));
+    }
+
+    @Test
+    void ifExpressionNotZeroOrOne_silentOnTheZeroLiteral() {
+        // The other of the two literals the rule allows.
+        assertEquals(0, count(new IfExpressionNotZeroOrOneChecker(), "#if 0\n#endif\n"));
+    }
 
     @Test
     void elseAfterElse_flagsASecondElse() {
@@ -590,6 +924,20 @@ class PreprocessorRulesTest {
     }
 
     // ─────────────────────── commented-out code ───────────────────────
+
+    @Test
+    void elseAfterElse_flagsASecondElseInAnIfndefGroup() {
+        // The same two branches in a group opened by an #ifndef.
+        assertEquals(1, count(new ElseAfterElseChecker(),
+                "#ifndef A\nint x = 1;\n#else\nint y = 2;\n#else\nint z = 3;\n#endif\n"));
+    }
+
+    @Test
+    void elseAfterElse_silentOnAGroupWithAnElifAndOneElse() {
+        // A group with an #elif branch and a single #else.
+        assertEquals(0, count(new ElseAfterElseChecker(),
+                "#ifdef A\nint x = 1;\n#elif B\nint y = 2;\n#else\nint z = 3;\n#endif\n"));
+    }
 
     @Test
     void commentedOutCode_flagsACommentThatHoldsCode() {
