@@ -140,17 +140,45 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
             List<OverflowGuard> blockGuards =
                     guardsByBlock.getOrDefault(block, List.of());
             for (TacInstruction ins : block.instructions()) {
-                if (!(ins instanceof TacInstruction.BinaryOp bo)) continue;
-                if (bo.op() != BinaryOperator.PLUS
-                        && bo.op() != BinaryOperator.MINUS
-                        && bo.op() != BinaryOperator.MULT) continue;
-                if (isOverflowingBinop(bo, block, fn, blockGuards)) {
-                    if (DEBUG) System.err.println("[R166-DEBUG]   overflow: " + bo);
-                    map.putIfAbsent("A:binop:" + bo.op(), bo);
-                } else if (DEBUG) {
-                    System.err.println("[R166-DEBUG]   suppressed: " + bo
-                            + " lhsConst=" + (bo.left() instanceof TacOperand.TacConst)
-                            + " rhsConst=" + (bo.right() instanceof TacOperand.TacConst));
+                if (ins instanceof TacInstruction.BinaryOp bo) {
+                    if (isArithmeticOp(bo.op())) {
+                        if (isOverflowingBinop(bo, block, fn, blockGuards)) {
+                            if (DEBUG) System.err.println("[R166-DEBUG]   overflow: " + bo);
+                            map.putIfAbsent("A:binop:" + bo.op(), bo);
+                        } else if (DEBUG) {
+                            System.err.println("[R166-DEBUG]   suppressed: " + bo
+                                    + " lhsConst=" + (bo.left() instanceof TacOperand.TacConst)
+                                    + " rhsConst=" + (bo.right() instanceof TacOperand.TacConst));
+                        }
+                    } else if (bo.op() == BinaryOperator.SHL
+                            || bo.op() == BinaryOperator.SHL_ASSIGN) {
+                        // R273 pattern B: a left shift whose count is
+                        // itself out of range.
+                        if (isOverflowingShift(bo, block, fn, blockGuards)) {
+                            if (DEBUG) System.err.println("[R166-DEBUG]   shift: " + bo);
+                            map.putIfAbsent("B:shift:" + bo.op(), bo);
+                        } else if (DEBUG) {
+                            System.err.println("[R166-DEBUG]   shift suppressed: " + bo);
+                        }
+                    }
+                } else if (ins instanceof TacInstruction.Cast ca) {
+                    // R273 pattern C: an explicit narrowing conversion.
+                    if (isNarrowingConversion(ca.targetType(), ca.source(),
+                            block, fn)) {
+                        if (DEBUG) System.err.println("[R166-DEBUG]   narrow: " + ca);
+                        map.putIfAbsent("C:narrow", ca);
+                    } else if (DEBUG) {
+                        System.err.println("[R166-DEBUG]   narrow suppressed: " + ca);
+                    }
+                } else if (ins instanceof TacInstruction.Assign asg) {
+                    // R273 pattern C: the implicit form - the target of
+                    // the assignment is narrower than the value that is
+                    // stored into it.
+                    if (isNarrowingConversion(asg.target().type(), asg.source(),
+                            block, fn)) {
+                        if (DEBUG) System.err.println("[R166-DEBUG]   narrow assign: " + asg);
+                        map.putIfAbsent("C:narrow", asg);
+                    }
                 }
             }
         }
@@ -208,6 +236,228 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
             }
         }
         return true;
+    }
+
+    /** The three operators the original pattern asks about. */
+    private static boolean isArithmeticOp(BinaryOperator op) {
+        return op == BinaryOperator.PLUS
+                || op == BinaryOperator.MINUS
+                || op == BinaryOperator.MULT;
+    }
+
+    // ── R273: the arithmetic model beyond add / subtract / multiply ──
+
+    /**
+     * R273, pattern B: a left shift whose <em>count</em> is out of
+     * range.
+     *
+     * <p>C leaves the result of {@code E1 << E2} undefined when
+     * {@code E2} is negative or is greater than or equal to the
+     * width of the promoted left operand.  That is a question about
+     * the count, not about the value: {@code x << 3} can still lose
+     * the top bits of {@code x}, but it is the standard "multiply by
+     * eight" idiom and reporting every one of them would bury the
+     * real defects.  So the count is what this pattern asks
+     * about.</p>
+     *
+     * <p>Two shapes are reported:</p>
+     * <ul>
+     *   <li>the count is a constant that is negative or at/over the
+     *       promoted width - the shift is undefined whatever the
+     *       value being shifted is;</li>
+     *   <li>the count is a value the engine cannot bound - it may be
+     *       negative or at/over the width.</li>
+     * </ul>
+     *
+     * <p>The second shape is where the real defect hides, and it is
+     * kept free of false positives by the usual masks: a count that
+     * is already bounded ({@code x << (n & 31)}) is not reported, and
+     * a count that a predecessor branch has already bounded below
+     * the width ({@code if (n < 32) x << n;}) is not reported
+     * either.</p>
+     */
+    private boolean isOverflowingShift(
+            TacInstruction.BinaryOp bo, TacBasicBlock block, TacFunction fn,
+            List<OverflowGuard> blockGuards) {
+        Integer width = promotedBitWidth(bo.left());
+        if (width == null) return false;      // not an integer
+        Long bound = countUpperBound(bo.right(), block, fn);
+        if (bound != null) {
+            return bound < 0 || bound >= width;
+        }
+        // The count is not a number the engine can bound: it may be
+        // negative or at/over the width.
+        if (!(bo.right() instanceof TacOperand.TacVar)) return false;
+        for (OverflowGuard g : blockGuards) {
+            if (operandsMatch(g.var, bo.right())
+                    && (g.op == BinaryOperator.LT || g.op == BinaryOperator.LE)
+                    && g.bound != null && g.bound <= width) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The largest value the shift count can take, or {@code null}
+     * when the engine cannot work it out.
+     *
+     * <p>Only the shapes that <em>bound</em> the count are followed:
+     * a literal, an assignment or a cast of one, and a bitwise AND
+     * with a literal mask ({@code n & 31} is in {@code 0..31}).  A
+     * modulo ({@code n % 32}) is deliberately not treated as a
+     * bound: in C the result of a modulo may be negative.</p>
+     */
+    private Long countUpperBound(TacOperand op, TacBasicBlock block, TacFunction fn) {
+        return countUpperBound(op, block, fn, new java.util.HashSet<>());
+    }
+
+    private Long countUpperBound(TacOperand op, TacBasicBlock block, TacFunction fn,
+            java.util.Set<String> visited) {
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof Number n) return n.longValue();
+            return null;
+        }
+        if (!(op instanceof TacOperand.TacVar v)) return null;
+        String key = v.name() + "_" + v.version();
+        if (!visited.add(key)) return null;
+        TacInstruction def = findSingleDefInBlock(block, v);
+        if (def == null) def = findSingleDef(fn, v);
+        if (def instanceof TacInstruction.Assign asg) {
+            return countUpperBound(asg.source(), block, fn, visited);
+        }
+        if (def instanceof TacInstruction.Cast ca) {
+            return countUpperBound(ca.source(), block, fn, visited);
+        }
+        if (def instanceof TacInstruction.BinaryOp bo) {
+            if (bo.op() != BinaryOperator.BITAND) return null;
+            Long l = countUpperBound(bo.left(), block, fn, visited);
+            Long r = countUpperBound(bo.right(), block, fn, visited);
+            if (l != null && r != null) return Math.min(l, r);
+            if (l != null) return l;
+            if (r != null) return r;
+            return null;
+        }
+        return null;
+    }
+
+    /**
+     * R273, pattern C: a conversion into a type that cannot hold the
+     * value.
+     *
+     * <p>C keeps the value of a conversion when the target type can
+     * represent it; when it cannot, the high bits are lost.  The
+     * engine asks the question only where the answer can be
+     * "yes":</p>
+     *
+     * <ul>
+     *   <li>the value is signed and the target is signed - a
+     *       conversion into an unsigned type is modular in C and
+     *       loses nothing;</li>
+     *   <li>the target is narrower than the value's type;</li>
+     *   <li>the target is narrower than {@code int} - converting
+     *       <em>into</em> {@code int} is how a programmer says "I
+     *       know it fits", and that shape is far too common to
+     *       report, while {@code short} and {@code char} lose more
+     *       than half of the value;</li>
+     *   <li>the value is not a compile-time constant - the
+     *       developer wrote the number and can see the
+     *       truncation;</li>
+     *   <li>the value has not already been narrowed to something
+     *       that fits - {@code (short)(char)l} cannot lose
+     *       anything.</li>
+     * </ul>
+     */
+    private boolean isNarrowingConversion(
+            TacType targetType, TacOperand source,
+            TacBasicBlock block, TacFunction fn) {
+        Integer targetWidth = integerBitWidth(targetType);
+        if (targetWidth == null) return false;
+        if (targetWidth > 16) return false;          // into int or wider
+        if (isBooleanType(targetType)) return false; // a flag, not a number
+        Integer sourceWidth = integerBitWidth(source);
+        if (sourceWidth == null) return false;
+        if (sourceWidth <= targetWidth) return false; // not narrowing
+        if (!isSignedType(source.type())) return false;
+        if (!isSignedType(targetType)) return false;
+        if (isConstTransitive(source, block, fn)) return false;
+        if (isAlreadyBounded(source, block, fn, targetWidth)) return false;
+        return true;
+    }
+
+    /**
+     * Whether the value has already been narrowed to a type that fits
+     * into the target - {@code (short)(char)l} cannot lose anything,
+     * because the inner conversion already threw the high bits
+     * away.
+     */
+    private boolean isAlreadyBounded(TacOperand op, TacBasicBlock block,
+            TacFunction fn, int targetWidth) {
+        return isAlreadyBounded(op, block, fn, targetWidth, new java.util.HashSet<>());
+    }
+
+    private boolean isAlreadyBounded(TacOperand op, TacBasicBlock block,
+            TacFunction fn, int targetWidth, java.util.Set<String> visited) {
+        if (!(op instanceof TacOperand.TacVar v)) return false;
+        String key = v.name() + "_" + v.version();
+        if (!visited.add(key)) return false;
+        TacInstruction def = findSingleDefInBlock(block, v);
+        if (def == null) def = findSingleDef(fn, v);
+        if (def instanceof TacInstruction.Cast ca) {
+            Integer w = integerBitWidth(ca.targetType());
+            if (w != null && w <= targetWidth) return true;
+            return isAlreadyBounded(ca.source(), block, fn, targetWidth, visited);
+        }
+        if (def instanceof TacInstruction.Assign asg) {
+            return isAlreadyBounded(asg.source(), block, fn, targetWidth, visited);
+        }
+        return false;
+    }
+
+    /** The width of an integer type in bits, or null when the type is
+     *  not an integer. */
+    private static Integer integerBitWidth(TacType t) {
+        if (!(t instanceof TacType.Primitive p)) return null;
+        return switch (p.kind()) {
+            case CHAR, SCHAR, UCHAR -> 8;
+            case SHORT, USHORT, WCHAR, CHAR16 -> 16;
+            case INT, UINT, CHAR32 -> 32;
+            case LONG, ULONG, LONGLONG, ULONGLONG -> 64;
+            case INT128 -> 128;
+            default -> null;                       // bool and the floats
+        };
+    }
+
+    /** The width of an integer operand's type in bits. */
+    private static Integer integerBitWidth(TacOperand op) {
+        if (op == null) return null;
+        return integerBitWidth(op.type());
+    }
+
+    /**
+     * The width of the type the operand is promoted to.  Anything
+     * narrower than {@code int} is promoted to {@code int}, and that
+     * is the width the shift count is measured against.
+     */
+    private static Integer promotedBitWidth(TacOperand op) {
+        Integer w = integerBitWidth(op);
+        if (w == null) return null;
+        return w < 32 ? 32 : w;
+    }
+
+    /** Whether the type is a signed integer. */
+    private static boolean isSignedType(TacType t) {
+        if (!(t instanceof TacType.Primitive p)) return false;
+        return switch (p.kind()) {
+            case CHAR, SCHAR, SHORT, INT, LONG, LONGLONG, WCHAR -> true;
+            default -> false;
+        };
+    }
+
+    /** Whether the type is a boolean - a flag, not a number. */
+    private static boolean isBooleanType(TacType t) {
+        return t instanceof TacType.Primitive p && p.kind() == TacType.PrimitiveKind.BOOL;
     }
 
     /** S4: result of {@code bo} (or any of its operands) is already
@@ -506,7 +756,9 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
             }
             TacBasicBlock trueTarget = findBlockByLabel(fn, br.trueLabel());
             TacBasicBlock falseTarget = findBlockByLabel(fn, br.falseLabel());
-            OverflowGuard guard = new OverflowGuard(var, bo.op());
+            OverflowGuard guard = new OverflowGuard(var, bo.op(),
+                    rhs instanceof TacOperand.TacConst rc
+                            ? constValue(rc) : null);
             if (trueTarget != null && trueTarget != block) {
                 result.computeIfAbsent(trueTarget, k -> new java.util.ArrayList<>())
                         .add(guard);
@@ -523,6 +775,15 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
         if (label == null) return null;
         for (TacBasicBlock b : fn.blocks()) {
             if (label.equals(b.label())) return b;
+        }
+        return null;
+    }
+
+    /** The value of a literal constant operand, or null. */
+    private static Long constValue(TacOperand op) {
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof Number n) return n.longValue();
         }
         return null;
     }
@@ -561,8 +822,12 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
     }
 
     /** An overflow guard captured from a predecessor Branch
-     *  terminator: {@code (var LT/LE const)}. */
-    private record OverflowGuard(TacOperand.TacVar var, BinaryOperator op) {}
+     *  terminator: {@code (var LT/LE const)}.  The bound is the
+     *  constant the branch compared against, so that a consumer can
+     *  tell a guard that actually settles the question from one that
+     *  merely looks like a guard. */
+    private record OverflowGuard(TacOperand.TacVar var, BinaryOperator op,
+                                 Long bound) {}
 
     @Override
     public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
@@ -574,15 +839,32 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
             String key = entry.getKey();
             TacInstruction ins = entry.getValue();
             String cve = "CVE-2025-27918";
-            String describe = "integer overflow / underflow: " + key;
-            String msg = String.format(
-                    "Integer overflow (%s) [R166 narrow-whitelist, R160 catalog %s]",
-                    describe, cve);
-
+            String describe;
             List<String> standards = new java.util.ArrayList<>();
-            standards.add("cwe-190");
-            standards.add("cwe-191");
-            standards.add("r160-catalog:" + cve.toLowerCase());
+            String msg;
+            if (key.startsWith("B:")) {
+                // R273 pattern B: the shift count is out of range.
+                describe = "left shift count may be out of range: " + key;
+                standards.add("cwe-190");
+                msg = String.format(
+                        "Integer overflow (%s) [R273 pattern B]", describe);
+            } else if (key.startsWith("C:")) {
+                // R273 pattern C: the conversion cannot hold the value.
+                describe = "narrowing conversion may lose the high bits: " + key;
+                standards.add("cwe-190");
+                standards.add("cwe-681");
+                standards.add("cwe-197");
+                msg = String.format(
+                        "Integer overflow (%s) [R273 pattern C]", describe);
+            } else {
+                describe = "integer overflow / underflow: " + key;
+                standards.add("cwe-190");
+                standards.add("cwe-191");
+                standards.add("r160-catalog:" + cve.toLowerCase());
+                msg = String.format(
+                        "Integer overflow (%s) [R166 narrow-whitelist, R160 catalog %s]",
+                        describe, cve);
+            }
 
             Finding f = new Finding(
                     Finding.Kind.INTEGER_OVERFLOW,

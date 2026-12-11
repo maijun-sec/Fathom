@@ -55,12 +55,13 @@ import org.junit.jupiter.api.Test;
  * them yet - {@code HeapModel.isHeapAlloc} is the only reader, and it
  * answers "assume heap" for everything it cannot place.</p>
  *
- * <p>Several of the cases pin a gap rather than a capability, and one
- * of them pins a defect: a global is one object, and the storage key
- * is (function, name), so the same global seen from two functions is
- * two different places.  A defect that is written down is a defect that
- * can be fixed; the fix will turn this case red, and that is the
- * point.</p>
+ * <p>Several of the cases pin a gap rather than a capability.  One of
+ * them used to pin a defect - a global is one object, and the storage
+ * key was (function, name), so the same global seen from two functions
+ * was two different places.  R273 gave the global a file scope, and
+ * the case now pins the fixed behaviour: a global is one place, a
+ * {@code static} global is one place per file, and two functions'
+ * locals are still two objects.</p>
  */
 class PointingCapabilityTest {
 
@@ -71,6 +72,15 @@ class PointingCapabilityTest {
     private static GlobalTACStore storeOf(TacProgram p) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
         s.register(p, "mini.c");
+        return s;
+    }
+
+    /** A store with one translation unit per program, in order. */
+    private static GlobalTACStore storeOf(TacProgram... programs) {
+        InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
+        for (int i = 0; i < programs.length; i++) {
+            s.register(programs[i], "file" + (i + 1) + ".c");
+        }
         return s;
     }
 
@@ -351,22 +361,19 @@ class PointingCapabilityTest {
     }
 
     /**
-     * A global seen from two functions is two places.
+     * A global seen from two functions is one place.
      *
-     * <p>This one is a <em>defect</em>, not a gap.  A global is one
-     * object, and two functions that take its address are taking the
-     * address of the same object - but the storage key is the (function,
-     * name) pair, so the engine places {@code &g} in {@code a} and
-     * {@code &g} in {@code b} in two different storages.  Anything that
-     * compares the two would conclude that they are different
-     * objects.</p>
-     *
-     * <p>The case pins the defect so that the day the key is fixed, it
-     * goes red.</p>
+     * <p>A global is one object, and two functions that take its
+     * address are taking the address of the same object.  Before R273
+     * the storage key was the (function, name) pair, so the engine
+     * placed {@code &g} in {@code a} and {@code &g} in {@code b} in
+     * two different storages, and anything that compared the two would
+     * have concluded that they are different objects.  The global now
+     * has a file scope of its own, and the two are the same place.</p>
      */
     @Test
-    @DisplayName("a global seen from two functions is two places - a defect")
-    void aGlobalSeenFromTwoFunctionsIsTwoPlaces() {
+    @DisplayName("a global seen from two functions is one place")
+    void aGlobalSeenFromTwoFunctionsIsOnePlace() {
         TacProgram p = parse("int g;\n"
                 + "void a(void) { int *pa = &g; }\n"
                 + "void b(void) { int *pb = &g; }\n");
@@ -377,11 +384,61 @@ class PointingCapabilityTest {
         assertEquals(1, inB.size(), "expected &g to point somewhere: " + inB);
         assertEquals("g", storageName(inA));
         assertEquals("g", storageName(inB));
-        // The two locals of the two functions are two objects, and that
-        // is right.  The global is one object, and that is what the
-        // storage key does not know.
-        assertEquals("a", storageFunction(inA));
-        assertEquals("b", storageFunction(inB));
+        assertEquals(inA, inB,
+                "a global is one object, whichever function takes its address");
+        assertEquals("global", storageFunction(inA),
+                "the global's scope is the file scope, not the function");
+    }
+
+    /**
+     * A {@code static} global in two files is two places.
+     *
+     * <p>The counterpart of the case above: a file-scope variable with
+     * internal linkage is one object per file, so two files' statics
+     * of the same name are two objects.  The scope carries the file's
+     * name, and that is what keeps them apart.</p>
+     */
+    @Test
+    @DisplayName("a static global in two files is two places")
+    void aStaticGlobalInTwoFilesIsTwoPlaces() {
+        TacProgram p1 = parse("static int g;\n"
+                + "void a(void) { int *pa = &g; }\n");
+        TacProgram p2 = parse("static int g;\n"
+                + "void b(void) { int *pb = &g; }\n");
+        PointsToEngine pts = new PointsToEngine(storeOf(p1, p2));
+        Set<AbstractLoc> inA = pointsToOf(pts, fn(p1, "a"), "pa");
+        Set<AbstractLoc> inB = pointsToOf(pts, fn(p2, "b"), "pb");
+        assertEquals(1, inA.size(), "expected &g to point somewhere: " + inA);
+        assertEquals(1, inB.size(), "expected &g to point somewhere: " + inB);
+        assertEquals("g", storageName(inA));
+        assertEquals("g", storageName(inB));
+        assertNotEquals(inA, inB,
+                "two files' statics of the same name are two objects");
+        assertTrue(storageFunction(inA).startsWith("static:"),
+                "a static's scope carries its file: " + storageFunction(inA));
+    }
+
+    /**
+     * An external global in two files is one place.
+     *
+     * <p>A file-scope variable with external linkage is one object per
+     * name, shared by every translation unit, so two files that name the
+     * same global are naming the same object.</p>
+     */
+    @Test
+    @DisplayName("an external global in two files is one place")
+    void anExternalGlobalInTwoFilesIsOnePlace() {
+        TacProgram p1 = parse("int g;\n"
+                + "void a(void) { int *pa = &g; }\n");
+        TacProgram p2 = parse("int g;\n"
+                + "void b(void) { int *pb = &g; }\n");
+        PointsToEngine pts = new PointsToEngine(storeOf(p1, p2));
+        Set<AbstractLoc> inA = pointsToOf(pts, fn(p1, "a"), "pa");
+        Set<AbstractLoc> inB = pointsToOf(pts, fn(p2, "b"), "pb");
+        assertEquals(1, inA.size(), "expected &g to point somewhere: " + inA);
+        assertEquals(1, inB.size(), "expected &g to point somewhere: " + inB);
+        assertEquals(inA, inB,
+                "an external global is one object across the files");
     }
 
     // ══════════════ domain-sensitive pointing ══════════════
@@ -452,6 +509,8 @@ class PointingCapabilityTest {
                 "two nested fields of one object",
                 "store of a struct field",
                 "a global seen from two functions",
+                "a static global in two files",
+                "an external global in two files",
                 "the domain-sensitive pointing switch",
                 "two functions' locals of the same name");
     }

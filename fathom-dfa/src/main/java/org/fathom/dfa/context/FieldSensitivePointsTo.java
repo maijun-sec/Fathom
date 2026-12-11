@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.fathom.dfa.analyze.PointsToEngine;
+import org.fathom.dfa.analyze.StorageScopes;
 import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
@@ -76,6 +77,15 @@ public final class FieldSensitivePointsTo {
      * share a name stay two different objects.
      */
     private String currentFunction = "";
+    /**
+     * R273: the file-scope variables of every translation unit, and the
+     * file the current function belongs to.  A global is one object
+     * however many functions take its address, so its storage cannot be
+     * keyed by the function.
+     */
+    private Map<String, Map<String, org.fathom.tac.ir.TacProgram.Linkage>> globalScopes =
+            Map.of();
+    private String currentFile = "";
 
 
     public FieldSensitivePointsTo(GlobalTACStore store, FieldSensitivityConfig config) {
@@ -116,10 +126,12 @@ public final class FieldSensitivePointsTo {
     // ---------- internal: Steensgaard-style single pass ----------
 
     private void analyze() {
+        globalScopes = StorageScopes.allGlobals(store);
         for (GlobalFunctionId fid : store.allFunctionIds()) {
             TacFunction fn = store.function(fid).orElse(null);
             if (fn == null) continue;
             currentFunction = fn.name();
+            currentFile = StorageScopes.fileOf(fid);
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     transfer(ins);
@@ -220,15 +232,24 @@ public final class FieldSensitivePointsTo {
                 String field = path.substring(1);
                 if (field.isEmpty()) return null;
                 return AbstractLoc.field(
-                        AbstractLoc.storage(currentFunction, a.baseName()),
+                        AbstractLoc.storage(scopeOf(a.baseName()), a.baseName()),
                         field);
             }
-            return AbstractLoc.storage(currentFunction, a.baseName());
+            return AbstractLoc.storage(scopeOf(a.baseName()), a.baseName());
         }
         // The legacy shape: a string constant that starts with "&".
         String legacy = TacAddresses.rootVariable(op);
         if (legacy == null) return null;
-        return AbstractLoc.storage(currentFunction, legacy);
+        return AbstractLoc.storage(scopeOf(legacy), legacy);
+    }
+
+    /**
+     * R273: the scope the named object lives in - the function for a
+     * local, a file scope for a global.
+     */
+    private String scopeOf(String name) {
+        return StorageScopes.scopeOf(name, globalScopes, currentFile,
+                currentFunction);
     }
 
     private void unionAllocToPath(AccessPath path, AbstractLoc alloc) {

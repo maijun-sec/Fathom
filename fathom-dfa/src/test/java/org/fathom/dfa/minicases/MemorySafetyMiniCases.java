@@ -31,6 +31,7 @@ import org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker;
 import org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker;
 import org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker;
 import org.fathom.dfa.checkers.LoopBoundArrayAccessChecker;
+import org.fathom.dfa.checkers.OutOfBoundsChecker;
 
 /**
  * The memory-safety cases: the buffer shapes and the arithmetic shapes
@@ -42,12 +43,13 @@ import org.fathom.dfa.checkers.LoopBoundArrayAccessChecker;
  * bound, a size that is computed, an arithmetic that is done on the
  * value rather than on a constant.</p>
  *
- * <p>Two of the measurements here are worth reading carefully.  A
- * <em>constant</em> index past the end of the array is not reported at
- * all, while an index the attacker controls is - the checker works on
- * the unknown value, and a constant that is plainly out of range is
- * not part of its question.  And the multiplication overflows are
- * reported, while the shift and the narrowing conversion are not.</p>
+ * <p>Two of the measurements here are worth reading carefully.  The
+ * <em>constant</em> index past the end of the array is reported by the
+ * general out-of-bounds checker, and not by the two narrow ones - the
+ * narrow ones ask about an index the attacker controls, and a
+ * constant is not that question.  And the multiplication overflows are
+ * reported, while a shift whose <em>count</em> is out of range and a
+ * narrowing conversion are reported as well, once R273 added them.</p>
  *
  * <p>Every expectation in this file is the <em>measured</em> verdict of
  * the engine, not the verdict the rule would like.</p>
@@ -93,15 +95,37 @@ public final class MemorySafetyMiniCases {
                         + "char c = h->text[i]; }\n")
                 .build());
 
-        // ── CWE-787: a constant index past the end of the array ─────
-        // The engine stays silent: the checker asks about an index it
-        // cannot bound, and a constant that is plainly out of range is
-        // a different question that nobody asks it yet.
-        out.add(MiniCase.builder("c787-constant-index-report", "CWE-787",
+        // ── CWE-121: a constant index past the end of the array ─────
+        // R273: this case used to sit under CWE-787 and to assert
+        // silence.  That was a wrong reading of the measurement - the
+        // general out-of-bounds checker does report the constant index
+        // (it compares the constant against the array's size), and the
+        // two narrow checkers are silent on a constant because they ask
+        // about an index the attacker controls.  The rule that owns
+        // the question is CWE-121, so the case moves there.
+        out.add(MiniCase.builder("c121-constant-index-report", "CWE-121",
+                        OutOfBoundsChecker.class)
+                .expect(1)
+                .message("ArrayIndex")
+                .source("void f(void) { int arr[10]; arr[10] = 1; }\n")
+                .build());
+
+        // ── CWE-787: the same constant index, on the narrow checker ─
+        // The narrow checker asks about an index the attacker
+        // controls.  A constant is not that question, so the silence
+        // is the rule's intent and not a gap.  The case is here to
+        // keep the two scopes apart.
+        out.add(MiniCase.builder("c787-constant-index-out-of-scope", "CWE-787",
                         Cwe787OutOfBoundsWriteChecker.class)
                 .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("void f(void) { int arr[10]; arr[10] = 1; }\n")
+                .build());
+
+        // ── CWE-125: a constant index, read, on the narrow checker ──
+        out.add(MiniCase.builder("c125-constant-index-out-of-scope", "CWE-125",
+                        Cwe125OutOfBoundsReadChecker.class)
+                .expect(0)
+                .source("void f(void) { int arr[10]; int x = arr[10]; }\n")
                 .build());
 
         // ── CWE-125: the read is out of bounds in a nested array ────
@@ -174,9 +198,12 @@ public final class MemorySafetyMiniCases {
                         + "char *p = (char *)malloc(n * 4); }\n")
                 .build());
 
-        // ── CWE-190: the shift of an unknown value ──────────────────
-        // The engine stays silent: a shift is not part of the
-        // arithmetic the overflow checker looks at.
+        // ── CWE-190: the shift of an unknown value by a known count ─
+        // The engine stays silent, and that is a decision rather than
+        // a hole: `x << 3` is the standard "multiply by eight" idiom,
+        // and the value it shifts may lose its top bits without the
+        // <em>count</em> being wrong.  What R273 added is the count
+        // question - see the two cases below.
         out.add(MiniCase.builder("c190-shift-report", "CWE-190",
                         Cwe190IntegerOverflowChecker.class)
                 .expect(0)
@@ -185,16 +212,84 @@ public final class MemorySafetyMiniCases {
                         + "void f(void) { int a = getInt(); int b = a << 3; }\n")
                 .build());
 
-        // ── CWE-190: a wide value is narrowed ───────────────────────
-        // The engine stays silent: a conversion that loses the high
-        // bits is not part of the arithmetic the overflow checker looks
-        // at either.
-        out.add(MiniCase.builder("c190-conversion-report", "CWE-190",
+        // ── CWE-190: the shift by a count nobody can bound ───────────
+        // The count may be negative or at/over the width of the
+        // shifted type, and then the shift is undefined.
+        out.add(MiniCase.builder("c190-shift-unknown-count-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(1)
+                .message("shift count")
+                .source("extern int getInt(void);\n"
+                        + "void f(void) { int a = getInt(); int b = getInt(); "
+                        + "int c = a << b; }\n")
+                .build());
+
+        // ── CWE-190: the shift by a count at the width ───────────────
+        // A count of 32 on an int is out of range whatever the value
+        // being shifted is.
+        out.add(MiniCase.builder("c190-shift-count-over-width-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(1)
+                .message("shift count")
+                .source("extern int getInt(void);\n"
+                        + "void f(void) { int a = getInt(); int b = a << 32; }\n")
+                .build());
+
+        // ── CWE-190: the shift by a count the code has already bound ─
+        // `x << (n & 31)` is the bounded form, and the engine keeps
+        // quiet on it.
+        out.add(MiniCase.builder("c190-shift-masked-count-quiet", "CWE-190",
                         Cwe190IntegerOverflowChecker.class)
                 .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("extern int getInt(void);\n"
+                        + "void f(void) { int a = getInt(); int n = getInt(); "
+                        + "int c = a << (n & 31); }\n")
+                .build());
+
+        // ── CWE-190: a wide value is narrowed ───────────────────────
+        // R273: the conversion into a type that cannot hold the value
+        // is now part of the arithmetic the overflow checker looks at.
+        out.add(MiniCase.builder("c190-conversion-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(1)
+                .message("narrowing conversion")
                 .source("extern long getLong(void);\n"
                         + "void f(void) { long l = getLong(); short s = (short)l; }\n")
+                .build());
+
+        // ── CWE-190: the same value, narrowed without a cast ────────
+        // The implicit form is the same question, and the IR spells it
+        // as an assignment whose target is the narrow type.
+        out.add(MiniCase.builder("c190-conversion-implicit-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(1)
+                .message("narrowing conversion")
+                .source("extern long getLong(void);\n"
+                        + "void f(void) { long l = getLong(); short s = l; }\n")
+                .build());
+
+        // ── CWE-190: a wide value narrowed into an int ──────────────
+        // Quiet by decision: converting <em>into</em> an int is how a
+        // programmer says "I know it fits", and the shape is far too
+        // common to report.  The target has to be narrower than an int
+        // for the rule to fire.
+        out.add(MiniCase.builder("c190-conversion-into-int-quiet", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(0)
+                .source("extern long getLong(void);\n"
+                        + "void f(void) { long l = getLong(); int i = (int)l; }\n")
+                .build());
+
+        // ── CWE-190: an unsigned value narrowed ─────────────────────
+        // Quiet by decision as well: C defines a conversion into an
+        // unsigned type modulo the target's range, so nothing is
+        // lost.
+        out.add(MiniCase.builder("c190-conversion-unsigned-quiet", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(0)
+                .source("extern unsigned int getUInt(void);\n"
+                        + "void f(void) { unsigned int u = getUInt(); "
+                        + "short s = (short)u; }\n")
                 .build());
 
         // ── CWE-191: an unsigned length is decremented ───────────────
