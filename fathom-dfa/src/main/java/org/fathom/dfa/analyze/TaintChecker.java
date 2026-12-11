@@ -1118,8 +1118,15 @@ public class TaintChecker extends TaintedChecker {
         // tracks the formal parameter through `va_start` and only fires
         // when the caller's argument is genuinely tainted), not on the
         // format-string propagator.
+        // R274: "sprintf" joins the format propagators.  It has the
+        // shape the rule expects - the destination is arg0 and the
+        // payload follows the format - but it was missing from the
+        // set, so `sprintf(out, "%s", tainted); system(out);` lost the
+        // taint on the way into the buffer.  The v-prefix family stays
+        // out for the reason R30 gives: its payload arrives through a
+        // `va_list` the IR does not carry.
         Set<String> formatPropagators = Set.of("snprintf", "_snprintf",
-                "_snwprintf", "swprintf", "_snwprintf_l",
+                "_snwprintf", "swprintf", "_snwprintf_l", "sprintf",
                 "_vsnprintf", "_vsnwprintf", "_vswprintf_l");
         // Merge into the propagator set so the first-pass loop can match
         // them, and add a flag for dispatch.
@@ -1917,6 +1924,30 @@ public class TaintChecker extends TaintedChecker {
                                 if (!tainted.contains(dstName)) {
                                     tainted.add(dstName);
                                     changed = true;
+                                }
+                            }
+                        }
+                        // R274: the format propagators, re-evaluated
+                        // like the buffer-copy ones above.  The first
+                        // pass runs before the fixpoint, so a taint
+                        // that arrives later - through a return value,
+                        // or through any other fixpoint rule - never
+                        // reached the buffer the format writes into,
+                        // and the sink that reads that buffer saw
+                        // nothing.
+                        if (calleeName2 != null
+                                && formatPropagators.stream().anyMatch(p ->
+                                        matchesAnyPrefix(calleeName2, Set.of(p)))
+                                && cc.arguments().size() >= 2
+                                && cc.arguments().get(0) instanceof TacOperand.TacVar dstFP) {
+                            for (int ai = 2; ai < cc.arguments().size(); ai++) {
+                                TacOperand va = cc.arguments().get(ai);
+                                if (va instanceof TacOperand.TacVar vav
+                                        && tainted.contains(vav.toString())
+                                        && !tainted.contains(dstFP.toString())) {
+                                    tainted.add(dstFP.toString());
+                                    changed = true;
+                                    break;
                                 }
                             }
                         }

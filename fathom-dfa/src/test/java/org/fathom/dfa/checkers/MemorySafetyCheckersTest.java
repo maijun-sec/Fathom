@@ -154,7 +154,7 @@ class MemorySafetyCheckersTest {
     }
 
     @Test
-    void silentOnReturnedAlloc() {
+    void reportsReturnedAllocTheCallerDrops() {
         String src = "void* malloc(unsigned long);\n"
                    + "int* make() { int* p = (int*) malloc(4); return p; }\n"
                    + "void good() { int* p = make(); *p = 1; }\n";
@@ -163,11 +163,49 @@ class MemorySafetyCheckersTest {
         AnalysisEngine engine = new AnalysisEngine(store,
                 DefaultCheckerRegistry.memoryLeakOnly(), reporter);
         engine.run();
-        // The returned alloc is not a leak. The local `p` in
-        // good() comes from a Call, not a direct alloc, so the
-        // checker should not flag it either.
+        // The block comes back from make() and good() drops it on the
+        // floor: the pointer goes out of scope with the block still
+        // allocated.  That is a leak, and the cross-process rule
+        // (R273) is what sees it - the v1 rule only saw allocations
+        // made in the function that dropped them.
+        assertTrue(reporter.size() == 1,
+                "expected one memory-leak finding for the dropped returned alloc, got "
+                        + reporter.size());
+        assertTrue(reporter.findings().get(0).message().contains("never freed"),
+                "expected the finding to name the block that is never freed, got: "
+                        + reporter.findings().get(0).message());
+    }
+
+    @Test
+    void silentOnReturnedAllocTheCallerFrees() {
+        String src = "void* malloc(unsigned long);\n"
+                   + "void free(void* p);\n"
+                   + "int* make() { int* p = (int*) malloc(4); return p; }\n"
+                   + "void good() { int* p = make(); *p = 1; free(p); }\n";
+        GlobalTACStore store = storeOf(src);
+        FindingReporter reporter = new FindingReporter();
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.memoryLeakOnly(), reporter);
+        engine.run();
         assertTrue(reporter.size() == 0,
-                "expected no memory-leak finding for returned alloc, got "
+                "expected no memory-leak finding when the caller frees the block, got "
+                        + reporter.size());
+    }
+
+    @Test
+    void silentOnReturnedAllocTheCallerHandsItBack() {
+        String src = "void* malloc(unsigned long);\n"
+                   + "int* make() { int* p = (int*) malloc(4); return p; }\n"
+                   + "int* good() { int* p = make(); return p; }\n";
+        GlobalTACStore store = storeOf(src);
+        FindingReporter reporter = new FindingReporter();
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.memoryLeakOnly(), reporter);
+        engine.run();
+        // The block leaves the caller's frame with the caller, so it
+        // cannot leak out of it.
+        assertTrue(reporter.size() == 0,
+                "expected no memory-leak finding when the caller hands the block back, got "
                         + reporter.size());
     }
 

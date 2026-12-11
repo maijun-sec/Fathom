@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=195
-as-expected=159
-known-gaps=29
+cases=213
+as-expected=170
+known-gaps=36
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -37,6 +37,8 @@ case=c121-complex-heap-buffer-report AS_EXPECTED 2
 case=c121-complex-nested-array-report AS_EXPECTED 1
 case=c121-complex-struct-member-report AS_EXPECTED 2
 case=c121-constant-index-report AS_EXPECTED 1
+case=c121-layer-return-buffer-copy-report AS_EXPECTED 1
+case=c121-layer-return-buffer-oob-report KNOWN_GAP 0
 case=c121-loop-bound-report AS_EXPECTED 1
 case=c121loop-quiet KNOWN_FALSE_POSITIVE 1
 case=c121loop-report AS_EXPECTED 1
@@ -160,6 +162,22 @@ case=c78-complex-three-frames-report AS_EXPECTED 1
 case=c78-complex-xtu-sink-report AS_EXPECTED 1
 case=c78-complex-xtu-source-report AS_EXPECTED 1
 case=c78-copy-local-report AS_EXPECTED 1
+case=c78-layer-callee-writes-through-param-report AS_EXPECTED 1
+case=c78-layer-funcptr-arg-report KNOWN_GAP 0
+case=c78-layer-funcptr-sink-report AS_EXPECTED 1
+case=c78-layer-helper-return-two-callers-report AS_EXPECTED 1
+case=c78-layer-helper-two-callers-report AS_EXPECTED 1
+case=c78-layer-pointer-to-pointer-callee-report KNOWN_GAP 0
+case=c78-layer-pointer-to-pointer-report KNOWN_GAP 0
+case=c78-layer-recursion-report AS_EXPECTED 1
+case=c78-layer-return-loop-report AS_EXPECTED 1
+case=c78-layer-return-sprintf-report AS_EXPECTED 1
+case=c78-layer-sprintf-literal-format-quiet AS_EXPECTED 0
+case=c78-layer-sprintf-literal-format-report AS_EXPECTED 1
+case=c78-layer-struct-member-callee-report KNOWN_GAP 0
+case=c78-layer-struct-member-report KNOWN_GAP 0
+case=c78-layer-struct-returned-report KNOWN_GAP 0
+case=c78-layer-three-files-report AS_EXPECTED 1
 case=c78-quiet AS_EXPECTED 0
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
