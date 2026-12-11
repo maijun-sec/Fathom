@@ -455,7 +455,11 @@ MISRA_TO_SEMANTIC = {
     "28.6.2": "predicated-count",
     "28.6.3": "moved-from-state",  # pure AST
     "28.6.4": "predicated-foreach",
-    "30.0.1": "cstdio-mixed",
+    # 30.0.1 is the clause about the C input/output functions, and it is
+    # implemented by the rule that reports those functions. The rule that
+    # reports a translation unit that mixes the two interfaces does not
+    # decide the clause: the mixing is a property of the whole file.
+    "30.0.1": "stdio-used",
     "30.0.2": "fstream-positioning",  # pure AST
 }
 

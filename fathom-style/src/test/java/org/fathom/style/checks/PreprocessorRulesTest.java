@@ -899,45 +899,48 @@ class PreprocessorRulesTest {
     }
 
     @Test
-    void elseAfterElse_flagsASecondElse() {
+    void elseAfterElse_flagsAnElseOfAGroupOpenedInAnotherFile() {
+        // The file holds the branch but not the #if that opens its group.
         assertEquals(1, count(new ElseAfterElseChecker(),
-                "#ifdef FEATURE\nint x = 1;\n#else\nint y = 2;\n#else\nint z = 3;\n#endif\n"));
+                "#else\nint y = 2;\n"));
     }
 
     @Test
-    void elseAfterElse_silentOnOneElse() {
+    void elseAfterElse_flagsAnElifOfAGroupOpenedInAnotherFile() {
+        // The same, with a branch that tests a condition.
+        assertEquals(1, count(new ElseAfterElseChecker(),
+                "#elif FEATURE\nint y = 2;\n"));
+    }
+
+    @Test
+    void elseAfterElse_silentOnAGroupThatIsClosedInTheSameFile() {
         assertEquals(0, count(new ElseAfterElseChecker(),
                 "#ifdef FEATURE\nint x = 1;\n#else\nint y = 2;\n#endif\n"));
+    }
+
+    @Test
+    void elseAfterElse_silentOnAGroupWithAnElifAndOneElse() {
+        // The group is opened and closed in this file.
+        assertEquals(0, count(new ElseAfterElseChecker(),
+                "#ifdef A\nint x = 1;\n#elif B\nint y = 2;\n#else\nint z = 3;\n#endif\n"));
     }
 
     @Test
     void elseAfterElse_matchesMisraExample() throws IOException {
         String src = example("19.1.2");
         List<Finding> findings = run(new ElseAfterElseChecker(), src);
-        // The file holds one conditional group with a single #else: the
-        // rule has nothing to report on it.
+        // Every directive of the group of the file sits in the file that
+        // opens it. The non-compliant scenario the file describes - an
+        // #endif in another file - is not in this file, so the rule has
+        // nothing to report.
         assertEquals(0, findings.size(),
-                "the file holds one group with a single #else ("
+                "the file holds one group that is in one file ("
                         + markerCount(src) + " \"Non-compliant\" markers, one of "
                         + "which is the section header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── commented-out code ───────────────────────
-
-    @Test
-    void elseAfterElse_flagsASecondElseInAnIfndefGroup() {
-        // The same two branches in a group opened by an #ifndef.
-        assertEquals(1, count(new ElseAfterElseChecker(),
-                "#ifndef A\nint x = 1;\n#else\nint y = 2;\n#else\nint z = 3;\n#endif\n"));
-    }
-
-    @Test
-    void elseAfterElse_silentOnAGroupWithAnElifAndOneElse() {
-        // A group with an #elif branch and a single #else.
-        assertEquals(0, count(new ElseAfterElseChecker(),
-                "#ifdef A\nint x = 1;\n#elif B\nint y = 2;\n#else\nint z = 3;\n#endif\n"));
-    }
 
     @Test
     void commentedOutCode_flagsACommentThatHoldsCode() {

@@ -157,37 +157,56 @@ class DeclarationRulesTest {
     }
 
     @Test
-    @DisplayName("extern-c-in-implementation reports a linkage block in an implementation file")
+    @DisplayName("extern-c-in-implementation reports a function with external linkage in an implementation file")
     void externCInImplementation_flags() {
+        // A function in the global namespace has external linkage, so the
+        // header the callers include is where it belongs.
         assertEquals(1, countIn(new ExternCInImplementationChecker(), """
-                extern "C" {
-                    void entry_point(void);
-                }
+                int32_t external_helper() { return 1; }
                 """, "impl.cpp"));
     }
 
     @Test
     @DisplayName("extern-c-in-implementation keeps quiet in a header")
     void externCInImplementation_silent() {
+        // The same function in a header is where the clause wants it.
         assertEquals(0, countIn(new ExternCInImplementationChecker(), """
-                extern "C" {
-                    void entry_point(void);
-                }
+                int32_t external_helper() { return 1; }
                 """, "api.hpp"));
+    }
+
+    @Test
+    @DisplayName("extern-c-in-implementation reports an object with external linkage in an implementation file")
+    void externCInImplementation_flagsAnObject() {
+        // The same weakness in another shape: an object instead of a
+        // function.
+        assertEquals(1, countIn(new ExternCInImplementationChecker(), """
+                int32_t shared_counter = 0;
+                """, "impl.cpp"));
+    }
+
+    @Test
+    @DisplayName("extern-c-in-implementation keeps quiet for a function in a named namespace")
+    void externCInImplementation_silentInANamedNamespace() {
+        // The name of the namespace is part of the name of the function,
+        // so the function is not reached through the global namespace.
+        assertEquals(0, countIn(new ExternCInImplementationChecker(), """
+                namespace internal { int32_t helper() { return 2; } }
+                """, "impl.cpp"));
     }
 
     // ───────────────────────── nested-class ─────────────────────────
 
     @Test
-    @DisplayName("extern-c-in-implementation reports a linkage block in a C++ source file")
-    void externCInImplementation_flagsInASourceFile() {
-        // The same block in a file with another implementation extension
-        // is outside a header just the same.
+    @DisplayName("extern-c-in-implementation reports a linkage block in an implementation file")
+    void externCInImplementation_flagsALinkageBlock() {
+        // The linkage of the entities the block holds is fixed without any
+        // header saying so.
         assertEquals(1, countIn(new ExternCInImplementationChecker(), """
                 extern "C" {
                     void entry_point(void);
                 }
-                """, "service.cc"));
+                """, "impl.cpp"));
     }
 
     @Test
@@ -389,30 +408,43 @@ class DeclarationRulesTest {
     }
 
     @Test
-    @DisplayName("static-at-namespace-scope reports a static namespace scope variable")
+    @DisplayName("static-at-namespace-scope reports a function in a named namespace")
     void staticAtNamespaceScope_flags() {
+        // A named namespace does not give the function internal linkage,
+        // and the declaration does not say that it should have it.
         assertEquals(1, count(new StaticAtNamespaceScopeChecker(), """
-                static int helper;
+                namespace app { int32_t exposed() { return 2; } }
                 """));
     }
 
     @Test
-    @DisplayName("static-at-namespace-scope keeps quiet for a static local")
+    @DisplayName("static-at-namespace-scope keeps quiet for a static declaration")
     void staticAtNamespaceScope_silent() {
+        // The static says that the entity belongs to this file alone.
         assertEquals(0, count(new StaticAtNamespaceScopeChecker(), """
-                void f() { static int counter = 0; (void)counter; }
+                static int helper;
                 """));
     }
 
     // ───────────────────────── using-declaration-in-header ─────────────────────────
 
     @Test
-    @DisplayName("static-at-namespace-scope reports a static declaration inside a namespace")
-    void staticAtNamespaceScope_flagsInsideANamespace() {
-        // A named namespace is still namespace scope, so the file-scope
-        // static is reported there as well.
+    @DisplayName("static-at-namespace-scope reports an object at namespace scope")
+    void staticAtNamespaceScope_flagsAnObject() {
+        // The same weakness in another shape: an object instead of a
+        // function.
         assertEquals(1, count(new StaticAtNamespaceScopeChecker(), """
-                namespace lib { static int helper; }
+                int32_t shared_counter = 0;
+                """));
+    }
+
+    @Test
+    @DisplayName("static-at-namespace-scope keeps quiet for an entity in an unnamed namespace")
+    void staticAtNamespaceScope_silentInAnUnnamedNamespace() {
+        // An unnamed namespace gives the entity internal linkage, and the
+        // declaration says so.
+        assertEquals(0, count(new StaticAtNamespaceScopeChecker(), """
+                namespace { int32_t hidden() { return 1; } }
                 """));
     }
 
@@ -574,10 +606,12 @@ class DeclarationRulesTest {
     }
 
     @Test
-    @DisplayName("bitfield-inappropriate-type reports a bit-field of a non-integer type")
+    @DisplayName("bitfield-inappropriate-type reports a signed bit-field")
     void bitfieldInappropriateType_flags() {
+        // A signed bit-field can hold a value that the bits it was given
+        // cannot represent.
         assertEquals(1, count(new BitfieldInappropriateTypeChecker(), """
-                struct Odd { float ratio : 4; };
+                struct Bad { signed int flag : 1; };
                 """));
     }
 
@@ -592,10 +626,21 @@ class DeclarationRulesTest {
     }
 
     @Test
-    @DisplayName("bitfield-inappropriate-type keeps quiet for integer bit-fields")
+    @DisplayName("bitfield-inappropriate-type keeps quiet for an unsigned bit-field")
     void bitfieldInappropriateType_silent() {
+        // An unsigned bit-field holds only the values its bits can carry.
         assertEquals(0, count(new BitfieldInappropriateTypeChecker(), """
-                struct Flags { int count : 4; unsigned ready : 1; };
+                struct Flags { unsigned ready : 1; };
+                """));
+    }
+
+    @Test
+    @DisplayName("bitfield-inappropriate-type reports a signed bit-field of a union")
+    void bitfieldInappropriateType_flagsAUnionMember() {
+        // The same weakness in another shape: a member of a union, and a
+        // signed type that is not spelled out as signed.
+        assertEquals(1, count(new BitfieldInappropriateTypeChecker(), """
+                union Flags { long count : 8; };
                 """));
     }
 
@@ -604,6 +649,7 @@ class DeclarationRulesTest {
     @Test
     @DisplayName("bitfield-inappropriate-type reports a bit-field of a floating point type")
     void bitfieldInappropriateType_flagsAFloatingPointField() {
+        // A floating point bit-field has no layout at all.
         assertEquals(1, count(new BitfieldInappropriateTypeChecker(), """
                 struct Odd { double ratio : 4; };
                 """));
@@ -734,60 +780,53 @@ class DeclarationRulesTest {
     }
 
     @Test
-    @DisplayName("declaration-after-statement reports a declaration after a statement")
+    @DisplayName("declaration-after-statement reports a declaration that reads like a call")
     void declarationAfterStatement_flags() {
+        // The line ends in "f();", which is the shape of a call to f.
         assertEquals(1, count(new DeclarationAfterStatementChecker(), """
-                void f() {
-                    int first = 1;
-                    first = first + 1;
-                    int second = 2;
-                    (void)second;
-                }
+                extern int32_t f();
                 """));
     }
 
     @Test
-    @DisplayName("declaration-after-statement keeps quiet when the declarations come first")
+    @DisplayName("declaration-after-statement keeps quiet for a declaration with parameters")
     void declarationAfterStatement_silent() {
+        // "f(int)" cannot be read as a call, because the argument list of a
+        // call holds expressions and not types.
         assertEquals(0, count(new DeclarationAfterStatementChecker(), """
-                void f() {
-                    int first = 1;
-                    int second = 2;
-                    (void)first;
-                    (void)second;
-                }
+                void f(int);
                 """));
     }
 
     // ───────────────────────── local-var-hiding ─────────────────────────
 
     @Test
-    @DisplayName("declaration-after-statement reports a declaration after a nested statement")
+    @DisplayName("declaration-after-statement reports a call-shaped declaration in a block")
     void declarationAfterStatement_flagsAfterANestedStatement() {
+        // The same weakness in another shape: the declaration sits in a
+        // block, where a statement could stand beside it.
         assertEquals(1, count(new DeclarationAfterStatementChecker(), """
-                void f() {
-                    if (ready) {
-                        step();
-                    }
-                    int value = 0;
-                    (void)value;
-                }
+                void g() { extern int32_t f(); }
                 """));
     }
 
     @Test
-    @DisplayName("declaration-after-statement keeps quiet when the declaration sits in its own block")
+    @DisplayName("declaration-after-statement keeps quiet for a call in an initializer")
     void declarationAfterStatement_silentWhenTheDeclarationIsInItsOwnBlock() {
-        // The declaration opens the block it is in, so it follows no
-        // statement of that block.
+        // The call is the initializer of a named variable, so the line
+        // reads as a declaration.
         assertEquals(0, count(new DeclarationAfterStatementChecker(), """
-                void f() {
-                    int first = 1;
-                    if (first) {
-                        int second = 2;
-                        (void)second;
-                    }
-                }
+                void g() { int32_t y = f(); (void)y; }
+                """));
+    }
+
+    @Test
+    @DisplayName("declaration-after-statement keeps quiet for a member declaration")
+    void declarationAfterStatement_silentOnAMemberDeclaration() {
+        // A class body holds member declarations and no statements, so a
+        // member declaration is never read as a statement.
+        assertEquals(0, count(new DeclarationAfterStatementChecker(), """
+                class Widget { public: void reset(); };
                 """));
     }
 
@@ -1363,10 +1402,10 @@ class DeclarationRulesTest {
     }
 
     @Test
-    @DisplayName("pointer-nesting-depth reports three levels of indirection")
+    @DisplayName("pointer-nesting-depth reports a declaration with three levels of indirection")
     void pointerNestingDepth_flags() {
         assertEquals(1, count(new PointerNestingDepthChecker(), """
-                void f() { (void)(int ***)0; }
+                int32_t*** bad;
                 """));
     }
 
@@ -1374,25 +1413,46 @@ class DeclarationRulesTest {
     @DisplayName("pointer-nesting-depth keeps quiet for two levels of indirection")
     void pointerNestingDepth_silent() {
         assertEquals(0, count(new PointerNestingDepthChecker(), """
-                void f() { (void)(int **)0; }
+                int32_t** ok_two;
+                """));
+    }
+
+    @Test
+    @DisplayName("pointer-nesting-depth reports a declaration with four levels of indirection")
+    void pointerNestingDepth_flagsFourLevels() {
+        assertEquals(1, count(new PointerNestingDepthChecker(), """
+                int32_t**** worse;
+                """));
+    }
+
+    @Test
+    @DisplayName("pointer-nesting-depth keeps quiet for a function that returns a pointer")
+    void pointerNestingDepth_silentOnASingleLevel() {
+        // A function is not an object, so the pointers of its declarator
+        // belong to its return type.
+        assertEquals(0, count(new PointerNestingDepthChecker(), """
+                int32_t*** build();
+                """));
+    }
+
+    @Test
+    @DisplayName("pointer-nesting-depth reports a local declaration with three levels of indirection")
+    void pointerNestingDepth_flagsALocalDeclaration() {
+        // The same weakness in another shape: the declaration sits in a
+        // block.
+        assertEquals(1, count(new PointerNestingDepthChecker(), """
+                void f() { int32_t*** deep = 0; (void)deep; }
                 """));
     }
 
     // ───────────────────────── sizeof-pointer-type ─────────────────────────
 
     @Test
-    @DisplayName("pointer-nesting-depth reports four levels of indirection")
-    void pointerNestingDepth_flagsFourLevels() {
-        assertEquals(1, count(new PointerNestingDepthChecker(), """
-                void f() { (void)(int ****)0; }
-                """));
-    }
-
-    @Test
-    @DisplayName("pointer-nesting-depth keeps quiet for a single level of indirection")
-    void pointerNestingDepth_silentOnASingleLevel() {
+    @DisplayName("pointer-nesting-depth keeps quiet for a typedef")
+    void pointerNestingDepth_silentOnATypedef() {
+        // A typedef introduces a type name and not an object.
         assertEquals(0, count(new PointerNestingDepthChecker(), """
-                void f() { (void)(int *)0; }
+                typedef int32_t*** Deep;
                 """));
     }
 

@@ -25,6 +25,7 @@ import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IBasicType;
+import org.eclipse.cdt.core.dom.ast.IEnumeration;
 import org.eclipse.cdt.core.dom.ast.IType;
 import org.eclipse.cdt.core.dom.ast.ITypedef;
 
@@ -46,6 +47,10 @@ import org.fathom.style.ast.StyleContext;
  *       exact value for large magnitudes;</li>
  *   <li>a value cast to a character type, which keeps only the low bits.</li>
  * </ul>
+ *
+ * <p>The character types are the plain {@code char}, the wide character
+ * types and the fixed width character types; a value cast to any of them
+ * keeps only the low bits it fits in.</p>
  */
 public final class CastToInappropriateTypeChecker extends AbstractStyleCheck {
 
@@ -86,32 +91,66 @@ public final class CastToInappropriateTypeChecker extends AbstractStyleCheck {
     }
 
     private static boolean isFloating(IType type) {
-        IType resolved = resolve(type);
-        if (!(resolved instanceof IBasicType basic)) return false;
-        IBasicType.Kind kind = basic.getKind();
-        return kind == IBasicType.Kind.eFloat
-                || kind == IBasicType.Kind.eDouble
-                || kind == IBasicType.Kind.eFloat128;
+        IBasicType basic = basicOf(type);
+        return basic != null && isFloatingKind(basic.getKind());
     }
 
+    /**
+     * Whether the type holds an integer value.
+     *
+     * <p>The kind of a basic type does not carry the width or the signedness:
+     * an {@code int}, a {@code short}, a {@code long} and an
+     * {@code unsigned long} all share one kind. The basic type carries the
+     * width and the signedness in its own properties, so a type is judged
+     * by the value it holds and not by the name of its kind: an integer type
+     * of any width and any signedness holds an integer value, a character
+     * type holds one as well, and an enumerated type holds the value of the
+     * integer type it is built on.</p>
+     */
     private static boolean isIntegral(IType type) {
         IType resolved = resolve(type);
-        if (!(resolved instanceof IBasicType basic)) return false;
+        if (resolved instanceof IEnumeration) return true;
+        IBasicType basic = basicOf(resolved);
+        if (basic == null) return false;
         IBasicType.Kind kind = basic.getKind();
-        return kind == IBasicType.Kind.eInt
-                || kind == IBasicType.Kind.eInt128
-                || kind == IBasicType.Kind.eChar
-                || kind == IBasicType.Kind.eChar8
-                || kind == IBasicType.Kind.eWChar
-                || kind == IBasicType.Kind.eChar16
-                || kind == IBasicType.Kind.eChar32;
+        if (kind == IBasicType.Kind.eBoolean
+                || kind == IBasicType.Kind.eVoid
+                || kind == IBasicType.Kind.eNullPtr
+                || kind == IBasicType.Kind.eUnspecified) {
+            return false;
+        }
+        return !isFloatingKind(kind);
     }
 
+    /** Whether the type is a character type. */
     private static boolean isCharacter(IType type) {
+        IBasicType basic = basicOf(type);
+        return basic != null && isCharacterKind(basic.getKind());
+    }
+
+    /** The kinds that name a floating point type. */
+    private static boolean isFloatingKind(IBasicType.Kind kind) {
+        return kind == IBasicType.Kind.eFloat
+                || kind == IBasicType.Kind.eDouble
+                || kind == IBasicType.Kind.eFloat128
+                || kind == IBasicType.Kind.eDecimal32
+                || kind == IBasicType.Kind.eDecimal64
+                || kind == IBasicType.Kind.eDecimal128;
+    }
+
+    /** The kinds that name a character type. */
+    private static boolean isCharacterKind(IBasicType.Kind kind) {
+        return kind == IBasicType.Kind.eChar
+                || kind == IBasicType.Kind.eChar8
+                || kind == IBasicType.Kind.eChar16
+                || kind == IBasicType.Kind.eChar32
+                || kind == IBasicType.Kind.eWChar;
+    }
+
+    /** The basic type behind a type, with the typedefs stripped off. */
+    private static IBasicType basicOf(IType type) {
         IType resolved = resolve(type);
-        if (!(resolved instanceof IBasicType basic)) return false;
-        IBasicType.Kind kind = basic.getKind();
-        return kind == IBasicType.Kind.eChar || kind == IBasicType.Kind.eChar8;
+        return resolved instanceof IBasicType basic ? basic : null;
     }
 
     /** Strip typedefs so the underlying type can be classified. */

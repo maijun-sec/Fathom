@@ -21,7 +21,14 @@
  */
 package org.fathom.style.checks;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.cdt.core.dom.ast.ASTVisitor;
 import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
+import org.eclipse.cdt.core.dom.ast.IASTDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTEqualsInitializer;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
@@ -33,6 +40,8 @@ import org.eclipse.cdt.core.dom.ast.IASTLiteralExpression;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IArrayType;
 import org.eclipse.cdt.core.dom.ast.IBinding;
 import org.eclipse.cdt.core.dom.ast.IFunction;
@@ -56,12 +65,57 @@ import org.fathom.style.ast.StyleContext;
  * converted silently. The rule reports the conversion when the value is
  * neither a pointer nor a null pointer constant, because only those two
  * cases have a meaning the programmer wrote down.</p>
+ *
+ * <h2>Scope</h2>
+ *
+ * <p>An argument is judged against the parameter type of the function it is
+ * passed to. The parser resolves a call only when its arguments fit the
+ * declaration, so the call that carries the weakness - the argument that
+ * does not fit - is the one the parser cannot resolve. For those calls the
+ * declaration of the function in this translation unit is looked up by name
+ * and the parameter type is taken from it.</p>
+ *
+ * <p>Only the functions declared in this translation unit are known that way.
+ * A call to a function of an included header, or to a function that is not
+ * declared at all, has no parameter type to judge the argument against, so
+ * the rule stays silent for it.</p>
  */
 public final class ImplicitPointerConversionChecker extends AbstractStyleCheck {
+
+    /** The parameter types of the functions declared in the unit, by name. */
+    private Map<String, List<IType[]>> declaredParameters = Map.of();
 
     public ImplicitPointerConversionChecker() {
         super("implicit-pointer", "implicit pointer conversion",
                 REQUIRED, IASTExpression.class);
+    }
+
+    @Override
+    public void init(StyleContext ctx) {
+        Map<String, List<IType[]>> map = new LinkedHashMap<>();
+        ctx.unit().accept(new ASTVisitor() {
+            {
+                shouldVisitDeclarations = true;
+            }
+            @Override
+            public int visit(IASTDeclaration decl) {
+                if (decl instanceof IASTSimpleDeclaration simple) {
+                    for (IASTDeclarator declarator : simple.getDeclarators()) {
+                        if (!(declarator instanceof IASTStandardFunctionDeclarator)) continue;
+                        record(map, declarator);
+                    }
+                } else if (decl instanceof IASTFunctionDefinition definition) {
+                    record(map, definition.getDeclarator());
+                }
+                return super.visit(decl);
+            }
+        });
+        declaredParameters = map;
+    }
+
+    @Override
+    public void finish(StyleContext ctx) {
+        declaredParameters = Map.of();
     }
 
     @Override
@@ -81,7 +135,7 @@ public final class ImplicitPointerConversionChecker extends AbstractStyleCheck {
 
     // ─────────────────────── context resolution ───────────────────────
 
-    private static IType expectedType(IASTExpression expr) {
+    private IType expectedType(IASTExpression expr) {
         IASTNode parent = expr.getParent();
         if (parent instanceof IASTEqualsInitializer init) {
             return declaredType(init);
@@ -144,15 +198,19 @@ public final class ImplicitPointerConversionChecker extends AbstractStyleCheck {
         return -1;
     }
 
-    private static IType parameterType(IASTFunctionCallExpression call, int index) {
+    private IType parameterType(IASTFunctionCallExpression call, int index) {
         IFunctionType functionType = calleeType(call);
-        if (functionType == null) return null;
-        IType[] params = functionType.getParameterTypes();
-        if (params == null || index < 0 || index >= params.length) return null;
-        return params[index];
+        if (functionType != null) {
+            IType[] params = functionType.getParameterTypes();
+            if (params == null || index < 0 || index >= params.length) return null;
+            return params[index];
+        }
+        IType[] declared = declaredParameterTypes(call);
+        if (declared == null || index < 0 || index >= declared.length) return null;
+        return declared[index];
     }
 
-    private static IFunctionType calleeType(IASTFunctionCallExpression call) {
+    private IFunctionType calleeType(IASTFunctionCallExpression call) {
         if (call instanceof ICPPASTFunctionCallExpression cpp) {
             ICPPFunction overload = cpp.getOverload();
             if (overload != null) {
@@ -174,6 +232,57 @@ public final class ImplicitPointerConversionChecker extends AbstractStyleCheck {
             }
         }
         return null;
+    }
+
+    /**
+     * The parameter types of the function the call names, taken from the
+     * declaration of that function in this translation unit.
+     *
+     * <p>The parser cannot resolve a call whose argument does not fit the
+     * declaration, so the declaration is looked up by name for those
+     * calls. A function that is not declared in this translation unit is
+     * not known, and there is nothing to judge the argument against.</p>
+     */
+    private IType[] declaredParameterTypes(IASTFunctionCallExpression call) {
+        IASTExpression callee = call.getFunctionNameExpression();
+        if (!(callee instanceof IASTIdExpression id)) return null;
+        IASTName name = id.getName();
+        if (name == null || name.isQualified()) return null;
+        String raw = name.getRawSignature();
+        if (raw == null || raw.isEmpty()) return null;
+        List<IType[]> candidates = declaredParameters.get(raw);
+        if (candidates == null || candidates.isEmpty()) return null;
+        IASTInitializerClause[] args = call.getArguments();
+        int given = args == null ? 0 : args.length;
+        for (IType[] params : candidates) {
+            if (params.length == given) return params;
+        }
+        return candidates.get(0);
+    }
+
+    /** The parameter types of the function the declarator declares. */
+    private static void record(Map<String, List<IType[]>> map, IASTDeclarator declarator) {
+        if (declarator == null || declarator.getName() == null) return;
+        String raw = declarator.getName().getRawSignature();
+        if (raw == null || raw.isEmpty()) return;
+        IType[] params = parameterTypesOf(declarator.getName());
+        if (params == null) return;
+        map.computeIfAbsent(raw, k -> new ArrayList<>()).add(params);
+    }
+
+    /** The parameter types of the function a name declares. */
+    private static IType[] parameterTypesOf(IASTName name) {
+        IBinding binding;
+        try {
+            binding = name.resolveBinding();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        if (!(binding instanceof IFunction function)) return null;
+        IType type = function.getType();
+        if (!(type instanceof IFunctionType functionType)) return null;
+        IType[] params = functionType.getParameterTypes();
+        return params == null ? new IType[0] : params;
     }
 
     // ─────────────────────── type helpers ───────────────────────

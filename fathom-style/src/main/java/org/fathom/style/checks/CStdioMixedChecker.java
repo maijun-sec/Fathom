@@ -21,9 +21,12 @@
  */
 package org.fathom.style.checks;
 
+import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.cdt.core.dom.ast.IASTElaboratedTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
+import org.eclipse.cdt.core.dom.ast.IASTNamedTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIncludeStatement;
 
@@ -33,25 +36,47 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "cstdio-mixed".
  *
- * <p>Detects: a translation unit that includes the C header {@code
- * <stdio.h>} and uses one of the standard C++ stream objects - {@code
- * std::cin}, {@code std::cout}, {@code std::cerr} or {@code std::clog}.</p>
+ * <p>Detects: a translation unit that brings in the C input/output interface
+ * - the header {@code <stdio.h>} or {@code <cstdio>} - and uses the C++
+ * stream interface as well: a stream header, one of the standard stream
+ * objects or a standard stream type.</p>
  *
  * <p>Covered by MISRA C++:2023 rule 30.0.1 (Required): the C input/output
- * facilities and the C++ streams are two different interfaces to the same
- * devices, and a program that uses both has two sets of buffering and two
- * sets of error reporting.</p>
+ * functions shall not be used. The two interfaces reach the same devices
+ * through different paths, and a program that holds both has two sets of
+ * buffering and two sets of error reporting. This rule reports the
+ * translation unit that holds both interfaces; the calls themselves belong
+ * to the rule that reports the C input/output routines.</p>
  *
- * <p>The finding is reported on the include directive.</p>
+ * <p>The predicate is the pair of interfaces in one translation unit: the C
+ * header has to be there and the C++ streams have to be used.</p>
+ *
+ * <p>The finding is reported on the include directive that brings the C
+ * interface in.</p>
  */
 public final class CStdioMixedChecker extends AbstractStyleCheck {
 
-    /** The standard C++ stream objects the rule looks for. */
-    private static final Set<String> CPP_STREAMS = Set.of(
-            "std::cin", "std::cout", "std::cerr", "std::clog");
+    /** The headers that bring in the C input/output interface. */
+    private static final Set<String> C_IO_HEADERS = Set.of("stdio.h", "cstdio");
 
-    /** The C header include the rule reports, {@code null} when there is none. */
-    private IASTPreprocessorIncludeStatement stdioInclude;
+    /** The headers that bring in the C++ stream interface. */
+    private static final Set<String> CPP_STREAM_HEADERS = Set.of(
+            "iostream", "fstream", "sstream", "iomanip", "ios", "istream",
+            "ostream", "streambuf", "iosfwd");
+
+    /** The standard C++ stream objects. */
+    private static final Set<String> CPP_STREAM_OBJECTS = Set.of(
+            "std::cin", "std::cout", "std::cerr", "std::clog",
+            "std::wcin", "std::wcout", "std::wcerr", "std::wclog");
+
+    /** The standard C++ stream types. */
+    private static final Set<String> CPP_STREAM_TYPES = Set.of(
+            "std::istream", "std::ostream", "std::iostream",
+            "std::ifstream", "std::ofstream", "std::fstream",
+            "std::stringstream", "std::istringstream", "std::ostringstream");
+
+    /** The include that brings the C interface in, {@code null} when there is none. */
+    private IASTPreprocessorIncludeStatement cIoInclude;
 
     public CStdioMixedChecker() {
         super("cstdio-mixed", "C input/output mixed with C++ streams in the same file",
@@ -60,25 +85,53 @@ public final class CStdioMixedChecker extends AbstractStyleCheck {
 
     @Override
     public void init(StyleContext ctx) {
-        stdioInclude = null;
-        boolean usesStream = false;
-        for (IASTIdExpression id : LibraryRuleSupport.collect(ctx.unit(), IASTIdExpression.class)) {
-            if (CPP_STREAMS.contains(LibraryRuleSupport.rawName(id.getName()))) {
-                usesStream = true;
-                break;
-            }
+        cIoInclude = null;
+        Map<String, IASTPreprocessorIncludeStatement> headers =
+                LibraryRuleSupport.includedHeaders(ctx.unit());
+        for (Map.Entry<String, IASTPreprocessorIncludeStatement> entry
+                : headers.entrySet()) {
+            if (!C_IO_HEADERS.contains(entry.getKey())) continue;
+            cIoInclude = entry.getValue();
+            break;
         }
-        if (!usesStream) return;
-        IASTPreprocessorIncludeStatement include =
-                LibraryRuleSupport.includedHeaders(ctx.unit()).get("stdio.h");
-        if (include != null) stdioInclude = include;
+        if (cIoInclude == null) return;
+        if (!usesCppStreams(ctx, headers)) cIoInclude = null;
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (!(node instanceof IASTPreprocessorIncludeStatement inc)) return;
-        if (inc != stdioInclude) return;
-        flag(ctx, inc, "C input/output header mixed with the C++ streams in "
-                + "the same translation unit");
+        if (inc != cIoInclude) return;
+        flag(ctx, inc, "the C input/output interface and the C++ streams in "
+                + "the same translation unit: the two buffer and report "
+                + "errors differently");
+    }
+
+    /** True when the translation unit uses the C++ stream interface. */
+    private static boolean usesCppStreams(
+            StyleContext ctx,
+            Map<String, IASTPreprocessorIncludeStatement> headers) {
+        for (String header : headers.keySet()) {
+            if (CPP_STREAM_HEADERS.contains(header)) return true;
+        }
+        for (IASTIdExpression id
+                : LibraryRuleSupport.collect(ctx.unit(), IASTIdExpression.class)) {
+            if (CPP_STREAM_OBJECTS.contains(LibraryRuleSupport.rawName(id.getName()))) {
+                return true;
+            }
+        }
+        for (IASTNamedTypeSpecifier type
+                : LibraryRuleSupport.collect(ctx.unit(), IASTNamedTypeSpecifier.class)) {
+            if (CPP_STREAM_TYPES.contains(LibraryRuleSupport.declSpecName(type))) {
+                return true;
+            }
+        }
+        for (IASTElaboratedTypeSpecifier type
+                : LibraryRuleSupport.collect(ctx.unit(), IASTElaboratedTypeSpecifier.class)) {
+            if (CPP_STREAM_TYPES.contains(LibraryRuleSupport.declSpecName(type))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

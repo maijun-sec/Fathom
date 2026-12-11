@@ -21,14 +21,12 @@
  */
 package org.fathom.style.checks;
 
-import java.util.regex.Pattern;
-
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
-import org.eclipse.cdt.core.dom.ast.IASTTypeId;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTFunctionDeclarator;
 
 import org.fathom.style.AbstractStyleCheck;
@@ -37,78 +35,96 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "exception-spec".
  *
- * <p>Detects: a function that carries a dynamic exception specification
- * ({@code throw(int, char)}).</p>
+ * <p>Detects: a swap function that cannot throw and is not declared
+ * {@code noexcept}.</p>
  *
- * <p>The dynamic exception specification was removed from the language: it
- * promised a set of exceptions that a function may throw, a promise no
- * compiler checks. Code that still uses it reads as if it were a contract
- * that nothing enforces.</p>
+ * <p>The swap idiom is how a class exchanges its state with another
+ * object of the same type, and the standard library depends on it: the
+ * container operations swap through the member function of the element
+ * type, and they are only exception safe when that function cannot
+ * throw. A swap that cannot throw says so with {@code noexcept}, and the
+ * compiler can then rely on it.</p>
  *
  * <h2>Predicate</h2>
  * <p>The rule is dispatched on the function definition and on the function
- * declarator, because the specification is often only declared. It fires
- * when the function declarator carries at least one exception specification
- * type id, or when the declarator's printed form contains a {@code throw(}
- * clause - the latter covers the empty form {@code throw()}, which the type
- * id list does not record. A {@code noexcept} specification is not a dynamic
- * exception specification and is not reported.</p>
+ * declarator, because the function is often only declared. It fires when
+ * the function is named {@code swap}, its declarator carries no
+ * {@code noexcept} specification, and its body holds no throw expression.
+ * A swap that throws cannot be marked {@code noexcept} - that would turn
+ * the exception into a call to {@code terminate} - so it is not this
+ * rule's business.</p>
  */
 public final class ExceptionSpecChecker extends AbstractStyleCheck {
 
-    /**
-     * The printed form of a dynamic exception specification.
-     *
-     * <p>The word has to stand on its own: the name of a function such as
-     * {@code no_throw} ends in the same letters and must not be mistaken for
-     * a specification.</p>
-     */
-    private static final Pattern THROW_CLAUSE = Pattern.compile("(?<![\\w])throw\\s*\\(");
+    /** The name of the swap function of the swap idiom. */
+    private static final String SWAP = "swap";
 
     public ExceptionSpecChecker() {
-        super("exception-spec", "dynamic exception specification",
-                ADVISORY, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
+        super("exception-spec", "swap function that is not noexcept",
+                REQUIRED, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (node instanceof IASTFunctionDefinition fn) {
-            check(fn.getDeclarator(), ctx);
+            check(fn.getDeclarator(), fn, ctx);
             return;
         }
         if (node instanceof IASTFunctionDeclarator decl) {
             // A declarator that belongs to a definition is visited as well;
             // only a declarator that stands on its own is a declaration.
-            if (!(decl.getParent() instanceof IASTSimpleDeclaration)) return;
-            check(decl, ctx);
+            if (!(decl.getParent() instanceof IASTSimpleDeclaration sd)) return;
+            check(decl, sd, ctx);
         }
     }
 
     /** Checks one function declaration. */
-    private void check(IASTFunctionDeclarator decl, StyleContext ctx) {
+    private void check(IASTFunctionDeclarator decl, IASTNode owner, StyleContext ctx) {
         if (decl == null) return;
-        if (declaredTypes(decl) > 0) {
-            flag(ctx, decl, "dynamic exception specification on '" + nameOf(decl) + "'");
-            return;
-        }
-        String raw = decl.getRawSignature();
-        if (raw != null && THROW_CLAUSE.matcher(raw).find()) {
-            flag(ctx, decl, "dynamic exception specification on '" + nameOf(decl) + "'");
-        }
+        if (!SWAP.equals(nameOf(decl))) return;
+        if (isNoexcept(decl)) return;
+        if (throwsItself(owner)) return;
+        flag(ctx, decl, "swap function is not declared noexcept");
     }
 
-    /** The number of exception specification type ids the declarator carries. */
-    private static int declaredTypes(IASTFunctionDeclarator decl) {
-        if (!(decl instanceof ICPPASTFunctionDeclarator cpp)) return 0;
-        IASTTypeId[] types = cpp.getExceptionSpecification();
-        return types == null ? 0 : types.length;
+    /** Whether the declarator carries a noexcept specification. */
+    private static boolean isNoexcept(IASTFunctionDeclarator decl) {
+        if (!(decl instanceof ICPPASTFunctionDeclarator cpp)) return false;
+        if (cpp.getNoexceptExpression() == null) return false;
+        String raw = cpp.getNoexceptExpression().getRawSignature();
+        // "noexcept(false)" is an explicit promise that the function throws.
+        return raw == null || !raw.trim().equals("false");
     }
 
-    /** The printed name of the function. */
+    /** Whether the function body holds a throw expression. */
+    private static boolean throwsItself(IASTNode owner) {
+        if (owner instanceof IASTFunctionDefinition fn) {
+            return containsThrow(fn.getBody());
+        }
+        return false;
+    }
+
+    /** Whether a subtree contains a throw expression. */
+    private static boolean containsThrow(IASTNode node) {
+        if (node == null) return false;
+        if (node instanceof IASTUnaryExpression expr
+                && expr.getOperator() == IASTUnaryExpression.op_throw) {
+            return true;
+        }
+        for (IASTNode kid : node.getChildren()) {
+            if (containsThrow(kid)) return true;
+        }
+        return false;
+    }
+
+    /** The printed name of the function, without the class qualifier. */
     private static String nameOf(IASTFunctionDeclarator decl) {
         IASTName name = decl.getName();
         if (name == null) return "";
         String raw = name.getRawSignature();
-        return raw == null ? "" : raw.trim();
+        if (raw == null) return "";
+        raw = raw.trim();
+        int colon = raw.lastIndexOf("::");
+        return colon < 0 ? raw : raw.substring(colon + 2).trim();
     }
 }

@@ -24,9 +24,12 @@ package org.fathom.style.checks;
 import org.eclipse.cdt.core.dom.ast.IASTCompoundStatement;
 import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
+import org.eclipse.cdt.core.dom.ast.IASTEnumerationSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
+import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNamespaceDefinition;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -34,7 +37,17 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "static-at-namespace-scope".
  *
- * <p>Detects: a {@code static} declaration at namespace scope.</p>
+ * <p>Detects: an entity at namespace scope that specifies neither
+ * {@code static} nor an unnamed namespace.</p>
+ *
+ * <p>An entity at namespace scope is seen by every other translation unit
+ * unless it is given internal linkage, and there are two ways of writing
+ * that down: a {@code static} declaration and an unnamed namespace. The rule
+ * asks for one of the two to be there, so that the reader of the file can
+ * see whether the entity belongs to the program or to the file.</p>
+ *
+ * <p>The global namespace is a namespace scope as well, so an entity at file
+ * scope needs one of the two just the same.</p>
  *
  * <p>A file-scope {@code static} gives the object internal linkage, which
  * hides it from every other translation unit and makes the name a
@@ -42,25 +55,55 @@ import org.fathom.style.ast.StyleContext;
  * replaced in C++ by an unnamed namespace, which states the intent without
  * changing the name lookup rules for overloads.</p>
  *
- * <p>Only namespace-scope declarations are reported: a {@code static} data
- * member is a class member and a {@code static} local is a local object, so
- * neither is in scope here.</p>
+ * <p>Only namespace scope is in scope here: a data member is a class member
+ * and a {@code static} local is a local object, so neither is in scope
+ * here.</p>
  */
 public final class StaticAtNamespaceScopeChecker extends AbstractStyleCheck {
 
     public StaticAtNamespaceScopeChecker() {
-        super("static-at-namespace-scope", "static at namespace scope",
-              REQUIRED, IASTSimpleDeclaration.class);
+        super("static-at-namespace-scope",
+              "namespace scope entity without static or unnamed namespace",
+              REQUIRED, IASTSimpleDeclaration.class, IASTFunctionDefinition.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
+        if (node instanceof IASTFunctionDefinition fn) {
+            if (!atNamespaceScope(node)) return;
+            if (isStatic(fn.getDeclSpecifier())) return;
+            if (inUnnamedNamespace(node)) return;
+            flag(ctx, node, "namespace scope entity specifies neither static "
+                    + "nor an unnamed namespace");
+            return;
+        }
         if (!(node instanceof IASTSimpleDeclaration decl)) return;
-        IASTDeclSpecifier spec = decl.getDeclSpecifier();
-        if (spec == null) return;
-        if (spec.getStorageClass() != IASTDeclSpecifier.sc_static) return;
+        if (!declaresEntity(decl)) return;
         if (!atNamespaceScope(decl)) return;
-        flag(ctx, decl, "static declaration at namespace scope");
+        if (isStatic(decl.getDeclSpecifier())) return;
+        if (inUnnamedNamespace(decl)) return;
+        flag(ctx, decl, "namespace scope entity specifies neither static "
+                + "nor an unnamed namespace");
+    }
+
+    /**
+     * Whether the declaration introduces a function or an object.
+     *
+     * <p>A class, a struct, a union, an enumeration and a typedef introduce
+     * a type, and a type is not an entity with linkage.</p>
+     */
+    private static boolean declaresEntity(IASTSimpleDeclaration decl) {
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec == null) return false;
+        if (spec.getStorageClass() == IASTDeclSpecifier.sc_typedef) return false;
+        if (spec instanceof IASTCompositeTypeSpecifier) return false;
+        if (spec instanceof IASTEnumerationSpecifier) return false;
+        return decl.getDeclarators().length > 0;
+    }
+
+    /** Whether the declaration specifier carries the {@code static} storage class. */
+    private static boolean isStatic(IASTDeclSpecifier spec) {
+        return spec != null && spec.getStorageClass() == IASTDeclSpecifier.sc_static;
     }
 
     /**
@@ -76,5 +119,16 @@ public final class StaticAtNamespaceScopeChecker extends AbstractStyleCheck {
             }
         }
         return true;
+    }
+
+    /** Whether the node sits in a namespace whose name is not written down. */
+    private static boolean inUnnamedNamespace(IASTNode node) {
+        for (IASTNode cur = node.getParent(); cur != null; cur = cur.getParent()) {
+            if (!(cur instanceof ICPPASTNamespaceDefinition ns)) continue;
+            IASTName name = ns.getName();
+            String text = name == null ? "" : name.toString();
+            if (text == null || text.trim().isEmpty()) return true;
+        }
+        return false;
     }
 }

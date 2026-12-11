@@ -24,7 +24,11 @@ package org.fathom.style.checks;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IBasicType;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IQualifierType;
 import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -38,6 +42,12 @@ import org.fathom.style.ast.StyleContext;
  * or a {@code reinterpret_cast} that drops a qualifier takes away a guarantee
  * just as effectively. The operand must be qualified and the target type must
  * not be, otherwise nothing is removed.</p>
+ *
+ * <p>The qualifier is read from the type itself: a qualified type says
+ * whether it is const or volatile, and a pointer says so for the value it
+ * points at as well as for the pointer itself. A type whose name happens to
+ * hold the letters of a qualifier - a class named {@code constant}, say -
+ * carries no qualifier and is not reported.</p>
  */
 public final class CastRemovesConstChecker extends AbstractStyleCheck {
 
@@ -63,14 +73,9 @@ public final class CastRemovesConstChecker extends AbstractStyleCheck {
      * program a mutable copy of anything and is not reported.
      */
     private static boolean isVoid(IType type) {
-        IType resolved = type;
-        for (int i = 0; i < 8 && resolved instanceof org.eclipse.cdt.core.dom.ast.ITypedef typedef; i++) {
-            IType next = typedef.getType();
-            if (next == null) break;
-            resolved = next;
-        }
-        if (!(resolved instanceof org.eclipse.cdt.core.dom.ast.IBasicType basic)) return false;
-        return basic.getKind() == org.eclipse.cdt.core.dom.ast.IBasicType.Kind.eVoid;
+        IType resolved = resolve(type);
+        if (!(resolved instanceof IBasicType basic)) return false;
+        return basic.getKind() == IBasicType.Kind.eVoid;
     }
 
     private static IType operandType(IASTCastExpression cast) {
@@ -91,20 +96,34 @@ public final class CastRemovesConstChecker extends AbstractStyleCheck {
         }
     }
 
-    /** True when the printed type carries a {@code const} or {@code volatile} qualifier. */
+    /**
+     * Whether the type carries a const or a volatile qualifier.
+     *
+     * <p>A pointer carries the qualifier of the value it points at as well
+     * as the qualifier of the pointer itself: casting away the const of a
+     * {@code const char *} takes away the guarantee just as much as casting
+     * away the const of a {@code const int}.</p>
+     */
     private static boolean isQualified(IType type) {
-        String text = printed(type);
-        if (text == null) return false;
-        return text.contains("const") || text.contains("volatile");
+        IType resolved = resolve(type);
+        if (resolved instanceof IQualifierType qualifier) {
+            return qualifier.isConst() || qualifier.isVolatile();
+        }
+        if (resolved instanceof IPointerType pointer) {
+            if (pointer.isConst() || pointer.isVolatile()) return true;
+            return isQualified(pointer.getType());
+        }
+        return false;
     }
 
-    /** The printed form of a type, or {@code null} when it is unknown. */
-    private static String printed(IType type) {
-        if (type == null) return null;
-        try {
-            return type.toString();
-        } catch (RuntimeException ex) {
-            return null;
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
         }
+        return current;
     }
 }

@@ -242,32 +242,52 @@ class FunctionRulesTest {
     }
 
     @Test
-    void arrayParameterSize_flagsArrayParameterWithoutSize() {
-        String src = "void f(int a[]);";
+    void arrayParameterSize_flagsLocalVariableOfArrayType() {
+        String src = """
+                void f() {
+                    int buf[10];
+                    (void)buf[0];
+                }
+                """;
         assertEquals(1, count(new ArrayParameterSizeChecker(), src));
     }
 
     @Test
-    void arrayParameterSize_silentOnArrayParameterWithSize() {
+    void arrayParameterSize_flagsDataMemberOfArrayType() {
+        String src = """
+                struct S {
+                    int member[10];
+                };
+                """;
+        assertEquals(1, count(new ArrayParameterSizeChecker(), src));
+    }
+
+    @Test
+    void arrayParameterSize_silentOnPointerToAnArray() {
+        String src = "int (*pointer)[10];";
+        assertEquals(0, count(new ArrayParameterSizeChecker(), src));
+    }
+
+    @Test
+    void arrayParameterSize_silentOnArrayParameter() {
         String src = "void f(int a[10]);";
         assertEquals(0, count(new ArrayParameterSizeChecker(), src));
     }
 
     @Test
-    void arrayParameterSize_flagsASecondDimensionWithoutASize() {
-        String src = "void f(int a[10][]);";
-        assertEquals(1, count(new ArrayParameterSizeChecker(), src));
+    void arrayParameterSize_silentOnATypedefOfAnArray() {
+        String src = "typedef int arr[10];";
+        assertEquals(0, count(new ArrayParameterSizeChecker(), src));
     }
 
     @Test
     void arrayParameterSize_matchesMisraExample() throws IOException {
         String src = example("11.3.1");
         List<Finding> findings = run(new ArrayParameterSizeChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file declares a local array variable, not an array "
-                        + "parameter, so this rule has nothing to report ("
-                        + markerCount(src) + " \"Non-compliant\" markers, one of "
-                        + "which is the section header) :: " + messages(findings));
+        assertEquals(1, findings.size(),
+                "the file declares one variable of array type (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the section "
+                        + "header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
@@ -758,14 +778,76 @@ class FunctionRulesTest {
     }
 
     @Test
+    void incorrectNumberOfArguments_silentOnAVariadicCallWithEnoughArguments() {
+        String src = """
+                extern void vaf(int n, ...);
+                void caller() { vaf(1, 2, 3); }
+                """;
+        assertEquals(0, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_flagsClassPassedThroughTheEllipsis() {
+        String src = """
+                struct S { int x; };
+                extern void vaf(int n, ...);
+                void f(S s) { vaf(1, s); }
+                """;
+        assertEquals(1, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_flagsClassTemporaryPassedThroughTheEllipsis() {
+        String src = """
+                struct S { int x; };
+                extern void vaf(int n, ...);
+                void f() { vaf(1, S{}); }
+                """;
+        assertEquals(1, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_silentOnBuiltInPassedThroughTheEllipsis() {
+        String src = """
+                extern void vaf(int n, ...);
+                void f(int x, double d) { vaf(2, x, d); }
+                """;
+        assertEquals(0, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_silentOnClassPassedToAFixedParameter() {
+        String src = """
+                struct S { int x; };
+                void takes(S s);
+                void f(S s) { takes(s); }
+                """;
+        assertEquals(0, count(new IncorrectNumberOfArgumentsChecker(), src));
+    }
+
+    @Test
+    void incorrectNumberOfArguments_reportsTheCountAndTheEllipsisArgumentApart() {
+        String src = """
+                struct S { int x; };
+                void takes(int a);
+                extern void vaf(int n, ...);
+                void f(S s) { takes(s, s); vaf(1, s); }
+                """;
+        List<Finding> findings = run(new IncorrectNumberOfArgumentsChecker(), src);
+        assertEquals(2, findings.size(),
+                "the count of the first call and the type of the argument that "
+                        + "goes through the ellipsis of the second one are two "
+                        + "findings of their own :: " + messages(findings));
+    }
+
+    @Test
     void incorrectNumberOfArguments_matchesMisraExample() throws IOException {
         String src = example("8.2.11");
         List<Finding> findings = run(new IncorrectNumberOfArgumentsChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file calls a variadic function, and the number of arguments "
-                        + "of such a call is not constrained by the declaration ("
-                        + markerCount(src) + " \"Non-compliant\" markers, one of "
-                        + "which is the section header) :: " + messages(findings));
+        assertEquals(1, findings.size(),
+                "the file passes a class type through an ellipsis (" + markerCount(src)
+                        + " \"Non-compliant\" markers, one of which is the section "
+                        + "header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
@@ -951,25 +1033,74 @@ class FunctionRulesTest {
     // ─────────────────────── dynamic exception specification ───────────────────────
 
     @Test
-    void dynamicExceptionSpec_flagsThrowSpecification() {
+    void dynamicExceptionSpec_flagsSwapOfAClassTypeWithoutNoexcept() {
         String src = """
-                void f() throw(int);
+                struct S { int v; };
+                void swap(S& a, S& b) { }
                 """;
         assertEquals(1, count(new DynamicExceptionSpecChecker(), src));
     }
 
     @Test
-    void dynamicExceptionSpec_flagsThrowSpecificationOnADefinition() {
+    void dynamicExceptionSpec_flagsMemberSwapOfAClassTypeWithoutNoexcept() {
         String src = """
-                void f() throw(int) { }
+                struct S {
+                    int v;
+                    void swap(S& other) { }
+                };
                 """;
         assertEquals(1, count(new DynamicExceptionSpecChecker(), src));
     }
 
     @Test
-    void dynamicExceptionSpec_silentOnNoexcept() {
+    void dynamicExceptionSpec_flagsHashOfAClassTypeWithoutNoexcept() {
         String src = """
-                void f() noexcept;
+                struct S { int v; };
+                int hash(const S& s) { return s.v; }
+                """;
+        assertEquals(1, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_flagsNoexceptFalseOnASwapOfAClassType() {
+        String src = """
+                struct S { int v; };
+                void swap(S& a, S& b) noexcept(false) { }
+                """;
+        assertEquals(1, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_silentOnASwapThatIsNoexcept() {
+        String src = """
+                struct S { int v; };
+                void swap(S& a, S& b) noexcept { }
+                """;
+        assertEquals(0, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_silentOnASwapThatThrowsItself() {
+        String src = """
+                struct S { int v; };
+                void swap(S& a, S& b) { throw 1; }
+                """;
+        assertEquals(0, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_silentOnASwapOfScalars() {
+        String src = """
+                void swap(int& a, int& b) { }
+                """;
+        assertEquals(0, count(new DynamicExceptionSpecChecker(), src));
+    }
+
+    @Test
+    void dynamicExceptionSpec_silentOnAFunctionOfAnotherName() {
+        String src = """
+                struct S { int v; };
+                void exchange(S& a, S& b) { }
                 """;
         assertEquals(0, count(new DynamicExceptionSpecChecker(), src));
     }
@@ -978,11 +1109,11 @@ class FunctionRulesTest {
     void dynamicExceptionSpec_matchesMisraExample() throws IOException {
         String src = example("18.4.1");
         List<Finding> findings = run(new DynamicExceptionSpecChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file holds a function that is not marked noexcept, not a "
-                        + "dynamic exception specification (" + markerCount(src)
-                        + " \"Non-compliant\" markers, one of which is the section "
-                        + "header) :: " + messages(findings));
+        assertEquals(1, findings.size(),
+                "the file holds one exception-unfriendly function that is not "
+                        + "declared noexcept (" + markerCount(src) + " \"Non-compliant\" "
+                        + "markers, one of which is the section header) :: "
+                        + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 

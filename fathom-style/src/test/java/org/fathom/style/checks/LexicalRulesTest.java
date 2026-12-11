@@ -545,9 +545,27 @@ class LexicalRulesTest {
     // ─────────────────────── identifier with a leading underscore ───────────────────────
 
     @Test
-    void identifierLeadingUnderscore_flagsUnderscorePrefix() {
+    void identifierLeadingUnderscore_flagsDoubleUnderscorePrefix() {
         assertEquals(1, count(new IdentifierLeadingUnderscoreChecker(),
-                "int _local = 1;"));
+                "int __reserved = 1;"));
+    }
+
+    @Test
+    void identifierLeadingUnderscore_flagsUnderscoreFollowedByAnUpperCaseLetter() {
+        assertEquals(1, count(new IdentifierLeadingUnderscoreChecker(),
+                "int _Reserved = 1;"));
+    }
+
+    @Test
+    void identifierLeadingUnderscore_flagsAParameterName() {
+        assertEquals(1, count(new IdentifierLeadingUnderscoreChecker(),
+                "void f(int __param) { (void)__param; }"));
+    }
+
+    @Test
+    void identifierLeadingUnderscore_silentOnUnderscoreFollowedByALowerCaseLetter() {
+        assertEquals(0, count(new IdentifierLeadingUnderscoreChecker(),
+                "int _allowed = 1;"));
     }
 
     @Test
@@ -557,15 +575,21 @@ class LexicalRulesTest {
     }
 
     @Test
-    void identifierLeadingUnderscore_flagsAParameterName() {
-        assertEquals(1, count(new IdentifierLeadingUnderscoreChecker(),
-                "void f(int _param) { (void)_param; }"));
-    }
-
-    @Test
     void identifierLeadingUnderscore_silentOnAnUnderscoreInsideTheName() {
         assertEquals(0, count(new IdentifierLeadingUnderscoreChecker(),
                 "int my_local = 1;"));
+    }
+
+    @Test
+    void identifierLeadingUnderscore_matchesMisraExample() throws IOException {
+        String src = example("5.10.1");
+        List<Finding> findings = run(new IdentifierLeadingUnderscoreChecker(), src);
+        assertEquals(2, findings.size(),
+                "the file holds three non-compliant identifiers, two of which "
+                        + "start with a reserved form; the third one is only too "
+                        + "long (" + markerCount(src) + " \"Non-compliant\" markers, "
+                        + "one of which is the section header) :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── identifier with a reserved name ───────────────────────

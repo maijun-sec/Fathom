@@ -152,6 +152,16 @@ public final class MisraBaseline {
         Region(boolean compliant) {
             this.compliant = compliant;
         }
+
+        /** Whether the block is the compliant example of the clause. */
+        public boolean compliant() {
+            return compliant;
+        }
+
+        /** The lines the block covers. */
+        public Set<Integer> lines() {
+            return lines;
+        }
     }
 
     /**

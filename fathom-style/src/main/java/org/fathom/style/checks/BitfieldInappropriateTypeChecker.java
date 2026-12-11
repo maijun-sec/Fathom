@@ -33,26 +33,30 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "bitfield-inappropriate-type".
  *
- * <p>Detects: a bit-field whose type is neither an integer type nor
- * {@code bool}.</p>
+ * <p>Detects: a bit-field whose declared type is inappropriate - a signed
+ * integer type or a floating point type.</p>
  *
  * <p>A bit-field packs whole bits into a storage unit, so only an integer
- * type or a boolean has a meaning for it. A floating point bit-field has no
- * portable layout at all, and most compilers reject it.</p>
+ * type has a meaning for it. A floating point bit-field has no portable
+ * layout at all, and most compilers reject it.</p>
  *
- * <p>The standard's rule 12.2.2 names the appropriate types: an integer
- * type, and {@code bool}, whose single bit is the one bit a boolean needs.
- * A signed bit-field is a different requirement - the one rule 12.2.3
- * makes - so it is not reported here.</p>
+ * <p>The standard's rule 12.2.2 names the appropriate types: an unsigned
+ * integer type, and {@code bool}, whose single bit is the one bit a boolean
+ * needs. A signed bit-field is the type the rule rejects, so it is reported
+ * here - a signed bit-field can hold a value that the bits it was given
+ * cannot represent.</p>
  *
  * <p>Only fields whose type is written out as a builtin type are reported.
  * A field whose type is a typedef, a class type or an enumeration cannot be
- * judged from the declaration, so it is left alone.</p>
+ * judged from the declaration, so it is left alone. The same holds for the
+ * types whose signedness the declaration does not fix - plain {@code char}
+ * and the character types - and for the types that are written without a
+ * type at all.</p>
  */
 public final class BitfieldInappropriateTypeChecker extends AbstractStyleCheck {
 
     public BitfieldInappropriateTypeChecker() {
-        super("bitfield-inappropriate-type", "bit-field of a non-integer type",
+        super("bitfield-inappropriate-type", "bit-field of an inappropriate type",
               REQUIRED, IASTFieldDeclarator.class);
     }
 
@@ -62,26 +66,52 @@ public final class BitfieldInappropriateTypeChecker extends AbstractStyleCheck {
         if (declarator.getBitFieldSize() == null) return;
         IASTSimpleDeclSpecifier spec = simpleSpecOf(declarator);
         if (spec == null) return;
-        if (isIntegerType(spec)) return;
-        flag(ctx, node, "bit-field of a non-integer type");
+        if (isSignedIntegerType(spec)) {
+            flag(ctx, node, "bit-field of a signed type");
+            return;
+        }
+        if (isFloatingPointType(spec)) {
+            flag(ctx, node, "bit-field of a floating point type");
+        }
     }
 
-    /** Whether the declared type is an integer type or a boolean. */
-    private static boolean isIntegerType(IASTSimpleDeclSpecifier spec) {
+    /**
+     * Whether the declared type is a signed integer type.
+     *
+     * <p>A plain {@code int} is signed, so it is reported as well; the
+     * keyword only spells the same thing out.</p>
+     */
+    private static boolean isSignedIntegerType(IASTSimpleDeclSpecifier spec) {
         switch (spec.getType()) {
             case IASTSimpleDeclSpecifier.t_int:
+            case IASTSimpleDeclSpecifier.t_int128:
+                return !spec.isUnsigned();
             case IASTSimpleDeclSpecifier.t_char:
             case IASTSimpleDeclSpecifier.t_wchar_t:
-            case IASTSimpleDeclSpecifier.t_int128:
             case IASTSimpleDeclSpecifier.t_char16_t:
             case IASTSimpleDeclSpecifier.t_char32_t:
-                return true;
-            case IASTSimpleDeclSpecifier.t_bool:
-                // A boolean bit-field is the one bit a boolean needs.
-                return true;
+                // "char" and the character types have a signedness the
+                // declaration does not fix, unless it is written down.
+                return spec.isSigned();
             case IASTSimpleDeclSpecifier.t_unspecified:
-                // A bare "signed" or "unsigned" names an integer type too.
-                return spec.isSigned() || spec.isUnsigned();
+                // "signed", "long", "short" and "long long", in any
+                // combination with each other.
+                return !spec.isUnsigned();
+            default:
+                return false;
+        }
+    }
+
+    /** Whether the declared type is a floating point type. */
+    private static boolean isFloatingPointType(IASTSimpleDeclSpecifier spec) {
+        switch (spec.getType()) {
+            case IASTSimpleDeclSpecifier.t_float:
+            case IASTSimpleDeclSpecifier.t_double:
+            case IASTSimpleDeclSpecifier.t_float128:
+            case IASTSimpleDeclSpecifier.t_decimal32:
+            case IASTSimpleDeclSpecifier.t_decimal64:
+            case IASTSimpleDeclSpecifier.t_decimal128:
+                return true;
             default:
                 return false;
         }

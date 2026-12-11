@@ -456,31 +456,36 @@ class ClassRulesTest {
     // ─────────────────────── destructor in a union-like class ───────────────────────
 
     @Test
-    void dtorUnionLike_flagsDestructorInAUnion() {
+    void dtorUnionLike_flagsTheUnionKeyword() {
         assertEquals(1, count(new DtorUnionLikeChecker(),
-                "union U { int i; float f; ~U() {} };"));
+                "union U { int i; float f; };"));
+    }
+
+    @Test
+    void dtorUnionLike_flagsAUnionDeclaredInsideAClass() {
+        assertEquals(1, count(new DtorUnionLikeChecker(),
+                "struct S { union U { int i; }; int v; };"));
     }
 
     @Test
     void dtorUnionLike_silentOnAnOrdinaryClass() {
         assertEquals(0, count(new DtorUnionLikeChecker(),
-                "struct S { int i; ~S() {} };"));
+                "struct S { int i; float f; };"));
     }
 
     @Test
-    void dtorUnionLike_flagsDestructorInAUnionWithOneMember() {
-        assertEquals(1, count(new DtorUnionLikeChecker(),
-                "union U { int i; ~U() {} };"));
+    void dtorUnionLike_silentOnAClassWithAMemberOfAnotherClass() {
+        assertEquals(0, count(new DtorUnionLikeChecker(),
+                "class C { public: S s; };"));
     }
 
     @Test
     void dtorUnionLike_matchesMisraExample() throws IOException {
         String src = example("12.3.1");
         List<Finding> findings = run(new DtorUnionLikeChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file holds a union but no destructor: the rule reports a "
-                        + "destructor in a union-like class, and the union of "
-                        + "the file has none :: " + messages(findings));
+        assertEquals(1, findings.size(),
+                "the file holds one union, and the union keyword shall not be "
+                        + "used :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 

@@ -334,9 +334,9 @@ class LibraryRulesTest {
     }
 
     @Test
-    void assertSideEffects_flagsAnArgumentWithACall() {
+    void assertSideEffects_flagsAConstantCondition() {
         assertEquals(1, count(new AssertSideEffectsChecker(),
-                "int* next(int* p);\nvoid f(int* p) { assert(p = next(p)); }"));
+                "void f() { assert(true); }"));
     }
 
     @Test
@@ -346,13 +346,18 @@ class LibraryRulesTest {
     }
 
     @Test
+    void assertSideEffects_flagsAConstantExpression() {
+        assertEquals(1, count(new AssertSideEffectsChecker(),
+                "void f() { assert(1 == 1); }"));
+    }
+
+    @Test
     void assertSideEffects_matchesMisraExample() throws IOException {
         String src = example("22.3.1");
         List<Finding> findings = run(new AssertSideEffectsChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file holds one non-compliant assertion, assert(true), which "
-                        + "is a constant expression; this rule is about the side "
-                        + "effect in the argument, which the file does not have :: "
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant assertion, assert(true), whose "
+                        + "controlling expression is a constant expression :: "
                         + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
@@ -360,9 +365,15 @@ class LibraryRulesTest {
     // ─────────────────────── auto_ptr ───────────────────────
 
     @Test
-    void assertSideEffects_flagsAnArgumentWithACallThatIsNotAnAssignment() {
-        assertEquals(1, count(new AssertSideEffectsChecker(),
+    void assertSideEffects_silentOnACallInTheCondition() {
+        assertEquals(0, count(new AssertSideEffectsChecker(),
                 "int* next(int* p);\nvoid f(int* p) { assert(next(p) != nullptr); }"));
+    }
+
+    @Test
+    void assertSideEffects_flagsAConditionOnAConstantVariable() {
+        assertEquals(1, count(new AssertSideEffectsChecker(),
+                "void f() { const int n = 1; assert(n > 0); }"));
     }
 
     @Test
@@ -480,23 +491,30 @@ class LibraryRulesTest {
     }
 
     @Test
-    void localeconvCall_flagsTheCall() {
+    void localeconvCall_flagsTheResultBoundToAMutablePointer() {
         assertEquals(1, count(new LocaleconvCallChecker(),
-                "void f() { struct lconv* p = localeconv(); (void)p; }"));
+                "void f() { char* p = getenv(\"PATH\"); (void)p; }"));
     }
 
     @Test
-    void localeconvCall_silentOnAnOrdinaryCall() {
-        assertEquals(0, count(new LocaleconvCallChecker(), "void f() { run(1); }"));
+    void localeconvCall_silentOnAResultBoundToAConstPointer() {
+        assertEquals(0, count(new LocaleconvCallChecker(),
+                "void f() { const char* p = getenv(\"PATH\"); (void)p; }"));
+    }
+
+    @Test
+    void localeconvCall_flagsTheLocaleconvResult() {
+        assertEquals(1, count(new LocaleconvCallChecker(),
+                "void f() { struct lconv* p = localeconv(); (void)p; }"));
     }
 
     @Test
     void localeconvCall_matchesMisraExample() throws IOException {
         String src = example("25.5.2");
         List<Finding> findings = run(new LocaleconvCallChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file holds one non-compliant call, to getenv(); this rule "
-                        + "is about localeconv(), which the file does not call :: "
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant getenv() call, whose result is "
+                        + "bound to a pointer that is not const :: "
                         + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
@@ -504,9 +522,9 @@ class LibraryRulesTest {
     // ─────────────────────── ctime pointer reuse ───────────────────────
 
     @Test
-    void localeconvCall_flagsACallWhoseResultIsDiscarded() {
-        assertEquals(1, count(new LocaleconvCallChecker(),
-                "void f() { (void)localeconv(); }"));
+    void localeconvCall_silentOnTheConstResultOfAnotherRoutine() {
+        assertEquals(0, count(new LocaleconvCallChecker(),
+                "void f() { const char* p = strerror(1); (void)p; }"));
     }
 
     @Test
@@ -585,22 +603,19 @@ class LibraryRulesTest {
     @Test
     void mutatingOverlappingRange_flagsTheAlgorithm() {
         assertEquals(1, count(new MutatingOverlappingRangeChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    for (int x : v) {\n"
-                        + "        std::sort(v.begin(), v.end());\n"
-                        + "        (void)x;\n"
-                        + "    }\n"
+                "int counter = 0;\n"
+                        + "bool pred(int x) { ++counter; return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
     @Test
-    void mutatingOverlappingRange_silentOnAnotherContainer() {
+    void mutatingOverlappingRange_silentOnAPurePredicate() {
         assertEquals(0, count(new MutatingOverlappingRangeChecker(),
-                "void f(std::vector<int>& v, std::vector<int>& w) {\n"
-                        + "    for (int x : v) {\n"
-                        + "        std::sort(w.begin(), w.end());\n"
-                        + "        (void)x;\n"
-                        + "    }\n"
+                "bool pred(int x) { return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
@@ -608,42 +623,50 @@ class LibraryRulesTest {
     void mutatingOverlappingRange_matchesMisraExample() throws IOException {
         String src = example("28.3.1");
         List<Finding> findings = run(new MutatingOverlappingRangeChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file holds one non-compliant call, to std::partition() with a "
-                        + "predicate that has a side effect; this rule is about a "
-                        + "mutating algorithm applied to the range of an enclosing "
-                        + "loop, which the file does not have :: " + messages(findings));
+        assertEquals(1, findings.size(),
+                "the file holds one non-compliant call, to std::partition() with "
+                        + "a predicate that changes state that outlives the call "
+                        + ":: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── find_if ───────────────────────
 
     @Test
-    void mutatingOverlappingRange_flagsAnotherAlgorithm() {
+    void mutatingOverlappingRange_flagsALambdaWithASideEffect() {
         assertEquals(1, count(new MutatingOverlappingRangeChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    for (int x : v) {\n"
-                        + "        std::reverse(v.begin(), v.end());\n"
-                        + "        (void)x;\n"
-                        + "    }\n"
+                "int counter = 0;\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::count_if(v.begin(), v.end(), "
+                        + "[](int x) { ++counter; return x > 0; });\n"
                         + "}"));
     }
 
     @Test
-    void predicatedFind_flagsTheCall() {
+    void mutatingOverlappingRange_silentOnAPredicateThatKeepsToItself() {
+        assertEquals(0, count(new MutatingOverlappingRangeChecker(),
+                "bool pred(int x) { int tmp = 0; ++tmp; return tmp + x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
+                        + "}"));
+    }
+
+    @Test
+    void predicatedFind_flagsTheEffect() {
         assertEquals(1, count(new PredicatedFindChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    auto it = std::find_if(v.begin(), v.end(), [](int x) { return true; });\n"
-                        + "    (void)it;\n"
+                "int counter = 0;\n"
+                        + "bool pred(int x) { ++counter; return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
     @Test
-    void predicatedFind_silentOnAPredicateThatDiscriminates() {
+    void predicatedFind_silentOnAPurePredicate() {
         assertEquals(0, count(new PredicatedFindChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    auto it = std::find_if(v.begin(), v.end(), [](int x) { return x > 0; });\n"
-                        + "    (void)it;\n"
+                "bool pred(int x) { return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
@@ -651,10 +674,10 @@ class LibraryRulesTest {
     void predicatedFind_matchesMisraExample() throws IOException {
         String src = example("28.3.1");
         List<Finding> findings = run(new PredicatedFindChecker(), src);
-        assertEquals(0, findings.size(),
+        assertEquals(1, findings.size(),
                 "the file holds one non-compliant predicate, the side-effecting "
-                        + "one of std::partition(); this rule is about a predicate "
-                        + "that always returns true, which the file does not have :: "
+                        + "one of std::partition(); this rule reports the "
+                        + "expression that changes the state :: "
                         + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
@@ -662,30 +685,40 @@ class LibraryRulesTest {
     // ─────────────────────── count_if ───────────────────────
 
     @Test
-    void predicatedFind_flagsAPredicateWithAnExplicitReturnType() {
+    void predicatedFind_flagsAnAssignmentToAGlobal() {
         assertEquals(1, count(new PredicatedFindChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    auto it = std::find_if(v.begin(), v.end(), "
-                        + "[](int x) -> bool { return true; });\n"
-                        + "    (void)it;\n"
+                "int counter = 0;\n"
+                        + "bool pred(int x) { counter = counter + 1; return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
     @Test
-    void predicatedCount_flagsTheCall() {
+    void predicatedFind_silentOnAPredicateThatKeepsToItself() {
+        assertEquals(0, count(new PredicatedFindChecker(),
+                "bool pred(int x) { int tmp = 0; ++tmp; return tmp + x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
+                        + "}"));
+    }
+
+    @Test
+    void predicatedCount_flagsThePredicate() {
         assertEquals(1, count(new PredicatedCountChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    int n = std::count_if(v.begin(), v.end(), [](int x) { return true; });\n"
-                        + "    (void)n;\n"
+                "int counter = 0;\n"
+                        + "bool pred(int x) { ++counter; return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
     @Test
-    void predicatedCount_silentOnAPredicateThatDiscriminates() {
+    void predicatedCount_silentOnAPurePredicate() {
         assertEquals(0, count(new PredicatedCountChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    int n = std::count_if(v.begin(), v.end(), [](int x) { return x > 0; });\n"
-                        + "    (void)n;\n"
+                "bool pred(int x) { return x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
@@ -693,23 +726,31 @@ class LibraryRulesTest {
     void predicatedCount_matchesMisraExample() throws IOException {
         String src = example("28.3.1");
         List<Finding> findings = run(new PredicatedCountChecker(), src);
-        assertEquals(0, findings.size(),
+        assertEquals(1, findings.size(),
                 "the file holds one non-compliant predicate, the side-effecting "
-                        + "one of std::partition(); this rule is about a predicate "
-                        + "that always returns true, which the file does not have :: "
-                        + messages(findings));
+                        + "one of std::partition(); this rule reports the "
+                        + "predicate itself :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── moved-from state ───────────────────────
 
     @Test
-    void predicatedCount_flagsAPredicateWithAnExplicitReturnType() {
+    void predicatedCount_flagsALambdaWithASideEffect() {
         assertEquals(1, count(new PredicatedCountChecker(),
-                "void f(std::vector<int>& v) {\n"
-                        + "    int n = std::count_if(v.begin(), v.end(), "
-                        + "[](int x) -> bool { return true; });\n"
-                        + "    (void)n;\n"
+                "int counter = 0;\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::count_if(v.begin(), v.end(), "
+                        + "[](int x) { ++counter; return x > 0; });\n"
+                        + "}"));
+    }
+
+    @Test
+    void predicatedCount_silentOnAPredicateThatKeepsToItself() {
+        assertEquals(0, count(new PredicatedCountChecker(),
+                "bool pred(int x) { int tmp = 0; ++tmp; return tmp + x > 0; }\n"
+                        + "void f(std::vector<int>& v) {\n"
+                        + "    std::partition(v.begin(), v.end(), pred);\n"
                         + "}"));
     }
 
@@ -805,7 +846,7 @@ class LibraryRulesTest {
     @Test
     void cstdioMixed_flagsTheFile() {
         assertEquals(1, count(new CStdioMixedChecker(),
-                "#include <stdio.h>\nvoid f() { std::cout << 1; }"));
+                "#include <stdio.h>\n#include <iostream>\nvoid f() { std::cout << 1; }"));
     }
 
     @Test
@@ -818,11 +859,10 @@ class LibraryRulesTest {
     void cstdioMixed_matchesMisraExample() throws IOException {
         String src = example("30.0.1");
         List<Finding> findings = run(new CStdioMixedChecker(), src);
-        assertEquals(0, findings.size(),
-                "the file holds one non-compliant C input/output call, to "
-                        + "std::scanf(); it includes the C++ header <cstdio> and "
-                        + "reads from a std::istream parameter, so it does not mix "
-                        + "the C header with a standard stream :: " + messages(findings));
+        assertEquals(1, findings.size(),
+                "the file holds the C input/output header <cstdio> and reads "
+                        + "from a std::istream parameter, so the translation "
+                        + "unit holds both interfaces :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
     }
 
@@ -831,7 +871,14 @@ class LibraryRulesTest {
     @Test
     void cstdioMixed_flagsTheFileWithAnotherStream() {
         assertEquals(1, count(new CStdioMixedChecker(),
-                "#include <stdio.h>\nvoid f() { std::cerr << 1; }"));
+                "#include <cstdio>\n"
+                        + "void f(std::istream& in) { int x; in >> x; (void)x; }"));
+    }
+
+    @Test
+    void cstdioMixed_silentOnTheCPlusPlusInterfaceAlone() {
+        assertEquals(0, count(new CStdioMixedChecker(),
+                "#include <iostream>\nvoid f() { std::cout << 1; }"));
     }
 
     @Test

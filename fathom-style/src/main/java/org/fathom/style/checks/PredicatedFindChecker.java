@@ -21,8 +21,12 @@
  */
 package org.fathom.style.checks;
 
+import java.util.List;
+
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -30,32 +34,49 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "predicated-find".
  *
- * <p>Detects: a call to {@code std::find_if} whose predicate is a lambda
- * that returns a constant {@code true}.</p>
+ * <p>Detects: the expression inside a predicate that changes state that
+ * outlives the call - the assignment, the increment or the call that writes
+ * to state the predicate does not own.</p>
  *
- * <p>Such a predicate does not discriminate: the call always returns the
- * first element of the range, so the code says "find the element that
- * matches" while it means "take the first one".</p>
+ * <p>An algorithm runs its predicate once per element, and every run of such
+ * an expression changes the state the next run reads, so the answer the
+ * algorithm gets depends on how often the predicate ran. The defect is the
+ * expression, so the finding is reported there: it names the line that has
+ * to change.</p>
  *
- * <p>The predicate is the shape of the lambda: its body has to be a single
- * return of the literal {@code true}. A lambda that returns the value of a
- * variable, or that has more than one statement, is not reported.</p>
+ * <p>The predicate is the body of the predicate itself: the expression has
+ * to write to a variable the predicate does not own - a global, a static or
+ * a variable the predicate captured by reference - or to call something that
+ * does. A predicate that only touches its own parameters and its own local
+ * variables keeps to itself and is not reported.</p>
  *
- * <p>The finding is reported on the call.</p>
+ * <p>The finding is reported on the expression that changes the state.</p>
  */
 public final class PredicatedFindChecker extends AbstractStyleCheck {
 
+    /** The uses of a predicate that changes state that outlives the call. */
+    private List<PredicateSideEffect.Site> sites = List.of();
+
     public PredicatedFindChecker() {
-        super("predicated-find", "find_if with a predicate that always returns true",
-              REQUIRED, IASTFunctionCallExpression.class);
+        super("predicated-find",
+              "expression in a predicate that changes state that outlives the call",
+              REQUIRED, IASTBinaryExpression.class, IASTUnaryExpression.class,
+              IASTFunctionCallExpression.class);
+    }
+
+    @Override
+    public void init(StyleContext ctx) {
+        sites = PredicateSideEffect.sites(ctx.unit());
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (!(node instanceof IASTFunctionCallExpression call)) return;
-        if (!LibraryRuleSupport.callsStd(call, "find_if")) return;
-        if (!LibraryRuleSupport.hasConstantTruePredicate(call)) return;
-        flag(ctx, call, "std::find_if() with a predicate that always returns "
-                + "true: the call always finds the first element");
+        for (PredicateSideEffect.Site site : sites) {
+            if (site.effect() != node) continue;
+            flag(ctx, node, "this expression changes state that outlives the "
+                    + "predicate: the algorithm that runs the predicate gets a "
+                    + "different answer every time it runs");
+            return;
+        }
     }
 }

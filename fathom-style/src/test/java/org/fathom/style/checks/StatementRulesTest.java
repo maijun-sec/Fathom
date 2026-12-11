@@ -1038,48 +1038,56 @@ class StatementRulesTest {
     }
 
     @Test
-    void floatingLoopCounterIsReported() {
+    void equalityOnFloatingValuesIsReported() {
+        // The clause is about a direct equality comparison on floating values:
+        // the literal 0.0 makes the comparison a floating one, and two
+        // floating values that stand for the same quantity are rarely equal.
         String src = """
-                void f() {
-                    for (double i = 0.0; i < 1.0; i += 0.1) {
-                    }
+                bool is_zero(double x) {
+                    return x == 0.0;
                 }
                 """;
         assertEquals(1, count(new LoopFloatingCounterChecker(), src));
     }
 
     @Test
-    void integerLoopCounterIsAccepted() {
+    void equalityOnIntegersIsAccepted() {
+        // The same shape, but on integers: an equality between two integers
+        // is exact, so there is nothing to report.
         String src = """
-                void f() {
-                    for (int i = 0; i < 10; i++) {
-                    }
+                bool same(int a, int b) {
+                    return a == b;
                 }
                 """;
         assertEquals(0, count(new LoopFloatingCounterChecker(), src));
     }
 
     @Test
-    void invariantControllingExpressionIsReported() {
+    void constantConditionInAnIfIsReported() {
+        // The controlling expression reads nothing but a constant, so the
+        // branch is decided before the program runs.
         String src = """
-                void f(int limit) {
-                    int i = 0;
-                    while (limit > 0) {
-                        i = i + 1;
+                constexpr int LIMIT = 100;
+                int clamp(int x) {
+                    if (LIMIT > 0) {
+                        return x;
                     }
+                    return -x;
                 }
                 """;
         assertEquals(1, count(new InvariantControllingExpressionChecker(), src));
     }
 
     @Test
-    void dependentControllingExpressionIsAccepted() {
+    void conditionOnAVariableIsAccepted() {
+        // The same shape, but the condition reads a parameter, so the
+        // decision is not made before the program runs.
         String src = """
-                void f(int limit) {
-                    int i = 0;
-                    while (i < limit) {
-                        i = i + 1;
+                int step(int n) {
+                    if (n > 0) {
+                        return n;
                     }
+                    return 0;
                 }
                 """;
         assertEquals(0, count(new InvariantControllingExpressionChecker(), src));
@@ -1317,47 +1325,54 @@ class StatementRulesTest {
     }
 
     @Test
-    void floatLoopCounterIsReported() {
+    void inequalityBetweenFloatingVariablesIsReported() {
+        // The other shape of the same weakness: two floating values compared
+        // for inequality, where the rounding of the operands decides the
+        // answer.
         String src = """
-                void f() {
-                    for (float i = 0.0f; i < 1.0f; i += 0.1f) {
-                    }
+                bool same(float a, float b) {
+                    return a != b;
                 }
                 """;
         assertEquals(1, count(new LoopFloatingCounterChecker(), src));
     }
 
     @Test
-    void whileWithAnIntegerCounterIsAccepted() {
+    void relationalComparisonOnFloatingValuesIsAccepted() {
+        // The same values, but compared with a tolerance instead of for
+        // equality: the comparison itself is sound.
         String src = """
-                void f() {
-                    int n = 0;
-                    while (n < 3) {
-                        n = n + 1;
-                    }
+                bool close(double a, double b, double eps) {
+                    return a < b + eps;
                 }
                 """;
         assertEquals(0, count(new LoopFloatingCounterChecker(), src));
     }
 
     @Test
-    void forWithAConditionThatIgnoresTheCounterIsReported() {
+    void constantConditionInALoopWithoutABreakIsReported() {
+        // The condition is a constant and the body cannot leave the loop, so
+        // the loop never ends.
         String src = """
-                void f(int limit) {
-                    for (int i = 0; limit > 0; i++) {
-                        i = i + 1;
+                void spin() {
+                    while (true) {
+                        work();
                     }
                 }
+                void work();
                 """;
         assertEquals(1, count(new InvariantControllingExpressionChecker(), src));
     }
 
     @Test
-    void forWithAConditionOnTheCounterIsAccepted() {
+    void constantConditionInALoopWithABreakIsAccepted() {
+        // The same constant condition, but the body breaks out of the loop:
+        // the break is an exit of its own.
         String src = """
-                void f(int limit) {
-                    for (int i = 0; i < limit; i++) {
-                        i = i + 1;
+                void countdown(int n) {
+                    while (true) {
+                        if (n <= 0) break;
+                        --n;
                     }
                 }
                 """;
@@ -2079,22 +2094,24 @@ class StatementRulesTest {
     }
 
     @Test
-    void redundantParenthesesAreReported() {
+    void mixedPrecedenceWithoutParenthesesIsReported() {
+        // The clause asks for the precedence to be explicit: here a sum and
+        // a product share one expression and nothing says how they group.
         String src = """
-                void f(int a, int b) {
-                    int x = (a + b);
-                    (void)x;
+                int f(int a, int b, int c) {
+                    return a + b * c;
                 }
                 """;
         assertEquals(1, count(new RedundantParenthesesChecker(), src));
     }
 
     @Test
-    void neededParenthesesAreAccepted() {
+    void expressionOfOnePrecedenceIsAccepted() {
+        // The same shape, but every operator binds alike, so there is
+        // nothing to make explicit.
         String src = """
-                void f(int a, int b) {
-                    int x = (a + b) * 2;
-                    (void)x;
+                int f(int a, int b, int c) {
+                    return a + b + c;
                 }
                 """;
         assertEquals(0, count(new RedundantParenthesesChecker(), src));
@@ -2189,22 +2206,24 @@ class StatementRulesTest {
     }
 
     @Test
-    void parenthesesAroundAConditionAreReported() {
+    void mixedLogicalPrecedenceWithoutParenthesesIsReported() {
+        // The other shape of the same weakness: the operators of another
+        // family, and the tighter binding one on the other side.
         String src = """
-                void f(int a, int b) {
-                    if ((a + b)) {
-                    }
+                bool f(bool a, bool b, bool c) {
+                    return a && b || c;
                 }
                 """;
         assertEquals(1, count(new RedundantParenthesesChecker(), src));
     }
 
     @Test
-    void parenthesesThatChangeTheGroupingAreAccepted() {
+    void parenthesizedPrecedenceIsAccepted() {
+        // The same shape, but the grouping is written down: the parentheses
+        // make the precedence explicit.
         String src = """
-                void f(int a, int b, int c) {
-                    int x = a * (b + c);
-                    (void)x;
+                int f(int a, int b, int c) {
+                    return (a + b) * c;
                 }
                 """;
         assertEquals(0, count(new RedundantParenthesesChecker(), src));

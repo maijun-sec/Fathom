@@ -66,9 +66,10 @@ class QualityRulesTest {
     // ─────────────────────── unused variable ───────────────────────
 
     @Test
-    void unusedVariable_flagsVariableThatIsNeverReferenced() {
+    void unusedVariable_flagsVariableThatIsOnlyDiscarded() {
+        // The cast to void throws the value away, so nothing ever reads it.
         assertEquals(1, count(new UnusedVariableChecker(),
-                "void f() { int unused = 42; }"));
+                "void f() { int unused = 42; (void)unused; }"));
     }
 
     @Test
@@ -78,30 +79,54 @@ class QualityRulesTest {
     }
 
     @Test
-    void unusedVariable_silentOnReferencedVariable() {
-        assertEquals(0, count(new UnusedVariableChecker(),
-                "void f() { int used = 42; return used; }"));
+    void unusedVariable_flagsALoopCounterThatOnlyItsOwnConditionReads() {
+        // The counter feeds the condition of its own loop and nothing else.
+        assertEquals(1, count(new UnusedVariableChecker(),
+                "void f() { for (int i = 0; i < 10; ++i) { g(); } }"));
     }
 
     @Test
-    void unusedVariable_silentOnParameterAndStaticLocal() {
+    void unusedVariable_silentOnAVariableThatIsRead() {
+        assertEquals(0, count(new UnusedVariableChecker(),
+                "void f() { int used = 42; g(used); }"));
+    }
+
+    @Test
+    void unusedVariable_silentOnALoopCounterThatTheBodyReads() {
+        assertEquals(0, count(new UnusedVariableChecker(),
+                "void f() { int acc = 0; for (int i = 0; i < 10; ++i) "
+                        + "{ acc += i; } g(acc); }"));
+    }
+
+    @Test
+    void unusedVariable_silentOnAParameterAndAStaticLocal() {
         assertEquals(0, count(new UnusedVariableChecker(),
                 "void f(int parameter) { static int shared = 1; }"));
+    }
+
+    @Test
+    void unusedVariable_flagsVariableInitialisedFromAnotherVariable() {
+        // The value the variable holds is the value of the other variable,
+        // and nothing reads it either.
+        assertEquals(1, count(new UnusedVariableChecker(),
+                "void f() { int used = 42; int sum = used + 1; (void)sum; }"));
     }
 
     @Test
     void unusedVariable_matchesMisraExample() throws IOException {
         String src = example("0.2.1");
         List<Finding> findings = run(new UnusedVariableChecker(), src);
-        // The catalogue counts one instance for this file. The file marks two
-        // blocks as non-compliant: the variable in f(), whose only other
-        // reference is the (void) cast that silences the warning, and the
-        // counter of the loop in h(), which the loop condition reads. A
-        // reference is a use - only the target of a plain assignment is a
-        // write - so the rule reports neither of them.
-        assertEquals(0, findings.size(),
-                "the file holds one non-compliant instance, a variable that is "
-                        + "referenced by a cast to void (" + markerCount(src)
+        // The file marks two blocks as non-compliant: the variable in f(),
+        // whose only other reference is the cast to void that silences the
+        // warning, and the counter of the loop in h(), which its own
+        // condition reads. Neither reference uses the value, so the rule
+        // reports both. The rule also reports the variable sum of the
+        // function the file marks compliant: its value is as unread as the
+        // value of the variable the file marks non-compliant. The file and
+        // the criterion disagree about that one variable, and the criterion
+        // decides.
+        assertEquals(3, findings.size(),
+                "the file holds two non-compliant instances (" + markerCount(src)
                         + " \"Non-compliant\" markers, one of which is the "
                         + "section header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
@@ -547,6 +572,13 @@ class QualityRulesTest {
     }
 
     @Test
+    void constantCondition_flagsComparisonOfCompileTimeConstants() {
+        // The comparison is decided before the program starts.
+        assertEquals(1, count(new ConstantConditionChecker(),
+                "constexpr int LIMIT = 100;\nvoid f() { if (LIMIT > 0) { g(); } }"));
+    }
+
+    @Test
     void constantCondition_silentOnVariableCondition() {
         assertEquals(0, count(new ConstantConditionChecker(),
                 "void f(int x) { if (x > 0) { g(); } }"));
@@ -559,12 +591,21 @@ class QualityRulesTest {
     }
 
     @Test
+    void constantCondition_silentOnAConstantLoopConditionThatCanExit() {
+        // The break leaves the loop, so the constant condition is the
+        // accepted while (true) idiom.
+        assertEquals(0, count(new ConstantConditionChecker(),
+                "void f(int n) { while (true) { if (n <= 0) break; --n; } }"));
+    }
+
+    @Test
     void constantCondition_matchesMisraExample() throws IOException {
         String src = example("0.0.2");
         List<Finding> findings = run(new ConstantConditionChecker(), src);
-        // The file holds two literal conditions, the while (true) of the
-        // endless loop and the while (true) of the loop that does have a
-        // break - the catalogue counts two instances as well.
+        // The file holds two non-compliant instances: the comparison of the
+        // constexpr LIMIT, and the while (true) whose body never leaves the
+        // loop. The while (true) of the compliant function has a break, so
+        // the rule leaves it alone.
         assertEquals(2, findings.size(),
                 "the file holds two non-compliant instances (" + markerCount(src)
                         + " \"Non-compliant\" markers, one of which is the "
@@ -581,6 +622,13 @@ class QualityRulesTest {
     }
 
     @Test
+    void expressionAlwaysTrue_flagsComparisonOfCompileTimeConstants() {
+        // The comparison of two constants holds for every execution.
+        assertEquals(1, count(new ExpressionAlwaysTrueChecker(),
+                "constexpr int LIMIT = 100;\nvoid f() { if (LIMIT > 0) { g(); } }"));
+    }
+
+    @Test
     void expressionAlwaysTrue_silentOnOrdinaryCondition() {
         assertEquals(0, count(new ExpressionAlwaysTrueChecker(),
                 "void f(int x) { if (x > 0) { g(); } }"));
@@ -593,11 +641,30 @@ class QualityRulesTest {
     }
 
     @Test
+    void expressionAlwaysTrue_silentOnComparisonOfConstantsThatDoesNotHold() {
+        // The comparison is always false, which is the shape of the
+        // always-false rule.
+        assertEquals(0, count(new ExpressionAlwaysTrueChecker(),
+                "constexpr int LIMIT = 100;\nvoid f() { if (LIMIT < 0) { g(); } }"));
+    }
+
+    @Test
+    void expressionAlwaysTrue_silentOnTheBooleanLiteral() {
+        // A bare literal is a constant condition; the constant-condition
+        // rule owns that shape.
+        assertEquals(0, count(new ExpressionAlwaysTrueChecker(),
+                "void f() { if (true) { g(); } }"));
+    }
+
+    @Test
     void expressionAlwaysTrue_matchesMisraExample() throws IOException {
         String src = example("0.0.2");
         List<Finding> findings = run(new ExpressionAlwaysTrueChecker(), src);
-        // The two literal conditions of the file are always true.
-        assertEquals(2, findings.size(),
+        // The file holds two non-compliant instances, but only one of them
+        // is an expression that computes its truth value: the comparison of
+        // the constexpr LIMIT. The while (true) of the endless loop is a
+        // literal, and the constant-condition rule owns that shape.
+        assertEquals(1, findings.size(),
                 "the file holds two non-compliant instances (" + markerCount(src)
                         + " \"Non-compliant\" markers, one of which is the "
                         + "section header) :: " + messages(findings));

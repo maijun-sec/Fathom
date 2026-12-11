@@ -24,7 +24,11 @@ package org.fathom.style.checks;
 import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IPointerType;
+import org.eclipse.cdt.core.dom.ast.IQualifierType;
 import org.eclipse.cdt.core.dom.ast.IType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -38,6 +42,12 @@ import org.fathom.style.ast.StyleContext;
  * const-qualified while the target type is not: that is the case where the
  * cast actually takes away a guarantee the type system gave the program. A
  * {@code const_cast} that only adds a qualifier is not reported here.</p>
+ *
+ * <p>The qualifier is read from the type itself: a qualified type says
+ * whether it is const, and a pointer says so for the value it points at as
+ * well as for the pointer itself. A type whose name happens to hold the
+ * letters of a qualifier - a class named {@code constant}, say - carries no
+ * qualifier and is not reported.</p>
  */
 public final class ConstCastRemovalChecker extends AbstractStyleCheck {
 
@@ -49,7 +59,7 @@ public final class ConstCastRemovalChecker extends AbstractStyleCheck {
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (!(node instanceof IASTCastExpression cast)) return;
-        if (cast.getOperator() != org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCastExpression.op_const_cast) {
+        if (cast.getOperator() != ICPPASTCastExpression.op_const_cast) {
             return;
         }
         IType from = operandType(cast);
@@ -78,19 +88,34 @@ public final class ConstCastRemovalChecker extends AbstractStyleCheck {
         }
     }
 
-    /** True when the printed type carries a {@code const} qualifier. */
+    /**
+     * Whether the type carries a const qualifier.
+     *
+     * <p>A pointer carries the qualifier of the value it points at as well
+     * as the qualifier of the pointer itself: casting away the const of a
+     * {@code const char *} takes away the guarantee just as much as casting
+     * away the const of a {@code const int}.</p>
+     */
     private static boolean isConstQualified(IType type) {
-        String text = printed(type);
-        return text != null && text.contains("const");
+        IType resolved = resolve(type);
+        if (resolved instanceof IQualifierType qualifier) {
+            return qualifier.isConst();
+        }
+        if (resolved instanceof IPointerType pointer) {
+            if (pointer.isConst()) return true;
+            return isConstQualified(pointer.getType());
+        }
+        return false;
     }
 
-    /** The printed form of a type, or {@code null} when it is unknown. */
-    private static String printed(IType type) {
-        if (type == null) return null;
-        try {
-            return type.toString();
-        } catch (RuntimeException ex) {
-            return null;
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
         }
+        return current;
     }
 }

@@ -228,7 +228,10 @@ SECTIONS_BY_RULE = {
     "predicated-find": "28.3.1",
     "predicated-count": "28.3.1",
     "moved-from-state": "28.6.3",
-    "cstdio-mixed": "30.0.1",
+    # "cstdio-mixed" does not claim 30.0.1: the clause is about the C
+    # input/output functions, and mixing the two interfaces is a property of
+    # the whole translation unit, so no rule can decide the clause's own
+    # instance with it. "stdio-used" implements the clause.
     "stdio-used": "30.0.1",
     "fstream-positioning": "30.0.2",
     "stdlib-alloc-used": "21.6.1",

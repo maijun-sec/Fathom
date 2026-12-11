@@ -21,10 +21,11 @@
  */
 package org.fathom.style.checks;
 
+import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
-import org.eclipse.cdt.core.dom.ast.IASTPointerOperator;
-import org.eclipse.cdt.core.dom.ast.IASTTypeId;
+import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -32,12 +33,21 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "pointer-nesting-depth".
  *
- * <p>Detects: a type with more than two levels of pointer indirection.</p>
+ * <p>Detects: the declaration of an object whose type holds more than two
+ * levels of pointer indirection.</p>
  *
  * <p>Three levels of indirection are already hard to read, and a fourth
  * level makes the declaration of the pointee impossible to see from the
  * declaration itself. A level of indirection is better expressed by a
  * named type.</p>
+ *
+ * <p>The declaration is what the rule looks at: the declarator of a
+ * declaration holds the pointers of the object, while a type name on its own
+ * says nothing about how many levels of indirection it has.</p>
+ *
+ * <p>A typedef is left alone: it introduces a type name and not an object.
+ * A function is left alone as well, because the pointers of its declarator
+ * belong to its return type.</p>
  */
 public final class PointerNestingDepthChecker extends AbstractStyleCheck {
 
@@ -46,16 +56,23 @@ public final class PointerNestingDepthChecker extends AbstractStyleCheck {
 
     public PointerNestingDepthChecker() {
         super("pointer-nesting-depth", "pointer indirection deeper than two levels",
-              REQUIRED, IASTTypeId.class);
+              REQUIRED, IASTSimpleDeclaration.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (!(node instanceof IASTTypeId typeId)) return;
-        int depth = pointerDepth(typeId.getAbstractDeclarator());
-        if (depth <= MAX_DEPTH) return;
-        flag(ctx, node, "pointer indirection depth " + depth
-                + " exceeds " + MAX_DEPTH + " levels");
+        if (!(node instanceof IASTSimpleDeclaration decl)) return;
+        IASTDeclSpecifier spec = decl.getDeclSpecifier();
+        if (spec != null && spec.getStorageClass() == IASTDeclSpecifier.sc_typedef) return;
+        for (IASTDeclarator declarator : decl.getDeclarators()) {
+            // A function is not an object, and the pointers of its
+            // declarator belong to its return type.
+            if (declarator instanceof IASTFunctionDeclarator) continue;
+            int depth = pointerDepth(declarator);
+            if (depth <= MAX_DEPTH) continue;
+            flag(ctx, declarator, "pointer indirection depth " + depth
+                    + " exceeds " + MAX_DEPTH + " levels");
+        }
     }
 
     /**
@@ -69,7 +86,6 @@ public final class PointerNestingDepthChecker extends AbstractStyleCheck {
         for (IASTDeclarator current = declarator; current != null;
                 current = current.getNestedDeclarator()) {
             depth += current.getPointerOperators().length;
-            if (current instanceof IASTPointerOperator) depth++;
         }
         return depth;
     }

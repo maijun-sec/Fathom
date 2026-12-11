@@ -33,21 +33,24 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "identifier-leading-underscore".
  *
- * <p>Detects: a declared identifier whose name starts with an
- * underscore.</p>
+ * <p>Detects: a declared identifier whose name starts with a form the
+ * language reserves for the implementation - a double underscore, or an
+ * underscore followed by an upper case letter.</p>
  *
- * <p>An underscore at the start of a name is reserved for the
- * implementation, so a name that uses it can collide with a name the
- * compiler or the standard library introduces.</p>
+ * <p>Such a name can collide with a name the compiler or the standard
+ * library introduces, and the collision is not diagnosed: the program
+ * simply misbehaves. A single underscore followed by a lower case letter
+ * is not reserved, so a name of that form is left alone.</p>
  *
  * <p>Only the names that introduce a declaration are reported; a use of
- * an identifier is not a new name. The narrower rule that reports only
- * the reserved forms is {@code identifier-reserved-word}.</p>
+ * an identifier is not a new name. The rule that reports every name the
+ * language reserves, wherever the double underscore sits, is
+ * {@code identifier-reserved-word}.</p>
  */
 public final class IdentifierLeadingUnderscoreChecker extends AbstractStyleCheck {
 
     public IdentifierLeadingUnderscoreChecker() {
-        super("identifier-leading-underscore", "identifier starts with an underscore",
+        super("identifier-leading-underscore", "identifier starts with a reserved form",
               REQUIRED, IASTName.class, IASTSimpleDeclaration.class);
     }
 
@@ -57,20 +60,31 @@ public final class IdentifierLeadingUnderscoreChecker extends AbstractStyleCheck
             for (IASTDeclarator declarator : simple.getDeclarators()) {
                 IASTName name = declarator.getName();
                 if (name == null) continue;
-                if (!startsWithUnderscore(name.toString())) continue;
-                flag(ctx, name, "identifier starts with an underscore: " + name);
+                if (!isReservedLeadingForm(name.toString())) continue;
+                flag(ctx, name, "identifier starts with a reserved form: " + name);
             }
             return;
         }
         if (!(node instanceof IASTName name)) return;
         if (!(name.getParent() instanceof IASTDeclarator)) return;
         if (insideSimpleDeclaration(name)) return;   // already reported
-        if (!startsWithUnderscore(name.toString())) return;
-        flag(ctx, name, "identifier starts with an underscore: " + name);
+        if (!isReservedLeadingForm(name.toString())) return;
+        flag(ctx, name, "identifier starts with a reserved form: " + name);
     }
 
-    private static boolean startsWithUnderscore(String text) {
-        return text != null && !text.isEmpty() && text.charAt(0) == '_';
+    /**
+     * Whether the name starts with a form the language reserves.
+     *
+     * <p>The reserved leading forms are a double underscore and an
+     * underscore followed by an upper case letter. A single underscore
+     * followed by a lower case letter is not reserved.</p>
+     */
+    private static boolean isReservedLeadingForm(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (text.startsWith("__")) return true;
+        if (text.charAt(0) != '_' || text.length() < 2) return false;
+        char next = text.charAt(1);
+        return next >= 'A' && next <= 'Z';
     }
 
     /** Whether the node sits inside a simple declaration. */

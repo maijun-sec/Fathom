@@ -26,8 +26,6 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.Set;
 
-import org.eclipse.cdt.core.dom.ast.IASTCastExpression;
-import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
 import org.eclipse.cdt.core.dom.ast.IASTIdExpression;
@@ -35,9 +33,7 @@ import org.eclipse.cdt.core.dom.ast.IASTInitializerClause;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
-import org.eclipse.cdt.core.dom.ast.IType;
-import org.eclipse.cdt.core.dom.ast.ITypedef;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPClassType;
+import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -53,10 +49,11 @@ import org.fathom.style.ast.StyleContext;
  * initialisation is involved. The rule reports the notation, not the
  * conversion itself.</p>
  *
- * <p>CDT parses the functional notation as a call whose callee names a class,
- * so the rule listens for calls as well as for cast nodes: a call with a
- * single argument whose callee is the name of a class declared in the same
- * translation unit is the functional cast.</p>
+ * <p>The parser reads the functional notation as a call whose callee names a
+ * class, so the rule listens for calls: a call with a single argument whose
+ * callee is the name of a class declared in the same translation unit is the
+ * functional cast. The notation never reaches the rule as a cast node, so
+ * there is no cast branch to keep.</p>
  */
 public final class FunctionStyleCastOnClassChecker extends AbstractStyleCheck {
 
@@ -65,31 +62,14 @@ public final class FunctionStyleCastOnClassChecker extends AbstractStyleCheck {
 
     public FunctionStyleCastOnClassChecker() {
         super("function-style-cast-on-class", "function-style cast applied to a class type",
-                REQUIRED, IASTCastExpression.class, IASTFunctionCallExpression.class);
+                REQUIRED, IASTFunctionCallExpression.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (node instanceof IASTCastExpression cast) {
-            checkCast(cast, ctx);
-            return;
-        }
         if (node instanceof IASTFunctionCallExpression call) {
             checkCall(call, ctx);
         }
-    }
-
-    /**
-     * A cast node written in the functional notation: the type name comes
-     * first and is followed by a parenthesised argument list.
-     */
-    private void checkCast(IASTCastExpression cast, StyleContext ctx) {
-        IType target = targetType(cast);
-        if (target == null) return;
-        if (!isClassType(target)) return;
-        String text = StyleContext.textOf(cast);
-        if (text.isEmpty() || text.startsWith("(")) return;
-        flag(ctx, cast, "function-style cast applied to a class type");
     }
 
     /** A call whose callee names a class: the functional cast notation. */
@@ -104,24 +84,6 @@ public final class FunctionStyleCastOnClassChecker extends AbstractStyleCheck {
         if (simple.isEmpty()) return;
         if (!classNamesOf(ctx).contains(simple)) return;
         flag(ctx, call, "function-style cast applied to a class type");
-    }
-
-    private static IType targetType(IASTCastExpression cast) {
-        try {
-            return cast.getExpressionType();
-        } catch (RuntimeException ex) {
-            return null;
-        }
-    }
-
-    private static boolean isClassType(IType type) {
-        IType current = type;
-        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
-            IType next = typedef.getType();
-            if (next == null) return false;
-            current = next;
-        }
-        return current instanceof ICPPClassType;
     }
 
     /** The class names declared in the translation unit, built once per run. */

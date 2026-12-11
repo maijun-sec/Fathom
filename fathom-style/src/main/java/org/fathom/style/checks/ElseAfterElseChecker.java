@@ -21,16 +21,17 @@
  */
 package org.fathom.style.checks;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.cdt.core.dom.ast.IASTFileLocation;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorElifStatement;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorElseStatement;
+import org.eclipse.cdt.core.dom.ast.IASTPreprocessorStatement;
+import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
 import org.fathom.reporter.Finding;
 import org.fathom.style.AbstractStyleCheck;
@@ -40,70 +41,85 @@ import org.fathom.tac.ir.SourceLocation;
 /**
  * Content-derived rule id: "else-after-else".
  *
- * <p>Detects: a conditional-compilation group that holds more than one
- * {@code #else} - an {@code #else} that follows another {@code #else} of
- * the same group.</p>
+ * <p>Detects: a conditional-compilation branch whose group was opened in
+ * another file - an {@code #else} or an {@code #elif} that no {@code #if}
+ * of this file opens.</p>
  *
  * <p>Covers MISRA C++:2023 rule 19.1.2: the {@code #else}, {@code #elif}
- * and {@code #endif} directives belong to the same file as the
- * {@code #if} they belong to. A second {@code #else} in the same group
- * is not part of the language at all: the preprocessor takes the first
- * one and complains about the second, so the branch that follows it is
- * never compiled.</p>
+ * and {@code #endif} directives belong to the same file as the {@code #if}
+ * they belong to. A group that spans two files makes the meaning of the
+ * file depend on the order in which the files are read.</p>
  *
- * <p>The parser stops recording the directives of a group once it has
- * found the second {@code #else}, so the groups are read from the text of
- * the file.</p>
+ * <p>The rule reads the directives from the text of the file, because the
+ * parser does not record a branch whose group was opened elsewhere. The
+ * mirror half of the clause - a branch whose group is never closed in this
+ * file - belongs to the else-without-endif rule.</p>
  */
 public final class ElseAfterElseChecker extends AbstractStyleCheck {
 
-    /** The groups that hold more than one {@code #else}. */
-    private final Map<Integer, List<Integer>> extraElses = new HashMap<>();
+    /** The lines of the branches whose group was opened in another file. */
+    private final Set<Integer> foreignBranches = new LinkedHashSet<>();
+
+    /** The lines of the branches the parser recorded. */
+    private final Set<Integer> recordedLines = new LinkedHashSet<>();
 
     public ElseAfterElseChecker() {
-        super("else-after-else", "#else that follows another #else",
-              REQUIRED, IASTPreprocessorElseStatement.class);
+        super("else-after-else", "#else or #elif of a group opened in another file",
+              REQUIRED, IASTPreprocessorElseStatement.class,
+              IASTPreprocessorElifStatement.class);
     }
 
     @Override
     public void init(StyleContext ctx) {
-        extraElses.clear();
-        Deque<List<Integer>> stack = new ArrayDeque<>();
+        foreignBranches.clear();
+        recordedLines.clear();
+        for (IASTPreprocessorStatement ps : statements(ctx.unit())) {
+            if (ps == null) continue;
+            int line = lineOf(ps);
+            if (line > 0) recordedLines.add(line);
+        }
+        int depth = 0;
         for (Directive directive : directives(sourceOf(ctx))) {
             if (isOpenKeyword(directive.keyword())) {
-                stack.push(new ArrayList<>());
+                depth++;
                 continue;
             }
             if ("endif".equals(directive.keyword())) {
-                if (stack.isEmpty()) continue;
-                record(stack.pop());
+                if (depth > 0) depth--;
                 continue;
             }
-            if (!"else".equals(directive.keyword())) continue;
-            if (stack.isEmpty()) continue;
-            stack.peek().add(directive.line());
-        }
-        for (List<Integer> group : stack) {
-            record(group);
+            if (!"else".equals(directive.keyword())
+                    && !"elif".equals(directive.keyword())) {
+                continue;
+            }
+            // no group of this file is open, so the branch belongs to a
+            // group that another file opened
+            if (depth == 0) foreignBranches.add(directive.line());
         }
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (!(node instanceof IASTPreprocessorElseStatement)) return;
-        List<Integer> extra = extraElses.get(lineOf(node));
-        if (extra == null) return;
-        for (Integer line : extra) {
-            report(ctx, line, "#else follows another #else of the same group");
+        if (!(node instanceof IASTPreprocessorElseStatement)
+                && !(node instanceof IASTPreprocessorElifStatement)) {
+            return;
         }
+        int line = lineOf(node);
+        if (!foreignBranches.contains(line)) return;
+        flag(ctx, node, "#else or #elif of a group opened in another file");
     }
 
-    /** Record the extra {@code #else} directives of one group. */
-    private void record(List<Integer> elseLines) {
-        if (elseLines.size() < 2) return;
-        List<Integer> extra = new ArrayList<>(elseLines.subList(1, elseLines.size()));
-        for (Integer line : elseLines) {
-            extraElses.put(line, extra);
+    /**
+     * The branches the parser did not record.
+     *
+     * <p>An unbalanced {@code #else} is not a statement of the tree, so it
+     * can only be reported once the walk over the statements is done.</p>
+     */
+    @Override
+    public void finish(StyleContext ctx) {
+        for (Integer line : foreignBranches) {
+            if (recordedLines.contains(line)) continue;
+            report(ctx, line, "#else or #elif of a group opened in another file");
         }
     }
 
@@ -176,6 +192,18 @@ public final class ElseAfterElseChecker extends AbstractStyleCheck {
             }
             continuing = trimmed.endsWith("\\");
             out.add(new Directive(rest.substring(start, end), i + 1));
+        }
+        return out;
+    }
+
+    /** The preprocessor statements of the unit. */
+    private static List<IASTPreprocessorStatement> statements(IASTTranslationUnit unit) {
+        IASTPreprocessorStatement[] all =
+                unit == null ? null : unit.getAllPreprocessorStatements();
+        if (all == null) return List.of();
+        List<IASTPreprocessorStatement> out = new ArrayList<>(all.length);
+        for (IASTPreprocessorStatement ps : all) {
+            if (ps != null) out.add(ps);
         }
         return out;
     }

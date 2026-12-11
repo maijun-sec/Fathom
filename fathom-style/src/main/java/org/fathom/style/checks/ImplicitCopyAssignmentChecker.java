@@ -29,6 +29,7 @@ import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTPointerOperator;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 
@@ -38,15 +39,17 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "implicit-copy-assignment".
  *
- * <p>Detects: a class that declares a copy constructor or a destructor of
- * its own and still relies on the implicitly generated copy assignment
- * operator.</p>
+ * <p>Detects: a class that owns a raw pointer, or that declares a copy
+ * constructor or a destructor of its own, and still relies on the
+ * implicitly generated copy assignment operator.</p>
  *
  * <p>Once a class takes over the management of a resource, the implicitly
  * generated copy assignment operator copies the resource without releasing
  * the one the target already holds, and the copy that is made is shallow.
- * A class that writes its own copy constructor or its own destructor is
- * therefore expected to write its copy assignment operator as well.</p>
+ * A class that owns a raw pointer therefore has to write its copy
+ * assignment operator, and a class that writes its own copy constructor or
+ * its own destructor is expected to write its copy assignment operator as
+ * well.</p>
  *
  * <h2>Predicate</h2>
  * <p>The rule is dispatched on the composite type specifier of a class. The
@@ -54,9 +57,11 @@ import org.fathom.style.ast.StyleContext;
  * constructor with exactly one parameter whose type is the class itself, a
  * destructor is a member function whose name starts with a tilde, and a copy
  * assignment operator is an {@code operator=} with exactly one parameter
- * whose type is the class itself. The class is reported when it declares a
- * copy constructor or a destructor and declares no copy assignment
- * operator.</p>
+ * whose type is the class itself. The data members are examined as well: a
+ * data member whose declarator carries a pointer operator is a raw pointer
+ * the class owns. The class is reported when it declares no copy assignment
+ * operator and either owns a raw pointer or declares a copy constructor or
+ * a destructor of its own.</p>
  */
 public final class ImplicitCopyAssignmentChecker extends AbstractStyleCheck {
 
@@ -95,9 +100,33 @@ public final class ImplicitCopyAssignmentChecker extends AbstractStyleCheck {
             }
         }
         if (copyAssignment) return;
-        if (!copyConstructor && !destructor) return;
+        if (!copyConstructor && !destructor && !ownsPointer(spec)) return;
         flag(ctx, spec, "class '" + className
                 + "' relies on the implicit copy assignment operator");
+    }
+
+    /** Whether the class owns a raw pointer. */
+    private static boolean ownsPointer(IASTCompositeTypeSpecifier spec) {
+        for (IASTDeclaration member : spec.getMembers()) {
+            if (!(member instanceof IASTSimpleDeclaration decl)) continue;
+            for (IASTDeclarator declarator : decl.getDeclarators()) {
+                // A member function is not a member the class owns.
+                if (declarator instanceof IASTFunctionDeclarator) continue;
+                if (hasPointerOperator(declarator)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the declarator carries a pointer operator. */
+    private static boolean hasPointerOperator(IASTDeclarator declarator) {
+        for (IASTPointerOperator op : declarator.getPointerOperators()) {
+            if (op == null) continue;
+            String raw = op.getRawSignature();
+            // A reference is not a pointer: the class does not own it.
+            if (raw != null && "*".equals(raw.trim())) return true;
+        }
+        return false;
     }
 
     /** The function declarator of a member declaration, or {@code null}. */

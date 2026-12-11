@@ -122,6 +122,28 @@ class ExpressionRulesCastTest {
     }
 
     @Test
+    @DisplayName("array-to-pointer-cast flags a pointer cast to an array")
+    void arrayToPointerCast_flagsAPointerCastToAnArray() {
+        assertEquals(1, count(new ArrayToPointerCastChecker(), """
+                void f(int* p) {
+                    int* q = (int[3])p;
+                    (void)q;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("array-to-pointer-cast silent when the target is a pointer to an array")
+    void arrayToPointerCast_silentWhenTheTargetIsAPointerToAnArray() {
+        assertEquals(0, count(new ArrayToPointerCastChecker(), """
+                void f(int* p) {
+                    int (*q)[3] = (int (*)[3])p;
+                    (void)q;
+                }
+                """));
+    }
+
+    @Test
     @DisplayName("array-to-pointer-cast silent when neither side of the cast is an array")
     void arrayToPointerCast_silentWhenNoArrayIsInvolved() {
         assertEquals(0, count(new ArrayToPointerCastChecker(), """
@@ -566,6 +588,21 @@ class ExpressionRulesCastTest {
                 """));
     }
 
+    @Test
+    @DisplayName("function-style-cast-on-class silent for a named cast to a class")
+    void functionStyleCastOnClass_silentForANamedCastToAClass() {
+        assertEquals(0, count(new FunctionStyleCastOnClassChecker(), """
+                struct Point {
+                    int x;
+                    Point(int v) : x(v) { }
+                };
+                void f() {
+                    Point p = static_cast<Point>(1);
+                    (void)p;
+                }
+                """));
+    }
+
     // ---------------------------- qualified and essential types ----------------------------
 
     @Test
@@ -609,6 +646,21 @@ class ExpressionRulesCastTest {
         assertEquals(0, count(new CastRemovesConstChecker(), """
                 void f(const char* s) {
                     (void)s;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("cast-removes-const silent when the name of the type holds the letters of a qualifier")
+    void castRemovesConst_silentWhenTheNameOfTheTypeHoldsTheLettersOfAQualifier() {
+        assertEquals(0, count(new CastRemovesConstChecker(), """
+                struct constant {
+                    int x;
+                };
+                void f() {
+                    constant c;
+                    int i = (int)c;
+                    (void)i;
                 }
                 """));
     }
@@ -683,6 +735,19 @@ class ExpressionRulesCastTest {
     }
 
     @Test
+    @DisplayName("integer-to-pointer-cast flags an enumerated value cast to a pointer")
+    void integerToPointerCast_flagsAnEnumeratedValueCastToAPointer() {
+        assertEquals(1, count(new IntegerToPointerCastChecker(), """
+                enum E { A };
+                void f() {
+                    E e = A;
+                    int* p = (int*)e;
+                    (void)p;
+                }
+                """));
+    }
+
+    @Test
     @DisplayName("integer-to-pointer-cast silent when the source is a floating value")
     void integerToPointerCast_silentWhenTheSourceIsFloating() {
         assertEquals(0, count(new IntegerToPointerCastChecker(), """
@@ -723,6 +788,18 @@ class ExpressionRulesCastTest {
                 void f(void* p) {
                     char c = (char)p;
                     (void)c;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("pointer-to-integer-cast flags a pointer cast to an enumerated type")
+    void pointerToIntegerCast_flagsAPointerCastToAnEnumeratedType() {
+        assertEquals(1, count(new PointerToIntegerCastChecker(), """
+                enum E { A };
+                void f(int* p) {
+                    E e = (E)p;
+                    (void)e;
                 }
                 """));
     }

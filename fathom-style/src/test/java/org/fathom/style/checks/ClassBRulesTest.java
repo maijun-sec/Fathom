@@ -22,13 +22,22 @@
 package org.fathom.style.checks;
 
 import static org.fathom.style.RuleTestSupport.count;
+import static org.fathom.style.RuleTestSupport.run;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 
 import org.junit.jupiter.api.Test;
+
+import org.fathom.reporter.Finding;
+import org.fathom.tac.ir.SourceLocation;
 
 import org.fathom.style.ast.AstChecker;
 import org.fathom.style.ast.AstParser;
@@ -41,13 +50,25 @@ import org.fathom.style.ast.AstParser;
  * the expected number of findings - and a negative test - a structurally
  * similar snippet that must produce none.</p>
  *
- * <p>None of these rules has a MISRA C++:2023 example file, so there are no
- * example-file assertions here.</p>
+ * <p>The rules that a MISRA C++:2023 example file covers are checked
+ * against that file as well: the example file marks the non-compliant
+ * instances with a "Non-compliant" comment and the compliant ones with a
+ * "Compliant" comment; no finding may land on a line that is marked
+ * compliant only.</p>
  *
  * <p>The tests of the class rules of part A live in
  * {@code ClassRulesTest}.</p>
  */
 class ClassBRulesTest {
+
+    /** The directory that holds the MISRA C++:2023 example files. */
+    private static final Path EXAMPLES = Paths.get(
+            "D:\\work\\workspace\\idea\\engine\\Fathom",
+            "fathom-rules", "docs", "misra-cpp-2023", "testcases");
+
+    private static String example(String section) throws IOException {
+        return Files.readString(EXAMPLES.resolve(section + ".cpp"));
+    }
 
     // ─────────────────────── virtual call in constructor ───────────────────────
 
@@ -154,53 +175,74 @@ class ClassBRulesTest {
     // ─────────────────────── delete overload ───────────────────────
 
     @Test
-    void deleteOverload_flagsOverloadedOperatorDelete() {
+    void deleteOverload_flagsGlobalOperatorDeleteWithoutTheSizedForm() {
         assertEquals(1, count(new DeleteOverloadChecker(),
                 "void operator delete(void* p) { (void)p; }"));
     }
 
     @Test
-    void deleteOverload_silentOnOrdinaryFunction() {
-        assertEquals(0, count(new DeleteOverloadChecker(),
-                "void my_release(void* p) { (void)p; }"));
-    }
-
-    @Test
-    void deleteOverload_flagsTheArrayFormOfOperatorDelete() {
+    void deleteOverload_flagsGlobalOperatorDeleteWithoutTheUnsizedForm() {
         assertEquals(1, count(new DeleteOverloadChecker(),
-                "void operator delete[](void* p) { (void)p; }"));
+                "void operator delete(void* p, std::size_t n) { (void)p; (void)n; }"));
     }
 
     @Test
-    void deleteOverload_silentOnOverloadedOperatorNew() {
+    void deleteOverload_silentWhenBothFormsAreDefined() {
         assertEquals(0, count(new DeleteOverloadChecker(),
-                "void* operator new(unsigned long size) { return nullptr; }"));
+                "void operator delete(void* p) { (void)p; }\n"
+                        + "void operator delete(void* p, std::size_t n) { (void)p; (void)n; }"));
+    }
+
+    @Test
+    void deleteOverload_silentOnAnOperatorDeleteOfAClass() {
+        assertEquals(0, count(new DeleteOverloadChecker(),
+                "class Pool { public: static void operator delete(void* p) { (void)p; } };"));
+    }
+
+    @Test
+    void deleteOverload_matchesMisraExample() throws IOException {
+        String src = example("21.6.4");
+        List<Finding> findings = run(new DeleteOverloadChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file defines the global operator delete in one form only "
+                        + ":: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── exception specification ───────────────────────
 
     @Test
-    void exceptionSpec_flagsDynamicExceptionSpecification() {
+    void exceptionSpec_flagsSwapThatIsNotNoexcept() {
         assertEquals(1, count(new ExceptionSpecChecker(),
-                "void f() throw(int) { }"));
+                "struct S { void swap(S& other) { (void)other; } };"));
     }
 
     @Test
-    void exceptionSpec_silentOnNoexceptAndOnPlainFunction() {
-        assertEquals(0, count(new ExceptionSpecChecker(),
-                "void f() noexcept { } void g() { } void no_throw() { }"));
-    }
-
-    @Test
-    void exceptionSpec_flagsDynamicExceptionSpecificationOnADeclaration() {
+    void exceptionSpec_flagsAFreeSwapThatIsNotNoexcept() {
         assertEquals(1, count(new ExceptionSpecChecker(),
-                "void f() throw(int);"));
+                "void swap(int& a, int& b) { (void)a; (void)b; }"));
     }
 
     @Test
-    void exceptionSpec_silentOnANoexceptMemberFunction() {
+    void exceptionSpec_silentOnANoexceptSwap() {
         assertEquals(0, count(new ExceptionSpecChecker(),
-                "struct S { void f() noexcept { } };"));
+                "struct S { void swap(S& other) noexcept { (void)other; } };"));
+    }
+
+    @Test
+    void exceptionSpec_silentOnAnotherMemberFunction() {
+        assertEquals(0, count(new ExceptionSpecChecker(),
+                "struct S { void exchange(S& other) { (void)other; } };"));
+    }
+
+    @Test
+    void exceptionSpec_matchesMisraExample() throws IOException {
+        String src = example("18.4.1");
+        List<Finding> findings = run(new ExceptionSpecChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one swap without a noexcept specification "
+                        + ":: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── data race ───────────────────────
@@ -271,6 +313,12 @@ class ClassBRulesTest {
     // ─────────────────────── implicit copy assignment ───────────────────────
 
     @Test
+    void implicitCopyAssignment_flagsClassThatOwnsAPointer() {
+        assertEquals(1, count(new ImplicitCopyAssignmentChecker(),
+                "class Holder { public: int* p; };"));
+    }
+
+    @Test
     void implicitCopyAssignment_flagsClassWithoutCopyAssignment() {
         assertEquals(1, count(new ImplicitCopyAssignmentChecker(),
                 "class Holder { public: Holder(const Holder& other) { (void)other; } };"));
@@ -281,21 +329,31 @@ class ClassBRulesTest {
         assertEquals(0, count(new ImplicitCopyAssignmentChecker(),
                 "class Holder {\n"
                         + "public:\n"
-                        + "    Holder(const Holder& other) { (void)other; }\n"
+                        + "    int* p;\n"
                         + "    Holder& operator=(const Holder& other) { return *this; }\n"
                         + "};"));
     }
 
     @Test
-    void implicitCopyAssignment_flagsClassWithADestructorButNoCopyAssignment() {
-        assertEquals(1, count(new ImplicitCopyAssignmentChecker(),
-                "class Holder { public: ~Holder() { } };"));
+    void implicitCopyAssignment_silentOnAClassWithoutAPointer() {
+        assertEquals(0, count(new ImplicitCopyAssignmentChecker(),
+                "class Plain { public: int v; };"));
     }
 
     @Test
-    void implicitCopyAssignment_silentOnAClassWithoutCopyConstructorAndDestructor() {
+    void implicitCopyAssignment_silentOnAClassWithAReferenceMember() {
         assertEquals(0, count(new ImplicitCopyAssignmentChecker(),
-                "class Plain { public: int v; };"));
+                "class Plain { public: int& r; };"));
+    }
+
+    @Test
+    void implicitCopyAssignment_matchesMisraExample() throws IOException {
+        String src = example("15.0.1");
+        List<Finding> findings = run(new ImplicitCopyAssignmentChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one class that owns a pointer and declares no "
+                        + "copy assignment operator :: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── explicit constructor ───────────────────────
@@ -520,30 +578,38 @@ class ClassBRulesTest {
     // ─────────────────────── global new/delete ───────────────────────
 
     @Test
-    void globalNewDelete_flagsNamespaceScopeOperatorNew() {
-        assertEquals(1, count(new GlobalNewDeleteChecker(),
-                "void* operator new(unsigned long size) { return nullptr; }"));
-    }
-
-    @Test
-    void globalNewDelete_silentOnClassMemberOperatorNew() {
-        assertEquals(0, count(new GlobalNewDeleteChecker(),
-                "class Pool {\n"
-                        + "public:\n"
-                        + "    static void* operator new(unsigned long size) { return nullptr; }\n"
-                        + "};"));
-    }
-
-    @Test
-    void globalNewDelete_flagsNamespaceScopeOperatorDelete() {
+    void globalNewDelete_flagsGlobalOperatorDeleteWithoutTheSizedForm() {
         assertEquals(1, count(new GlobalNewDeleteChecker(),
                 "void operator delete(void* p) { (void)p; }"));
     }
 
     @Test
-    void globalNewDelete_silentOnAnOrdinaryGlobalFunction() {
+    void globalNewDelete_flagsGlobalOperatorDeleteArrayWithoutTheSizedForm() {
+        assertEquals(1, count(new GlobalNewDeleteChecker(),
+                "void operator delete[](void* p) { (void)p; }"));
+    }
+
+    @Test
+    void globalNewDelete_silentWhenBothFormsAreDefined() {
         assertEquals(0, count(new GlobalNewDeleteChecker(),
-                "void* my_new(unsigned long size) { return nullptr; }"));
+                "void operator delete(void* p) { (void)p; }\n"
+                        + "void operator delete(void* p, std::size_t n) { (void)p; (void)n; }"));
+    }
+
+    @Test
+    void globalNewDelete_silentOnAnOperatorDeleteOfAClass() {
+        assertEquals(0, count(new GlobalNewDeleteChecker(),
+                "class Pool { public: static void operator delete(void* p) { (void)p; } };"));
+    }
+
+    @Test
+    void globalNewDelete_matchesMisraExample() throws IOException {
+        String src = example("21.6.4");
+        List<Finding> findings = run(new GlobalNewDeleteChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file replaces the global operator delete in one form only "
+                        + ":: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── new without exception safety ───────────────────────
@@ -701,27 +767,38 @@ class ClassBRulesTest {
     // ─────────────────────── catch-all without rethrow ───────────────────────
 
     @Test
-    void catchAllNoRethrow_flagsCatchAllHandlerWithoutRethrow() {
+    void catchAllNoRethrow_flagsTryBlockWithoutACatchAllHandler() {
         assertEquals(1, count(new CatchAllNoRethrowChecker(),
-                "void f() { try { g(); } catch (...) { } }"));
-    }
-
-    @Test
-    void catchAllNoRethrow_silentOnCatchAllHandlerThatRethrows() {
-        assertEquals(0, count(new CatchAllNoRethrowChecker(),
-                "void f() { try { g(); } catch (...) { throw; } }"));
-    }
-
-    @Test
-    void catchAllNoRethrow_flagsCatchAllHandlerThatSwallowsTheException() {
-        assertEquals(1, count(new CatchAllNoRethrowChecker(),
-                "void f() { try { g(); } catch (...) { report(); } }"));
-    }
-
-    @Test
-    void catchAllNoRethrow_silentOnAHandlerOfASpecificType() {
-        assertEquals(0, count(new CatchAllNoRethrowChecker(),
                 "void f() { try { g(); } catch (MyError e) { (void)e; } }"));
+    }
+
+    @Test
+    void catchAllNoRethrow_flagsTryBlockWithSeveralSpecificHandlers() {
+        assertEquals(1, count(new CatchAllNoRethrowChecker(),
+                "void f() { try { g(); } catch (MyError e) { (void)e; } "
+                        + "catch (OtherError e) { (void)e; } }"));
+    }
+
+    @Test
+    void catchAllNoRethrow_silentOnATryBlockWithACatchAllHandler() {
+        assertEquals(0, count(new CatchAllNoRethrowChecker(),
+                "void f() { try { g(); } catch (MyError e) { (void)e; } catch (...) { } }"));
+    }
+
+    @Test
+    void catchAllNoRethrow_silentOnAFunctionWithoutATryBlock() {
+        assertEquals(0, count(new CatchAllNoRethrowChecker(),
+                "void f() { g(); }"));
+    }
+
+    @Test
+    void catchAllNoRethrow_matchesMisraExample() throws IOException {
+        String src = example("18.3.1");
+        List<Finding> findings = run(new CatchAllNoRethrowChecker(), src);
+        assertEquals(1, findings.size(),
+                "the file holds one try block whose handlers do not catch all "
+                        + ":: " + messages(findings));
+        assertNoFindingOnCompliantLine(findings, src);
     }
 
     // ─────────────────────── catch by value ───────────────────────
@@ -751,6 +828,35 @@ class ClassBRulesTest {
     }
 
     // ─────────────────────────── helpers ───────────────────────────
+
+    /**
+     * Assert that no finding landed on a line that the example file marks
+     * as compliant.
+     */
+    private static void assertNoFindingOnCompliantLine(List<Finding> findings, String source) {
+        String[] lines = source.split("\n", -1);
+        for (Finding finding : findings) {
+            SourceLocation location = finding.location();
+            assertNotNull(location, "finding without a location: " + finding);
+            int line = location.startLine();
+            String text = line >= 1 && line <= lines.length ? lines[line - 1] : "";
+            boolean nonCompliant = text.contains("Non-compliant");
+            boolean compliant = text.contains("Compliant");
+            if (compliant && !nonCompliant) {
+                throw new AssertionError("finding on a compliant-only line " + line
+                        + ": " + text.trim() + " :: " + finding.message());
+            }
+        }
+    }
+
+    /** The messages of the findings, for a failure message. */
+    private static String messages(List<Finding> findings) {
+        StringBuilder sb = new StringBuilder();
+        for (Finding finding : findings) {
+            sb.append('[').append(finding.message()).append("] ");
+        }
+        return sb.toString().trim();
+    }
 
     /**
      * Runs a rule over a snippet that is parsed under a given file name, for

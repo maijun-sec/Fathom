@@ -21,18 +21,12 @@
  */
 package org.fathom.style.checks;
 
-import org.eclipse.cdt.core.dom.ast.IASTDeclarationStatement;
-import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
+import org.eclipse.cdt.core.dom.ast.IASTBinaryExpression;
 import org.eclipse.cdt.core.dom.ast.IASTExpression;
-import org.eclipse.cdt.core.dom.ast.IASTForStatement;
-import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
-import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
-import org.eclipse.cdt.core.dom.ast.IASTStatement;
-import org.eclipse.cdt.core.dom.ast.IASTWhileStatement;
-import org.eclipse.cdt.core.dom.ast.IType;
-import org.eclipse.cdt.core.dom.ast.IVariable;
 import org.eclipse.cdt.core.dom.ast.IBasicType;
+import org.eclipse.cdt.core.dom.ast.ITypedef;
+import org.eclipse.cdt.core.dom.ast.IType;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -40,18 +34,21 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "loop-floating-counter".
  *
- * <p>Detects: a loop counter of floating type.</p>
+ * <p>Detects: an equality comparison between floating point values.</p>
  *
- * <p>A floating counter never reaches its bound exactly, so the loop
- * either ends one step too late or needs a tolerance nobody can see in
- * the source. The rule looks at the variable the head of the loop
- * declares and at the variables the condition reads.</p>
+ * <p>Two floating point values that stand for the same quantity are rarely
+ * equal bit for bit, so a direct equality comparison reports a difference
+ * that is not there, and a comparison of two accumulated sums reports a
+ * difference that is only rounding. The rule looks at the equality operators
+ * and reports the ones whose operands are of a floating point type. A
+ * comparison that uses a tolerance, and a comparison of integers, are left
+ * alone.</p>
  */
 public final class LoopFloatingCounterChecker extends AbstractStyleCheck {
 
     public LoopFloatingCounterChecker() {
-        super("loop-floating-counter", "loop counter of floating type",
-              REQUIRED, IASTForStatement.class, IASTWhileStatement.class);
+        super("loop-floating-counter", "equality comparison between floating point values",
+              REQUIRED, IASTBinaryExpression.class);
     }
 
     /** The short name of the rule, as used in the logs. */
@@ -62,73 +59,44 @@ public final class LoopFloatingCounterChecker extends AbstractStyleCheck {
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (node instanceof IASTForStatement stmt) {
-            if (hasFloatingCounter(stmt.getInitializerStatement(), stmt.getConditionExpression())) {
-                flag(ctx, stmt, "loop counter is of floating type");
-            }
+        if (!(node instanceof IASTBinaryExpression bin)) return;
+        int operator = bin.getOperator();
+        if (operator != IASTBinaryExpression.op_equals
+                && operator != IASTBinaryExpression.op_notequals) {
             return;
         }
-        if (node instanceof IASTWhileStatement stmt) {
-            if (hasFloatingCounter(null, stmt.getCondition())) {
-                flag(ctx, stmt, "loop counter is of floating type");
-            }
-        }
+        if (!isFloating(bin.getOperand1()) && !isFloating(bin.getOperand2())) return;
+        flag(ctx, bin, "floating point values are compared for equality");
     }
 
-    /** True when the counter or one of the variables of the condition floats. */
-    private static boolean hasFloatingCounter(IASTStatement init, IASTExpression condition) {
-        if (init instanceof IASTDeclarationStatement declaration) {
-            if (declaration.getDeclaration() instanceof IASTSimpleDeclaration simple) {
-                for (IASTDeclarator declarator : simple.getDeclarators()) {
-                    if (isFloatingTypeName(simple.getDeclSpecifier().getRawSignature())) {
-                        return true;
-                    }
-                    IASTName name = declarator.getName();
-                    if (name != null && hasFloatingVariable(name)) return true;
-                }
-            }
-        }
-        if (condition == null) return false;
-        if (isFloatingType(condition.getExpressionType())) return true;
-        return hasFloatingVariable(condition);
-    }
-
-    /** True when the expression reads a variable of floating type. */
-    private static boolean hasFloatingVariable(IASTNode node) {
-        if (node == null) return false;
-        if (node instanceof IASTName name) {
-            IVariable variable = variableOf(name);
-            if (variable != null && isFloatingType(variable.getType())) return true;
-        }
-        for (IASTNode kid : node.getChildren()) {
-            if (hasFloatingVariable(kid)) return true;
-        }
-        return false;
-    }
-
-    /** The variable a name stands for, or null. */
-    private static IVariable variableOf(IASTName name) {
+    /** True when the expression has a floating point type. */
+    private static boolean isFloating(IASTExpression expression) {
+        if (expression == null) return false;
         try {
-            if (name.resolveBinding() instanceof IVariable variable) return variable;
+            return isFloatingType(expression.getExpressionType());
         } catch (RuntimeException ex) {
-            return null;
+            return false;
         }
-        return null;
     }
 
     /** True when the type is a floating point type. */
     private static boolean isFloatingType(IType type) {
-        if (!(type instanceof IBasicType basic)) return false;
+        IType resolved = resolve(type);
+        if (!(resolved instanceof IBasicType basic)) return false;
         IBasicType.Kind kind = basic.getKind();
         return kind == IBasicType.Kind.eFloat
                 || kind == IBasicType.Kind.eDouble
                 || kind == IBasicType.Kind.eFloat128;
     }
 
-    /** True when the declared type is a floating point type. */
-    private static boolean isFloatingTypeName(String name) {
-        if (name == null) return false;
-        String text = name.replaceAll("\\s+", " ").trim();
-        return "float".equals(text) || "double".equals(text) || "long double".equals(text);
+    /** Strip typedefs so the underlying type can be classified. */
+    private static IType resolve(IType type) {
+        IType current = type;
+        for (int i = 0; i < 8 && current instanceof ITypedef typedef; i++) {
+            IType next = typedef.getType();
+            if (next == null) return current;
+            current = next;
+        }
+        return current;
     }
 }

@@ -21,12 +21,17 @@
  */
 package org.fathom.style.checks;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
+import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -34,62 +39,134 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "global-new-delete".
  *
- * <p>Detects: a global replacement of the allocation or the deallocation
- * function.</p>
+ * <p>Detects: a global replacement of the deallocation function that the
+ * file provides in only one of its two forms.</p>
  *
- * <p>A namespace-scope {@code operator new} or {@code operator delete}
- * replaces the allocation function for the whole program, including the
- * allocations of the standard library and of third-party code. That is a
- * global decision made in one translation unit, and it is the reason the
- * replacement is usually made a member of a single class instead.</p>
+ * <p>A replacement of the global deallocation function is a decision for
+ * the whole program: it takes the place of the allocator of the standard
+ * library and of every third-party code in the process. It comes in two
+ * forms, the unsized one and the sized one, and a program that replaces
+ * it has to replace both of them - an allocation that goes through one
+ * form and a deletion that goes through the other leave the two halves of
+ * the allocator out of step.</p>
+ *
+ * <p>This is the shape MISRA C++:2023 rule 21.6.4 asks for: if a project
+ * defines either a sized or an unsized version of a global operator
+ * delete, then both shall be defined.</p>
  *
  * <h2>Predicate</h2>
  * <p>The rule is dispatched on the function definition and on the function
- * declarator, because the replacement is often only declared. It fires when
- * the function is an {@code operator new} or an {@code operator delete} that
- * is declared at namespace scope - that is, when the function is not a
- * member of a class. A replacement that lives in a class is left alone.</p>
+ * declarator, because the replacement is often only declared. The global
+ * replacements of the deallocation function are collected while the walk
+ * runs, and the file is judged once the walk is over: when the file
+ * replaces the global deallocation function in only one of its two forms,
+ * the first of those replacements is reported. A member of a class with the
+ * same name is not a global replacement and is left alone.</p>
+ *
+ * <h2>Overlap with {@code delete-overload}</h2>
+ * <p>This rule and {@code DeleteOverloadChecker} decide the same property:
+ * both report a file that defines the global deallocation function in only
+ * one of its two forms, on the same node. The review of round R271 gave
+ * both rules the same repair, and two rules that report one defect under
+ * two ids count it twice. The two ids are kept as they are - a rule id is
+ * the catalogue's public interface and is not changed in place - and the
+ * question of merging them or of giving each one a subject of its own is
+ * recorded in the R272 document.</p>
  */
 public final class GlobalNewDeleteChecker extends AbstractStyleCheck {
 
-    /** The prefix of the operator name that marks an allocation function. */
-    private static final String NEW_OPERATOR = "operator new";
-    /** The prefix of the operator name that marks a deallocation function. */
+    /** The name of the global deallocation function. */
     private static final String DELETE_OPERATOR = "operator delete";
 
+    /** The global replacements of the deallocation function in this file. */
+    private final List<IASTFunctionDeclarator> replacements = new ArrayList<>();
+
     public GlobalNewDeleteChecker() {
-        super("global-new-delete", "global operator new or operator delete",
-                ADVISORY, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
+        super("global-new-delete", "global operator delete replacement in one form only",
+                REQUIRED, IASTFunctionDefinition.class, IASTFunctionDeclarator.class);
+    }
+
+    @Override
+    public void init(StyleContext ctx) {
+        replacements.clear();
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (node instanceof IASTFunctionDefinition fn) {
-            check(fn.getDeclarator(), fn, ctx);
+            collect(fn.getDeclarator(), fn);
             return;
         }
         if (node instanceof IASTFunctionDeclarator decl) {
             // A declarator that belongs to a definition is visited as well;
             // only a declarator that stands on its own is a declaration.
             if (!(decl.getParent() instanceof IASTSimpleDeclaration sd)) return;
-            check(decl, sd, ctx);
+            collect(decl, sd);
         }
     }
 
-    /** Checks one function declaration. */
-    private void check(IASTFunctionDeclarator decl, IASTNode owner, StyleContext ctx) {
+    @Override
+    public void finish(StyleContext ctx) {
+        if (replacements.isEmpty()) return;
+        boolean sized = false;
+        boolean unsized = false;
+        for (IASTFunctionDeclarator decl : replacements) {
+            if (isSized(decl)) {
+                sized = true;
+            } else {
+                unsized = true;
+            }
+        }
+        if (sized && unsized) return;
+        flag(ctx, replacements.get(0),
+                "global operator delete replacement comes in one form only");
+    }
+
+    /** Collects one global replacement of the deallocation function. */
+    private void collect(IASTFunctionDeclarator decl, IASTNode owner) {
         if (decl == null) return;
-        IASTName name = decl.getName();
-        if (name == null) return;
-        String raw = name.getRawSignature();
-        if (raw == null) return;
-        raw = raw.trim();
-        boolean isNew = raw.startsWith(NEW_OPERATOR);
-        boolean isDelete = raw.startsWith(DELETE_OPERATOR);
-        if (!isNew && !isDelete) return;
+        String name = nameOf(decl);
+        if (!DELETE_OPERATOR.equals(name) && !isArrayForm(name)) return;
         if (enclosingClass(owner) != null) return;   // a class member, not a global
-        flag(ctx, decl, "global " + (isNew ? "operator new" : "operator delete")
-                + " replacement: '" + raw + "'");
+        replacements.add(decl);
+    }
+
+    /** Whether the name is the array form of the deallocation function. */
+    private static boolean isArrayForm(String name) {
+        return (DELETE_OPERATOR + "[]").equals(name);
+    }
+
+    /** Whether the replacement takes the size of the block. */
+    private static boolean isSized(IASTFunctionDeclarator decl) {
+        if (!(decl instanceof IASTStandardFunctionDeclarator std)) return false;
+        IASTParameterDeclaration[] params = std.getParameters();
+        if (params.length < 2) return false;
+        return isSizeType(params[1]);
+    }
+
+    /** Whether the parameter declares a size type. */
+    private static boolean isSizeType(IASTParameterDeclaration param) {
+        if (param.getDeclSpecifier() == null) return false;
+        String raw = param.getDeclSpecifier().getRawSignature();
+        if (raw == null) return false;
+        String cleaned = raw.replaceAll("\\bconst\\b", " ")
+                .replaceAll("\\bvolatile\\b", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        int colon = cleaned.lastIndexOf("::");
+        if (colon >= 0) cleaned = cleaned.substring(colon + 2).trim();
+        return cleaned.endsWith("size_t");
+    }
+
+    /** The printed name of the function, without the class qualifier. */
+    private static String nameOf(IASTFunctionDeclarator decl) {
+        IASTName name = decl.getName();
+        if (name == null) return "";
+        String raw = name.getRawSignature();
+        if (raw == null) return "";
+        raw = raw.trim();
+        int colon = raw.lastIndexOf("::");
+        return colon < 0 ? raw : raw.substring(colon + 2).trim();
     }
 
     /** The class a node is a member of, or {@code null} at namespace scope. */

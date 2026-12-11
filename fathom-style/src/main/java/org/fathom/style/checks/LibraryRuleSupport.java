@@ -45,7 +45,6 @@ import org.eclipse.cdt.core.dom.ast.IASTReturnStatement;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
 import org.eclipse.cdt.core.dom.ast.IASTUnaryExpression;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTLambdaExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTNewExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTRangeBasedForStatement;
 import java.util.LinkedHashMap;
@@ -450,32 +449,6 @@ final class LibraryRuleSupport {
             if (kid != null && containsCall(kid)) return true;
         }
         return false;
-    }
-
-    // ─────────────────────────── predicates ───────────────────────────
-
-    /**
-     * True when the third argument of a call is a lambda whose body is a
-     * single return of the literal {@code true}.
-     *
-     * <p>Such a predicate does not discriminate: it accepts every element.
-     * A lambda with more than one statement, or one that returns the value
-     * of a variable, is not such a predicate.</p>
-     */
-    static boolean hasConstantTruePredicate(IASTFunctionCallExpression call) {
-        List<IASTExpression> arguments = callArguments(call);
-        if (arguments.size() < 3) return false;
-        IASTExpression argument = arguments.get(2);
-        if (!(argument instanceof ICPPASTLambdaExpression lambda)) {
-            return false;
-        }
-        List<IASTReturnStatement> returns =
-                collect(lambda.getBody(), IASTReturnStatement.class);
-        if (returns.size() != 1) return false;
-        IASTExpression value = returns.get(0).getReturnValue();
-        return value instanceof IASTLiteralExpression literal
-                && literal.getKind()
-                        == IASTLiteralExpression.lk_true;
     }
 
     // ─────────────────────────── range-based loops ───────────────────────────

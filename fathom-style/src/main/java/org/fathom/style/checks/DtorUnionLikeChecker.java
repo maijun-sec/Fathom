@@ -21,18 +21,8 @@
  */
 package org.fathom.style.checks;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier;
-import org.eclipse.cdt.core.dom.ast.IASTDeclSpecifier;
-import org.eclipse.cdt.core.dom.ast.IASTDeclarator;
-import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
-import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
-import org.eclipse.cdt.core.dom.ast.IASTName;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
-import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
-import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTOperatorName;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -40,103 +30,36 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "dtor-union-like".
  *
- * <p>Detects: a destructor declared in a union-like class, that is in a
- * union or in a class that holds a union member.</p>
+ * <p>Detects: a declaration that uses the {@code union} keyword.</p>
  *
  * <p>The members of a union share one storage location, so at any moment
- * only one of them holds a value. A destructor of a union therefore runs
- * against a member that may not be the one that was written: the destructor
- * of the union can destroy the wrong object, or destroy an object that was
- * never constructed. The same holds for a class that wraps a union, because
- * the wrapper cannot know which member of it is alive.</p>
+ * only one of them holds a value. The program cannot tell which one it
+ * is, and nothing checks the code that reads the union: a member read
+ * through the wrong type is undefined behaviour, and a union with a
+ * member that owns a resource has no destructor at all, so the resource
+ * is never released. A class or a {@code std::variant} says what the
+ * value is; a union does not.</p>
  *
  * <p>This is the shape MISRA C++:2023 rule 12.3.1 asks for: the
- * {@code union} keyword should not be used.</p>
+ * {@code union} keyword shall not be used.</p>
+ *
+ * <h2>Predicate</h2>
+ * <p>The rule is dispatched on the composite type specifier of a class
+ * or a union. It fires when the specifier is a union - that is, when the
+ * declaration uses the {@code union} keyword, whether the union stands
+ * on its own or is a member of a class.</p>
  */
 public final class DtorUnionLikeChecker extends AbstractStyleCheck {
 
     public DtorUnionLikeChecker() {
-        super("dtor-union-like", "destructor in a union-like class",
+        super("dtor-union-like", "union keyword used",
               REQUIRED, IASTCompositeTypeSpecifier.class);
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
         if (!(node instanceof IASTCompositeTypeSpecifier spec)) return;
-        boolean hasDestructor = false;
-        for (IASTFunctionDeclarator declarator : memberFunctions(spec)) {
-            String name = functionName(declarator);
-            if (name != null && name.startsWith("~")) {
-                hasDestructor = true;
-                break;
-            }
-        }
-        if (!hasDestructor) return;
-        if (!isUnionLike(spec)) return;
-        flag(ctx, spec, "destructor in a union-like class");
-    }
-
-    /** Whether the class is a union or holds a union member. */
-    private static boolean isUnionLike(IASTCompositeTypeSpecifier spec) {
-        if (spec.getKey() == IASTCompositeTypeSpecifier.k_union) return true;
-        for (IASTNode child : spec.getChildren()) {
-            if (!(child instanceof IASTSimpleDeclaration decl)) continue;
-            IASTDeclSpecifier declSpec = decl.getDeclSpecifier();
-            if (declSpec instanceof IASTCompositeTypeSpecifier member
-                    && member.getKey() == IASTCompositeTypeSpecifier.k_union) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * The member functions declared in a class, declarations and definitions
-     * alike.
-     */
-    private static List<IASTFunctionDeclarator> memberFunctions(IASTCompositeTypeSpecifier spec) {
-        List<IASTFunctionDeclarator> out = new ArrayList<>();
-        for (IASTNode child : spec.getChildren()) {
-            if (child instanceof IASTFunctionDefinition fn) {
-                if (fn.getDeclarator() != null) out.add(fn.getDeclarator());
-                continue;
-            }
-            if (!(child instanceof IASTSimpleDeclaration decl)) continue;
-            for (IASTNode kid : decl.getChildren()) {
-                if (kid instanceof IASTFunctionDefinition fn && fn.getDeclarator() != null) {
-                    out.add(fn.getDeclarator());
-                }
-            }
-            for (IASTDeclarator declarator : decl.getDeclarators()) {
-                if (declarator instanceof IASTFunctionDeclarator fd) out.add(fd);
-            }
-        }
-        return out;
-    }
-
-    /** The name of a function, without the class qualifier. */
-    private static String functionName(IASTFunctionDeclarator declarator) {
-        ICPPASTOperatorName op = findOperatorName(declarator);
-        if (op != null) {
-            char[] chars = op.toCharArray();
-            return chars == null ? "" : new String(chars);
-        }
-        IASTName name = declarator.getName();
-        if (name == null) return null;
-        char[] chars = name.toCharArray();
-        if (chars == null) return null;
-        String text = new String(chars);
-        int colon = text.lastIndexOf("::");
-        return colon < 0 ? text : text.substring(colon + 2);
-    }
-
-    /** The operator name of a declarator, when it has one. */
-    private static ICPPASTOperatorName findOperatorName(IASTNode node) {
-        for (IASTNode child : node.getChildren()) {
-            if (child instanceof ICPPASTOperatorName op) return op;
-            ICPPASTOperatorName nested = findOperatorName(child);
-            if (nested != null) return nested;
-        }
-        return null;
+        if (spec.getKey() != IASTCompositeTypeSpecifier.k_union) return;
+        flag(ctx, spec, "the union keyword is used");
     }
 }

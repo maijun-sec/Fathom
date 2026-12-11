@@ -21,8 +21,11 @@
  */
 package org.fathom.style.checks;
 
-import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
+import java.util.List;
+
+import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
+import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTLambdaExpression;
 
 import org.fathom.style.AbstractStyleCheck;
 import org.fathom.style.ast.StyleContext;
@@ -30,32 +33,48 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "predicated-count".
  *
- * <p>Detects: a call to {@code std::count_if} whose predicate is a lambda
- * that returns a constant {@code true}.</p>
+ * <p>Detects: a predicate that changes state that outlives the call, in the
+ * place the predicate itself is written - a lambda, or the definition of the
+ * function that is handed to the algorithm as a predicate.</p>
  *
- * <p>Such a predicate does not discriminate: the call counts every element
- * of the range, so the code says "count the elements that match" while it
- * means "count the elements".</p>
+ * <p>Such a predicate does not decide anything: the algorithm runs it once
+ * per element, and every run changes the state the next run reads, so the
+ * answer the algorithm gets depends on how often the predicate ran. The
+ * defect belongs to the predicate, so the finding is reported there and not
+ * on the call that carries it.</p>
  *
- * <p>The predicate is the shape of the lambda: its body has to be a single
- * return of the literal {@code true}. A lambda that returns the value of a
- * variable, or that has more than one statement, is not reported.</p>
+ * <p>The predicate is the body of the predicate itself: it has to write to a
+ * variable the predicate does not own - a global, a static or a variable the
+ * predicate captured by reference - or to call something that does. A
+ * predicate that only touches its own parameters and its own local variables
+ * keeps to itself and is not reported.</p>
  *
- * <p>The finding is reported on the call.</p>
+ * <p>The finding is reported on the predicate.</p>
  */
 public final class PredicatedCountChecker extends AbstractStyleCheck {
 
+    /** The uses of a predicate that changes state that outlives the call. */
+    private List<PredicateSideEffect.Site> sites = List.of();
+
     public PredicatedCountChecker() {
-        super("predicated-count", "count_if with a predicate that always returns true",
-              REQUIRED, IASTFunctionCallExpression.class);
+        super("predicated-count",
+              "predicate that changes state that outlives the call",
+              REQUIRED, IASTFunctionDefinition.class, ICPPASTLambdaExpression.class);
+    }
+
+    @Override
+    public void init(StyleContext ctx) {
+        sites = PredicateSideEffect.sites(ctx.unit());
     }
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (!(node instanceof IASTFunctionCallExpression call)) return;
-        if (!LibraryRuleSupport.callsStd(call, "count_if")) return;
-        if (!LibraryRuleSupport.hasConstantTruePredicate(call)) return;
-        flag(ctx, call, "std::count_if() with a predicate that always returns "
-                + "true: the call counts every element");
+        for (PredicateSideEffect.Site site : sites) {
+            if (site.predicate() != node) continue;
+            flag(ctx, node, "the predicate changes state that outlives the "
+                    + "call: every run of it reads the state the run before it "
+                    + "left behind");
+            return;
+        }
     }
 }

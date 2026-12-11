@@ -374,6 +374,28 @@ class ExpressionRulesTest {
     }
 
     @Test
+    @DisplayName("implicit-pointer flags an integer passed to a pointer parameter")
+    void implicitPointer_flagsAnIntegerPassedToAPointerParameter() {
+        assertEquals(1, count(new ImplicitPointerConversionChecker(), """
+                void g(int*);
+                void f() {
+                    g(5);
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("implicit-pointer silent for a pointer passed to a pointer parameter")
+    void implicitPointer_silentForAPointerPassedToAPointerParameter() {
+        assertEquals(0, count(new ImplicitPointerConversionChecker(), """
+                void g(int*);
+                void f(int* p) {
+                    g(p);
+                }
+                """));
+    }
+
+    @Test
     @DisplayName("implicit-array-decay flags an array passed to a call")
     void implicitArrayDecay_flags() {
         assertEquals(1, count(new ImplicitArrayToPointerDecayChecker(), """
@@ -1688,10 +1710,10 @@ class ExpressionRulesTest {
     }
 
     @Test
-    @DisplayName("inappropriate-operand-type silent on a bitwise and with two integers")
-    void inappropriateOperandType_silentOnABitwiseAndWithTwoIntegers() {
+    @DisplayName("inappropriate-operand-type silent on a bitwise and with two unsigned integers")
+    void inappropriateOperandType_silentOnABitwiseAndWithTwoUnsignedIntegers() {
         assertEquals(0, count(new InappropriateOperandTypeChecker(), """
-                void f(int a, int b) {
+                void f(unsigned int a, unsigned int b) {
                     int r = a & b;
                     (void)r;
                 }
@@ -1710,11 +1732,33 @@ class ExpressionRulesTest {
     }
 
     @Test
-    @DisplayName("inappropriate-operand-type silent on a bitwise or with two integers")
-    void inappropriateOperandType_silentOnABitwiseOrWithTwoIntegers() {
+    @DisplayName("inappropriate-operand-type silent on a bitwise or with two unsigned integers")
+    void inappropriateOperandType_silentOnABitwiseOrWithTwoUnsignedIntegers() {
         assertEquals(0, count(new InappropriateOperandTypeChecker(), """
-                void f(int a, int b) {
+                void f(unsigned int a, unsigned int b) {
                     int r = a | b;
+                    (void)r;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("inappropriate-operand-type flags a bitwise and with a pointer operand")
+    void inappropriateOperandType_flagsABitwiseAndWithAPointerOperand() {
+        assertEquals(1, count(new InappropriateOperandTypeChecker(), """
+                void f(int a, int* p) {
+                    int r = a & p;
+                    (void)r;
+                }
+                """));
+    }
+
+    @Test
+    @DisplayName("inappropriate-operand-type flags a shift with a floating operand")
+    void inappropriateOperandType_flagsAShiftWithAFloatingOperand() {
+        assertEquals(1, count(new InappropriateOperandTypeChecker(), """
+                void f(int a, double d) {
+                    int r = a << d;
                     (void)r;
                 }
                 """));
