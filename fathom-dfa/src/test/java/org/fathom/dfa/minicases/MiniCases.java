@@ -57,6 +57,7 @@ public final class MiniCases {
         out.addAll(CrossFileMiniCases.all());
         out.addAll(TaintMiniCases.all());
         out.addAll(MemorySafetyMiniCases.all());
+        out.addAll(ComplexScenariosMiniCases.all());
         return out;
     }
 

@@ -22,13 +22,17 @@
 package org.fathom.dfa.checkers;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import org.fathom.dfa.cg.CallSite;
+import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.TUCatalogEntry;
 import org.fathom.tac.ir.TacBasicBlock;
@@ -179,6 +183,14 @@ public final class MemoryLeakChecker extends DfaChecker {
      *  Cwe404 wrong-free finding. */
     private final Map<TacFunction, Map<String, Set<String>>> freedByFunction = new LinkedHashMap<>();
     private final Map<TacFunction, Set<String>> returnedByFunction = new LinkedHashMap<>();
+    /** R273: the blocks that arrive from a callee and that the caller
+     *  never lets go of.  The allocation point of such a block sits in
+     *  the callee; the block itself belongs to the caller. */
+    private final Map<TacFunction, List<XProcLeak>> xprocLeaksByFunction =
+            new LinkedHashMap<>();
+    /** R273: the summary of the allocations a function hands back to
+     *  its caller.  Built once per store. */
+    private AllocReturnSummary allocReturnSummary;
     /** Callee name → (param name → set of free families the
      *  callee uses on the param). Built from every function
      *  in the store. R69 extended: in addition to the
@@ -207,6 +219,19 @@ public final class MemoryLeakChecker extends DfaChecker {
     /** Per-program set of file-scope global variable
      *  names, populated lazily. */
     private final Map<org.fathom.tac.ir.TacProgram, Set<String>> globalNamesByProgram = new HashMap<>();
+
+    /**
+     * R273: a block that a callee allocated and handed back, and that
+     * the caller never frees.
+     *
+     * @param ins     the call that brought the block
+     * @param var     the variable of the caller that holds it, or null
+     *                 when the caller dropped the block
+     * @param callee  the name of the callee that allocated it
+     * @param family  the allocation family of the block
+     */
+    private record XProcLeak(TacInstruction ins, String var, String callee,
+                             String family) {}
 
     public MemoryLeakChecker() {
         declareKinds(allocKind, noFreeKind);
@@ -485,6 +510,47 @@ public final class MemoryLeakChecker extends DfaChecker {
         // the box.
         analyzeGlobalFlows(fs, fn);
 
+        // R273: the blocks that arrive from a callee.  A callee that
+        // allocates a block and hands it back through its return value
+        // gives the caller a block the caller owns.  When the caller
+        // neither frees it nor lets it go, the leak belongs to the
+        // caller - and the allocation point that identifies the block
+        // sits in the callee, so it is the allocation point that has to
+        // cross the call boundary, not the free point.
+        List<XProcLeak> xprocLeaks = new ArrayList<>();
+        GlobalCallGraph cg = fs.callGraph();
+        if (cg != null && fs.functionId() != null) {
+            if (allocReturnSummary == null
+                    || allocReturnSummary.store() != fs.store()) {
+                allocReturnSummary = new AllocReturnSummary(
+                        fs.store(), cg, alloc,
+                        callee -> globalsForFn(fs, callee));
+            }
+            Set<String> globalNames = globalsForFn(fs, fn);
+            for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
+                TacInstruction callIns = cs.callInstruction();
+                if (!(callIns instanceof TacInstruction.Call c)) continue;
+                TacFunction callee = fs.store().function(cs.callee()).orElse(null);
+                if (callee == null) continue;
+                TacInstruction site =
+                        allocReturnSummary.allocSiteReturnedBy(callee);
+                if (site == null) continue;
+                String family = AllocReturnSummary.familyOf(site);
+                if (family.equals(FAMILY_NONE)) continue;
+                AllocReturnSummary.Receipt receipt =
+                        allocReturnSummary.receiptAt(fn, c, globalNames);
+                if (receipt.use() == AllocReturnSummary.Use.RETURNED
+                        || receipt.use() == AllocReturnSummary.Use.ESCAPED) {
+                    continue;
+                }
+                String var = receipt.use() == AllocReturnSummary.Use.STORED
+                        ? receipt.var().name() : null;
+                xprocLeaks.add(new XProcLeak(callIns, var, callee.name(),
+                        family));
+            }
+        }
+        xprocLeaksByFunction.put(fn, xprocLeaks);
+
         // Build cross-function free summary: any function that frees
         // one of its parameters is recorded under
         // calleeFreesParam[callee.name][paramName] = {families}.
@@ -602,7 +668,7 @@ public final class MemoryLeakChecker extends DfaChecker {
      * default; the caller should not invoke this on
      * non-alloc calls).
      */
-    private static String allocFamilyFor(TacInstruction.Call c) {
+    static String allocFamilyFor(TacInstruction.Call c) {
         SinkFamilyRegistry reg = SinkFamilyRegistry.defaults();
         String name = calleeOperandName(c.function());
         if (name == null) return FAMILY_NONE;
@@ -626,6 +692,19 @@ public final class MemoryLeakChecker extends DfaChecker {
         // is correctly attributed to FAMILY_RESOURCE.
         if (matchesPrefix(lower, reg.family("resource.alloc"))) return FAMILY_RESOURCE;
         return FAMILY_HEAP;
+    }
+
+    /**
+     * R273: the free family of a call, or null when the call frees
+     * nothing.  The inter-procedural allocation summary asks this
+     * question of a function it did not write, so the answer has to
+     * be reachable from outside the class.
+     */
+    static String freeFamilyOfCall(TacInstruction.Call c) {
+        SinkFamilyRegistry reg = SinkFamilyRegistry.defaults();
+        return freeFamilyForCall(c, reg.family("heap.free"),
+                reg.family("file.free"), reg.family("handle.free"),
+                reg.family("socket.free"), reg.family("resource.free"));
     }
 
     /**
@@ -713,11 +792,21 @@ public final class MemoryLeakChecker extends DfaChecker {
         // `call_0` is reported as a leak even though the
         // underlying allocation escapes via the cast chain.
         Set<String> returnedClosed = closeReturnedUnderAlias(fn, returned);
+        // R273: a file-scope variable is not a local allocation.  The
+        // alias closure walks a local allocation into every variable it
+        // is assigned to, and a file-scope variable that receives the
+        // pointer is one of them.  Such a variable lives for the
+        // lifetime of the program, so it cannot leak out of the
+        // function that writes it - and the local the allocation came
+        // from is reported on its own.  The class documentation has
+        // promised this exclusion since R69; the code did not do it.
+        Set<String> globalNames = globalsForFn(fs, fn);
         for (Map.Entry<String, AllocInfo> e : myAllocs.entrySet()) {
             String name = e.getKey();
             AllocInfo info = e.getValue();
             String allocFamily = info.family();
             if (allocFamily.equals(FAMILY_NONE)) continue; // stack alloca, no leak to report
+            if (globalNames.contains(name)) continue;      // file-scope variable, not a local
             if (returnedClosed.contains(name)) continue;
             // R73: self-realloc'd allocs are always leaked
             // on the failure path of the realloc. The new
@@ -792,6 +881,40 @@ public final class MemoryLeakChecker extends DfaChecker {
                             + " (alloc family: " + allocFamily
                             + ", free family: " + wrongFamilies + ")",
                     fn, info.ins(), null, null));
+        }
+
+        // R273: the blocks that arrive from a callee.  The allocation
+        // point sits in the callee, but the block is the caller's: when
+        // the caller neither frees it nor lets it go, the leak belongs
+        // to the caller.  The free and the return are looked for over
+        // the whole alias class of the variable, because the block may
+        // sit in another variable of the caller by the time it is freed.
+        List<XProcLeak> xproc = xprocLeaksByFunction.get(fn);
+        if (xproc == null || xproc.isEmpty() || allocReturnSummary == null) {
+            return;
+        }
+        for (XProcLeak leak : xproc) {
+            if (leak.var() != null) {
+                Set<String> alias = allocReturnSummary.aliasClass(fn, leak.var());
+                boolean freed = false;
+                for (String a : alias) {
+                    if (myFreed.containsKey(a)) { freed = true; break; }
+                }
+                if (freed) continue;
+                boolean handedBack = false;
+                for (String a : alias) {
+                    if (returnedClosed.contains(a)) { handedBack = true; break; }
+                }
+                if (handedBack) continue;
+            }
+            String msg = "Allocation returned by " + leak.callee()
+                    + " is never freed in " + fn.name()
+                    + " (alloc family: " + leak.family() + ")";
+            reporter.report(new Finding(
+                    Finding.Kind.MEMORY_LEAK,
+                    Finding.Severity.MEDIUM,
+                    msg,
+                    fn, leak.ins(), null, null));
         }
     }
 
@@ -1413,7 +1536,7 @@ public final class MemoryLeakChecker extends DfaChecker {
         return n;
     }
 
-    private static boolean isAllocCall(TacInstruction.Call c, Set<String> alloc) {
+    static boolean isAllocCall(TacInstruction.Call c, Set<String> alloc) {
         String name = calleeOperandName(c.function());
         if (name == null) return false;
         // R15: case-insensitive prefix match. The C/C++ IR

@@ -156,12 +156,12 @@ public final class CrossFileMiniCases {
                 .build());
 
         // ── CWE-401: the allocation is in the other unit ────────────
-        // The engine stays silent: the leak summary knows about the
-        // allocation, but the block the caller holds is a different
-        // variable from the one the other file allocated.
+        // The allocation point sits in the other file and the block
+        // reaches this one through the return value; the caller never
+        // frees it, so the leak belongs to the caller.
         out.add(MiniCase.builder("c401-xtu-report", "CWE-401", MemoryLeakChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Allocation returned by")
                 .file("mem.c",
                         "extern void *malloc(unsigned long n);\n"
                         + "char *make_buffer(void) { return (char *)malloc(32); }\n")

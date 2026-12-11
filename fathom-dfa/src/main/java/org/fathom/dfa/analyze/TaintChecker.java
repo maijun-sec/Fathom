@@ -821,6 +821,33 @@ public class TaintChecker extends TaintedChecker {
                             && a.target() instanceof TacOperand.TacVar dst
                             && knownGlobalVarNames.contains(dst.name())) {
                         globalWrittenByTainted.add(dst.name());
+                    } else if (ins instanceof TacInstruction.Call c) {
+                        // R273: the source call writes into its
+                        // argument.  When that argument IS the global,
+                        // there is no Assign to it - the global is the
+                        // buffer the source fills - so the writer rule
+                        // above never sees it, and the reader of the
+                        // global never learns that the global holds
+                        // untrusted data.
+                        String cn = calleeOperandName(c.function());
+                        if (cn == null) continue;
+                        if (matchesAnyPrefix(cn, sourcePatterns)) {
+                            for (TacOperand arg : c.arguments()) {
+                                if (arg instanceof TacOperand.TacVar av
+                                        && knownGlobalVarNames.contains(av.name())) {
+                                    globalWrittenByTainted.add(av.name());
+                                }
+                            }
+                        } else if (matchesAnyPrefix(cn, getPropagators())
+                                && !c.arguments().isEmpty()
+                                && c.arguments().get(0) instanceof TacOperand.TacVar pdst
+                                && knownGlobalVarNames.contains(pdst.name())) {
+                            // R273: a propagator writes into its first
+                            // argument.  A copy is a call and not an
+                            // assignment, so the writer rule above never
+                            // sees the global either.
+                            globalWrittenByTainted.add(pdst.name());
+                        }
                     }
                 }
             }
@@ -1238,6 +1265,25 @@ public class TaintChecker extends TaintedChecker {
             }
         }
 
+        // R273: a call argument that is a global a tainted writer
+        // filled is tainted.  The R422 machinery records which globals
+        // a tainted writer wrote; what was missing is the reader that
+        // hands the global straight to a sink, without copying it into
+        // a local first.  The R422 read-from-global branch below only
+        // covers an assignment, so the sink call itself was the hole.
+        if (!globalWrittenByTainted.isEmpty()) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call c)) continue;
+                    for (TacOperand arg : c.arguments()) {
+                        if (arg instanceof TacOperand.TacVar av
+                                && globalWrittenByTainted.contains(av.name())) {
+                            tainted.add(av.toString());
+                        }
+                    }
+                }
+            }
+        }
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Call c) {
@@ -4876,6 +4922,21 @@ public class TaintChecker extends TaintedChecker {
         if (!globalWrittenByTainted.isEmpty()) {
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
+                    // R273: the function hands the tainted global
+                    // straight to a sink.  The assignment branch below
+                    // only sees a global that was copied into a local
+                    // first; `system(shared)` has no assignment at all.
+                    if (ins instanceof TacInstruction.Call cc) {
+                        String cn = calleeOperandName(cc.function());
+                        if (cn != null && matchesAnyPrefix(cn, sinkPatterns)) {
+                            for (TacOperand arg : cc.arguments()) {
+                                if (arg instanceof TacOperand.TacVar av
+                                        && globalWrittenByTainted.contains(av.name())) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
                     if (ins instanceof TacInstruction.Assign a
                             && a.target() instanceof TacOperand.TacVar dst
                             && a.source() instanceof TacOperand.TacVar sv

@@ -209,15 +209,120 @@ public final class CrossProcMiniCases {
                 .build());
 
         // ── CWE-401: the allocation happens in the callee ────────────
-        // The engine stays silent: the leak summary knows about the
-        // allocation, but the block the caller holds is a different
-        // variable from the one the callee allocated.
+        // The allocation point sits in the callee and the block reaches
+        // the caller through the return value; the caller never frees
+        // it, so the leak belongs to the caller.
         out.add(MiniCase.builder("c401-xproc-report", "CWE-401", MemoryLeakChecker.class)
+                .expect(1)
+                .message("Allocation returned by")
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "void f(void) { char *p = make_buffer(); }\n")
+                .build());
+
+        // The caller drops the block: nobody can free it any more.
+        out.add(MiniCase.builder("c401-xproc-dropped-report", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(1)
+                .message("Allocation returned by")
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "void f(void) { make_buffer(); }\n")
+                .build());
+
+        // The caller frees the block: no leak.
+        out.add(MiniCase.builder("c401-xproc-freed-quiet", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern void free(void *p);\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "void f(void) { char *p = make_buffer(); free(p); }\n")
+                .build());
+
+        // The caller hands the block back: the leak, if there is one, is
+        // one frame up.
+        out.add(MiniCase.builder("c401-xproc-returned-quiet", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "char *f(void) { char *p = make_buffer(); return p; }\n")
+                .build());
+
+        // The caller keeps the block in a file-scope variable: that
+        // variable lives for the lifetime of the program, so it cannot
+        // leak out of the function that writes it.
+        out.add(MiniCase.builder("c401-xproc-global-quiet", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *kept;\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "void f(void) { char *p = make_buffer(); kept = p; }\n")
+                .build());
+
+        // Two frames: the allocation is two calls away, and the summary
+        // follows it there.
+        out.add(MiniCase.builder("c401-xproc-two-levels-report", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(1)
+                .message("Allocation returned by")
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "static char *wrapper(void) { return make_buffer(); }\n"
+                        + "void f(void) { char *p = wrapper(); }\n")
+                .build());
+
+        // The callee keeps the block in a global of its own: the caller
+        // that drops it has not lost anything.
+        out.add(MiniCase.builder("c401-xproc-cached-quiet", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *kept;\n"
+                        + "static char *make_buffer(void) { char *p = (char *)malloc(32); "
+                        + "kept = p; return p; }\n"
+                        + "void f(void) { char *p = make_buffer(); }\n")
+                .build());
+
+        // The caller hands the block to a helper that frees it.
+        out.add(MiniCase.builder("c401-xproc-helper-frees-quiet", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern void free(void *p);\n"
+                        + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
+                        + "static void drop(char *q) { free(q); }\n"
+                        + "void f(void) { char *p = make_buffer(); drop(p); }\n")
+                .build());
+
+        // The callee frees the block and returns it: that is a
+        // use-after-free, and a leak summary must not report it as a
+        // leak.
+        out.add(MiniCase.builder("c401-xproc-uaf-callee-quiet", "CWE-401",
+                        MemoryLeakChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern void free(void *p);\n"
+                        + "static char *make_buffer(void) { char *p = (char *)malloc(32); "
+                        + "free(p); return p; }\n"
+                        + "void f(void) { char *p = make_buffer(); }\n")
+                .build());
+
+        // The caller hands the block to a function that does not free
+        // it.  The block is still the caller's and nobody frees it, so
+        // the rule has to catch it - the engine stays silent, because
+        // the fate of a block that travels into another call is not
+        // decided yet.
+        out.add(MiniCase.builder("c401-xproc-passed-on-report", "CWE-401",
+                        MemoryLeakChecker.class)
                 .expect(0)
                 .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("extern void *malloc(unsigned long n);\n"
                         + "static char *make_buffer(void) { return (char *)malloc(32); }\n"
-                        + "void f(void) { char *p = make_buffer(); }\n")
+                        + "static void use(char *q) { (void)q; }\n"
+                        + "void f(void) { char *p = make_buffer(); use(p); }\n")
                 .build());
 
         // ── CWE-125: the index comes from a callee ────────────────────

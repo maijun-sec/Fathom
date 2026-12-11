@@ -240,6 +240,81 @@ public final class TaintMiniCases {
                         + "void f(void) { char buf[64]; read(0, buf, 64); system(\"ls\"); }\n")
                 .build());
 
+        // ── CWE-78: the taint rides on a file-scope variable ────────
+        // The source call's argument IS the global, so there is no
+        // assignment to it - the global is the buffer the source
+        // fills.  The reader hands the global straight to the sink.
+        out.add(MiniCase.builder("c78-taint-global-arg-report", "CWE-78",
+                        TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "extern char *strcpy(char *d, const char *s);\n"
+                        + "static char CWE78_R273_probe_shared_buffer_name[64];\n"
+                        + "static void run_cmd(void) { system(CWE78_R273_probe_shared_buffer_name); }\n"
+                        + "void f(void) { read(0, CWE78_R273_probe_shared_buffer_name, 64); run_cmd(); }\n")
+                .build());
+
+        // The writer assigns a tainted local into the global.
+        out.add(MiniCase.builder("c78-taint-global-writer-assign-report", "CWE-78",
+                        TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "extern char *strcpy(char *d, const char *s);\n"
+                        + "static char CWE78_R273_probe_shared_buffer_name[64];\n"
+                        + "static void run_cmd(void) { system(CWE78_R273_probe_shared_buffer_name); }\n"
+                        + "void f(void) { char buf[64]; read(0, buf, 64); "
+                        + "CWE78_R273_probe_shared_buffer_name = buf[0]; run_cmd(); }\n")
+                .build());
+
+        // The writer copies a tainted local into the global.
+        out.add(MiniCase.builder("c78-taint-global-writer-copy-report", "CWE-78",
+                        TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "extern char *strcpy(char *d, const char *s);\n"
+                        + "static char CWE78_R273_probe_shared_buffer_name[64];\n"
+                        + "static void run_cmd(void) { system(CWE78_R273_probe_shared_buffer_name); }\n"
+                        + "void f(void) { char buf[64]; read(0, buf, 64); "
+                        + "strcpy(CWE78_R273_probe_shared_buffer_name, buf); run_cmd(); }\n")
+                .build());
+
+        // The reader copies the global into a local before the sink.
+        // The engine stays silent: the propagator records the
+        // destination under its bare name, and the sink looks the
+        // variable up under its SSA name.
+        out.add(MiniCase.builder("c78-taint-global-reader-copy-report", "CWE-78",
+                        TaintChecker.class)
+                .expect(0)
+                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "extern char *strcpy(char *d, const char *s);\n"
+                        + "static char CWE78_R273_probe_shared_buffer_name[64];\n"
+                        + "static void run_cmd(void) { char local[64]; "
+                        + "strcpy(local, CWE78_R273_probe_shared_buffer_name); system(local); }\n"
+                        + "void f(void) { read(0, CWE78_R273_probe_shared_buffer_name, 64); run_cmd(); }\n")
+                .build());
+
+        // The reader assigns the global into a local before the sink.
+        out.add(MiniCase.builder("c78-taint-global-reader-assign-report", "CWE-78",
+                        TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "extern char *strcpy(char *d, const char *s);\n"
+                        + "static char CWE78_R273_probe_shared_buffer_name[64];\n"
+                        + "static void run_cmd(void) { char *local = CWE78_R273_probe_shared_buffer_name; "
+                        + "system(local); }\n"
+                        + "void f(void) { read(0, CWE78_R273_probe_shared_buffer_name, 64); run_cmd(); }\n")
+                .build());
+
         return out;
     }
 }
