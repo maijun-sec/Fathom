@@ -148,6 +148,27 @@ public final class StyleContext {
     }
 
     /**
+     * A location on one line of the file a node belongs to.
+     *
+     * <p>Some rules report a construct the AST gives no node for: the place a
+     * nested comment opens, the line a comment splice hides. Such a rule knows
+     * the line and needs a location that points at it.</p>
+     *
+     * <p>The file name is the one the node carries, so a finding placed this
+     * way names the same file as the findings placed on the node itself.</p>
+     *
+     * @param node the node whose file the line belongs to
+     * @param line the line to point at, counting from one
+     * @return the location, or {@code null} when the node carries none
+     */
+    public static SourceLocation lineOf(IASTNode node, int line) {
+        if (node == null || line < 1) return null;
+        SourceLocation base = locationOf(node);
+        if (base == null) return null;
+        return new SourceLocation.Builder(base.file(), line, 1).end(line, 2).build();
+    }
+
+    /**
      * The raw source text of a node, with whitespace collapsed.
      *
      * <p>Useful for lexical rules (suffixes, casing, literal shape) where the

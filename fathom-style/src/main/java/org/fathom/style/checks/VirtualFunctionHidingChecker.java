@@ -59,6 +59,9 @@ import org.fathom.style.ast.StyleContext;
  * inherited one and is not reported. This is the shape MISRA C++:2023 rule
  * 6.4.2 asks for: a derived class shall not conceal an inherited
  * function.</p>
+ *
+ * <p>The finding sits on the member that conceals, not on the class that
+ * declares it: the member is the thing a reader has to change.</p>
  */
 public final class VirtualFunctionHidingChecker extends AbstractStyleCheck {
 
@@ -82,7 +85,7 @@ public final class VirtualFunctionHidingChecker extends AbstractStyleCheck {
             if (name.startsWith("~")) continue;
             if (name.equals(className)) continue;
             if (!inherited.contains(name)) continue;
-            flag(ctx, spec, "derived class hides the inherited function '" + name + "'");
+            flag(ctx, declarator, "derived class hides the inherited function '" + name + "'");
         }
     }
 

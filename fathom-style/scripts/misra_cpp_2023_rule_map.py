@@ -142,7 +142,9 @@ SECTIONS_BY_RULE = {
     "virtual-base-class": "13.1.1",
     "virtual-function-hiding": "6.4.2",
     "override-without-keyword": "13.3.1",
-    "final-method-non-final": "13.3.1",
+    # final-method-non-final is not a 13.3.1 implementation: 13.3.1 asks for
+    # override or final on a member that hides an inherited function, and a
+    # final member satisfies it. The rule keeps its CWE and claims no clause.
     "virtual-in-final-class": "13.3.1",
     "copy-ctor-without-copy-op": "15.0.1",
     "copy-op-without-copy-ctor": "15.0.1",

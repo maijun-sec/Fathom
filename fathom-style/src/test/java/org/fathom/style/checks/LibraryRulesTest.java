@@ -991,12 +991,25 @@ class LibraryRulesTest {
 
     @Test
     void signalHeaderUsed_flagsTheInclude() {
-        assertEquals(1, count(new SignalHeaderUsedChecker(), "#include <csignal>\n"));
+        List<Finding> findings = run(new SignalHeaderUsedChecker(), "#include <csignal>\n");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 1,
+                "the header is included and never called, so the include is the "
+                        + "only thing there is to report");
     }
 
     @Test
     void signalHeaderUsed_silentOnAnotherHeader() {
         assertEquals(0, count(new SignalHeaderUsedChecker(), "#include <cstdint>\n"));
+    }
+
+    @Test
+    void signalHeaderUsed_reportsTheCallAndNotTheInclude() {
+        List<Finding> findings = run(new SignalHeaderUsedChecker(),
+                "#include <csignal>\nvoid f() { signal(SIGINT, handler); }\n");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 2,
+                "the call is on the second line, not on the include");
     }
 
     @Test
@@ -1007,6 +1020,8 @@ class LibraryRulesTest {
                 "the file holds one non-compliant use of the signal header :: "
                         + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
+        assertFindingOnLine(findings, lineOf(src, "signal(SIGINT"),
+                "the finding sits on the call that installs the handler");
     }
 
     // ─────────────────────── setjmp header ───────────────────────
@@ -1019,7 +1034,11 @@ class LibraryRulesTest {
 
     @Test
     void setjmpUsed_flagsTheInclude() {
-        assertEquals(1, count(new SetjmpUsedChecker(), "#include <csetjmp>\n"));
+        List<Finding> findings = run(new SetjmpUsedChecker(), "#include <csetjmp>\n");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 1,
+                "the header is included and never called, so the include is the "
+                        + "only thing there is to report");
     }
 
     @Test
@@ -1028,15 +1047,27 @@ class LibraryRulesTest {
     }
 
     @Test
+    void setjmpUsed_reportsTheCallAndNotTheInclude() {
+        // the jump buffer is declared, so the parser reads the jump as a call
+        // and not as a declaration of a function called setjmp
+        List<Finding> findings = run(new SetjmpUsedChecker(),
+                "#include <csetjmp>\n"
+                        + "void f() { jmp_buf env; if (setjmp(env)) { return; } }\n");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 2,
+                "the call is on the second line, not on the include");
+    }
+
+    @Test
     void setjmpUsed_matchesMisraExample() throws IOException {
         String src = example("21.10.2");
         List<Finding> findings = run(new SetjmpUsedChecker(), src);
         assertEquals(1, findings.size(),
-                "the catalogue lists zero instances for this file, because the "
-                        + "non-compliant instance it shows carries no per-line "
-                        + "marker; the rule reports the <csetjmp> include the file "
-                        + "does have :: " + messages(findings));
+                "the file holds one non-compliant use of the non-local jump :: "
+                        + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
+        assertFindingOnLine(findings, lineOf(src, "setjmp(env)"),
+                "the finding sits on the call that jumps");
     }
 
     // ─────────────────────── time functions ───────────────────────
@@ -1420,6 +1451,30 @@ class LibraryRulesTest {
                         + ": " + text.trim() + " :: " + finding.message());
             }
         }
+    }
+
+    /**
+     * Assert that a finding landed on the given line.
+     *
+     * <p>The line is where the construct the rule reports is, not where the
+     * construct that holds it starts.</p>
+     */
+    private static void assertFindingOnLine(List<Finding> findings, int line, String what) {
+        assertEquals(1, findings.size(), what + " :: " + messages(findings));
+        Finding finding = findings.get(0);
+        SourceLocation location = finding.location();
+        assertNotNull(location, "finding without a location: " + finding);
+        assertEquals(line, location.startLine(),
+                what + " :: " + messages(findings));
+    }
+
+    /** The line that holds the given text, counting from one, or {@code -1}. */
+    private static int lineOf(String source, String needle) {
+        String[] lines = source.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].contains(needle)) return i + 1;
+        }
+        return -1;
     }
 
     /** The messages of the findings, for a failure message. */

@@ -30,6 +30,7 @@ import java.util.Set;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 
 import org.fathom.reporter.Finding;
+import org.fathom.tac.ir.SourceLocation;
 
 /**
  * Base class for AST-only rule implementations.
@@ -117,6 +118,37 @@ public abstract class AbstractAstChecker implements AstChecker {
                 /* function */ null,
                 /* atInstruction */ null,
                 StyleContext.locationOf(node),
+                /* counterexample */ null,
+                ruleId));
+    }
+
+    /**
+     * Record a finding at an explicit location.
+     *
+     * <p>A rule that reports a construct the AST gives no node of its own -
+     * the place a nested comment opens, the line a comment splice hides -
+     * builds the location itself and hands it over here.</p>
+     *
+     * <p><b>Ported from</b> Plumb's {@code StyleContext#report(int line, int col, ...)},
+     * which takes the position directly instead of a node. The position is a
+     * {@link SourceLocation} here, because that is the type Fathom's reporter
+     * carries; that substitution is the whole of the port at this boundary.</p>
+     */
+    protected void flag(StyleContext ctx, SourceLocation location, String message) {
+        flag(ctx, location, severity(), message);
+    }
+
+    /** Record a finding at an explicit location with an explicit severity. */
+    protected void flag(StyleContext ctx, SourceLocation location,
+                        Finding.Severity sev, String message) {
+        if (ctx == null || location == null) return;
+        ctx.report(new Finding(
+                kind(),
+                sev == null ? severity() : sev,
+                message,
+                /* function */ null,
+                /* atInstruction */ null,
+                location,
                 /* counterexample */ null,
                 ruleId));
     }

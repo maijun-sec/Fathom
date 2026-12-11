@@ -40,6 +40,10 @@ import org.fathom.style.ast.StyleContext;
  *
  * <p>Comments are not part of the AST tree, so the rule reads them from
  * the translation unit when it is visited.</p>
+ *
+ * <p>The finding sits on the line the splice pulls into the comment, not on
+ * the line the comment starts on: that is the line the reader does not
+ * see, and the line the splice costs.</p>
  */
 public final class LineSpliceInCommentChecker extends AbstractStyleCheck {
 
@@ -55,18 +59,31 @@ public final class LineSpliceInCommentChecker extends AbstractStyleCheck {
         if (comments == null) return;
         for (IASTComment comment : comments) {
             if (comment == null || comment.isBlockComment()) continue;
-            if (!hasSplice(new String(comment.getComment()))) continue;
-            flag(ctx, comment, "line splicing inside a line comment");
+            String text = CommentText.textOf(comment);
+            int splice = spliceIndex(text);
+            if (splice < 0) continue;
+            int line = CommentText.startLine(comment);
+            if (line < 1) continue;
+            // the backslash ends its own line, so the line it pulls into the
+            // comment is one line further down
+            line += CommentText.lineBreaks(text, 0, splice) + 1;
+            flag(ctx, StyleContext.lineOf(comment, line),
+                    "line splicing inside a line comment");
         }
     }
 
-    /** Whether the text holds a backslash that ends a line. */
-    private static boolean hasSplice(String text) {
+    /**
+     * The index of the backslash that ends a line, or {@code -1} when there
+     * is none.
+     *
+     * <p>The index points at the backslash; the line break follows it.</p>
+     */
+    private static int spliceIndex(String text) {
         for (int i = 0; i + 1 < text.length(); i++) {
             if (text.charAt(i) != '\\') continue;
             char next = text.charAt(i + 1);
-            if (next == '\n' || next == '\r') return true;
+            if (next == '\n' || next == '\r') return i;
         }
-        return false;
+        return -1;
     }
 }

@@ -316,6 +316,16 @@ class LexicalRulesTest {
     }
 
     @Test
+    void nestedComment_reportsTheLineOfTheNestedOpener() {
+        List<Finding> findings = run(new NestedCommentChecker(),
+                "/* outer\n * inner /* nested\n */\nint x = 1;");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 2,
+                "the nested opener is on the second line, not on the line the "
+                        + "comment starts on");
+    }
+
+    @Test
     void nestedComment_matchesMisraExample() throws IOException {
         String src = example("5.7.1");
         List<Finding> findings = run(new NestedCommentChecker(), src);
@@ -324,6 +334,8 @@ class LexicalRulesTest {
                         + markerCount(src) + " \"Non-compliant\" markers, one of "
                         + "which is the section header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
+        assertFindingOnLine(findings, lineOf(src, "/* nested"),
+                "the finding sits on the line the nested opener is on");
     }
 
     // ─────────────────────── line splice in a comment ───────────────────────
@@ -347,6 +359,16 @@ class LexicalRulesTest {
     }
 
     @Test
+    void lineSpliceInComment_reportsTheLineTheSpliceHides() {
+        List<Finding> findings = run(new LineSpliceInCommentChecker(),
+                "// spliced \\\nint x = 1;");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 2,
+                "the second line is the one the splice pulls into the comment, "
+                        + "not the line the comment starts on");
+    }
+
+    @Test
     void lineSpliceInComment_matchesMisraExample() throws IOException {
         String src = example("5.7.3");
         List<Finding> findings = run(new LineSpliceInCommentChecker(), src);
@@ -355,6 +377,8 @@ class LexicalRulesTest {
                         + markerCount(src) + " \"Non-compliant\" markers, one of "
                         + "which is the section header) :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
+        assertFindingOnLine(findings, lineOf(src, "extern int32_t bad;"),
+                "the finding sits on the line the splice hides");
     }
 
     // ─────────────────────── unterminated escape ───────────────────────
@@ -773,9 +797,32 @@ class LexicalRulesTest {
         }
     }
 
+    /**
+     * Assert that a finding landed on the given line.
+     *
+     * <p>The line is where the construct the rule reports is, not where the
+     * construct that holds it starts.</p>
+     */
+    private static void assertFindingOnLine(List<Finding> findings, int line, String what) {
+        assertEquals(1, findings.size(), what + " :: " + messages(findings));
+        Finding finding = findings.get(0);
+        SourceLocation location = finding.location();
+        assertNotNull(location, "finding without a location: " + finding);
+        assertEquals(line, location.startLine(),
+                what + " :: " + messages(findings));
+    }
+
+    /** The line that holds the given text, counting from one, or {@code -1}. */
+    private static int lineOf(String source, String needle) {
+        String[] lines = source.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].contains(needle)) return i + 1;
+        }
+        return -1;
+    }
+
     /** The messages of the findings, for a failure message. */
-    private static String messages(List<Finding> findings) {
-        StringBuilder sb = new StringBuilder();
+    private static String messages(List<Finding> findings) {        StringBuilder sb = new StringBuilder();
         for (Finding finding : findings) {
             sb.append('[').append(finding.message()).append("] ");
         }

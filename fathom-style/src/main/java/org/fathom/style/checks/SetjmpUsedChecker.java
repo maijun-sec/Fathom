@@ -21,6 +21,7 @@
  */
 package org.fathom.style.checks;
 
+import org.eclipse.cdt.core.dom.ast.IASTFunctionCallExpression;
 import org.eclipse.cdt.core.dom.ast.IASTNode;
 import org.eclipse.cdt.core.dom.ast.IASTPreprocessorIncludeStatement;
 
@@ -30,28 +31,43 @@ import org.fathom.style.ast.StyleContext;
 /**
  * Content-derived rule id: "setjmp-used".
  *
- * <p>Detects: the inclusion of the standard non-local jump header -
- * {@code <setjmp.h>} or its C++ spelling {@code <csetjmp>}.</p>
+ * <p>Detects: the use of the standard non-local jump - the
+ * {@code setjmp} / {@code longjmp} pair of {@code <setjmp.h>} or its C++
+ * spelling {@code <csetjmp>}.</p>
  *
  * <p>Covered by MISRA C++:2023 rule 21.10.2 (Required): a non-local jump
  * leaves the function without running the destructors of the objects it
  * owns, so the program reaches a state no C++ code can describe.</p>
  *
- * <p>The finding is reported on the include directive itself.</p>
+ * <p>The finding sits on the call that jumps, not on the include that
+ * brings the facility in: the include says the facility is available, the
+ * call is the place the program takes it. A file that includes the header
+ * and never calls it is reported on the include, because then the include
+ * is the only thing there is to report.</p>
+ *
+ * <p>The call is the one the parser built. A parser that reads
+ * {@code setjmp(env)} as a declaration - which is what it does when
+ * {@code env} is not a name it knows - leaves the jump without a call
+ * around it, and then the include is what the file is reported on.</p>
  */
 public final class SetjmpUsedChecker extends AbstractStyleCheck {
 
-    /** The setjmp include the rule reports, {@code null} when there is none. */
+    /** The setjmp include the rule is about, {@code null} when there is none. */
     private IASTPreprocessorIncludeStatement setjmpInclude;
 
+    /** Whether the rule has reported already. */
+    private boolean reported;
+
     public SetjmpUsedChecker() {
-        super("setjmp-used", "standard non-local jump header used",
-              REQUIRED, IASTPreprocessorIncludeStatement.class);
+        super("setjmp-used", "standard non-local jump used",
+              REQUIRED, IASTFunctionCallExpression.class,
+              IASTPreprocessorIncludeStatement.class);
     }
 
     @Override
     public void init(StyleContext ctx) {
         setjmpInclude = null;
+        reported = false;
         for (java.util.Map.Entry<String, IASTPreprocessorIncludeStatement> entry
                 : LibraryRuleSupport.includedHeaders(ctx.unit()).entrySet()) {
             if (LibraryRuleSupport.SETJMP_HEADERS.contains(entry.getKey())) {
@@ -63,9 +79,20 @@ public final class SetjmpUsedChecker extends AbstractStyleCheck {
 
     @Override
     public void visit(IASTNode node, StyleContext ctx) {
-        if (!(node instanceof IASTPreprocessorIncludeStatement inc)) return;
-        if (inc != setjmpInclude) return;
-        flag(ctx, inc, "standard non-local jump header included: the jump "
-                + "leaves the function without running its destructors");
+        if (setjmpInclude == null || reported) return;
+        if (node instanceof IASTFunctionCallExpression call) {
+            String name = LibraryRuleSupport.calleeSimpleName(call);
+            if (!name.equals("setjmp") && !name.equals("longjmp")) return;
+            reported = true;
+            flag(ctx, call, "standard non-local jump used: the jump leaves the "
+                    + "function without running its destructors");
+            return;
+        }
+        if (node instanceof IASTPreprocessorIncludeStatement inc) {
+            if (inc != setjmpInclude) return;
+            reported = true;
+            flag(ctx, inc, "standard non-local jump header included: the jump "
+                    + "leaves the function without running its destructors");
+        }
     }
 }

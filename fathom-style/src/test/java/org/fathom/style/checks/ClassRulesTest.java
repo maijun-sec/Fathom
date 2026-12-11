@@ -258,6 +258,17 @@ class ClassRulesTest {
     }
 
     @Test
+    void virtualFunctionHiding_reportsTheMemberThatConceals() {
+        List<Finding> findings = run(new VirtualFunctionHidingChecker(),
+                "struct Base { void process(); };\n"
+                        + "struct Derived : Base { void process(int); };");
+        assertEquals(1, findings.size(), ":: " + messages(findings));
+        assertFindingOnLine(findings, 2,
+                "the member that conceals is on the second line, not on the "
+                        + "line the derived class is declared on");
+    }
+
+    @Test
     void virtualFunctionHiding_matchesMisraExample() throws IOException {
         String src = example("6.4.2");
         List<Finding> findings = run(new VirtualFunctionHidingChecker(), src);
@@ -265,6 +276,8 @@ class ClassRulesTest {
                 "the file holds one derived class that conceals an inherited "
                         + "function :: " + messages(findings));
         assertNoFindingOnCompliantLine(findings, src);
+        assertFindingOnLine(findings, lineOf(src, "void process(int32_t x);"),
+                "the finding sits on the member that conceals");
     }
 
     // ─────────────────────── override without the keyword ───────────────────────
@@ -824,6 +837,30 @@ class ClassRulesTest {
                         + ": " + text.trim() + " :: " + finding.message());
             }
         }
+    }
+
+    /**
+     * Assert that a finding landed on the given line.
+     *
+     * <p>The line is where the construct the rule reports is, not where the
+     * construct that holds it starts.</p>
+     */
+    private static void assertFindingOnLine(List<Finding> findings, int line, String what) {
+        assertEquals(1, findings.size(), what + " :: " + messages(findings));
+        Finding finding = findings.get(0);
+        SourceLocation location = finding.location();
+        assertNotNull(location, "finding without a location: " + finding);
+        assertEquals(line, location.startLine(),
+                what + " :: " + messages(findings));
+    }
+
+    /** The line that holds the given text, counting from one, or {@code -1}. */
+    private static int lineOf(String source, String needle) {
+        String[] lines = source.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].contains(needle)) return i + 1;
+        }
+        return -1;
     }
 
     /** The messages of the findings, for a failure message. */
