@@ -184,18 +184,17 @@ class SensitivityDimensionTest {
     }
 
     /**
-     * The taint crossing a call boundary.
+     * The taint crosses the call boundary.
      *
-     * <p>The one-frame shape is reported, so the source and the sink are
-     * recognised. The ten-frame shape is NOT, so the taint does not
-     * reach the sink through the call chain.</p>
-     *
-     * <p>This is the gap the dimension case exists for: the call graph
-     * itself carries the whole chain (see the case above), but the taint
-     * transfer does not walk it.</p>
+     * <p>The source and the sink are recognised in both shapes. What
+     * differs is the path between them: one frame away the taint has to
+     * cross a single helper, ten frames away it has to cross ten. The
+     * chain used to stop after eight hops - a number somebody picked -
+     * so the ten-frame shape reported nothing even though the flow was
+     * exactly as real as the one-frame shape.</p>
      */
     @Test
-    void taintCrossesOneFrameButNotTen() {
+    void taintCrossesTheCallChain() {
         String oneSrc = "extern int read(int fd, void *buf, unsigned long n);\n"
                 + "extern int system(const char *cmd);\n"
                 + "int main() { char buf[64]; read(0, buf, 64); return system(buf); }\n";
@@ -203,7 +202,8 @@ class SensitivityDimensionTest {
                 "d1-one-frame", "CWE-78",
                 org.fathom.dfa.analyze.TaintChecker.class,
                 oneSrc, "Tainted value flows into system"));
-        assertEquals(1, direct.size());
+        assertEquals(1, direct.size(),
+                "the source and the sink are one frame apart: " + direct);
 
         TacProgram deep = parse(deepChain(10));
         GlobalTACStore store = storeOf(deep);
@@ -213,9 +213,53 @@ class SensitivityDimensionTest {
                 new SymbolicInterpreter(),
                 AnalysisConfig.builder().k(10).build(), null);
         engine.run();
+        List<Finding> findings = reporter.findings();
+        assertEquals(1, findings.size(),
+                "the taint has to reach the sink through ten frames: "
+                        + findings);
+        assertTrue(findings.get(0).message().contains("flows into system"),
+                "unexpected message: " + findings.get(0).message());
+        assertTrue(findings.get(0).message().contains("via f0"),
+                "the finding belongs to the caller's call site: "
+                        + findings.get(0).message());
+    }
+
+    /**
+     * A chain that never reaches a sink reports nothing.
+     *
+     * <p>The far end of the chain reads a character and hands the
+     * number back; it never calls a sink. The taint travels the whole
+     * chain and dies at the end, and a flow that dies is not a
+     * finding. This is the other half of the case above: without it,
+     * "the chain is longer" would only mean "the chain reports more".</p>
+     */
+    @Test
+    void taintDoesNotCrossAChainThatNeverReachesASink() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("extern int read(int fd, void *buf, unsigned long n);\n");
+        sb.append("extern int system(const char *cmd);\n");
+        sb.append("int helper(char *s) { return s[0]; }\n");
+        sb.append("char *f10(char *s) { return (char *)helper(s); }\n");
+        for (int i = 9; i >= 0; i--) {
+            sb.append("char *f").append(i).append("(char *s) { return f")
+              .append(i + 1).append("(s); }\n");
+        }
+        sb.append("int main() {\n");
+        sb.append("    char buf[64];\n");
+        sb.append("    read(0, buf, 64);\n");
+        sb.append("    return (int)f0(buf);\n");
+        sb.append("}\n");
+        TacProgram deep = parse(sb.toString());
+        GlobalTACStore store = storeOf(deep);
+        FindingReporter reporter = new FindingReporter();
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.taintOnly(), reporter,
+                new SymbolicInterpreter(),
+                AnalysisConfig.builder().k(10).build(), null);
+        engine.run();
         assertEquals(0, reporter.findings().size(),
-                "the taint does not reach the sink through the call chain - "
-                        + "that is the gap this case pins");
+                "the chain ends in a helper that never reaches a sink: "
+                        + reporter.findings());
     }
 
     // ══════════════ 2. object sensitivity ══════════════

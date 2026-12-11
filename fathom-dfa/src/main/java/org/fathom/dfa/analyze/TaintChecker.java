@@ -3337,16 +3337,16 @@ public class TaintChecker extends TaintedChecker {
      * <p>The exposure summary records, per function, which of its
      * parameters flow into which of its callees. That is one level
      * deep, so the name it stores is not necessarily a sink:
-     * {@code goodB2GVaSink} is a helper whose sink call uses a
+     * {@code goodB2GVaSink} is a helper whose own sink call uses a
      * literal format string, so the flow stops there and never
      * reaches a sink. Reporting that intermediate name as "the sink"
      * is what turned the "82" virtual-method families' good half into
-     * a false positive.</p>
+     * a false positive. The chain has to be walked down before the
+     * finding can name the sink the value really reaches.</p>
      *
-     * <p>This walks the chain down until it finds a name that belongs
-     * to the sink family and returns that name. A chain that
-     * dead-ends - no summary for the next name, or a cycle - returns
-     * {@code null}: the flow never reaches a sink, so nothing is
+     * <p>The walk has no length limit (R271-2); the cycle guard is
+     * what stops it. A chain that dead-ends - no summary for the
+     * next name, or a cycle - reaches no sink, so nothing is
      * reported.</p>
      *
      * <p>The parameter index is carried down unchanged. In the
@@ -3355,8 +3355,8 @@ public class TaintChecker extends TaintedChecker {
      * parameter in the caller identifies the same parameter in the
      * callee.</p>
      */
-    private String resolveTerminalSink(String name, int paramIdx, int depth) {
-        return resolveTerminalSink(exposureByName, sinkNames(), name, paramIdx, depth);
+    private String resolveTerminalSink(String name, int paramIdx) {
+        return resolveTerminalSink(exposureByName, sinkNames(), name, paramIdx, 0);
     }
 
     /**
@@ -3364,23 +3364,161 @@ public class TaintChecker extends TaintedChecker {
      *
      * <p>Package-visible so the gate test can pin the chain rule
      * without running a whole engine pass.</p>
+     *
+     * <p>The {@code depth} argument is accepted and ignored. It used
+     * to be the hop budget of the walk; R271-2 replaced that budget
+     * with a cycle guard, and a budget that stops a real flow is not
+     * a limit the walk may have. The parameter stays so that the
+     * callers that pass a depth do not have to change.</p>
      */
     static String resolveTerminalSink(
             java.util.Map<String, java.util.List<SinkExposure>> exposures,
             Set<String> sinkFamily,
             String name, int paramIdx, int depth) {
-        final int MAX_CHAIN_DEPTH = 8;
-        if (name == null || depth > MAX_CHAIN_DEPTH) return null;
-        if (matchesAnyPrefix(name, sinkFamily)) return name;
-        java.util.List<SinkExposure> exps = exposures.get(name);
-        if (exps == null || exps.isEmpty()) return null;
-        for (SinkExposure e : exps) {
-            if (e.paramIdx != paramIdx) continue;
-            String r = resolveTerminalSink(
-                    exposures, sinkFamily, e.sinkName, e.paramIdx, depth + 1);
-            if (r != null) return r;
+        return resolveTerminalSink(exposures, sinkFamily, name, paramIdx);
+    }
+
+    /**
+     * R271-2: the walk that answers "which sink does this chain
+     * reach".
+     *
+     * <p>The chain is walked to the end, whatever its length. It used
+     * to stop after eight hops, and eight hops is a number somebody
+     * picked: a taint that crossed nine frames of helpers was no
+     * longer reported, even though the chain was just as real as the
+     * eight-frame one. The measured effect was that the taint
+     * stopped at frame eight.</p>
+     *
+     * <p>What replaces the cap is a cycle guard, and the shape of it
+     * comes from Plumb's {@code ReturnDependency.dependsOnInput}: the
+     * names on the <em>current path</em> are remembered, and a name
+     * that is already on the path ends that branch. A per-path set
+     * rather than a global one, because the same function may appear
+     * twice on different branches of the chain - a diamond is not a
+     * cycle.</p>
+     *
+     * <p>The parameter index is part of the key: the same function
+     * reached through a different parameter is a different question,
+     * and the chain carries the parameter down unchanged.</p>
+     *
+     * <p>The second set is a memo of the names that reach no sink.
+     * The old depth cap did two jobs: it stopped the walk, and it
+     * bounded how much work one walk could do. The cycle guard does
+     * the first job properly, but it says nothing about the second:
+     * a chain that reaches the same subgraph by two different routes
+     * is a diamond, and the walk explores both. The memo kills that,
+     * and it may only remember a name when nothing on the way down
+     * was cut short by the cycle guard - a name whose own
+     * exploration hit the guard may or may not reach a sink,
+     * depending on the path that reached it, so it is not
+     * remembered.</p>
+     *
+     * <p>The walk keeps its own stack of frames rather than using the
+     * Java call stack, so it has neither a hop budget nor a stack
+     * limit. The measured reason: the recursive shape overflows
+     * somewhere between two and five thousand frames, and where it
+     * overflows depends on whether the method has been compiled by
+     * the JIT yet - the same chain of five thousand resolved in the
+     * engine and overflowed when it was called directly. A limit that
+     * moves is not a limit anything can rely on.</p>
+     */
+    private static String resolveTerminalSink(
+            java.util.Map<String, java.util.List<SinkExposure>> exposures,
+            Set<String> sinkFamily,
+            String name, int paramIdx) {
+        java.util.Set<String> visiting = new java.util.HashSet<>();
+        java.util.Set<String> deadEnds = new java.util.HashSet<>();
+        java.util.ArrayDeque<ChainFrame> stack = new java.util.ArrayDeque<>();
+        stack.push(new ChainFrame(name, paramIdx));
+        while (!stack.isEmpty()) {
+            ChainFrame f = stack.peek();
+            if (!f.entered) {
+                f.entered = true;
+                if (f.name == null) {
+                    popFrame(stack, f);
+                    continue;
+                }
+                if (matchesAnyPrefix(f.name, sinkFamily)) return f.name;
+                if (deadEnds.contains(f.key)) {
+                    // Already known to reach no sink: nothing to explore.
+                    popFrame(stack, f);
+                    continue;
+                }
+                if (!visiting.add(f.key)) {
+                    // The chain loops back to a node that is already on
+                    // this path. The branch ends here, and the parent
+                    // has to know that its own search was cut short.
+                    f.reported = true;
+                    popFrame(stack, f);
+                    continue;
+                }
+                java.util.List<SinkExposure> exps = exposures.get(f.name);
+                f.edges = exps == null ? java.util.List.of() : exps;
+            }
+            // Only the edges that carry the parameter being asked
+            // about are followed; the chain carries it down unchanged.
+            while (f.edgeIdx < f.edges.size()
+                    && f.edges.get(f.edgeIdx).paramIdx != f.paramIdx) {
+                f.edgeIdx++;
+            }
+            if (f.edgeIdx < f.edges.size()) {
+                SinkExposure e = f.edges.get(f.edgeIdx);
+                f.edgeIdx++;
+                stack.push(new ChainFrame(e.sinkName, e.paramIdx));
+                continue;
+            }
+            // No edge left: this node has been explored.
+            f.reported = f.cut;
+            if (!f.reported) {
+                // Nothing on the way down was cut short, so this name
+                // reaches no sink whichever path leads to it.
+                deadEnds.add(f.key);
+            }
+            visiting.remove(f.key);
+            popFrame(stack, f);
         }
         return null;
+    }
+
+    /** Takes the top frame off the walk stack and tells its parent. */
+    private static void popFrame(
+            java.util.ArrayDeque<ChainFrame> stack, ChainFrame f) {
+        stack.pop();
+        if (!stack.isEmpty() && f.reported) {
+            stack.peek().cut = true;
+        }
+    }
+
+    /**
+     * R271-2: one node of the chain walk.
+     *
+     * <p>The walk is an explicit stack of these rather than a
+     * recursion, so that the depth of a chain costs heap and not
+     * stack.</p>
+     */
+    private static final class ChainFrame {
+        /** The function this frame is about. */
+        final String name;
+        /** The parameter index the chain is asking about. */
+        final int paramIdx;
+        /** The memo key: the function and the parameter it was asked about. */
+        final String key;
+        /** The edges leaving this node. */
+        java.util.List<SinkExposure> edges = java.util.List.of();
+        /** How many edges have been looked at. */
+        int edgeIdx;
+        /** Whether the frame has been entered yet. */
+        boolean entered;
+        /** Whether a branch below this one was cut short by the cycle guard. */
+        boolean cut;
+        /** What this frame reports to its parent: was its own search cut short. */
+        boolean reported;
+
+        ChainFrame(String name, int paramIdx) {
+            this.name = name;
+            this.paramIdx = paramIdx;
+            this.key = name + "@" + paramIdx;
+        }
     }
 
     /**
@@ -3609,7 +3747,7 @@ public class TaintChecker extends TaintedChecker {
                         // already filtered on the sink family, so
                         // this is a no-op there.
                         String terminal = resolveTerminalSink(
-                                exp.sinkName, exp.paramIdx, 0);
+                                exp.sinkName, exp.paramIdx);
                         if (terminal == null) continue;
                         sinkName = terminal;
                         // R90-4: capture the source var name so

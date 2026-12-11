@@ -238,6 +238,44 @@ class R267FormatPositionAndExposureChainTest {
     }
 
     @Test
+    @DisplayName("a chain longer than the old hop budget still reaches its sink")
+    void longChainStillReachesItsSink() {
+        // The walk used to stop after eight hops, so a chain of nine
+        // was already "reaches no sink" and the flow was never
+        // reported.  Twenty links must still land on the sink.
+        Map<String, List<TaintChecker.SinkExposure>> ex = exposures();
+        for (int i = 0; i < 20; i++) {
+            ex.put("hop" + i, List.of(
+                    new TaintChecker.SinkExposure(0, "hop" + (i + 1))));
+        }
+        ex.put("hop20", List.of(new TaintChecker.SinkExposure(0, "system")));
+        assertEquals("system",
+                TaintChecker.resolveTerminalSink(ex, SINKS, "hop0", 0, 0));
+    }
+
+    @Test
+    @DisplayName("a diamond of branches still reaches its sink")
+    void diamondStillReachesItsSink() {
+        // Two branches per layer, both leading on.  The number of
+        // paths doubles every layer, so this is the shape that shows
+        // the cost of a walk without a memo of the dead ends.
+        Map<String, List<TaintChecker.SinkExposure>> ex = exposures();
+        for (int i = 0; i < 24; i++) {
+            ex.put("d" + i + "a", List.of(
+                    new TaintChecker.SinkExposure(0, "d" + (i + 1) + "a"),
+                    new TaintChecker.SinkExposure(0, "d" + (i + 1) + "b")));
+            ex.put("d" + i + "b", List.of(
+                    new TaintChecker.SinkExposure(0, "d" + (i + 1) + "a"),
+                    new TaintChecker.SinkExposure(0, "d" + (i + 1) + "b")));
+        }
+        ex.put("d24a", List.of(new TaintChecker.SinkExposure(0, "system")));
+        ex.put("d24b", List.of(new TaintChecker.SinkExposure(0, "system")));
+        assertEquals("system",
+                TaintChecker.resolveTerminalSink(ex, SINKS, "d0a", 0, 0));
+    }
+
+
+    @Test
     @DisplayName("the sink test does not depend on which family the sink belongs to")
     void sinkTestIsFamilyIndependent() {
         // The exposure summary is family-independent (R147), so the
