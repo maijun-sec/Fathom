@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=336
-as-expected=303
+cases=349
+as-expected=316
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -302,6 +302,19 @@ case=c78-r279-global-shadow-quiet AS_EXPECTED 0
 case=c78-r279-global-shadow-report AS_EXPECTED 1
 case=c78-r279-global-xtu-report AS_EXPECTED 1
 case=c78-r279-global-xtu-static-quiet AS_EXPECTED 0
+case=c78-r280-address-callee-report AS_EXPECTED 1
+case=c78-r280-address-clean-quiet AS_EXPECTED 0
+case=c78-r280-address-xtu-report AS_EXPECTED 1
+case=c78-r280-element-arg-deref-report AS_EXPECTED 1
+case=c78-r280-element-callee-report AS_EXPECTED 1
+case=c78-r280-element-juliet66-good-quiet AS_EXPECTED 0
+case=c78-r280-element-juliet66-report AS_EXPECTED 1
+case=c78-r280-element-literal-quiet AS_EXPECTED 0
+case=c78-r280-element-other-index-quiet AS_EXPECTED 0
+case=c78-r280-element-unwritten-quiet AS_EXPECTED 0
+case=c78-r280-element-xtu-report AS_EXPECTED 1
+case=c78-r280-voidptr-callee-report AS_EXPECTED 1
+case=c78-r280-voidptr-xtu-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1

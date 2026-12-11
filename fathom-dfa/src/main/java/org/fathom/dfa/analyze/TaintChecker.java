@@ -82,6 +82,21 @@ public class TaintChecker extends TaintedChecker {
             elementProducerByFunction = new LinkedHashMap<>();
 
     /**
+     * R280: per function, the element taint the function's own analysis
+     * found - which element of which object carries the taint.
+     *
+     * <p>The map {@code initFunction} fills is kept here by reference, so
+     * that the cross-function match can ask which element of an argument
+     * is the tainted one.  Without it the caller can only say "this
+     * argument is tainted", and an argument whose <em>element</em> is
+     * tainted - an array the caller filled at one index - says nothing
+     * at all, which is the shape the Juliet "66" flow variant
+     * uses.</p>
+     */
+    private final Map<TacFunction, Map<String, Map<String, ElementTaint>>>
+            elementTaintByFunction = new LinkedHashMap<>();
+
+    /**
      * R89-6: per-function taint domain map. Each entry maps a
      * tainted variable name (the same form as
      * {@link #taintedByFunction}'s key) to the {@link TaintDomain}
@@ -903,21 +918,35 @@ public class TaintChecker extends TaintedChecker {
         final int paramIdx;
         /** The sink family name (e.g. {@code vsnprintf}). */
         final String sinkName;
+        /**
+         * R280: where inside the parameter the value that reaches the
+         * sink sits.  The empty path is the parameter's own value, one
+         * dereference step is the value the parameter points at, and an
+         * index step is one element of the object the parameter points
+         * at.
+         */
+        final ParamPath path;
         SinkExposure(int paramIdx, String sinkName) {
+            this(paramIdx, sinkName, ParamPath.whole());
+        }
+        SinkExposure(int paramIdx, String sinkName, ParamPath path) {
             this.paramIdx = paramIdx;
             this.sinkName = sinkName;
+            this.path = path == null ? ParamPath.whole() : path;
         }
         @Override public String toString() {
-            return "SinkExposure(param=" + paramIdx + ", sink=" + sinkName + ")";
+            return "SinkExposure(param=" + paramIdx + ", sink=" + sinkName
+                    + ", path=" + path + ")";
         }
         @Override public boolean equals(Object o) {
             if (this == o) return true;
             if (!(o instanceof SinkExposure other)) return false;
             return paramIdx == other.paramIdx
-                    && java.util.Objects.equals(sinkName, other.sinkName);
+                    && java.util.Objects.equals(sinkName, other.sinkName)
+                    && java.util.Objects.equals(path, other.path);
         }
         @Override public int hashCode() {
-            return java.util.Objects.hash(paramIdx, sinkName);
+            return java.util.Objects.hash(paramIdx, sinkName, path);
         }
     }
 
@@ -970,16 +999,35 @@ public class TaintChecker extends TaintedChecker {
         final String calleeName;
         final int argIdx;
         final String taintedArgName;
+        /**
+         * R280: the paths inside the callee's parameter that carry the
+         * taint at this call site.  The empty path is the argument's
+         * own value; the other paths say which element of it, or the
+         * value at its address, is the tainted one.
+         */
+        final java.util.List<ParamPath> taintedPaths;
         DeferredCandidate(TacFunction callerFn,
                           TacInstruction.Call call,
                           String calleeName,
                           int argIdx,
                           String taintedArgName) {
+            this(callerFn, call, calleeName, argIdx, taintedArgName,
+                    java.util.List.of(ParamPath.whole()));
+        }
+        DeferredCandidate(TacFunction callerFn,
+                          TacInstruction.Call call,
+                          String calleeName,
+                          int argIdx,
+                          String taintedArgName,
+                          java.util.List<ParamPath> taintedPaths) {
             this.callerFn = callerFn;
             this.call = call;
             this.calleeName = calleeName;
             this.argIdx = argIdx;
             this.taintedArgName = taintedArgName;
+            this.taintedPaths = taintedPaths == null
+                    ? java.util.List.of(ParamPath.whole())
+                    : java.util.List.copyOf(taintedPaths);
         }
     }
 
@@ -2845,6 +2893,11 @@ public class TaintChecker extends TaintedChecker {
         // and does not change during the fixpoint, so one copy per
         // function is enough.
         elementProducerByFunction.put(fn, elementProducerByName);
+        // R280: keep the element taint of this function, so the
+        // cross-function match can ask which element of an argument
+        // carries the taint.  The map is the one this function's
+        // analysis filled, kept by reference.
+        elementTaintByFunction.put(fn, taintedElementByBase);
         // R89-6: stash the per-variable taint domain map so
         // a future strict-mode check can read it from
         // outside initFunction. The map is empty for
@@ -2952,6 +3005,25 @@ public class TaintChecker extends TaintedChecker {
                             selfExposures.add(
                                     new SinkExposure(pIdx, calleeName));
                             anyArgTracedToParam = true;
+                        } else {
+                            // R280: the argument reaches the sink
+                            // through a pointer or through an element of
+                            // the object the parameter points at, so the
+                            // exposure says WHERE inside the parameter
+                            // the value sits.  The whole-value trace
+                            // above cannot see those shapes, and
+                            // without this entry the caller's
+                            // cross-function chain has nothing to match
+                            // for the Juliet "63" / "64" / "66" flow
+                            // variants.
+                            ParamOrigin origin = traceSinkArgToParam(
+                                    sc.arguments().get(i), params, fn,
+                                    elementProducerByName, 0);
+                            if (origin != null && !origin.path.isWhole()) {
+                                selfExposures.add(new SinkExposure(
+                                        origin.paramIdx, calleeName,
+                                        origin.path));
+                            }
                         }
                     }
                     // R151 step 3: virtual-dispatch fallback
@@ -3141,7 +3213,7 @@ public class TaintChecker extends TaintedChecker {
                 // guard).
                 if (matchesAnyPrefix(calleeName, sinkFamLocal)) continue;
                 // For each call argument, check whether the argument
-                // is tainted. If so, record a candidate: this call
+                // carries the taint. If so, record a candidate: this call
                 // site <em>might</em> be a cross-function sink
                 // exposure, depending on whether the callee ultimately
                 // reaches a sink. We don't know yet, because the
@@ -3149,28 +3221,37 @@ public class TaintChecker extends TaintedChecker {
                 // re-evaluation will close the loop.
                 for (int i = 0; i < cc.arguments().size(); i++) {
                     TacOperand arg = cc.arguments().get(i);
-                    if (arg instanceof TacOperand.TacVar av
-                            && tainted.contains(av.toString())) {
-                        // R90-3: Z3-verified caller-side check.
-                        // Confirm the call site's argument really
-                        // does have a reachable taint source in the
-                        // caller. The forward-taint boolean says
-                        // "tainted" (we just checked); the walker
-                        // does an independent reverse walk with
-                        // Z3 path-feasibility to catch edge cases the
-                        // forward taint over-approximates (e.g. a
-                        // tainted value used in a branch that never
-                        // actually feeds the call). If the walker
-                        // disagrees and says zero sources reachable,
-                        // drop the deferred candidate so postPass
-                        // doesn't emit a false positive.
-                        if (!hasReachableTaintSourceInCaller(
-                                fn, cc, i, sourceFamilyKey)) {
-                            continue;
-                        }
-                        deferredCandidates.add(new DeferredCandidate(
-                                fn, cc, calleeName, i, av.name()));
+                    // R280: the taint can sit in the argument's own
+                    // value, in one of its elements, or in the value
+                    // at the address it designates.  The candidate
+                    // carries all of them, because the exposure
+                    // summary is written in the callee's frame and
+                    // the two sides have to name the same place.
+                    java.util.List<ParamPath> taintedPaths =
+                            taintedPathsOfArgument(arg, fn, tainted,
+                                    taintedElementByBase,
+                                    elementProducerByName);
+                    if (taintedPaths.isEmpty()) continue;
+                    // R90-3: Z3-verified caller-side check.
+                    // Confirm the call site's argument really
+                    // does have a reachable taint source in the
+                    // caller. The forward-taint boolean says
+                    // "tainted" (we just checked); the walker
+                    // does an independent reverse walk with
+                    // Z3 path-feasibility to catch edge cases the
+                    // forward taint over-approximates (e.g. a
+                    // tainted value used in a branch that never
+                    // actually feeds the call). If the walker
+                    // disagrees and says zero sources reachable,
+                    // drop the deferred candidate so postPass
+                    // doesn't emit a false positive.
+                    if (!hasReachableTaintSourceInCaller(
+                            fn, cc, i, sourceFamilyKey)) {
+                        continue;
                     }
+                    deferredCandidates.add(new DeferredCandidate(
+                            fn, cc, calleeName, i,
+                            argumentNameOf(arg), taintedPaths));
                 }
             }
         }
@@ -4240,6 +4321,318 @@ public class TaintChecker extends TaintedChecker {
         return -1;
     }
 
+    /**
+     * R280: the formal parameter a sink argument comes from, and where
+     * inside that parameter the value sits.
+     */
+    private static final class ParamOrigin {
+        /** The formal parameter the value comes from. */
+        final int paramIdx;
+        /** Where inside the parameter the value sits. */
+        final ParamPath path;
+        ParamOrigin(int paramIdx, ParamPath path) {
+            this.paramIdx = paramIdx;
+            this.path = path;
+        }
+    }
+
+    /**
+     * R280: the parameter a sink argument comes from, and the path inside
+     * it that the value travels.
+     *
+     * <p>{@link #tracesToParam} follows Assign and Cast only, so a value
+     * that reaches the sink through a pointer or through an array element
+     * - {@code *param} or {@code param[2]} - was not recognised as coming
+     * from the parameter at all.  The exposure summary therefore held no
+     * entry for the Juliet "63" / "64" / "66" flow variants, and the
+     * caller's cross-function chain had nothing to match: the taint
+     * crossed the file boundary into the callee and stopped there.</p>
+     *
+     * <p>The path this returns says where inside the parameter the value
+     * sits: the empty path is the parameter's own value, one dereference
+     * step is the value the parameter points at, and an index step is one
+     * element of the object the parameter points at.  The two kinds of
+     * step are different places, and the caller has to name the same
+     * place for the two sides to meet.</p>
+     */
+    private static ParamOrigin traceSinkArgToParam(
+            TacOperand op,
+            java.util.List<TacOperand.TacVar> params,
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> producers,
+            int depth) {
+        final int MAX_PARAM_TRACE_DEPTH = 4;
+        if (depth > MAX_PARAM_TRACE_DEPTH) return null;
+        if (!(op instanceof TacOperand.TacVar tv)) return null;
+        int direct = paramIndexOf(tv, params);
+        if (direct >= 0) return new ParamOrigin(direct, ParamPath.whole());
+        TacInstruction producer =
+                producers == null ? null : producers.get(tv.toString());
+        if (producer instanceof TacInstruction.Assign a) {
+            return traceSinkArgToParam(
+                    a.source(), params, fn, producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.Cast c) {
+            return traceSinkArgToParam(
+                    c.source(), params, fn, producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.Load ld) {
+            // The value was read from memory: what it holds is the
+            // content of the location the address names.
+            return traceAddressToParam(
+                    ld.address(), params, fn, producers, depth + 1);
+        }
+        return null;
+    }
+
+    /**
+     * R280: the parameter an address expression is derived from, and the
+     * location the address names.
+     *
+     * <p>A load reads the content of the location its address names.  When
+     * the address is the parameter itself, the location is the value the
+     * parameter points at; when the address is a GEP of the parameter, the
+     * location is one element of the object the parameter points at.</p>
+     */
+    private static ParamOrigin traceAddressToParam(
+            TacOperand address,
+            java.util.List<TacOperand.TacVar> params,
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> producers,
+            int depth) {
+        ParamOrigin origin =
+                paramOfExpression(address, params, fn, producers, depth);
+        if (origin == null) return null;
+        if (origin.path.isWhole()) {
+            // The address is the parameter itself: the load reads the
+            // value the parameter points at.
+            return new ParamOrigin(origin.paramIdx, ParamPath.deref());
+        }
+        return origin;
+    }
+
+    /**
+     * R280: the parameter an expression derives from, and the element path
+     * it selects inside the object that parameter points at.
+     *
+     * <p>An expression that is read from memory - a pointer that was
+     * loaded out of another location - names an object one level below
+     * the parameter, and this path cannot say that, so such an
+     * expression has no answer here.</p>
+     */
+    private static ParamOrigin paramOfExpression(
+            TacOperand op,
+            java.util.List<TacOperand.TacVar> params,
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> producers,
+            int depth) {
+        final int MAX_PARAM_TRACE_DEPTH = 4;
+        if (depth > MAX_PARAM_TRACE_DEPTH) return null;
+        if (!(op instanceof TacOperand.TacVar tv)) return null;
+        int direct = paramIndexOf(tv, params);
+        if (direct >= 0) return new ParamOrigin(direct, ParamPath.whole());
+        TacInstruction producer =
+                producers == null ? null : producers.get(tv.toString());
+        if (producer instanceof TacInstruction.Assign a) {
+            return paramOfExpression(
+                    a.source(), params, fn, producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.Cast c) {
+            return paramOfExpression(
+                    c.source(), params, fn, producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.GetElementPtr g) {
+            ParamOrigin base = paramOfExpression(
+                    g.base(), params, fn, producers, depth + 1);
+            if (base == null) return null;
+            java.util.List<String> steps =
+                    new java.util.ArrayList<>(base.path.steps());
+            for (TacOperand idx : g.indices()) {
+                steps.add(ParamPath.indexStep(idx.toString()));
+            }
+            return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
+        }
+        return null;
+    }
+
+    /**
+     * R280: the index of the formal parameter a variable is, or -1.
+     */
+    private static int paramIndexOf(
+            TacOperand.TacVar tv,
+            java.util.List<TacOperand.TacVar> params) {
+        for (int i = 0; i < params.size(); i++) {
+            TacOperand.TacVar p = params.get(i);
+            if (tv.name().equals(p.name())
+                    || tv.name().startsWith(p.name() + "_")) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * R280: the paths inside the callee's parameter that carry the taint
+     * at this call site.
+     *
+     * <p>Three shapes of argument say something about the taint:</p>
+     * <ul>
+     *   <li>a value that is tainted - the parameter's own value carries
+     *       the taint;</li>
+     *   <li>an array whose element at some index is tainted - the
+     *       element carries the taint, and only that one;</li>
+     *   <li>the address of a variable that is tainted - the value at
+     *       that address carries the taint, and the callee reaches it
+     *       by dereferencing the parameter.</li>
+     * </ul>
+     *
+     * <p>The paths are named from the callee's point of view, because that
+     * is the point of view the exposure summary is written in: the
+     * parameter is the same object on both sides of the call.</p>
+     */
+    private java.util.List<ParamPath> taintedPathsOfArgument(
+            TacOperand arg,
+            TacFunction fn,
+            Set<String> tainted,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, TacInstruction> producers) {
+        java.util.List<ParamPath> out = new java.util.ArrayList<>();
+        if (arg == null) return out;
+        if (arg instanceof TacOperand.TacVar av) {
+            if (tainted != null && tainted.contains(av.toString())) {
+                out.add(ParamPath.whole());
+            }
+            addElementPathsOf(out, av, fn, elementTable, producers);
+            return out;
+        }
+        // The address of a variable: the value at that address is the
+        // one the callee reaches by dereferencing the parameter.
+        String name = TacAddresses.rootVariable(arg);
+        if (name == null || name.isEmpty()) return out;
+        for (String version : allVersionsOf(name, fn)) {
+            if (tainted != null && tainted.contains(version)) {
+                out.add(ParamPath.deref());
+                break;
+            }
+        }
+        addElementPathsOf(out, name, fn, elementTable, producers);
+        return out;
+    }
+
+    /**
+     * R280: the paths of the elements of the object an argument names that
+     * carry the taint.
+     *
+     * @param name the variable whose object is looked at, or the argument
+     *             itself
+     */
+    private void addElementPathsOf(
+            java.util.List<ParamPath> out,
+            TacOperand arg,
+            TacFunction fn,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, TacInstruction> producers) {
+        if (!(arg instanceof TacOperand.TacVar av)) return;
+        ElementPath own = elementPathOf(av, producers);
+        String root = own != null ? own.root() : objectRoot(av, producers);
+        if (root == null || elementTable == null) return;
+        java.util.Map<String, ElementTaint> elements = elementTable.get(root);
+        if (elements == null) return;
+        for (java.util.Map.Entry<String, ElementTaint> e : elements.entrySet()) {
+            if (e.getValue() == null || !e.getValue().whole) continue;
+            java.util.List<String> steps = elementStepsOf(e.getKey());
+            if (own != null) {
+                // The argument is itself one element of the object, so
+                // only the elements below it are reachable through it.
+                if (steps.size() <= own.indices().size()) continue;
+                boolean below = true;
+                for (int i = 0; i < own.indices().size(); i++) {
+                    if (!steps.get(i).equals(own.indices().get(i))) {
+                        below = false;
+                        break;
+                    }
+                }
+                if (!below) continue;
+                steps = steps.subList(own.indices().size(), steps.size());
+            }
+            java.util.List<String> pathSteps = new java.util.ArrayList<>();
+            for (String step : steps) {
+                pathSteps.add(ParamPath.indexStep(step));
+            }
+            out.add(ParamPath.of(pathSteps));
+        }
+    }
+
+    /**
+     * R280: the same helper for the variable an address-of argument
+     * designates.
+     */
+    private void addElementPathsOf(
+            java.util.List<ParamPath> out,
+            String name,
+            TacFunction fn,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, TacInstruction> producers) {
+        if (name == null || name.isEmpty() || elementTable == null) return;
+        for (String version : allVersionsOf(name, fn)) {
+            String root = objectRootOfName(version, producers, 0);
+            if (root == null) continue;
+            java.util.Map<String, ElementTaint> elements = elementTable.get(root);
+            if (elements == null) continue;
+            for (java.util.Map.Entry<String, ElementTaint> e : elements.entrySet()) {
+                if (e.getValue() == null || !e.getValue().whole) continue;
+                java.util.List<String> pathSteps = new java.util.ArrayList<>();
+                for (String step : elementStepsOf(e.getKey())) {
+                    pathSteps.add(ParamPath.indexStep(step));
+                }
+                out.add(ParamPath.of(pathSteps));
+            }
+        }
+    }
+
+    /**
+     * R280: the steps of an element path, from the key the element table
+     * stores it under.
+     */
+    private static java.util.List<String> elementStepsOf(String key) {
+        java.util.List<String> steps = new java.util.ArrayList<>();
+        if (key == null || key.isEmpty()) return steps;
+        for (String part : key.split("\\|")) {
+            steps.add(part);
+        }
+        return steps;
+    }
+
+    /**
+     * R280: does a taint at one of the paths reach the value the exposure
+     * names?
+     */
+    private static boolean anyPathReaches(
+            java.util.List<ParamPath> taintedPaths, ParamPath exposed) {
+        if (taintedPaths == null) return false;
+        for (ParamPath p : taintedPaths) {
+            if (p.reaches(exposed)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R280: the name a call argument is recorded under.
+     */
+    private static String argumentNameOf(TacOperand arg) {
+        if (arg instanceof TacOperand.TacVar av) return av.name();
+        return arg == null ? "" : arg.toString();
+    }
+
+    /**
+     * R280: the name of the variable a call argument carries the taint
+     * from - the variable itself, or the one its address designates.
+     */
+    private static String sourceNameOf(TacOperand arg) {
+        if (arg instanceof TacOperand.TacVar av) return av.name();
+        return TacAddresses.rootVariable(arg);
+    }
+
     @Override
     public void initState(DfaState s) {
         TacInstruction ins = s.instruction();
@@ -4767,11 +5160,17 @@ public class TaintChecker extends TaintedChecker {
                     }
                     if (exp.paramIdx >= cc.arguments().size()) continue;
                     TacOperand arg = cc.arguments().get(exp.paramIdx);
-                    if (arg instanceof TacOperand.TacVar av
-                            && tainted.contains(av.toString())) {
-                        exposed.add(cc);
-                        break;
-                    }
+                    // R280: the argument carries the taint as a whole,
+                    // in one of its elements, or in the value at the
+                    // address it designates, and the exposure says
+                    // which of those places reaches the sink.
+                    java.util.List<ParamPath> taintedPaths =
+                            taintedPathsOfArgument(arg, fn, tainted,
+                                    elementTaintByFunction.get(fn),
+                                    elementProducerByFunction.get(fn));
+                    if (!anyPathReaches(taintedPaths, exp.path)) continue;
+                    exposed.add(cc);
+                    break;
                 }
             }
         }
@@ -5225,9 +5624,19 @@ public class TaintChecker extends TaintedChecker {
                     // cross-function path is silently missed (the
                     // deferred candidate is recorded but the
                     // re-check fails).
-                    if (a instanceof TacOperand.TacVar av
-                            && taintSet != null
-                            && taintSet.contains(av.toString())) {
+                    //
+                    // R280: the argument does not have to be a tainted
+                    // VARIABLE.  It can be an array whose element
+                    // carries the taint, or the address of a variable
+                    // that carries it - and then the exposure's path
+                    // says which of those places reaches the sink.  The
+                    // re-check asks the same question the deferred
+                    // candidate asked, so the two agree.
+                    java.util.List<ParamPath> taintedPaths =
+                            taintedPathsOfArgument(a, fn, taintSet,
+                                    elementTaintByFunction.get(fn),
+                                    elementProducerByFunction.get(fn));
+                    if (anyPathReaches(taintedPaths, exp.path)) {
                         // R267: the name stored in the exposure is the
                         // function the value flows INTO, one level
                         // down - not necessarily a sink. Walk the
@@ -5244,7 +5653,7 @@ public class TaintChecker extends TaintedChecker {
                         // the strict-mode cross-domain filter can
                         // look up the source TaintDomain outside
                         // the inner for loop.
-                        sourceVarName = av.name();
+                        sourceVarName = sourceNameOf(a);
                         break;
                     }
                 }
@@ -5365,9 +5774,18 @@ public class TaintChecker extends TaintedChecker {
                 // be — the intra-function taint set is final after
                 // initFunction) and that the callee's exposed
                 // paramIdx matches.
+                //
+                // R280: the match is not only about the argument but
+                // about the place inside the parameter that carries
+                // the taint. A caller whose array element 2 is tainted
+                // has not tainted the array's first element, so an
+                // exposure of "element 2 reaches the sink" matches
+                // that caller and an exposure of "the parameter
+                // itself reaches the sink" does not.
                 boolean matched = false;
                 for (SinkExposure exp : exps) {
                     if (exp.paramIdx != dc.argIdx) continue;
+                    if (!anyPathReaches(dc.taintedPaths, exp.path)) continue;
                     matched = true;
                     break;
                 }
