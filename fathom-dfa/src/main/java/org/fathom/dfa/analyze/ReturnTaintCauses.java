@@ -171,24 +171,42 @@ final class ReturnTaintCauses {
     private final Set<String> sourcePatterns;
 
     /**
-     * The globals that a tainted writer wrote into.
+     * The file-scope variables whose value a tainted writer filled.
      *
-     * <p>A function that returns such a global returns taint the caller
+     * <p>A function that returns such a variable returns taint the caller
      * cannot narrow - the same "fires at every call site" case as a
      * source of the function's own.</p>
+     *
+     * <p>R279: the variables are keyed by their scope, not by their
+     * name: a variable with internal linkage is one object per unit, so
+     * two units' {@code static} of the same name are two objects and do
+     * not share a taint.</p>
      */
-    private final Set<String> taintedGlobals;
+    private final Set<String> taintedGlobalScopes;
+
+    /**
+     * The file-scope variables of the program, with the key each one's
+     * taint is stored under.  Null when the summary was asked without
+     * them, in which case a returned file-scope variable carries
+     * nothing.
+     */
+    private final GlobalVarScopes scopes;
 
     /** The answer per function; the shape depends on the body alone. */
     private final Map<TacFunction, Shape> cache = new HashMap<>();
 
     /**
-     * @param sourcePatterns the taint source family
-     * @param taintedGlobals the globals a tainted writer wrote into
+     * @param sourcePatterns      the taint source family
+     * @param taintedGlobalScopes the scope keys of the globals a
+     *                            tainted writer wrote into
+     * @param scopes              the file-scope variables of the program
      */
-    ReturnTaintCauses(Set<String> sourcePatterns, Set<String> taintedGlobals) {
+    ReturnTaintCauses(Set<String> sourcePatterns, Set<String> taintedGlobalScopes,
+                      GlobalVarScopes scopes) {
         this.sourcePatterns = sourcePatterns == null ? Set.of() : sourcePatterns;
-        this.taintedGlobals = taintedGlobals == null ? Set.of() : taintedGlobals;
+        this.taintedGlobalScopes = taintedGlobalScopes == null
+                ? Set.of() : taintedGlobalScopes;
+        this.scopes = scopes;
     }
 
     /**
@@ -277,7 +295,14 @@ final class ReturnTaintCauses {
             // global, or a value the IR does not carry a definition
             // for. A global that a tainted writer wrote into carries
             // taint the caller cannot narrow.
-            if (taintedGlobals.contains(v.name())) {
+            //
+            // R279: the variable is recognised by its scope key, so a
+            // local that happens to have the same name as a tainted
+            // file-scope variable is not mistaken for it.
+            String key = scopes == null
+                    ? null
+                    : scopes.keyOfInFunction(fn.name(), v.name());
+            if (key != null && taintedGlobalScopes.contains(key)) {
                 return new Shape(Set.of(), true);
             }
             return Shape.clean();

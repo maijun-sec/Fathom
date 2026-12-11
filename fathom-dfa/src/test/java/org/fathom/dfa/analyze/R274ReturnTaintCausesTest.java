@@ -31,6 +31,8 @@ import java.util.Map;
 import java.util.Set;
 
 import org.fathom.dfa.checkers.SinkFamilyRegistry;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacProgram;
@@ -56,12 +58,21 @@ class R274ReturnTaintCausesTest {
             "extern int recv(int, char *, int);\n"
             + "extern void *malloc(unsigned long);\n";
 
+    /** The name the last built program is registered under. */
+    private static final String FILE = "file1.c";
+
     /** The source family the summary is built against. */
     private final Set<String> sources =
             SinkFamilyRegistry.defaults().family("taint.sources");
 
     /** The program functions, by name, for the callee resolver. */
     private final Map<String, TacFunction> programFunctions = new HashMap<>();
+
+    /**
+     * R279: the file-scope variables of the last built program, with the
+     * key each one's taint is stored under.
+     */
+    private GlobalVarScopes scopes;
 
     @BeforeEach
     void setUp() {
@@ -76,6 +87,9 @@ class R274ReturnTaintCausesTest {
     /** Builds the program and indexes its functions. */
     private void build(String body) {
         TacProgram prog = new TacBuilder().build(TacDemo.parse(DECLS + body));
+        GlobalTACStore store = new InMemoryGlobalTACStore();
+        store.register(prog, FILE);
+        scopes = GlobalVarScopes.of(store);
         programFunctions.clear();
         for (TacFunction fn : prog.functions()) {
             programFunctions.put(fn.name(), fn);
@@ -87,7 +101,7 @@ class R274ReturnTaintCausesTest {
         TacFunction fn = programFunctions.get(name);
         assertTrue(fn != null, "no function named " + name + " in "
                 + programFunctions.keySet());
-        return new ReturnTaintCauses(sources, taintedGlobals).of(fn);
+        return new ReturnTaintCauses(sources, taintedGlobals, scopes).of(fn);
     }
 
     @Test
@@ -152,7 +166,9 @@ class R274ReturnTaintCausesTest {
         assertFalse(clean.fromElsewhere());
         // With the writer, the global holds taint the caller cannot
         // narrow.
-        ReturnTaintCauses.Shape tainted = shapeOf("get", Set.of("shared"));
+        String key = scopes.keyOfInFile("shared", FILE);
+        assertTrue(key != null, "the program has a file-scope variable named shared");
+        ReturnTaintCauses.Shape tainted = shapeOf("get", Set.of(key));
         assertTrue(tainted.fromElsewhere());
     }
 
@@ -168,7 +184,7 @@ class R274ReturnTaintCausesTest {
     void theAnswerIsTheSameWhenItIsAskedTwice() {
         build("static char *pick(void) { char buf[64]; recv(0, buf, 64); "
                 + "return buf; }\n");
-        ReturnTaintCauses summary = new ReturnTaintCauses(sources, Set.of());
+        ReturnTaintCauses summary = new ReturnTaintCauses(sources, Set.of(), scopes);
         TacFunction fn = programFunctions.get("pick");
         List<ReturnTaintCauses.Shape> shapes = List.of(summary.of(fn), summary.of(fn));
         assertEquals(shapes.get(0).paramCauses(), shapes.get(1).paramCauses());

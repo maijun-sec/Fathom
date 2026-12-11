@@ -87,17 +87,15 @@ public final class ComplexScenariosMiniCases {
                 .build());
 
         // ── CWE-78: the taint rides on a global, read by a callee ────
-        // The engine stays silent when the sink sits in another
-        // function: the taint of the global does not travel to the
-        // reader.  The machinery that carries a taint across a
-        // file-scope variable identifies the variable by a name
-        // heuristic - a name of at least 25 characters - and "shared"
-        // is not one.  The long-name counterpart of this shape is
+        // R279: the file-scope variable is found in the TAC's own
+        // table and keyed by its scope, so the taint of the global
+        // reaches the reader whatever the variable is called.  The
+        // long-name counterpart of this shape is
         // `c78-taint-global-arg-report`.
         out.add(MiniCase.builder("c78-complex-global-callee-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(io
                         + "static char shared[64];\n"
                         + "static void run_cmd(void) { system(shared); }\n"

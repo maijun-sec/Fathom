@@ -96,13 +96,13 @@ public final class CrossFileMiniCases {
                 .build());
 
         // ── CWE-78: the taint travels through a global of another unit ─
-        // The engine stays silent, and not because of the file
-        // boundary: the same shape in one file is silent too (the
-        // cross-procedural file).  The taint does not travel through a
-        // global.
+        // R279: the file-scope variable is found in the TAC's own
+        // table, and a variable with external linkage is one object
+        // for the whole program, so the taint crosses the file
+        // boundary.
         out.add(MiniCase.builder("c78-xtuglobal-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .file("shared.c",
                         "extern int read(int fd, void *buf, unsigned long n);\n"
                         + "char shared[64];\n"

@@ -129,12 +129,12 @@ public final class CrossProcMiniCases {
 
         // ── CWE-78: the taint travels through a global ───────────────
         // The global is written by the source and read by the sink.
-        // The engine stays silent here too: the taint does not move
-        // through a global, not even when the global is in another
-        // translation unit (see the cross-file file).
+        // R279: the file-scope variable is found in the TAC's own
+        // table and keyed by its scope, so the taint crosses the
+        // function boundary whatever the variable is called.
         out.add(MiniCase.builder("c78-xprocglobal-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "static char shared[64];\n"

@@ -522,7 +522,8 @@ public class TaintChecker extends TaintedChecker {
         if (returnTaintCauses == null) {
             returnTaintCauses = new ReturnTaintCauses(
                     SinkFamilyRegistry.defaults().family(sourceFamilyKey),
-                    globalWrittenByTainted);
+                    globalWrittenByTainted,
+                    globalVarScopes);
         }
         return returnTaintCauses;
     }
@@ -723,25 +724,31 @@ public class TaintChecker extends TaintedChecker {
      * when a function reads a global var that's tainted,
      * taint the local.
      *
-     * <p>Keyed by var name (e.g. {@code badData}), value is
-     * the set of var names that have written to the global.
+     * <p>Keyed by the <em>scope key</em> of the variable
+     * ({@code global#name} for a variable with external linkage,
+     * {@code static:<file>#name} for one with internal linkage), value
+     * is the set of function names that have written to the global.
+     * A name alone is not an object - two units' {@code static} of
+     * the same name are two objects - so the key carries the scope.
      * Cleared in {@link #initEngine}.</p>
      */
     private static final java.util.Map<String, java.util.Set<String>>
             globalVarTaint = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
-     * R422: set of static (file-scope) global variable names.
-     * Identified in {@link #initEngine} as TacVar names that
-     * are referenced in 2+ functions. Cleared in
-     * {@link #initEngine}.</p>
+     * R279: the file-scope variables of the program, with the key each
+     * one's taint is stored under.
+     *
+     * <p>This replaces R422's name heuristic, which called a variable
+     * file-scope when its name was at least 25 characters long and
+     * contained an underscore.  The heuristic existed because nothing
+     * in the analysis said which names were file-scope; the TAC does
+     * say, and the table is built from it in {@link #initEngine}.</p>
      */
-    private static final java.util.Set<String>
-            knownGlobalVarNames = new java.util.HashSet<>();
+    private static GlobalVarScopes globalVarScopes;
 
     /**
-     * R432 (2026-08-09): subset of
-     * {@link #knownGlobalVarNames} whose value can be
+     * R432 (2026-08-09): the file-scope variables whose value can be
      * tainted (i.e. at least one writer function in the
      * current analysis run contains a taint source
      * call). Pre-computed once per engine run in
@@ -752,6 +759,9 @@ public class TaintChecker extends TaintedChecker {
      * branch so a reader function that runs BEFORE its
      * writer in the engine's RPO order can still pick
      * up the global taint.
+     *
+     * <p>R279: keyed by the scope key of the variable, like
+     * {@link #globalVarTaint}.</p>
      */
     private static final java.util.Set<String>
             globalWrittenByTainted = new java.util.HashSet<>();
@@ -1108,7 +1118,6 @@ public class TaintChecker extends TaintedChecker {
                 indirectCallsByFunction.clear();
                 // R422: clear static global var taint state.
                 globalVarTaint.clear();
-                knownGlobalVarNames.clear();
                 // R432: clear pre-computed tainted-writer set.
                 globalWrittenByTainted.clear();
                 // R450: clear pre-computed class-field taint set.
@@ -1126,61 +1135,13 @@ public class TaintChecker extends TaintedChecker {
                 // cost is low (linear in the number of functions, each
                 // detectIdentityWrapper is O(1)).
                 if (ctx != null && ctx.store() != null) {
-                    // R422: pre-scan to identify static (file-scope)
-                    // global variables. A var is treated as global
-                    // if its name is referenced in 2+ functions. This
-                    // catches the CWE-78 _45 family's `badData` pattern
-                    // where the global is written in `_45_bad` and
-                    // read in `badSink`. The scan is cheap (O(F * V)
-                    // where F = number of functions, V = avg vars
-                    // per function).
-                    java.util.Map<String, Integer> varRefCount = new java.util.HashMap<>();
-                    for (var id : ctx.store().allFunctionIds()) {
-                        var fn = ctx.store().function(id).orElse(null);
-                        if (fn == null) continue;
-                        java.util.Set<String> localNames = new java.util.HashSet<>();
-                        for (TacOperand.TacVar p : fn.parameters()) localNames.add(p.name());
-                        for (TacBasicBlock b : fn.blocks()) {
-                            for (TacInstruction ins : b.instructions()) {
-                                if (ins instanceof TacInstruction.Alloca a) {
-                                    localNames.add(a.target().name());
-                                }
-                            }
-                        }
-                        java.util.Set<String> refNames = new java.util.HashSet<>();
-                        for (TacBasicBlock b : fn.blocks()) {
-                            for (TacInstruction ins : b.instructions()) {
-                                java.util.Set<TacOperand.TacVar> used = collectTacVarUses(ins);
-                                for (TacOperand.TacVar v : used) {
-                                    if (!localNames.contains(v.name())) {
-                                        refNames.add(v.name());
-                                    }
-                                }
-                            }
-                        }
-                        for (String n : refNames) {
-                            varRefCount.merge(n, 1, Integer::sum);
-                        }
-                    }
-                    for (java.util.Map.Entry<String, Integer> e
-                            : varRefCount.entrySet()) {
-                        // R422 heuristic: a var is treated as
-                        // a static (file-scope) global if (a) it
-                        // is referenced in 2+ functions, AND
-                        // (b) its name is long enough to be a
-                        // "file-scope" identifier. Juliet's
-                        // globals are like
-                        // `CWE78_..._45_badData` — clearly long,
-                        // while local temps like `data`, `cast`,
-                        // `call`, `binop` are short and common.
-                        // The 25-char threshold excludes the
-                        // common local temp names.
-                        if (e.getValue() >= 2
-                                && e.getKey().length() >= 25
-                                && e.getKey().contains("_")) {
-                            knownGlobalVarNames.add(e.getKey());
-                        }
-                    }
+                    // R279: the file-scope variables of the program,
+                    // with the key each one's taint is stored under.
+                    // The TAC records the file-scope variables of
+                    // every unit, so the table is a fact about the
+                    // program rather than a guess about its names;
+                    // R422's name heuristic goes with it.
+                    globalVarScopes = GlobalVarScopes.of(ctx.store());
                     for (var id : ctx.store().allFunctionIds()) {
                         var fn = ctx.store().function(id).orElse(null);
                         if (fn != null) {
@@ -1299,12 +1260,12 @@ public class TaintChecker extends TaintedChecker {
                 // pre-scan.
                 //
                 // Heuristic: a function is a "tainted
-                // writer" for a global G iff it (a) has a
-                // Call to a taint source (recv, fopen,
-                // getenv, ...) and (b) has an Assign whose
-                // target's name is G. The pre-scan does
+                // writer" for a file-scope variable G iff it
+                // (a) has a Call to a taint source (recv, fopen,
+                // getenv, ...) and (b) writes G a value that
+                // is not a literal. The pre-scan does
                 // not verify that the taint actually
-                // flows from the source to the Assign
+                // flows from the source to the write
                 // (that would require a full taint
                 // analysis, which is what initFunction
                 // already does). It is sound in design
@@ -1324,35 +1285,38 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
-     * R432 (2026-08-09): pre-compute the set of static
-     * global variable names that are written by at least
-     * one function whose body contains a taint source
-     * call. The result is stored in
+     * R432 (2026-08-09): pre-compute the file-scope variables that are
+     * written by at least one function whose body contains a taint
+     * source call. The result is stored in
      * {@link #globalWrittenByTainted} and consulted by
      * the R422 initFunction read-from-global branch
-     * (around line 1224) to taint a reader function's
-     * local even when the writer has not yet been
-     * processed by the engine's RPO walk. This is a
+     * to taint a reader function's local even when the writer has not
+     * yet been processed by the engine's RPO walk. This is a
      * static (control-flow-insensitive) check; the
      * authoritative "is the writer's value really
      * tainted?" gate remains the initFunction
-     * R422 line 1208 check. The pre-scan only relaxes
+     * R422 check. The pre-scan only relaxes
      * the timing so the reader sees the writer's
      * record before the writer is analyzed.
+     *
+     * <p>R279: the variables are the ones the TAC records as
+     * file-scope, and they are keyed by their scope, so a variable
+     * with internal linkage is one object per unit and two units do
+     * not share it.  The pre-scan also got narrower: a write of a
+     * literal is not a write of taint, because a literal holds
+     * nothing a source put there.</p>
      */
     private void precomputeGlobalTaintWriters(CheckerContext ctx) {
         globalWrittenByTainted.clear();
-        if (knownGlobalVarNames.isEmpty()) return;
         if (ctx == null || ctx.store() == null) return;
+        if (globalVarScopes == null) return;
         java.util.Set<String> sourcePatterns =
                 SinkFamilyRegistry.defaults().family(sourceFamilyKey);
         if (sourcePatterns == null || sourcePatterns.isEmpty()) return;
         // R432: iterate every function across every TU
         // and flag the globals it writes when its body
-        // contains a taint source call. The outer
-        // loop mirrors the global-identification
-        // pre-scan at line 488; the inner "has source"
-        // check reuses the same
+        // contains a taint source call. The inner
+        // "has source" check reuses the same
         // {@link #calleeContainsSource} predicate that
         // R395b uses for cross-function source
         // detection, keeping the taint source
@@ -1362,25 +1326,28 @@ public class TaintChecker extends TaintedChecker {
                     ctx.store().function(id).orElse(null);
             if (fn == null) continue;
             if (!calleeContainsSource(fn, sourcePatterns)) continue;
-            // Writer: walk its Assigns and flag any
-            // Assign whose target's name is in
-            // knownGlobalVarNames. The Assign source is
-            // intentionally NOT inspected: a writer
-            // function that ignores the recv result and
-            // writes a hardcoded value to the global is
-            // the `good` G2B pattern, but those writers
-            // typically do NOT contain a taint source
-            // (they use propagators like strcat) and so
-            // are excluded by the calleeContainsSource
-            // gate above. The CWE-78 _45 G2B function
-            // uses strcat, not a source, and is
-            // correctly excluded.
+            // Writer: walk the function's writes and flag the
+            // file-scope variables it writes.  A write of a
+            // LITERAL is not one: a variable that holds a
+            // constant holds nothing the caller did not put
+            // there, and the `good` writers of the Juliet
+            // families are exactly that.  A write of any other
+            // value is one, because the function is one that
+            // reaches a source.
+            //
+            // R279: the variable is recognised by its scope key,
+            // so two units' statics of the same name do not
+            // share a taint, and a local of the same name is not
+            // mistaken for the file-scope variable.
+            String file = StorageScopes.fileOf(id);
+            java.util.Set<String> localNames = localNamesOf(fn);
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (ins instanceof TacInstruction.Assign a
                             && a.target() instanceof TacOperand.TacVar dst
-                            && knownGlobalVarNames.contains(dst.name())) {
-                        globalWrittenByTainted.add(dst.name());
+                            && !isConstantOperand(a.source())) {
+                        String key = globalKeyOf(dst, file, localNames);
+                        if (key != null) globalWrittenByTainted.add(key);
                     } else if (ins instanceof TacInstruction.Call c) {
                         // R273: the source call writes into its
                         // argument.  When that argument IS the global,
@@ -1393,25 +1360,88 @@ public class TaintChecker extends TaintedChecker {
                         if (cn == null) continue;
                         if (matchesAnyPrefix(cn, sourcePatterns)) {
                             for (TacOperand arg : c.arguments()) {
-                                if (arg instanceof TacOperand.TacVar av
-                                        && knownGlobalVarNames.contains(av.name())) {
-                                    globalWrittenByTainted.add(av.name());
+                                if (arg instanceof TacOperand.TacVar av) {
+                                    String key = globalKeyOf(av, file, localNames);
+                                    if (key != null) globalWrittenByTainted.add(key);
                                 }
                             }
                         } else if (matchesAnyPrefix(cn, getPropagators())
                                 && !c.arguments().isEmpty()
-                                && c.arguments().get(0) instanceof TacOperand.TacVar pdst
-                                && knownGlobalVarNames.contains(pdst.name())) {
+                                && c.arguments().get(0) instanceof TacOperand.TacVar pdst) {
                             // R273: a propagator writes into its first
                             // argument.  A copy is a call and not an
                             // assignment, so the writer rule above never
                             // sees the global either.
-                            globalWrittenByTainted.add(pdst.name());
+                            String key = globalKeyOf(pdst, file, localNames);
+                            if (key != null) globalWrittenByTainted.add(key);
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * R279: the names a function declares itself.
+     *
+     * <p>A name in this set is the function's own, and it shadows a
+     * file-scope variable of the same name: the file's table says the
+     * name is a global, but inside this function the name means the
+     * local.  The IR does not carry the declaration itself, so the
+     * names are read back from what the function defines - its
+     * parameters and the aggregates it allocates.  A scalar local is
+     * not visible this way, because the IR numbers the versions of a
+     * name per function, so a scalar local and the file-scope
+     * variable of the same name carry the same name <em>and</em> the
+     * same version.  That limit is the one
+     * {@link StorageScopes} records as well.</p>
+     */
+    private static java.util.Set<String> localNamesOf(TacFunction fn) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        if (fn == null) return names;
+        for (TacOperand.TacVar p : fn.parameters()) names.add(p.name());
+        for (TacBasicBlock b : fn.blocks()) {
+            for (TacInstruction ins : b.instructions()) {
+                if (ins instanceof TacInstruction.Alloca a) {
+                    names.add(a.target().name());
+                }
+            }
+        }
+        return names;
+    }
+
+    /**
+     * R279: the key the taint of the file-scope variable a variable
+     * names is stored under, or null when the variable is not one.
+     *
+     * @param v          the variable
+     * @param file       the file the use is in
+     * @param localNames the names the function declares itself
+     */
+    private String globalKeyOf(TacOperand.TacVar v, String file,
+                               java.util.Set<String> localNames) {
+        if (v == null || globalVarScopes == null) return null;
+        String name = v.name();
+        if (localNames != null && localNames.contains(name)) return null;
+        return globalVarScopes.keyOfInFile(name, file);
+    }
+
+    /**
+     * R279: is the variable a file-scope variable whose value a
+     * tainted writer filled?
+     */
+    private boolean isTaintedGlobal(TacOperand.TacVar v, String file,
+                                    java.util.Set<String> localNames) {
+        String key = globalKeyOf(v, file, localNames);
+        return key != null && globalWrittenByTainted.contains(key);
+    }
+
+    /**
+     * R279: is the operand a literal?  A literal holds nothing a
+     * source put there.
+     */
+    private static boolean isConstantOperand(TacOperand op) {
+        return op instanceof TacOperand.TacConst;
     }
 
     /**
@@ -1477,7 +1507,6 @@ public class TaintChecker extends TaintedChecker {
             r91Propagated.clear();
             // R422: clear static global var taint state.
             globalVarTaint.clear();
-            knownGlobalVarNames.clear();
             // R432: clear pre-computed tainted-writer set.
             globalWrittenByTainted.clear();
             firstInit = true;
@@ -1514,6 +1543,12 @@ public class TaintChecker extends TaintedChecker {
     @Override
     public void initFunction(DfaFunctionState fs) {
         TacFunction fn = fs.function();
+        // R279: the file this function belongs to, and the names it
+        // declares itself.  Together they say whether a name is a
+        // file-scope variable of this unit or one of the function's
+        // own.
+        String file = StorageScopes.fileOf(fs.functionId());
+        java.util.Set<String> localNames = localNamesOf(fn);
         // R276: record the calls this function makes through a function
         // pointer that arrived as a formal parameter.  The function
         // itself cannot see what the pointer names - only the caller
@@ -1907,13 +1942,17 @@ public class TaintChecker extends TaintedChecker {
         // hands the global straight to a sink, without copying it into
         // a local first.  The R422 read-from-global branch below only
         // covers an assignment, so the sink call itself was the hole.
+        //
+        // R279: the variable is recognised by its scope key, so a
+        // local that happens to have the same name as a tainted
+        // file-scope variable is not mistaken for it.
         if (!globalWrittenByTainted.isEmpty()) {
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (!(ins instanceof TacInstruction.Call c)) continue;
                     for (TacOperand arg : c.arguments()) {
                         if (arg instanceof TacOperand.TacVar av
-                                && globalWrittenByTainted.contains(av.name())) {
+                                && isTaintedGlobal(av, file, localNames)) {
                             tainted.add(av.toString());
                         }
                     }
@@ -2206,29 +2245,35 @@ public class TaintChecker extends TaintedChecker {
                         && a.source() instanceof TacOperand.TacVar sv
                         && tainted.contains(sv.toString())) {
                     tainted.add(dst.toString());
-                    // R422: if the destination is a static
-                    // global var (e.g. CWE-78 _45 `badData`),
+                    // R422: if the destination is a file-scope
+                    // variable (e.g. CWE-78 _45 `badData`),
                     // propagate the taint to the globalVarTaint
                     // map so other functions reading the global
                     // can pick it up.
-                    if (knownGlobalVarNames.contains(dst.name())) {
+                    //
+                    // R279: the map is keyed by the variable's scope
+                    // key, so two units' statics of the same name do
+                    // not share a taint.
+                    String dstKey = globalKeyOf(dst, file, localNames);
+                    if (dstKey != null) {
                         globalVarTaint
-                                .computeIfAbsent(dst.name(),
+                                .computeIfAbsent(dstKey,
                                         k -> new java.util.HashSet<>())
                                 .add(fn.name());
                     }
                 } else if (ins instanceof TacInstruction.Assign a2
                         && a2.target() instanceof TacOperand.TacVar dst2
-                        && a2.source() instanceof TacOperand.TacVar sv2
-                        && knownGlobalVarNames.contains(sv2.name())) {
-                    // R422: source is a static global var; if
+                        && a2.source() instanceof TacOperand.TacVar sv2) {
+                    // R422: source is a file-scope variable; if
                     // any function has written a tainted value
                     // to it, taint the destination.
+                    String svKey = globalKeyOf(sv2, file, localNames);
+                    if (svKey != null) {
                     java.util.Set<String> writers =
-                            globalVarTaint.get(sv2.name());
+                            globalVarTaint.get(svKey);
                     if (writers != null && !writers.isEmpty()) {
                         tainted.add(dst2.toString());
-                    } else if (globalWrittenByTainted.contains(sv2.name())) {
+                    } else if (globalWrittenByTainted.contains(svKey)) {
                         // R432 (2026-08-09): the writer has
                         // not been processed yet (engine
                         // RPO order: callees first; badSink
@@ -2245,6 +2290,7 @@ public class TaintChecker extends TaintedChecker {
                         // when the reader is processed
                         // first.
                         tainted.add(dst2.toString());
+                    }
                     }
                 } else if (ins instanceof TacInstruction.Cast ca
                         && ca.target() instanceof TacOperand.TacVar dst
@@ -4307,7 +4353,8 @@ public class TaintChecker extends TaintedChecker {
         // just structural shape) but agrees on the 65-family
         // patterns. R88A-1 baseline is preserved; the dead
         // isTunnelHelper method was removed at R90-3.5.
-        if (!functionHasReachableSinkSource(fn)) {
+        if (!functionHasReachableSinkSource(fn,
+                StorageScopes.fileOf(fs.functionId()))) {
             return;
         }
         Set<String> sinkFamily = SinkFamilyRegistry.defaults().family(sinkFamilyKey);
@@ -6293,7 +6340,7 @@ public class TaintChecker extends TaintedChecker {
      * conservative direction (don't introduce regressions on
      * errors).</p>
      */
-    private boolean functionHasReachableSinkSource(TacFunction fn) {
+    private boolean functionHasReachableSinkSource(TacFunction fn, String file) {
         if (fn == null) return true;
         Set<String> sinkPatterns =
                 SinkFamilyRegistry.defaults().family(sinkFamilyKey);
@@ -6321,6 +6368,7 @@ public class TaintChecker extends TaintedChecker {
         // makes the R432 global-read taint reach the
         // sink.
         if (!globalWrittenByTainted.isEmpty()) {
+            java.util.Set<String> localNames = localNamesOf(fn);
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     // R273: the function hands the tainted global
@@ -6332,7 +6380,7 @@ public class TaintChecker extends TaintedChecker {
                         if (cn != null && matchesAnyPrefix(cn, sinkPatterns)) {
                             for (TacOperand arg : cc.arguments()) {
                                 if (arg instanceof TacOperand.TacVar av
-                                        && globalWrittenByTainted.contains(av.name())) {
+                                        && isTaintedGlobal(av, file, localNames)) {
                                     return true;
                                 }
                             }
@@ -6341,7 +6389,7 @@ public class TaintChecker extends TaintedChecker {
                     if (ins instanceof TacInstruction.Assign a
                             && a.target() instanceof TacOperand.TacVar dst
                             && a.source() instanceof TacOperand.TacVar sv
-                            && globalWrittenByTainted.contains(sv.name())) {
+                            && isTaintedGlobal(sv, file, localNames)) {
                         // R432: function reads from a
                         // known-tainted global. Check that
                         // it also has a direct sink call
