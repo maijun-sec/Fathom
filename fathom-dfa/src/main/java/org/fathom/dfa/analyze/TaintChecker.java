@@ -91,6 +91,68 @@ public class TaintChecker extends TaintedChecker {
             taintedDomainByFunction = new LinkedHashMap<>();
 
     /**
+     * R274: the taint a callee hands back through its return value.
+     *
+     * <p>The summary answers two different questions, and the caller
+     * has to ask them separately:</p>
+     *
+     * <ul>
+     *   <li>the taint reaches the result through a formal parameter -
+     *       the result is tainted when the caller's argument at that
+     *       position is;</li>
+     *   <li>the taint comes from somewhere the caller cannot narrow -
+     *       the callee reads a source of its own, or returns a global
+     *       that a tainted writer wrote into - and the result is
+     *       tainted at every call site.</li>
+     * </ul>
+     *
+     * <p>A call to a function outside the program is not answered here:
+     * such a function carries no taint of its own unless it is a
+     * source, and the source case is handled where the source is
+     * called.</p>
+     *
+     * @param c       the call
+     * @param tainted the taint set of the calling function
+     * @return true when the call result joined the taint set
+     */
+    private boolean taintFromReturnValue(TacInstruction.Call c,
+                                         Set<String> tainted) {
+        if (c == null) return false;
+        if (!(c.target() instanceof TacOperand.TacVar ret)) return false;
+        if (tainted.contains(ret.toString())) return false;
+        String calleeName = calleeOperandName(c.function());
+        if (calleeName == null) return false;
+        TacFunction callee = ReverseTaintWalker.resolveCallee(calleeName);
+        if (callee == null) return false;
+        ReturnTaintCauses.Shape shape = returnTaintCauses().of(callee);
+        if (shape.fromElsewhere()) {
+            tainted.add(ret.toString());
+            return true;
+        }
+        for (int pos : shape.paramCauses()) {
+            if (pos < 0 || pos >= c.arguments().size()) continue;
+            if (c.arguments().get(pos) instanceof TacOperand.TacVar av
+                    && tainted.contains(av.toString())) {
+                tainted.add(ret.toString());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R274: the summary of the taint that reaches a return value.
+     */
+    private ReturnTaintCauses returnTaintCauses() {
+        if (returnTaintCauses == null) {
+            returnTaintCauses = new ReturnTaintCauses(
+                    SinkFamilyRegistry.defaults().family(sourceFamilyKey),
+                    globalWrittenByTainted);
+        }
+        return returnTaintCauses;
+    }
+
+    /**
      * R89-6: merge {@code incoming} into the existing
      * domain for {@code key} in {@code map}, or put
      * {@code incoming} if the key is absent. The merge
@@ -301,6 +363,16 @@ public class TaintChecker extends TaintedChecker {
      */
     private static final java.util.Set<String>
             globalWrittenByTainted = new java.util.HashSet<>();
+    /**
+     * R274: the taint a function hands back through its return value.
+     *
+     * <p>Created on first use, because the answer depends on the
+     * source family of this checker and on the set of globals that a
+     * tainted writer wrote into - both of which the engine settles
+     * before the first function is analysed.</p>
+     */
+    private ReturnTaintCauses returnTaintCauses;
+
     /**
      * R450 (2026-08-10): set of C++ class-field keys
      * ({@code "ClassName.fieldName"} form) whose
@@ -1471,7 +1543,15 @@ public class TaintChecker extends TaintedChecker {
                         // propagation.
                         String name = null;
                         if (c.arguments().get(0) instanceof TacOperand.TacVar dst0) {
-                            name = dst0.name();
+                            // R274: the taint set is keyed by the SSA
+                            // name (`TacVar.toString()`), because the IR
+                            // numbers the versions of a name apart.
+                            // Recording the bare name here dropped the
+                            // taint on the floor: the sink looks the
+                            // destination up by its SSA name, so
+                            // `strcpy(copy, tainted); system(copy);`
+                            // found nothing to report.
+                            name = dst0.toString();
                         }
                         if (name != null && tainted.contains(src.toString())) {
                             tainted.add(name);
@@ -1753,7 +1833,11 @@ public class TaintChecker extends TaintedChecker {
                             // tainted, and the underlying base (`data`)
                             // is tainted too.
                             if (tainted.contains(src2.toString())) {
-                                String dstName = dst2.name();
+                                // R274: the SSA name, for the same
+                                // reason as the first-pass propagator
+                                // above - the sink looks the
+                                // destination up by its SSA name.
+                                String dstName = dst2.toString();
                                 // R145: prefer the exact base-var
                                 // side-table (built alongside
                                 // pointerArithTemps above). The
@@ -1797,7 +1881,7 @@ public class TaintChecker extends TaintedChecker {
                                         for (TacInstruction i2 : bb2.instructions()) {
                                             if (i2 instanceof TacInstruction.GetElementPtr gep2
                                                     && gep2.base() instanceof TacOperand.TacVar baseVar) {
-                                                dstName = baseVar.name();
+                                                dstName = baseVar.toString();
                                                 break;
                                             } else if (i2 instanceof TacInstruction.BinaryOp bo2
                                                     && (bo2.op() == org.fathom.tac.ir.BinaryOperator.PLUS
@@ -1805,10 +1889,10 @@ public class TaintChecker extends TaintedChecker {
                                                 TacOperand lop = bo2.left();
                                                 TacOperand rop = bo2.right();
                                                 if (lop instanceof TacOperand.TacVar baseVar) {
-                                                    dstName = baseVar.name();
+                                                    dstName = baseVar.toString();
                                                     break;
                                                 } else if (rop instanceof TacOperand.TacVar baseVar) {
-                                                    dstName = baseVar.name();
+                                                    dstName = baseVar.toString();
                                                     break;
                                                 }
                                             }
@@ -1836,6 +1920,28 @@ public class TaintChecker extends TaintedChecker {
                                 }
                             }
                         }
+                        // R274: the taint that comes back through the
+                        // return value. The rule lives inside this
+                        // fixpoint loop so that a taint arriving
+                        // through a return value is visible to the
+                        // propagators on the next round.
+                        if (taintFromReturnValue(cc, tainted)) {
+                            changed = true;
+                        }
+                    } else if (ins instanceof TacInstruction.Assign a
+                            && a.target() instanceof TacOperand.TacVar dst
+                            && a.source() instanceof TacOperand.TacVar sv
+                            && tainted.contains(sv.toString())
+                            && !tainted.contains(dst.toString())) {
+                        // R274: the assignment that receives the
+                        // value. The forward Assign rule runs before
+                        // the fixpoint, so a taint that arrives
+                        // later - through a return value, or through
+                        // any other fixpoint rule - never reached the
+                        // variable the assignment writes, and the
+                        // sink that reads that variable saw nothing.
+                        tainted.add(dst.toString());
+                        changed = true;
                     }
                 }
             }
@@ -5081,7 +5187,7 @@ public class TaintChecker extends TaintedChecker {
      * {@code allFunctions()} whose body contains a source.
      * Returns {@code true} on any match.
      */
-    private static boolean forwardTaintReachesSource(
+    private boolean forwardTaintReachesSource(
             TacFunction fn,
             TacOperand.TacVar startVar,
             Set<String> sourcePatterns) {
@@ -5111,6 +5217,16 @@ public class TaintChecker extends TaintedChecker {
                                 .resolveCallee(calleeName);
                         if (calleeFn == null) return false;
                         if (calleeContainsSource(calleeFn, sourcePatterns)) {
+                            return true;
+                        }
+                        // R274: the callee does not read a source
+                        // itself, but the value it hands back may
+                        // carry a taint the caller cannot narrow -
+                        // the callee reached a source through a
+                        // function of its own. The one-hop check
+                        // above cannot see that; the summary of the
+                        // return value can.
+                        if (returnTaintCauses().of(calleeFn).fromElsewhere()) {
                             return true;
                         }
                         return false;

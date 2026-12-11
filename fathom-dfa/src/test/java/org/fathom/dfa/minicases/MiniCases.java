@@ -58,6 +58,7 @@ public final class MiniCases {
         out.addAll(TaintMiniCases.all());
         out.addAll(MemorySafetyMiniCases.all());
         out.addAll(ComplexScenariosMiniCases.all());
+        out.addAll(ReturnValueTaintMiniCases.all());
         return out;
     }
 

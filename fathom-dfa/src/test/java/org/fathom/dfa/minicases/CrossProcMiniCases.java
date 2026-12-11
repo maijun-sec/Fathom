@@ -115,11 +115,12 @@ public final class CrossProcMiniCases {
 
         // ── CWE-78: the taint travels through a return value ─────────
         // The callee hands the pointer back, and the caller sinks it.
-        // The engine stays silent: what a callee returns does not carry
-        // the taint of what it was given.
+        // R274: the summary of the taint a function returns says which
+        // of the caller's values reach the result, so the taint of the
+        // argument comes back with the pointer.
         out.add(MiniCase.builder("c78-xprocret-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "static char *pick(char *s) { return s; }\n"

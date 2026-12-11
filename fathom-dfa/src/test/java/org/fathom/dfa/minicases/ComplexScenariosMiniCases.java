@@ -129,12 +129,13 @@ public final class ComplexScenariosMiniCases {
                 .build());
 
         // ── CWE-78: the taint comes back from a call ────────────────
-        // The engine stays silent: the value a callee returns is not
-        // read as the callee's tainted value.
+        // R274: the value a callee returns carries the taint the
+        // callee holds - the summary says which of the caller's values
+        // reach it.
         out.add(MiniCase.builder("c78-complex-return-value-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(io
                         + "static char *pick(void) { char buf[64]; read(0, buf, 64); "
                         + "return buf; }\n"
@@ -152,13 +153,14 @@ public final class ComplexScenariosMiniCases {
                 .build());
 
         // ── CWE-78: the taint is copied into a second buffer ────────
-        // The engine stays silent: strcpy is in the sink family and in
-        // the propagator family at the same time, and the propagator
-        // wins.
+        // The engine stays silent on the copy itself - strcpy is in the
+        // sink family and in the propagator family at the same time,
+        // and the propagator wins.  The taint that the copy carries
+        // does reach the sink that follows it.
         out.add(MiniCase.builder("c78-complex-copy-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source(io
                         + "extern char *strcpy(char *d, const char *s);\n"
                         + "void f(void) { char buf[64]; char copy[64]; "

@@ -285,13 +285,12 @@ public final class TaintMiniCases {
                 .build());
 
         // The reader copies the global into a local before the sink.
-        // The engine stays silent: the propagator records the
-        // destination under its bare name, and the sink looks the
-        // variable up under its SSA name.
+        // R274: the propagator records the destination under its SSA
+        // name, which is the name the sink looks the variable up under.
         out.add(MiniCase.builder("c78-taint-global-reader-copy-report", "CWE-78",
                         TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "extern char *strcpy(char *d, const char *s);\n"
