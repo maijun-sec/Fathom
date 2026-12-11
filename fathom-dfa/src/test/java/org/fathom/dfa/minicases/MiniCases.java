@@ -53,19 +53,28 @@ public final class MiniCases {
     public static List<MiniCase> all() {
         List<MiniCase> out = new ArrayList<>();
         out.addAll(RuleMiniCases.all());
+        out.addAll(CrossProcMiniCases.all());
+        out.addAll(CrossFileMiniCases.all());
+        out.addAll(TaintMiniCases.all());
+        out.addAll(MemorySafetyMiniCases.all());
         return out;
     }
 
-    /** Run one case with the default (context-insensitive) configuration. */
+    /** Run one case with the configuration the case carries. */
     public static List<Finding> run(MiniCase c) {
-        return run(c, AnalysisConfig.DEFAULT);
+        return run(c, c.config());
     }
 
     /** Run one case with an explicit configuration. */
     public static List<Finding> run(MiniCase c, AnalysisConfig cfg) {
-        TacProgram prog = new TacBuilder().build(TacDemo.parse(c.source()));
         GlobalTACStore store = new InMemoryGlobalTACStore();
-        store.register(prog, "mini.c");
+        // Every translation unit of the case goes into the same store:
+        // a cross-file case is only a cross-file case if both files are
+        // there.
+        for (MiniFile f : c.files()) {
+            TacProgram prog = new TacBuilder().build(TacDemo.parse(f.source()));
+            store.register(prog, f.name());
+        }
         CheckerRegistry registry = DefaultCheckerRegistry.of(c.checker());
         FindingReporter reporter = new FindingReporter();
         AnalysisEngine engine = new AnalysisEngine(store, registry, reporter,

@@ -10,7 +10,7 @@
 # furnished to do so, subject to the following conditions:
 #
 # The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
+# copies of the Software.
 #
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -20,22 +20,31 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""The gate for the R270 mini-case suite.
+"""The gate for the mini-case suite.
 
 The corpus run was stopped on purpose: a hundred thousand files tell you
 that something broke, not where.  The mini-case suite answers the
-smaller question instead - one snippet per rule, with the verdict the
-rule intends and the verdict the engine produces both written down.
+smaller question instead - one snippet per rule and per capability, with
+the verdict the rule intends and the verdict the engine produces both
+written down.
 
 What this script adds on top of ``mvn test`` is the *baseline*.  The
-suite prints how many cases are in which state, and this script refuses
-to let that number move unnoticed:
+baseline is an inventory, not four numbers:
 
 * a case that turns from "as expected" into a gap or a false positive
   is a regression, and the gate says so;
 * a case that turns the other way is progress, and the gate says that
   too - because a green gate that cannot tell an improvement from a
-  case that quietly stopped running is not a gate.
+  case that quietly stopped running is not a gate;
+* a case that is gone is a regression, even though the four summary
+  numbers may not have moved at all;
+* a case that was added, or whose expectation was changed, has to be
+  recorded deliberately - otherwise the next reader cannot tell an
+  improvement from a case that quietly changed its question.
+
+The four summary numbers are kept as well, and they are checked against
+the inventory: a baseline whose two halves disagree is a corrupt
+baseline, and that has to be an error rather than a default.
 
 Usage::
 
@@ -58,15 +67,20 @@ BASELINE = os.path.join(ROOT, 'fathom-dfa', 'scripts',
 SUITE = os.path.join(ROOT, 'fathom-dfa', 'src', 'test', 'java', 'org',
                      'fathom', 'dfa', 'minicases', 'RuleMiniCases.java')
 
-TEST_CLASSES = 'MiniCaseSuiteTest,SensitivityDimensionTest'
+TEST_CLASSES = 'MiniCaseSuiteTest,SensitivityDimensionTest,PointingCapabilityTest'
 
 SUMMARY_RE = re.compile(
     r'MiniCaseSuite:\s*(\d+) cases,\s*(\d+) as-expected,\s*'
     r'(\d+) known-gaps,\s*(\d+) known-false-positives')
+CASE_RE = re.compile(r'MiniCaseCase:\s*(\S+)\s+(\S+)\s+(\d+)')
 SUREFIRE_RE = re.compile(
     r'Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)')
 
 KEYS = ('cases', 'as-expected', 'known-gaps', 'known-false-positives')
+
+AS_EXPECTED = 'AS_EXPECTED'
+KNOWN_GAP = 'KNOWN_GAP'
+KNOWN_FALSE_POSITIVE = 'KNOWN_FALSE_POSITIVE'
 
 
 def mvn_cmd():
@@ -84,27 +98,66 @@ def run(cmd, timeout=1800):
     return p.returncode, p.stdout.decode('utf-8', errors='replace')
 
 
-def read_baseline():
-    """The recorded baseline; a missing key is an error, not a default."""
-    out = {}
+def read_baseline(require_inventory=True):
+    """The recorded baseline; a missing key is an error, not a default.
+
+    Returns ``(counts, cases)`` where ``counts`` maps the four summary
+    keys to their recorded value and ``cases`` maps a case id to its
+    ``(verdict, expected findings)`` pair.
+    """
+    counts = {}
+    cases = {}
     with io.open(BASELINE, 'r', encoding='utf-8') as fh:
         for line in fh:
             line = line.strip()
             if not line or line.startswith('#'):
                 continue
+            if line.startswith('case='):
+                parts = line[len('case='):].split()
+                if len(parts) != 3:
+                    raise SystemExit('malformed case line in %s: %r'
+                                     % (BASELINE, line))
+                cases[parts[0]] = (parts[1], int(parts[2]))
+                continue
             if '=' not in line:
                 continue
             k, v = line.split('=', 1)
-            out[k.strip()] = v.strip()
-    missing = [k for k in KEYS if k not in out]
+            counts[k.strip()] = v.strip()
+    missing = [k for k in KEYS if k not in counts]
     if missing:
         raise SystemExit('baseline %s is missing %s' % (BASELINE, missing))
-    return out
+    if not cases:
+        if require_inventory:
+            raise SystemExit('baseline %s has no case inventory' % BASELINE)
+        return counts, cases
+    # The two halves of the baseline have to agree with each other, or
+    # the file is corrupt and every comparison against it is about
+    # nothing.
+    derived = counts_of(cases)
+    for k in KEYS:
+        if int(counts[k]) != derived[k]:
+            raise SystemExit(
+                'baseline %s is inconsistent: %s says %s but its inventory '
+                'holds %d' % (BASELINE, k, counts[k], derived[k]))
+    return counts, cases
 
 
-def write_baseline(values):
-    header = io.open(BASELINE, 'r', encoding='utf-8').read().split('cases=')[0]
-    body = ''.join('%s=%s\n' % (k, values[k]) for k in KEYS)
+def counts_of(cases):
+    """The four summary numbers of an inventory."""
+    gaps = sum(1 for v, _ in cases.values() if v == KNOWN_GAP)
+    fps = sum(1 for v, _ in cases.values() if v == KNOWN_FALSE_POSITIVE)
+    return {'cases': len(cases),
+            'as-expected': len(cases) - gaps - fps,
+            'known-gaps': gaps,
+            'known-false-positives': fps}
+
+
+def write_baseline(counts, cases):
+    with io.open(BASELINE, 'r', encoding='utf-8') as fh:
+        header = fh.read().split('cases=')[0]
+    body = ''.join('%s=%s\n' % (k, counts[k]) for k in KEYS)
+    body += ''.join('case=%s %s %d\n' % (cid, cases[cid][0], cases[cid][1])
+                    for cid in sorted(cases))
     with io.open(BASELINE, 'w', encoding='utf-8', newline='\n') as fh:
         fh.write(header + body)
 
@@ -120,12 +173,12 @@ def build():
 
 
 def run_suite():
-    """Run the two test classes through surefire.
+    """Run the test classes through surefire.
 
     The verdict is taken from surefire's own ``Tests run:`` line and
     from the summary the suite prints - not from the exit code: a
     broken command line also exits non-zero and would be mistaken for
-    "the suite caught it".
+    "the suite caught something".
     """
     rc, out = run(mvn_cmd() + ['-o', '-f', POM, '-pl', 'fathom-dfa', '-am',
                                'test', '-Dtest=' + TEST_CLASSES,
@@ -141,36 +194,64 @@ def run_suite():
     values = None
     if summary:
         values = dict(zip(KEYS, (int(g) for g in summary.groups())))
-    return rc, counts, values, out
+    cases = {}
+    for cid, verdict, nfind in CASE_RE.findall(out):
+        cases[cid] = (verdict, int(nfind))
+    return rc, counts, values, cases, out
 
 
-def compare(values, baseline):
-    """The differences between the measured values and the baseline."""
+def verdict_direction(old, new):
+    """How a verdict change reads: a regression, a progress, or a change.
+
+    Moving to ``AS_EXPECTED`` is progress; moving away from it is a
+    regression.  Between the two "not what the rule intends" states the
+    change is neither - the weakness is still there, it is just a
+    different one.
+    """
+    if old == new:
+        return 'same'
+    if new == AS_EXPECTED:
+        return 'progress'
+    if old == AS_EXPECTED:
+        return 'regression'
+    return 'change'
+
+
+def compare(cases, base_cases):
+    """The differences between the measured inventory and the baseline."""
     diffs = []
-    for k in KEYS:
-        want = int(baseline[k])
-        got = values[k]
-        if want == got:
+    for cid in sorted(base_cases):
+        old_verdict, old_n = base_cases[cid]
+        if cid not in cases:
+            diffs.append('case %s is gone (it was %s with %d finding(s)) - '
+                         'a case that quietly stopped running'
+                         % (cid, old_verdict, old_n))
             continue
-        if got > want:
-            diffs.append('%s went UP: baseline %d, now %d '
-                         '(a regression - a case left the expected state)'
-                         % (k, want, got))
-        else:
-            diffs.append('%s went DOWN: baseline %d, now %d '
-                         '(progress - record it deliberately with '
-                         '--update-baseline)' % (k, want, got))
+        new_verdict, new_n = cases[cid]
+        direction = verdict_direction(old_verdict, new_verdict)
+        if new_verdict != old_verdict:
+            diffs.append('case %s changed its verdict: %s -> %s (%s)'
+                         % (cid, old_verdict, new_verdict, direction))
+        if new_n != old_n:
+            diffs.append('case %s changed its expectation: %d -> %d '
+                         'finding(s)' % (cid, old_n, new_n))
+    added = [cid for cid in sorted(cases) if cid not in base_cases]
+    if added:
+        diffs.append('%d case(s) were added and have to be recorded '
+                     'deliberately: %s' % (len(added), ', '.join(added)))
     return diffs
 
 
 def self_check():
     """Prove the gate can go red, and for the right reason.
 
-    The expectation of one case is flipped in the source, the suite is
-    re-run, and the run has to fail.  Without this step a gate that is
-    green for the wrong reason would look exactly like a gate that
-    works.  The source is restored and compared byte for byte
-    afterwards.
+    Two things have to be able to go red.  The suite itself: the
+    expectation of one case is flipped in the source, the suite is
+    re-run, and the run has to fail.  And the comparison: the inventory
+    of the baseline is doctored - a case is taken away, a verdict is
+    turned, an expectation is moved - and the comparison has to report
+    every one of them.  Without this step a gate that is green for the
+    wrong reason would look exactly like a gate that works.
     """
     if not os.path.isfile(SUITE):
         raise SystemExit('missing %s' % SUITE)
@@ -195,7 +276,7 @@ def self_check():
         with io.open(SUITE, 'w', encoding='utf-8', newline='') as fh:
             fh.write(mutated)
         build()
-        rc, counts, values, out = run_suite()
+        rc, counts, values, cases, out = run_suite()
         red = counts['failures'] + counts['errors'] > 0
         print('  mutated case c369-report -> suite red : %s '
               '(failures=%d errors=%d)'
@@ -205,7 +286,7 @@ def self_check():
         with io.open(SUITE, 'w', encoding='utf-8', newline='') as fh:
             fh.write(original)
         build()
-        rc, counts, values, out = run_suite()
+        rc, counts, values, cases, out = run_suite()
         green = counts['failures'] == 0 and counts['errors'] == 0
         print('  source restored -> suite green       : %s '
               '(failures=%d errors=%d)'
@@ -217,7 +298,65 @@ def self_check():
         identical = restored == pristine
         print('  source restored byte-exactly         : %s'
               % ('OK' if identical else 'FAIL'))
-        return 0 if (red and green and identical) else 1
+
+        # The comparison itself has to be able to go red.  The two sides
+        # are not the same: the baseline is what should be there, and
+        # the measurement is what is there.
+        ok = True
+        if not cases:
+            print('  the suite printed no inventory      : FAIL')
+            ok = False
+        else:
+            base = dict(cases)
+            # A case that stopped running: it is in the baseline and
+            # not in the measurement.
+            measured = dict(base)
+            removed = sorted(measured)[0]
+            del measured[removed]
+            diffs = compare(measured, base)
+            hit = any('is gone' in d for d in diffs)
+            print('  a case that stopped running          : %s (%s)'
+                  % ('OK' if hit else 'FAIL', removed))
+            ok = ok and hit
+
+            # A case that was added: it is in the measurement and not
+            # in the baseline.
+            measured = dict(base)
+            measured['a-case-that-does-not-exist'] = (AS_EXPECTED, 0)
+            diffs = compare(measured, base)
+            hit = any('were added' in d for d in diffs)
+            print('  a case that was added                : %s'
+                  % ('OK' if hit else 'FAIL'))
+            ok = ok and hit
+
+            doctored = dict(base)
+            cid = sorted(base)[0]
+            verdict, n = base[cid]
+            doctored[cid] = (KNOWN_GAP if verdict != KNOWN_GAP
+                             else AS_EXPECTED, n)
+            diffs = compare(cases, doctored)
+            hit = any('changed its verdict' in d for d in diffs)
+            print('  a verdict turned in the baseline    : %s (%s)'
+                  % ('OK' if hit else 'FAIL', cid))
+            ok = ok and hit
+
+            doctored = dict(base)
+            doctored[cid] = (verdict, n + 1)
+            diffs = compare(cases, doctored)
+            hit = any('changed its expectation' in d for d in diffs)
+            print('  an expectation moved in the baseline: %s'
+                  % ('OK' if hit else 'FAIL'))
+            ok = ok and hit
+
+            diffs = compare(cases, base)
+            if diffs:
+                print('  the unchanged baseline compares clean: FAIL')
+                for d in diffs:
+                    print('    ' + d)
+                ok = False
+            else:
+                print('  the unchanged baseline compares clean: OK')
+        return 0 if (red and green and identical and ok) else 1
     finally:
         shutil.copyfile(backup, SUITE)
         shutil.rmtree(work, ignore_errors=True)
@@ -230,9 +369,10 @@ def main(argv):
         print('SELF-CHECK %s' % ('PASSED' if rc == 0 else 'FAILED'))
         return rc
 
-    baseline = read_baseline()
+    updating = '--update-baseline' in argv
+    base_counts, base_cases = read_baseline(require_inventory=not updating)
     build()
-    rc, counts, values, out = run_suite()
+    rc, counts, values, cases, out = run_suite()
     print('suite: tests=%d failures=%d errors=%d skipped=%d'
           % (counts['tests'], counts['failures'], counts['errors'],
              counts['skipped']))
@@ -244,21 +384,36 @@ def main(argv):
         sys.stderr.write(out[-6000:])
         print('GATE FAILED: the suite did not print its summary')
         return 1
+    if not cases:
+        sys.stderr.write(out[-6000:])
+        print('GATE FAILED: the suite did not print its inventory')
+        return 1
     for k in KEYS:
         print('  %-24s %s' % (k, values[k]))
 
+    # The summary and the inventory are two readings of the same run.
+    # If they disagree, one of them is wrong and a comparison against
+    # either is about nothing.
+    derived = counts_of(cases)
+    mismatched = [k for k in KEYS if derived[k] != values[k]]
+    if mismatched:
+        print('GATE FAILED: the summary and the inventory disagree on %s'
+              % ', '.join(mismatched))
+        return 1
+
     if '--update-baseline' in argv:
-        write_baseline(values)
+        write_baseline(values, cases)
         print('baseline written to %s' % BASELINE)
         return 0
 
-    diffs = compare(values, baseline)
+    diffs = compare(cases, base_cases)
     if diffs:
         for d in diffs:
             print('  ' + d)
-        print('GATE FAILED: %d number(s) moved' % len(diffs))
+        print('GATE FAILED: %d difference(s) against the baseline'
+              % len(diffs))
         return 1
-    print('GATE PASSED: the suite is green and no number moved')
+    print('GATE PASSED: the suite is green and nothing moved')
     return 0
 
 

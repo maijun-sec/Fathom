@@ -1,0 +1,215 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.minicases;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.fathom.dfa.checkers.BadAllocStrlenChecker;
+import org.fathom.dfa.checkers.Cwe119BufferErrorChecker;
+import org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker;
+import org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker;
+import org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker;
+import org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker;
+import org.fathom.dfa.checkers.LoopBoundArrayAccessChecker;
+
+/**
+ * The memory-safety cases: the buffer shapes and the arithmetic shapes
+ * that carry a wrong access or a wrong number.
+ *
+ * <p>The per-rule cases use one local array and one unknown index.  These
+ * cases use the shapes that decide whether a rule is useful: a heap
+ * buffer, a struct member, a nested array, a constant index, a loop
+ * bound, a size that is computed, an arithmetic that is done on the
+ * value rather than on a constant.</p>
+ *
+ * <p>Two of the measurements here are worth reading carefully.  A
+ * <em>constant</em> index past the end of the array is not reported at
+ * all, while an index the attacker controls is - the checker works on
+ * the unknown value, and a constant that is plainly out of range is
+ * not part of its question.  And the multiplication overflows are
+ * reported, while the shift and the narrowing conversion are not.</p>
+ *
+ * <p>Every expectation in this file is the <em>measured</em> verdict of
+ * the engine, not the verdict the rule would like.</p>
+ */
+public final class MemorySafetyMiniCases {
+
+    private MemorySafetyMiniCases() {}
+
+    /** The memory-safety cases. */
+    public static List<MiniCase> all() {
+        List<MiniCase> out = new ArrayList<>();
+
+        // ── CWE-125: the read is out of bounds on a heap buffer ─────
+        out.add(MiniCase.builder("c125-heap-read-report", "CWE-125",
+                        Cwe125OutOfBoundsReadChecker.class)
+                .expect(2)
+                .message("Out-of-bounds read")
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern int getIndex(void);\n"
+                        + "void f(void) { char *p = (char *)malloc(10); "
+                        + "int i = getIndex(); char c = p[i]; }\n")
+                .build());
+
+        // ── CWE-787: the write is out of bounds on a heap buffer ────
+        out.add(MiniCase.builder("c787-heap-write-report", "CWE-787",
+                        Cwe787OutOfBoundsWriteChecker.class)
+                .expect(2)
+                .message("Out-of-bounds write")
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern int getIndex(void);\n"
+                        + "void f(void) { char *p = (char *)malloc(10); "
+                        + "int i = getIndex(); p[i] = 1; }\n")
+                .build());
+
+        // ── CWE-125: the read is out of bounds inside a struct ──────
+        out.add(MiniCase.builder("c125-struct-member-report", "CWE-125",
+                        Cwe125OutOfBoundsReadChecker.class)
+                .expect(2)
+                .message("Out-of-bounds read")
+                .source("struct holder { char text[8]; int id; };\n"
+                        + "extern int getIndex(void);\n"
+                        + "void f(struct holder *h) { int i = getIndex(); "
+                        + "char c = h->text[i]; }\n")
+                .build());
+
+        // ── CWE-787: a constant index past the end of the array ─────
+        // The engine stays silent: the checker asks about an index it
+        // cannot bound, and a constant that is plainly out of range is
+        // a different question that nobody asks it yet.
+        out.add(MiniCase.builder("c787-constant-index-report", "CWE-787",
+                        Cwe787OutOfBoundsWriteChecker.class)
+                .expect(0)
+                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("void f(void) { int arr[10]; arr[10] = 1; }\n")
+                .build());
+
+        // ── CWE-125: the read is out of bounds in a nested array ────
+        out.add(MiniCase.builder("c125-nested-array-report", "CWE-125",
+                        Cwe125OutOfBoundsReadChecker.class)
+                .expect(2)
+                .message("Out-of-bounds read")
+                .source("extern int getIndex(void);\n"
+                        + "void f(void) { int grid[4][4]; int i = getIndex(); "
+                        + "int x = grid[i][i]; }\n")
+                .build());
+
+        // ── CWE-121: the loop bound is the array size ───────────────
+        out.add(MiniCase.builder("c121-loop-bound-report", "CWE-121",
+                        LoopBoundArrayAccessChecker.class)
+                .expect(1)
+                .message("Array access uses loop induction variable")
+                .source("void f(void) { int arr[8]; int i;\n"
+                        + "  for (i = 0; i < 8; i++) { arr[i] = i; } }\n")
+                .build());
+
+        // ── CWE-131: the allocation reserves exactly the right size ──
+        out.add(MiniCase.builder("c131-strlen-quiet", "CWE-131",
+                        BadAllocStrlenChecker.class)
+                .expect(0)
+                .source("extern char *malloc(unsigned long n);\n"
+                        + "extern unsigned long strlen(const char *s);\n"
+                        + "void f(const char *s) { char *p = malloc(strlen(s) + 1); }\n")
+                .build());
+
+        // ── CWE-119: the buffer is filled by an append ──────────────
+        out.add(MiniCase.builder("c119-strcat-report", "CWE-119",
+                        Cwe119BufferErrorChecker.class)
+                .expect(1)
+                .message("Buffer error")
+                .source("extern char *strcat(char *d, const char *s);\n"
+                        + "extern char *getStr(void);\n"
+                        + "void f(void) { char buf[64]; strcat(buf, getStr()); }\n")
+                .build());
+
+        // ── CWE-119: the buffer is filled by a copy of unknown size ──
+        out.add(MiniCase.builder("c119-memcpy-report", "CWE-119",
+                        Cwe119BufferErrorChecker.class)
+                .expect(1)
+                .message("Buffer error")
+                .source("extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                        + "extern char *getStr(void);\n"
+                        + "extern unsigned long getLen(void);\n"
+                        + "void f(void) { char buf[64]; memcpy(buf, getStr(), getLen()); }\n")
+                .build());
+
+        // ── CWE-190: the product of two unknown values ──────────────
+        out.add(MiniCase.builder("c190-mul-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(1)
+                .message("Integer overflow")
+                .source("extern int getInt(void);\n"
+                        + "void f(void) { int a = getInt(); int b = getInt(); "
+                        + "int c = a * b; }\n")
+                .build());
+
+        // ── CWE-190: the size of an allocation is computed ──────────
+        out.add(MiniCase.builder("c190-alloc-size-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(1)
+                .message("Integer overflow")
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "extern int getCount(void);\n"
+                        + "void f(void) { int n = getCount(); "
+                        + "char *p = (char *)malloc(n * 4); }\n")
+                .build());
+
+        // ── CWE-190: the shift of an unknown value ──────────────────
+        // The engine stays silent: a shift is not part of the
+        // arithmetic the overflow checker looks at.
+        out.add(MiniCase.builder("c190-shift-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(0)
+                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("extern int getInt(void);\n"
+                        + "void f(void) { int a = getInt(); int b = a << 3; }\n")
+                .build());
+
+        // ── CWE-190: a wide value is narrowed ───────────────────────
+        // The engine stays silent: a conversion that loses the high
+        // bits is not part of the arithmetic the overflow checker looks
+        // at either.
+        out.add(MiniCase.builder("c190-conversion-report", "CWE-190",
+                        Cwe190IntegerOverflowChecker.class)
+                .expect(0)
+                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("extern long getLong(void);\n"
+                        + "void f(void) { long l = getLong(); short s = (short)l; }\n")
+                .build());
+
+        // ── CWE-191: an unsigned length is decremented ───────────────
+        // The engine stays silent, as it does for the one-line shape
+        // the per-rule file already pins: an unsigned subtraction of
+        // an unknown value is not modelled as an underflow.
+        out.add(MiniCase.builder("c191-underflow-report", "CWE-191",
+                        Cwe191IntegerUnderflowChecker.class)
+                .expect(0)
+                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("extern unsigned int getLen(void);\n"
+                        + "void f(void) { unsigned int len = getLen(); "
+                        + "unsigned int rest = len - 1; }\n")
+                .build());
+
+        return out;
+    }
+}

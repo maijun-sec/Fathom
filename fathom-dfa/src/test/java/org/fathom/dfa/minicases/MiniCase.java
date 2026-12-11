@@ -21,7 +21,11 @@
  */
 package org.fathom.dfa.minicases;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.fathom.dfa.analyze.Checker;
+import org.fathom.dfa.context.AnalysisConfig;
 
 /**
  * One small, hand-written case.
@@ -31,23 +35,38 @@ import org.fathom.dfa.analyze.Checker;
  * handful of snippets whose verdict is known by construction, so a
  * regression shows up as one red line with a name.</p>
  *
+ * <p>A case is one or more translation units, one checker and one
+ * expectation.  More than one unit is what a cross-file case needs: the
+ * helper and the caller sit in different files, and the question the
+ * case asks - does the analysis carry the fact across the file
+ * boundary - can only be asked when both files are in the same
+ * store.</p>
+ *
+ * <p>A case may also carry its own engine configuration, which is how
+ * the context-sensitive shapes (k-CFA, the per-domain switches) are
+ * asked about: the same snippet means different questions under
+ * different configurations, and a suite that cannot tell the two apart
+ * measures nothing.</p>
+ *
  * @param id               the case name, unique inside the suite
  * @param rule             the rule the case belongs to
  * @param checker          the checker that has to judge the snippet
- * @param source           the snippet, parsed on its own
+ * @param files            the translation units of the case
  * @param expectedFindings how many findings the snippet has to produce
  * @param messageContains  a fragment at least one finding's message has to
  *                         carry, or null when the message does not matter
  * @param verdict          how the case relates to what the rule intends
+ * @param config           the engine configuration of the case
  */
 public record MiniCase(
         String id,
         String rule,
         Class<? extends Checker> checker,
-        String source,
+        List<MiniFile> files,
         int expectedFindings,
         String messageContains,
-        Verdict verdict) {
+        Verdict verdict,
+        AnalysisConfig config) {
 
     /**
      * How a case's verdict relates to what the rule is meant to do.
@@ -78,8 +97,8 @@ public record MiniCase(
         if (checker == null) {
             throw new IllegalArgumentException("checker must not be null");
         }
-        if (source == null || source.isEmpty()) {
-            throw new IllegalArgumentException("source must not be empty");
+        if (files == null || files.isEmpty()) {
+            throw new IllegalArgumentException("a case needs at least one file");
         }
         if (expectedFindings < 0) {
             throw new IllegalArgumentException(
@@ -88,34 +107,48 @@ public record MiniCase(
         if (verdict == null) {
             throw new IllegalArgumentException("verdict must not be null");
         }
+        files = List.copyOf(files);
+        config = config == null ? AnalysisConfig.DEFAULT : config;
+    }
+
+    /** The source of the case's first file. */
+    public String source() {
+        return files.get(0).source();
+    }
+
+    /** How many translation units the case has. */
+    public int fileCount() {
+        return files.size();
     }
 
     /** A case that must produce no finding at all. */
     public static MiniCase quiet(String id, String rule,
                                  Class<? extends Checker> checker, String source) {
-        return new MiniCase(id, rule, checker, source, 0, null, Verdict.AS_EXPECTED);
+        return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
+                0, null, Verdict.AS_EXPECTED, null);
     }
 
     /** A case that must produce exactly one finding. */
     public static MiniCase one(String id, String rule,
                                 Class<? extends Checker> checker, String source) {
-        return new MiniCase(id, rule, checker, source, 1, null, Verdict.AS_EXPECTED);
+        return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
+                1, null, Verdict.AS_EXPECTED, null);
     }
 
     /** A case that must produce exactly one finding with this text in it. */
     public static MiniCase one(String id, String rule,
                                 Class<? extends Checker> checker, String source,
                                 String messageContains) {
-        return new MiniCase(id, rule, checker, source, 1, messageContains,
-                Verdict.AS_EXPECTED);
+        return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
+                1, messageContains, Verdict.AS_EXPECTED, null);
     }
 
     /** A case that must produce exactly two findings. */
     public static MiniCase two(String id, String rule,
                                 Class<? extends Checker> checker, String source,
                                 String messageContains) {
-        return new MiniCase(id, rule, checker, source, 2, messageContains,
-                Verdict.AS_EXPECTED);
+        return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
+                2, messageContains, Verdict.AS_EXPECTED, null);
     }
 
     /**
@@ -125,7 +158,8 @@ public record MiniCase(
      */
     public static MiniCase gap(String id, String rule,
                                Class<? extends Checker> checker, String source) {
-        return new MiniCase(id, rule, checker, source, 0, null, Verdict.KNOWN_GAP);
+        return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
+                0, null, Verdict.KNOWN_GAP, null);
     }
 
     /**
@@ -136,7 +170,79 @@ public record MiniCase(
     public static MiniCase falsePositive(String id, String rule,
                                           Class<? extends Checker> checker,
                                           String source, int expectedFindings) {
-        return new MiniCase(id, rule, checker, source, expectedFindings, null,
-                Verdict.KNOWN_FALSE_POSITIVE);
+        return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
+                expectedFindings, null, Verdict.KNOWN_FALSE_POSITIVE, null);
+    }
+
+    /**
+     * A case with more than one translation unit, or with its own engine
+     * configuration, or both.
+     *
+     * <p>The builder is here so that the combinatorial number of
+     * factories does not have to be written out: a cross-file case with
+     * a k-CFA configuration is one call, not a fourth factory.</p>
+     */
+    public static Builder builder(String id, String rule,
+                                  Class<? extends Checker> checker) {
+        return new Builder(id, rule, checker);
+    }
+
+    /** Assembles a case out of its parts. */
+    public static final class Builder {
+        private final String id;
+        private final String rule;
+        private final Class<? extends Checker> checker;
+        private final List<MiniFile> files = new ArrayList<>();
+        private int expectedFindings;
+        private String messageContains;
+        private Verdict verdict = Verdict.AS_EXPECTED;
+        private AnalysisConfig config;
+
+        private Builder(String id, String rule, Class<? extends Checker> checker) {
+            this.id = id;
+            this.rule = rule;
+            this.checker = checker;
+        }
+
+        /** Adds a translation unit under an explicit file name. */
+        public Builder file(String name, String source) {
+            files.add(new MiniFile(name, source));
+            return this;
+        }
+
+        /** Adds a translation unit under an automatic file name. */
+        public Builder source(String source) {
+            return file(files.size() == 0 ? "mini.c" : "mini" + (files.size() + 1) + ".c",
+                    source);
+        }
+
+        /** How many findings the case has to produce. */
+        public Builder expect(int n) {
+            this.expectedFindings = n;
+            return this;
+        }
+
+        /** A fragment at least one finding's message has to carry. */
+        public Builder message(String m) {
+            this.messageContains = m;
+            return this;
+        }
+
+        /** How the case relates to what the rule intends. */
+        public Builder verdict(Verdict v) {
+            this.verdict = v;
+            return this;
+        }
+
+        /** The engine configuration of the case. */
+        public Builder config(AnalysisConfig c) {
+            this.config = c;
+            return this;
+        }
+
+        public MiniCase build() {
+            return new MiniCase(id, rule, checker, files, expectedFindings,
+                    messageContains, verdict, config);
+        }
     }
 }

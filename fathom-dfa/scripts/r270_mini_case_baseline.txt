@@ -1,14 +1,159 @@
-# R270 mini-case suite baseline.
+# R270 mini-case suite baseline - the inventory, not four numbers.
 #
-# The gate fails when any number here differs, in either direction:
-#   - a number that went UP is a regression (a new gap or a new false
-#     positive appeared),
-#   - a number that went DOWN is progress, and progress has to be
-#     recorded deliberately, otherwise the next reader cannot tell an
-#     improvement from a case that quietly stopped running.
+# The four numbers at the top are the summary a human reads.  The lines
+# below them are the inventory a gate compares, one line per case:
+#
+#   case=<id> <verdict> <expected findings>
+#
+# The inventory is what tells these apart, and the four numbers cannot:
+#
+#   - a case that turned from AS_EXPECTED into a gap or a false
+#     positive is a regression,
+#   - a case that turned the other way is progress, and progress has to
+#     be recorded deliberately, otherwise the next reader cannot tell
+#     an improvement from a case that quietly stopped running,
+#   - a case that is gone is a regression even when the four numbers
+#     did not move at all,
+#   - a case that was added, or whose expectation was changed, has to
+#     be recorded deliberately too.
+#
+# The four numbers and the inventory are checked against each other:
+# a baseline whose two halves disagree is a corrupt baseline, and that
+# is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=76
-as-expected=58
-known-gaps=11
+cases=131
+as-expected=93
+known-gaps=31
 known-false-positives=7
+case=badeq-quiet AS_EXPECTED 0
+case=badeq-report KNOWN_GAP 0
+case=c119-memcpy-report AS_EXPECTED 1
+case=c119-quiet KNOWN_FALSE_POSITIVE 1
+case=c119-report AS_EXPECTED 1
+case=c119-strcat-report AS_EXPECTED 1
+case=c119-xtu-report AS_EXPECTED 1
+case=c121-loop-bound-report AS_EXPECTED 1
+case=c121loop-quiet KNOWN_FALSE_POSITIVE 1
+case=c121loop-report AS_EXPECTED 1
+case=c125-heap-read-report AS_EXPECTED 2
+case=c125-nested-array-report AS_EXPECTED 2
+case=c125-quiet AS_EXPECTED 0
+case=c125-report AS_EXPECTED 2
+case=c125-struct-member-report AS_EXPECTED 2
+case=c125-xproc-report KNOWN_GAP 0
+case=c125-xtu-report AS_EXPECTED 2
+case=c131-quiet AS_EXPECTED 0
+case=c131-report AS_EXPECTED 1
+case=c131-strlen-quiet AS_EXPECTED 0
+case=c134-quiet AS_EXPECTED 0
+case=c134-report AS_EXPECTED 1
+case=c134-taint-printf-report AS_EXPECTED 1
+case=c134-xtu-report AS_EXPECTED 1
+case=c190-alloc-size-report AS_EXPECTED 1
+case=c190-conversion-report KNOWN_GAP 0
+case=c190-mul-report AS_EXPECTED 1
+case=c190-quiet AS_EXPECTED 0
+case=c190-report AS_EXPECTED 1
+case=c190-shift-report KNOWN_GAP 0
+case=c190-xproc-report KNOWN_GAP 0
+case=c190z3-quiet AS_EXPECTED 0
+case=c190z3-report KNOWN_GAP 0
+case=c191-quiet AS_EXPECTED 0
+case=c191-report KNOWN_GAP 0
+case=c191-underflow-report KNOWN_GAP 0
+case=c242-quiet AS_EXPECTED 0
+case=c242-report AS_EXPECTED 1
+case=c252-quiet KNOWN_FALSE_POSITIVE 1
+case=c252-report AS_EXPECTED 1
+case=c327-quiet AS_EXPECTED 0
+case=c327-report AS_EXPECTED 1
+case=c369-quiet AS_EXPECTED 0
+case=c369-report AS_EXPECTED 1
+case=c401-quiet AS_EXPECTED 0
+case=c401-report AS_EXPECTED 2
+case=c401-xproc-report KNOWN_GAP 0
+case=c401-xtu-report KNOWN_GAP 0
+case=c401narrow-quiet AS_EXPECTED 0
+case=c401narrow-report AS_EXPECTED 1
+case=c415-quiet AS_EXPECTED 0
+case=c415-report AS_EXPECTED 1
+case=c415-xproc-report KNOWN_GAP 0
+case=c415-xtu-report KNOWN_GAP 0
+case=c415narrow-quiet AS_EXPECTED 0
+case=c415narrow-report AS_EXPECTED 1
+case=c416-quiet AS_EXPECTED 0
+case=c416-report AS_EXPECTED 1
+case=c416-xproc-report AS_EXPECTED 1
+case=c416-xtu-report AS_EXPECTED 1
+case=c416narrow-quiet AS_EXPECTED 0
+case=c416narrow-report KNOWN_GAP 0
+case=c457-quiet AS_EXPECTED 0
+case=c457-report KNOWN_GAP 0
+case=c467-quiet KNOWN_FALSE_POSITIVE 1
+case=c467-report KNOWN_GAP 0
+case=c476-quiet AS_EXPECTED 0
+case=c476-report KNOWN_GAP 0
+case=c476narrow-quiet AS_EXPECTED 0
+case=c476narrow-report KNOWN_GAP 0
+case=c481-quiet AS_EXPECTED 0
+case=c481-report AS_EXPECTED 1
+case=c561dead-quiet AS_EXPECTED 0
+case=c561dead-report KNOWN_GAP 0
+case=c561noeffect-quiet AS_EXPECTED 0
+case=c561noeffect-report AS_EXPECTED 1
+case=c561unreach-quiet AS_EXPECTED 0
+case=c561unreach-report AS_EXPECTED 1
+case=c561useless-quiet AS_EXPECTED 0
+case=c561useless-report AS_EXPECTED 1
+case=c562-quiet KNOWN_FALSE_POSITIVE 1
+case=c562-report AS_EXPECTED 1
+case=c562-xproc-report AS_EXPECTED 1
+case=c563-quiet KNOWN_FALSE_POSITIVE 1
+case=c563-report AS_EXPECTED 1
+case=c590-quiet AS_EXPECTED 0
+case=c590-report KNOWN_GAP 0
+case=c674-quiet AS_EXPECTED 0
+case=c674-report AS_EXPECTED 1
+case=c696-quiet KNOWN_FALSE_POSITIVE 1
+case=c696-report AS_EXPECTED 1
+case=c78-quiet AS_EXPECTED 0
+case=c78-report AS_EXPECTED 1
+case=c78-taint-array-report KNOWN_GAP 0
+case=c78-taint-fopen-report AS_EXPECTED 1
+case=c78-taint-funcptr-report KNOWN_GAP 0
+case=c78-taint-getenv-report AS_EXPECTED 1
+case=c78-taint-loop-report AS_EXPECTED 1
+case=c78-taint-malloc-report AS_EXPECTED 1
+case=c78-taint-recursive-report AS_EXPECTED 3
+case=c78-taint-sanitized-quiet AS_EXPECTED 0
+case=c78-taint-sprintf-report AS_EXPECTED 1
+case=c78-taint-strcpy-report KNOWN_GAP 0
+case=c78-taint-switch-report KNOWN_GAP 0
+case=c78-taint-ternary-report KNOWN_GAP 0
+case=c78-taint-unsanitized-report AS_EXPECTED 1
+case=c78-taint-unused-quiet AS_EXPECTED 0
+case=c78-taint-write-report AS_EXPECTED 1
+case=c78-xproc-safe-quiet AS_EXPECTED 0
+case=c78-xproc1-report AS_EXPECTED 1
+case=c78-xproc2-report AS_EXPECTED 1
+case=c78-xproc3-report AS_EXPECTED 1
+case=c78-xprocfield-report KNOWN_GAP 0
+case=c78-xprocglobal-report KNOWN_GAP 0
+case=c78-xprocret-report KNOWN_GAP 0
+case=c78-xtu-quiet AS_EXPECTED 0
+case=c78-xtu-report AS_EXPECTED 1
+case=c78-xtu2-report AS_EXPECTED 1
+case=c78-xtuglobal-report KNOWN_GAP 0
+case=c787-constant-index-report KNOWN_GAP 0
+case=c787-heap-write-report AS_EXPECTED 2
+case=c787-quiet AS_EXPECTED 0
+case=c787-report AS_EXPECTED 2
+case=c787-xproc-report KNOWN_GAP 0
+case=c787-xtu-report AS_EXPECTED 2
+case=c798-quiet AS_EXPECTED 0
+case=c798-report AS_EXPECTED 1
+case=c835-quiet AS_EXPECTED 0
+case=c835-report AS_EXPECTED 2
+case=mixedenum-quiet AS_EXPECTED 0
+case=mixedenum-report KNOWN_GAP 0

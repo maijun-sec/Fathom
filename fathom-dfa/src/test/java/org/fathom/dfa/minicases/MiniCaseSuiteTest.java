@@ -124,6 +124,15 @@ class MiniCaseSuiteTest {
         System.out.println("MiniCaseSuite: " + all.size() + " cases, "
                 + (all.size() - gaps - falsePositives) + " as-expected, "
                 + gaps + " known-gaps, " + falsePositives + " known-false-positives");
+        // One line per case, in a shape a script can read.  The four
+        // numbers above are the summary a human reads; the lines below
+        // are the inventory a gate compares.  The difference matters:
+        // the numbers cannot tell "the suite grew" apart from "a case
+        // got worse", and the inventory can.
+        for (MiniCase c : all) {
+            System.out.println("MiniCaseCase: " + c.id() + " " + c.verdict()
+                    + " " + c.expectedFindings());
+        }
         for (MiniCase c : all) {
             if (c.verdict() != MiniCase.Verdict.AS_EXPECTED) {
                 System.out.println("  " + c.verdict() + " " + c.id()
