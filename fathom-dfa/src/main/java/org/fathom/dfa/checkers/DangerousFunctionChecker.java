@@ -22,9 +22,11 @@
 package org.fathom.dfa.checkers;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.fathom.tac.ir.BinaryOperator;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -68,6 +70,20 @@ public final class DangerousFunctionChecker extends DfaChecker {
      *  attached to a meaningful location. */
     private final Map<TacFunction, Map<String, TacInstruction>> firstCallByFunction = new LinkedHashMap<>();
 
+    /**
+     * R270: per function, the stream extractions that write into a
+     * buffer without a preceding width setter.
+     *
+     * <p>The C++ stream extraction {@code cin >> buffer} is an
+     * overloaded {@code operator>>}, and the TAC builder lowers it as
+     * a right-shift BinaryOp - there is no separate shape for it. The
+     * call-based detection this checker used for it therefore never
+     * matched, and the Juliet CWE-676 family was reported with zero
+     * true positives.</p>
+     */
+    private final Map<TacFunction, List<TacInstruction>> unboundedExtractionByFunction =
+            new LinkedHashMap<>();
+
     public DangerousFunctionChecker() {
         declareKinds(callSinkKind);
     }
@@ -85,6 +101,7 @@ public final class DangerousFunctionChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Set<String> dangerous = SinkFamilyRegistry.defaults().family("dangerous.functions");
         Map<String, TacInstruction> map = new LinkedHashMap<>();
+        List<TacInstruction> extractions = new java.util.ArrayList<>();
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Call c
@@ -101,10 +118,14 @@ public final class DangerousFunctionChecker extends DfaChecker {
                     // bounded buffer (char[] / std::array) to
                     // suppress FPs on `cin >> int`.
                     map.put(calleeOperandName(c.function()), ins);
+                } else if (ins instanceof TacInstruction.BinaryOp bo
+                        && isUnboundedStreamExtraction(fn, bo)) {
+                    extractions.add(ins);
                 }
             }
         }
         firstCallByFunction.put(fn, map);
+        unboundedExtractionByFunction.put(fn, extractions);
     }
 
     /**
@@ -137,14 +158,192 @@ public final class DangerousFunctionChecker extends DfaChecker {
     public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
         TacFunction fn = fs.function();
         Map<String, TacInstruction> map = firstCallByFunction.get(fn);
-        if (map == null || map.isEmpty()) return;
-        for (Map.Entry<String, TacInstruction> e : map.entrySet()) {
+        List<TacInstruction> extractions = unboundedExtractionByFunction.get(fn);
+        if (map != null) {
+            for (Map.Entry<String, TacInstruction> e : map.entrySet()) {
+                reporter.report(new Finding(
+                        Finding.Kind.SUSPICIOUS_PATH,
+                        defaultSeverity(),
+                        "Use of dangerous function: " + e.getKey(),
+                        fn, e.getValue(), null, null));
+            }
+        }
+        if (extractions == null) return;
+        for (TacInstruction ins : extractions) {
             reporter.report(new Finding(
                     Finding.Kind.SUSPICIOUS_PATH,
                     defaultSeverity(),
-                    "Use of dangerous function: " + e.getKey(),
-                    fn, e.getValue(), null, null));
+                    "Unbounded stream extraction into a buffer "
+                            + "(no width limit set on the stream)",
+                    fn, ins, null, null,
+                    // R259: the report layer extracts the CWE token
+                    // from the rule id; without it the finding is
+                    // never attributed to a registered rule.
+                    "fathom:CWE-676"));
         }
+    }
+
+    /**
+     * R270: whether {@code op} is a stream extraction into a buffer
+     * that has no width limit.
+     *
+     * <p>Shape in the TAC: the overloaded {@code operator>>} is
+     * lowered as a right-shift whose left operand is the stream object
+     * and whose right operand is the destination buffer. A
+     * width-limited extraction first calls the stream's {@code width}
+     * setter, which the TAC lowers as a call of a value extracted from
+     * the stream object:</p>
+     *
+     * <pre>{@code
+     *   field_0 = extractvalue cin_0, 1000000
+     *   call_0  = field_0(10)          // cin.width(10)
+     *   binop_0 = cin_0 >> charBuffer_0
+     * }</pre>
+     *
+     * <p>So the presence of a call on a value extracted from the same
+     * stream object is what separates the bounded form from the
+     * unbounded one. The destination has to be a buffer, otherwise
+     * {@code cin >> someInt} would be reported too.</p>
+     */
+    private static boolean isUnboundedStreamExtraction(TacFunction fn,
+                                                       TacInstruction.BinaryOp bo) {
+        if (bo.op() != BinaryOperator.SHR) return false;
+        if (!(bo.left() instanceof TacOperand.TacVar stream)) return false;
+        if (!(bo.right() instanceof TacOperand.TacVar target)) return false;
+        if (!isBufferVariable(fn, target)) return false;
+        return !hasWidthSetterBefore(fn, stream, bo);
+    }
+
+    /**
+     * Whether {@code v} is (or points into) a buffer allocated in the
+     * function: the target of an {@code alloca}, or a GEP off such a
+     * target.
+     */
+    private static boolean isBufferVariable(TacFunction fn, TacOperand.TacVar v) {
+        TacInstruction def = defOf(fn, v);
+        if (def instanceof TacInstruction.Alloca) return true;
+        if (def instanceof TacInstruction.GetElementPtr gep
+                && gep.base() instanceof TacOperand.TacVar base) {
+            return isBufferVariable(fn, base);
+        }
+        return false;
+    }
+
+    /**
+ * Whether the stream object has a width setter call.
+ *
+ * <p>Two shapes reach the checker, depending on how the member call
+ * was lowered:</p>
+ * <ul>
+ *   <li>the member call keeps its name, so the call arrives as
+ *       {@code call_0 = width(10)} with the callee a string
+ *       constant;</li>
+ *   <li>the member call is lowered through an aggregate extraction,
+ *       so the call arrives as {@code field_0 = extractvalue cin_0;
+ *       call_0 = field_0(10)} with the callee the extracted
+ *       value.</li>
+ * </ul>
+ *
+ * <p>Either way the presence of the setter is what separates the
+ * bounded form from the unbounded one.</p>
+ */
+private static boolean hasWidthSetter(TacFunction fn, TacOperand.TacVar stream) {
+        return hasWidthSetterBefore(fn, stream, null);
+    }
+
+    /**
+     * Whether a width setter call precedes {@code extraction} in the
+     * function's instruction order.
+     *
+     * <p>The order matters: a width setter bounds the extraction that
+     * FOLLOWS it, not the ones before it. The Juliet CWE-676 "12"
+     * variant puts the unbounded extraction first and the bounded one
+     * second in the same function, so a setter anywhere in the
+     * function would silence the flaw.</p>
+     *
+     * <p>{@code extraction} is the instruction the check is about; the
+     * scan stops when it is reached. A null {@code extraction} means
+     * "the whole function".</p>
+     */
+    private static boolean hasWidthSetterBefore(TacFunction fn,
+                                                 TacOperand.TacVar stream,
+                                                 TacInstruction extraction) {
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == extraction) return false;
+                if (!(ins instanceof TacInstruction.Call call)) continue;
+                String name = calleeOperandName(call.function());
+                if (name != null && WIDTH_SETTER_NAMES.contains(name)) return true;
+                if (call.function() instanceof TacOperand.TacVar callee) {
+                    TacInstruction def = defOf(fn, callee);
+                    if (def instanceof TacInstruction.ExtractValue ev
+                            && ev.aggregate() instanceof TacOperand.TacVar agg
+                            && baseName(agg).equals(baseName(stream))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The member names that bound a stream extraction. {@code width}
+     * is the standard setter for the maximum field width.
+     */
+    private static final Set<String> WIDTH_SETTER_NAMES = Set.of("width");
+
+    /**
+     * The single SSA definition of {@code v}, or null.
+     *
+     * <p>The exact name and version are tried first. When that misses,
+     * the base name is tried: the TAC carries the <em>raw signature</em>
+     * of a callee, so the call of a member function arrives as the
+     * member name ("field") while the value it calls is defined by an
+     * {@code extractvalue} whose target carries the SSA suffix
+     * ("field_0").</p>
+     */
+    private static TacInstruction defOf(TacFunction fn, TacOperand.TacVar v) {
+        TacInstruction byBase = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand target = targetOf(ins);
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
+                if (tv.name().equals(v.name()) && tv.version() == v.version()) {
+                    return ins;
+                }
+                if (byBase == null && baseName(tv).equals(baseName(v))) {
+                    byBase = ins;
+                }
+            }
+        }
+        return byBase;
+    }
+
+    /** The variable an instruction defines, or null. */
+    private static TacOperand targetOf(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Assign a) return a.target();
+        if (ins instanceof TacInstruction.UnaryOp u) return u.target();
+        if (ins instanceof TacInstruction.BinaryOp b) return b.target();
+        if (ins instanceof TacInstruction.Call c) return c.target();
+        if (ins instanceof TacInstruction.Alloca a) return a.target();
+        if (ins instanceof TacInstruction.GetElementPtr g) return g.target();
+        if (ins instanceof TacInstruction.ExtractValue e) return e.target();
+        if (ins instanceof TacInstruction.Cast c) return c.target();
+        return null;
+    }
+
+    /** The variable name without its SSA version suffix. */
+    private static String baseName(TacOperand.TacVar v) {
+        String name = v.name();
+        int idx = name.lastIndexOf('_');
+        if (idx > 0) {
+            String tail = name.substring(idx + 1);
+            if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                return name.substring(0, idx);
+            }
+        }
+        return name;
     }
 
     private static boolean isDangerousCallee(TacInstruction.Call c, Set<String> dangerous) {

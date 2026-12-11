@@ -52,6 +52,33 @@ public class JulietTestRunnerCwe674 extends AbstractJulietTestRunner {
                 "(CWE674_Uncontrolled_Recursion__[A-Za-z0-9_]+?)_(bad|good\\w*)\\(");
     }
 
+    /**
+     * R270: the CWE-674 corpus declares its FLAW / FIX bodies in
+     * helpers named {@code helperBad} / {@code helperGood*}, not in
+     * {@code bad} / {@code good}:
+     *
+     * <pre>{@code
+     *   static void helperBad()             // no base case
+     *   static void helperGood(unsigned level)  // if (level == 0) return;
+     * }</pre>
+     *
+     * <p>The engine reports the recursion in {@code helperBad}, and the
+     * TAC carries that raw local name. The base class's default short
+     * name regex only matches {@code bad\w*|good\w*}, so the finding
+     * fell through to FN / TN and the family measured zero true
+     * positives although the engine had been detecting it all along.</p>
+     *
+     * <p>Two capture groups: group(1) is the BAD-class name, group(2)
+     * the GOOD-class name &mdash; the shape the base class reads.</p>
+     */
+    @Override
+    protected java.util.regex.Pattern shortNamePattern() {
+        return java.util.regex.Pattern.compile(
+                "(?:static\\s+)?(?:void|int|char|size_t|wchar_t|long|unsigned)"
+                + "\\s*\\*?\\s*"
+                + "(?:(bad\\w*|helperBad\\w*)|(good\\w*|helperGood\\w*))\\s*\\(");
+    }
+
     @Override
     protected CheckerRegistry registry() {
         return DefaultCheckerRegistry.of(UnboundedRecursionChecker.class);

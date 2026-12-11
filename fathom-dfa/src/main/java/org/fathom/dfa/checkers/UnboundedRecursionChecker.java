@@ -399,12 +399,37 @@ public final class UnboundedRecursionChecker extends DfaChecker {
         return null;
     }
 
+    /**
+     * The base names of the function's parameters.
+     *
+     * <p>R270: the names are stored WITHOUT the SSA version suffix.
+     * {@link #isParamName} strips the suffix off the use site before
+     * it looks the name up, so a parameter stored with its suffix
+     * ("level_0") was never found ("level" was looked up) and every
+     * parameter comparison failed - which in turn made
+     * {@link #hasBaseCase} and {@link #hasHardCap} answer "no" for a
+     * function that has both.</p>
+     */
     private static Set<String> paramNames(TacFunction fn) {
         Set<String> out = new java.util.HashSet<>();
         for (TacOperand.TacVar p : fn.parameters()) {
-            out.add(p.name());
+            out.add(baseName(p.name()));
         }
         return out;
+    }
+
+    /**
+     * The name without its SSA version suffix.
+     */
+    private static String baseName(String name) {
+        int idx = name.lastIndexOf('_');
+        if (idx <= 0) return name;
+        String tail = name.substring(idx + 1);
+        if (tail.isEmpty()) return name;
+        for (int i = 0; i < tail.length(); i++) {
+            if (!Character.isDigit(tail.charAt(i))) return name;
+        }
+        return name.substring(0, idx);
     }
 
     /**
@@ -451,11 +476,9 @@ public final class UnboundedRecursionChecker extends DfaChecker {
 
     private static boolean isParamName(TacOperand op, Set<String> paramNames) {
         if (op instanceof TacOperand.TacVar v) {
-            // Strip the SSA version suffix to compare base name.
-            String baseName = v.name();
-            int us = baseName.indexOf('_');
-            if (us > 0) baseName = baseName.substring(0, us);
-            return paramNames.contains(baseName);
+            // Compare base names: the use site carries the SSA version
+            // suffix ("level_0"), the parameter table does not.
+            return paramNames.contains(baseName(v.name()));
         }
         return false;
     }

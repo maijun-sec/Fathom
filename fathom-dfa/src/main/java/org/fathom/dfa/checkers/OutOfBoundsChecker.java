@@ -2897,7 +2897,26 @@ public final class OutOfBoundsChecker extends DfaChecker {
         if (!visited.add(key)) return;
         TacInstruction def = findSingleDefForVarOOB(fn, tv);
         if (def == null) return;
-        Object defValue = TacToZ3.instruction(def, varCache);
+        // R269: a merge Phi's value is the value ONE of its incoming
+        // edges delivers. Translating the Phi with ALL of its incoming
+        // edges yields an ite over a fresh boolean selector, so the
+        // solver is free to pick the value of an edge that never runs.
+        // The Juliet goodG2B variants - "data = -1; if (0) { ... } else
+        // { data = 7; } buffer[data]" - came out as out-of-bounds
+        // accesses because of it: the solver picked the dead arm's -1.
+        //
+        // Only the live edges count. An arm behind a constant branch
+        // condition never runs and carries no value. This is the same
+        // shape the overflow checker uses (see IntegerOverflowChecker
+        // .addDefConstraints).
+        java.util.List<TacInstruction.Phi.Incoming> liveIncoming = null;
+        Object defValue;
+        if (def instanceof TacInstruction.Phi ph) {
+            liveIncoming = liveIncomingOf(fn, ph);
+            defValue = TacToZ3.phiValue(ph, liveIncoming, varCache, 32);
+        } else {
+            defValue = TacToZ3.instruction(def, varCache);
+        }
         if (defValue == null) return;
         Object lhsBv = TacToZ3.operand(tv, varCache);
         Object eq = Z3Solver.invokeContext("mkEq", lhsBv, defValue);
