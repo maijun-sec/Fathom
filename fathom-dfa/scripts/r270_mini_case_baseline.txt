@@ -1,0 +1,14 @@
+# R270 mini-case suite baseline.
+#
+# The gate fails when any number here differs, in either direction:
+#   - a number that went UP is a regression (a new gap or a new false
+#     positive appeared),
+#   - a number that went DOWN is progress, and progress has to be
+#     recorded deliberately, otherwise the next reader cannot tell an
+#     improvement from a case that quietly stopped running.
+#
+# Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
+cases=76
+as-expected=58
+known-gaps=11
+known-false-positives=7

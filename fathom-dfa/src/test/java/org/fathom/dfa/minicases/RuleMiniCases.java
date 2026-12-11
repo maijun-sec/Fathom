@@ -1,0 +1,552 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.minicases;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.fathom.dfa.analyze.BadEqChecker;
+import org.fathom.dfa.analyze.MixedEnumsChecker;
+import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker;
+import org.fathom.dfa.checkers.BadAllocStrlenChecker;
+import org.fathom.dfa.checkers.Cwe119BufferErrorChecker;
+import org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker;
+import org.fathom.dfa.checkers.Cwe134FormatStringChecker;
+import org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker;
+import org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker;
+import org.fathom.dfa.checkers.Cwe401MemoryLeakNarrowChecker;
+import org.fathom.dfa.checkers.Cwe415DoubleFreeChecker;
+import org.fathom.dfa.checkers.Cwe416UseAfterFreeChecker;
+import org.fathom.dfa.checkers.Cwe476NullPointerDereferenceChecker;
+import org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker;
+import org.fathom.dfa.checkers.DangerousFunctionChecker;
+import org.fathom.dfa.checkers.DeadCodeChecker;
+import org.fathom.dfa.checkers.DivideByZeroChecker;
+import org.fathom.dfa.checkers.DoubleFreeChecker;
+import org.fathom.dfa.checkers.FreeNonHeapChecker;
+import org.fathom.dfa.checkers.HardcodedCredentialChecker;
+import org.fathom.dfa.checkers.InfiniteLoopChecker;
+import org.fathom.dfa.checkers.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.LoopBoundArrayAccessChecker;
+import org.fathom.dfa.checkers.MemoryLeakChecker;
+import org.fathom.dfa.checkers.NoEffectChecker;
+import org.fathom.dfa.checkers.NullPtrDereferenceChecker;
+import org.fathom.dfa.checkers.ReturnStackAddressChecker;
+import org.fathom.dfa.checkers.SignalHandlerErrnoChecker;
+import org.fathom.dfa.checkers.SizeofMismatchChecker;
+import org.fathom.dfa.checkers.UnboundedRecursionChecker;
+import org.fathom.dfa.checkers.UncheckedReturnChecker;
+import org.fathom.dfa.checkers.UninitializedReadChecker;
+import org.fathom.dfa.checkers.UnreachableChecker;
+import org.fathom.dfa.checkers.UnusedValueChecker;
+import org.fathom.dfa.checkers.UseAfterFreeChecker;
+import org.fathom.dfa.checkers.UselessCallChecker;
+import org.fathom.dfa.checkers.WeakCryptoChecker;
+
+/**
+ * The per-rule cases: two snippets per rule, one that has to be caught
+ * and one that has to stay quiet.
+ *
+ * <p>Every expectation in this file is the <em>measured</em> verdict of
+ * the engine, not the verdict the rule would like. Where the two differ,
+ * the case says so:</p>
+ *
+ * <ul>
+ *   <li>{@link MiniCase.Verdict#KNOWN_GAP} &mdash; the engine is silent
+ *       on a snippet the rule has to catch. No triggering shape has been
+ *       found yet for those rules.</li>
+ *   <li>{@link MiniCase.Verdict#KNOWN_FALSE_POSITIVE} &mdash; the engine
+ *       fires on a snippet the rule must not touch.</li>
+ * </ul>
+ *
+ * <p>Writing the gaps down as assertions is the point: a gap that is
+ * written down can be closed, and the day it is closed the suite says
+ * so instead of the gap being rediscovered from the corpus.</p>
+ */
+public final class RuleMiniCases {
+
+    private RuleMiniCases() {}
+
+    /** The per-rule cases. */
+    public static List<MiniCase> all() {
+        List<MiniCase> out = new ArrayList<>();
+
+        // ── CWE-481: assignment used as if-condition ──────────────
+        out.add(MiniCase.one("c481-report", "CWE-481",
+                AssigningInsteadOfComparingChecker.class,
+                "void f(int a, int b) { int c; if (c = a) { b = 1; } }\n",
+                "Assignment used as if-condition"));
+        out.add(MiniCase.quiet("c481-quiet", "CWE-481",
+                AssigningInsteadOfComparingChecker.class,
+                "void f(int a, int b) { int c; if (c == a) { b = 1; } }\n"));
+
+        // ── CWE-131: allocation size off by one ────────────────────
+        out.add(MiniCase.one("c131-report", "CWE-131",
+                BadAllocStrlenChecker.class,
+                "extern char *malloc(unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "void f(const char *s) { char *p = malloc(strlen(s + 1)); }\n",
+                "Allocation size is strlen(p+1)"));
+        out.add(MiniCase.quiet("c131-quiet", "CWE-131",
+                BadAllocStrlenChecker.class,
+                "extern char *malloc(unsigned long n);\n"
+                + "void f(void) { char *p = malloc(16); }\n"));
+
+        // ── CWE-119: buffer error ──────────────────────────────────
+        // The quiet snippet uses a buffer that is large enough, and the
+        // checker still fires: the size of the destination does not
+        // reach the verdict. Known false positive.
+        out.add(MiniCase.one("c119-report", "CWE-119",
+                Cwe119BufferErrorChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "void f(const char *s) { char buf[10]; strcpy(buf, s); }\n",
+                "Buffer error"));
+        out.add(MiniCase.falsePositive("c119-quiet", "CWE-119",
+                Cwe119BufferErrorChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "void f(const char *s) { char buf[100]; strcpy(buf, s); }\n", 1));
+
+        // ── CWE-125: out-of-bounds read ────────────────────────────
+        out.add(MiniCase.two("c125-report", "CWE-125",
+                Cwe125OutOfBoundsReadChecker.class,
+                "extern int getIndex(void);\n"
+                + "void f(void) { int arr[10]; int i = getIndex(); int x = arr[i]; }\n",
+                "Out-of-bounds read"));
+        out.add(MiniCase.quiet("c125-quiet", "CWE-125",
+                Cwe125OutOfBoundsReadChecker.class,
+                "void f(void) { int arr[10]; int x = arr[0]; }\n"));
+
+        // ── CWE-134: format string ─────────────────────────────────
+        out.add(MiniCase.one("c134-report", "CWE-134",
+                Cwe134FormatStringChecker.class,
+                "extern int printf(const char *fmt, ...);\n"
+                + "extern char *getStr(void);\n"
+                + "void f(void) { printf(getStr()); }\n",
+                "Format string"));
+        out.add(MiniCase.quiet("c134-quiet", "CWE-134",
+                Cwe134FormatStringChecker.class,
+                "extern int printf(const char *fmt, ...);\n"
+                + "void f(void) { printf(\"hello\"); }\n"));
+
+        // ── CWE-190: integer overflow ──────────────────────────────
+        out.add(MiniCase.one("c190-report", "CWE-190",
+                Cwe190IntegerOverflowChecker.class,
+                "extern int getInt(void);\n"
+                + "void f(void) { int a = getInt(); int b = a + 1; }\n",
+                "Integer overflow"));
+        out.add(MiniCase.quiet("c190-quiet", "CWE-190",
+                Cwe190IntegerOverflowChecker.class,
+                "void f(void) { int a = 1; int b = a + 1; }\n"));
+
+        // ── CWE-191: integer underflow ─────────────────────────────
+        // No triggering shape found: the subtraction of an unknown
+        // unsigned value stays silent.
+        out.add(MiniCase.gap("c191-report", "CWE-191",
+                Cwe191IntegerUnderflowChecker.class,
+                "extern unsigned int getU(void);\n"
+                + "void f(void) { unsigned int a = getU(); unsigned int b = a - 1; }\n"));
+        out.add(MiniCase.quiet("c191-quiet", "CWE-191",
+                Cwe191IntegerUnderflowChecker.class,
+                "void f(void) { unsigned int a = 4; unsigned int b = a - 1; }\n"));
+
+        // ── CWE-401 (narrow): memory leak ─────────────────────────
+        out.add(MiniCase.one("c401narrow-report", "CWE-401",
+                Cwe401MemoryLeakNarrowChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern int getFlag(void);\n"
+                + "void f(void) { char *p = malloc(10); if (getFlag()) { return; } }\n",
+                "Memory leak"));
+        out.add(MiniCase.quiet("c401narrow-quiet", "CWE-401",
+                Cwe401MemoryLeakNarrowChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); }\n"));
+
+        // ── CWE-415 (narrow): double free ──────────────────────────
+        out.add(MiniCase.one("c415narrow-report", "CWE-415",
+                Cwe415DoubleFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); free(p); }\n",
+                "Double free of p"));
+        out.add(MiniCase.quiet("c415narrow-quiet", "CWE-415",
+                Cwe415DoubleFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); char *q = malloc(10); "
+                + "free(p); free(q); }\n"));
+
+        // ── CWE-416 (narrow): use after free ───────────────────────
+        // No triggering shape found for the narrow checker; the wide
+        // one below does fire.
+        out.add(MiniCase.gap("c416narrow-report", "CWE-416",
+                Cwe416UseAfterFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "extern void use(char *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); use(p); }\n"));
+        out.add(MiniCase.quiet("c416narrow-quiet", "CWE-416",
+                Cwe416UseAfterFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "extern void use(char *p);\n"
+                + "void f(void) { char *p = malloc(10); use(p); free(p); }\n"));
+
+        // ── CWE-476 (narrow): null pointer dereference ─────────────
+        // No triggering shape found: a literal null is not turned into
+        // a null pointer fact.
+        out.add(MiniCase.gap("c476narrow-report", "CWE-476",
+                Cwe476NullPointerDereferenceChecker.class,
+                "void f(void) { int *p = 0; *p = 1; }\n"));
+        out.add(MiniCase.quiet("c476narrow-quiet", "CWE-476",
+                Cwe476NullPointerDereferenceChecker.class,
+                "void f(void) { int x = 1; int *p = &x; *p = 1; }\n"));
+
+        // ── CWE-787: out-of-bounds write ───────────────────────────
+        out.add(MiniCase.two("c787-report", "CWE-787",
+                Cwe787OutOfBoundsWriteChecker.class,
+                "extern int getIndex(void);\n"
+                + "void f(void) { int arr[10]; int i = getIndex(); arr[i] = 1; }\n",
+                "Out-of-bounds write"));
+        out.add(MiniCase.quiet("c787-quiet", "CWE-787",
+                Cwe787OutOfBoundsWriteChecker.class,
+                "void f(void) { int arr[10]; arr[0] = 1; }\n"));
+
+        // ── CWE-242: use of a dangerous function ───────────────────
+        out.add(MiniCase.one("c242-report", "CWE-242",
+                DangerousFunctionChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "void f(char *d, const char *s) { strcpy(d, s); }\n",
+                "Use of dangerous function: strcpy"));
+        out.add(MiniCase.quiet("c242-quiet", "CWE-242",
+                DangerousFunctionChecker.class,
+                "extern int puts(const char *s);\n"
+                + "void f(void) { puts(\"hello\"); }\n"));
+
+        // ── CWE-561: dead code ─────────────────────────────────────
+        // No triggering shape found for the dead-code checker; the
+        // unreachable-code checker below does fire.
+        out.add(MiniCase.gap("c561dead-report", "CWE-561",
+                DeadCodeChecker.class,
+                "void f(void) { return; int x = 1; x = x + 1; }\n"));
+        out.add(MiniCase.quiet("c561dead-quiet", "CWE-561",
+                DeadCodeChecker.class,
+                "void f(void) { int x = 1; x = x + 1; }\n"));
+
+        // ── CWE-369: divide by zero ────────────────────────────────
+        out.add(MiniCase.one("c369-report", "CWE-369",
+                DivideByZeroChecker.class,
+                "void f(void) { int z = 0; int y = 10 / z; }\n",
+                "Division by potentially zero value"));
+        out.add(MiniCase.quiet("c369-quiet", "CWE-369",
+                DivideByZeroChecker.class,
+                "void f(void) { int z = 2; int y = 10 / z; }\n"));
+
+        // ── CWE-415: double free (wide) ────────────────────────────
+        out.add(MiniCase.one("c415-report", "CWE-415",
+                DoubleFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); free(p); }\n",
+                "FreeSink reached Freed"));
+        out.add(MiniCase.quiet("c415-quiet", "CWE-415",
+                DoubleFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); }\n"));
+
+        // ── CWE-590: free of a non-heap pointer ────────────────────
+        // No triggering shape found: the address of a local is not
+        // told apart from the address of a heap block.
+        out.add(MiniCase.gap("c590-report", "CWE-590",
+                FreeNonHeapChecker.class,
+                "extern void free(void *p);\n"
+                + "void f(void) { int x; free(&x); }\n"));
+        out.add(MiniCase.quiet("c590-quiet", "CWE-590",
+                FreeNonHeapChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); }\n"));
+
+        // ── CWE-798: hardcoded credential ──────────────────────────
+        out.add(MiniCase.one("c798-report", "CWE-798",
+                HardcodedCredentialChecker.class,
+                "void f(void) { char *password = \"hunter2\"; }\n",
+                "Hardcoded credential assigned to password"));
+        out.add(MiniCase.quiet("c798-quiet", "CWE-798",
+                HardcodedCredentialChecker.class,
+                "void f(void) { char *name = \"alice\"; }\n"));
+
+        // ── CWE-835: infinite loop ─────────────────────────────────
+        out.add(MiniCase.two("c835-report", "CWE-835",
+                InfiniteLoopChecker.class,
+                "void f(void) { while (1) { } }\n",
+                "Infinite loop"));
+        out.add(MiniCase.quiet("c835-quiet", "CWE-835",
+                InfiniteLoopChecker.class,
+                "void f(int n) { while (n > 0) { n = n - 1; } }\n"));
+
+        // ── CWE-190 (solver): integer overflow through Z3 ──────────
+        // No triggering shape found: the solver-backed checker stays
+        // silent on an unbounded index.
+        out.add(MiniCase.gap("c190z3-report", "CWE-190",
+                IntegerOverflowChecker.class,
+                "extern int getInt(void);\n"
+                + "extern int getSize(void);\n"
+                + "void f(void) { int a = getInt(); int n = getSize(); "
+                + "int arr[10]; arr[n] = a; }\n"));
+        out.add(MiniCase.quiet("c190z3-quiet", "CWE-190",
+                IntegerOverflowChecker.class,
+                "void f(void) { int a = 1; int n = 2; int arr[10]; arr[n] = a; }\n"));
+
+        // ── CWE-121: array access with a loop induction variable ──
+        // The quiet snippet loops to five over a ten element array and
+        // is still flagged: the bound is not compared with the size.
+        // Known false positive.
+        out.add(MiniCase.one("c121loop-report", "CWE-121",
+                LoopBoundArrayAccessChecker.class,
+                "void f(void) { int arr[10]; for (int i = 0; i < 10; i++) { arr[i] = 1; } }\n",
+                "Array access uses loop induction variable"));
+        out.add(MiniCase.falsePositive("c121loop-quiet", "CWE-121",
+                LoopBoundArrayAccessChecker.class,
+                "void f(void) { int arr[10]; for (int i = 0; i < 5; i++) { arr[i] = 1; } }\n", 1));
+
+        // ── CWE-401: memory leak (wide) ────────────────────────────
+        out.add(MiniCase.two("c401-report", "CWE-401",
+                MemoryLeakChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "void f(void) { char *p = malloc(10); }\n",
+                "never freed"));
+        out.add(MiniCase.quiet("c401-quiet", "CWE-401",
+                MemoryLeakChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); }\n"));
+
+        // ── CWE-561: assignment with no effect ─────────────────────
+        out.add(MiniCase.one("c561noeffect-report", "CWE-561",
+                NoEffectChecker.class,
+                "void f(void) { int x = 1; x = x; }\n",
+                "self-assignment has no effect"));
+        out.add(MiniCase.quiet("c561noeffect-quiet", "CWE-561",
+                NoEffectChecker.class,
+                "void f(void) { int x = 1; x = x + 1; }\n"));
+
+        // ── CWE-476: null pointer dereference (wide) ───────────────
+        // No triggering shape found: a pointer of unknown provenance is
+        // not treated as possibly null.
+        out.add(MiniCase.gap("c476-report", "CWE-476",
+                NullPtrDereferenceChecker.class,
+                "extern int getPtr(void);\n"
+                + "void f(void) { int *p = (int *)getPtr(); *p = 1; }\n"));
+        out.add(MiniCase.quiet("c476-quiet", "CWE-476",
+                NullPtrDereferenceChecker.class,
+                "void f(void) { int x = 1; int *p = &x; *p = 1; }\n"));
+
+        // ── CWE-562: return of a stack address ─────────────────────
+        // The quiet snippet returns the address of a global, and the
+        // checker calls it a stack address: the storage class of the
+        // returned object does not reach the verdict. Known false
+        // positive.
+        out.add(MiniCase.one("c562-report", "CWE-562",
+                ReturnStackAddressChecker.class,
+                "int *f(void) { int x = 1; return &x; }\n"
+                + "int main() { return 0; }\n",
+                "Return of stack variable address"));
+        out.add(MiniCase.falsePositive("c562-quiet", "CWE-562",
+                ReturnStackAddressChecker.class,
+                "int g;\nint *f(void) { return &g; }\nint main() { return 0; }\n", 1));
+
+        // ── CWE-696: errno handling in a signal handler ────────────
+        // The quiet snippet does not touch errno at all, and the
+        // checker fires anyway: the handler is judged by its name and
+        // its registration. Known false positive.
+        out.add(MiniCase.one("c696-report", "CWE-696",
+                SignalHandlerErrnoChecker.class,
+                "extern void (*signal(int sig, void (*func)(int)))(int);\n"
+                + "extern int *errno_location(void);\n"
+                + "void handler(int sig) { *errno_location() = 1; }\n"
+                + "void f(void) { signal(2, handler); }\n",
+                "may modify errno without saving it first"));
+        out.add(MiniCase.falsePositive("c696-quiet", "CWE-696",
+                SignalHandlerErrnoChecker.class,
+                "extern void (*signal(int sig, void (*func)(int)))(int);\n"
+                + "void handler(int sig) { int x = sig; }\n"
+                + "void f(void) { signal(2, handler); }\n", 1));
+
+        // ── CWE-467: sizeof of a pointer instead of its target ─────
+        // The two snippets are the other way round from what the rule
+        // intends: sizeof(obj) is flagged and sizeof(p) is not. The
+        // size of the pointed-to type is not kept in the TAC, so the
+        // verdict is taken from the wrong operand. Known gap, and the
+        // false positive it produces is recorded as well.
+        out.add(MiniCase.gap("c467-report", "CWE-467",
+                SizeofMismatchChecker.class,
+                "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "void f(void *p) { struct S { int a; } obj; "
+                + "memcpy(&obj, p, sizeof(p)); }\n"));
+        out.add(MiniCase.falsePositive("c467-quiet", "CWE-467",
+                SizeofMismatchChecker.class,
+                "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "void f(void *p) { struct S { int a; } obj; "
+                + "memcpy(&obj, p, sizeof(obj)); }\n", 1));
+
+        // ── CWE-674: unbounded recursion ───────────────────────────
+        out.add(MiniCase.one("c674-report", "CWE-674",
+                UnboundedRecursionChecker.class,
+                "static void helperBad(unsigned level) { helperBad(level + 1); }\n"
+                + "void bad(void) { helperBad(1); }\n"
+                + "int main() { return 0; }\n",
+                "Uncontrolled recursion"));
+        out.add(MiniCase.quiet("c674-quiet", "CWE-674",
+                UnboundedRecursionChecker.class,
+                "static void helperGood(unsigned level) { if (level == 0) { return; } "
+                + "helperGood(level - 1); }\n"
+                + "void good(void) { helperGood(1); }\n"
+                + "int main() { return 0; }\n"));
+
+        // ── CWE-252: unchecked return value ────────────────────────
+        // The quiet snippet stores the result in a variable and casts
+        // it to void; the checker still fires because the assignment
+        // is not read. Known false positive.
+        out.add(MiniCase.one("c252-report", "CWE-252",
+                UncheckedReturnChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "void f(void) { malloc(10); }\n",
+                "Return value of malloc is unchecked"));
+        out.add(MiniCase.falsePositive("c252-quiet", "CWE-252",
+                UncheckedReturnChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "void f(void) { char *p = malloc(10); (void)p; }\n", 1));
+
+        // ── CWE-457: use of an uninitialized variable ──────────────
+        // No triggering shape found: a local that was never written is
+        // not tracked as uninitialized.
+        out.add(MiniCase.gap("c457-report", "CWE-457",
+                UninitializedReadChecker.class,
+                "extern int use(int v);\n"
+                + "void f(void) { int x; use(x); }\n"));
+        out.add(MiniCase.quiet("c457-quiet", "CWE-457",
+                UninitializedReadChecker.class,
+                "extern int use(int v);\n"
+                + "void f(void) { int x = 1; use(x); }\n"));
+
+        // ── CWE-561: unreachable code ──────────────────────────────
+        out.add(MiniCase.one("c561unreach-report", "CWE-561",
+                UnreachableChecker.class,
+                "void f(void) { return; int x = 1; }\n",
+                "Unreachable code"));
+        out.add(MiniCase.quiet("c561unreach-quiet", "CWE-561",
+                UnreachableChecker.class,
+                "void f(void) { int x = 1; }\n"));
+
+        // ── CWE-563: unused value ──────────────────────────────────
+        // The quiet snippet casts the value to void, and the checker
+        // still reports it: a cast to void is not read as a use.
+        // Known false positive.
+        out.add(MiniCase.one("c563-report", "CWE-563",
+                UnusedValueChecker.class,
+                "extern int getInt(void);\n"
+                + "void f(void) { int x = getInt(); }\n",
+                "Result of this expression is never used"));
+        out.add(MiniCase.falsePositive("c563-quiet", "CWE-563",
+                UnusedValueChecker.class,
+                "extern int getInt(void);\n"
+                + "void f(void) { int x = getInt(); (void)x; }\n", 1));
+
+        // ── CWE-416: use after free (wide) ─────────────────────────
+        out.add(MiniCase.one("c416-report", "CWE-416",
+                UseAfterFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "extern void use(char *p);\n"
+                + "void f(void) { char *p = malloc(10); free(p); use(p); }\n",
+                "PointerUse reached Freed"));
+        out.add(MiniCase.quiet("c416-quiet", "CWE-416",
+                UseAfterFreeChecker.class,
+                "extern void *malloc(unsigned long n);\n"
+                + "extern void free(void *p);\n"
+                + "extern void use(char *p);\n"
+                + "void f(void) { char *p = malloc(10); use(p); free(p); }\n"));
+
+        // ── CWE-561: call with no effect ───────────────────────────
+        out.add(MiniCase.one("c561useless-report", "CWE-561",
+                UselessCallChecker.class,
+                "extern void free(void *p);\n"
+                + "void f(void) { free(0); }\n",
+                "free(NULL) is a no-op"));
+        out.add(MiniCase.quiet("c561useless-quiet", "CWE-561",
+                UselessCallChecker.class,
+                "extern void free(void *p);\n"
+                + "extern void *malloc(unsigned long n);\n"
+                + "void f(void) { char *p = malloc(10); free(p); }\n"));
+
+        // ── CWE-327: weak cryptography ─────────────────────────────
+        out.add(MiniCase.one("c327-report", "CWE-327",
+                WeakCryptoChecker.class,
+                "extern int MD5(const char *d);\n"
+                + "void f(const char *s) { int h = MD5(s); }\n",
+                "Use of weak crypto / PRNG: MD5"));
+        out.add(MiniCase.quiet("c327-quiet", "CWE-327",
+                WeakCryptoChecker.class,
+                "extern int SHA256(const char *d);\n"
+                + "void f(const char *s) { int h = SHA256(s); }\n"));
+
+        // ── CWE-78: tainted command execution ──────────────────────
+        out.add(MiniCase.one("c78-report", "CWE-78",
+                TaintChecker.class,
+                "extern int read(int fd, void *buf, unsigned long n);\n"
+                + "extern int system(const char *cmd);\n"
+                + "void f(void) { char buf[64]; read(0, buf, 64); system(buf); }\n",
+                "Tainted value flows into system"));
+        out.add(MiniCase.quiet("c78-quiet", "CWE-78",
+                TaintChecker.class,
+                "extern int system(const char *cmd);\n"
+                + "void f(void) { system(\"ls\"); }\n"));
+
+        // ── mixed enum comparison ──────────────────────────────────
+        // No triggering shape found: the enum tags are not compared
+        // across two enum types.
+        out.add(MiniCase.gap("mixedenum-report", "MISRA-CAST",
+                MixedEnumsChecker.class,
+                "enum Color { RED, GREEN };\n"
+                + "enum Other { BLUE };\n"
+                + "void f(enum Color c) { enum Other o = BLUE; if (c == o) { } }\n"));
+        out.add(MiniCase.quiet("mixedenum-quiet", "MISRA-CAST",
+                MixedEnumsChecker.class,
+                "enum Color { RED, GREEN };\n"
+                + "void f(enum Color c) { if (c == RED) { } }\n"));
+
+        // ── comparison of unrelated types ───────────────────────────
+        // No triggering shape found: the pointer type of the right
+        // operand does not reach the comparison.
+        out.add(MiniCase.gap("badeq-report", "MISRA-EXPR",
+                BadEqChecker.class,
+                "void f(int a, char *b) { if (a == b) { } }\n"));
+        out.add(MiniCase.quiet("badeq-quiet", "MISRA-EXPR",
+                BadEqChecker.class,
+                "void f(int a, int b) { if (a == b) { } }\n"));
+
+        return out;
+    }
+}

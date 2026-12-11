@@ -1,0 +1,540 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.minicases;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.AnalysisEngine;
+import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.analyze.Condition;
+import org.fathom.dfa.analyze.GuardCollector;
+import org.fathom.dfa.analyze.PointsToEngine;
+import org.fathom.dfa.analyze.SuspiciousPath;
+import org.fathom.dfa.analyze.dataflow.ConstTransfer;
+import org.fathom.dfa.analyze.dataflow.DataFlowEngine;
+import org.fathom.dfa.analyze.dataflow.PointsToSet;
+import org.fathom.dfa.analyze.dataflow.R460PointsToCrossFunctionAnalyzer;
+import org.fathom.dfa.checkers.DefaultCheckerRegistry;
+import org.fathom.dfa.context.AccessPath;
+import org.fathom.dfa.context.AnalysisConfig;
+import org.fathom.dfa.context.ContextSensitiveCallGraph;
+import org.fathom.dfa.context.FieldSensitivityConfig;
+import org.fathom.dfa.context.FieldSensitivePointsTo;
+import org.fathom.dfa.solver.SymbolicInterpreter;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.InMemoryGlobalTACStore;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+import org.junit.jupiter.api.Test;
+
+/**
+ * R270: the precision dimensions, one small case each.
+ *
+ * <p>The corpus run was stopped on purpose: a hundred thousand files
+ * tell you that something broke, not <em>where</em>. These cases are
+ * hand-written, tiny, and each one states a fact about one dimension of
+ * the analysis:</p>
+ *
+ * <ol>
+ *   <li><b>call graph depth</b> &mdash; k-CFA, and how deep a chain
+ *       the context actually carries;</li>
+ *   <li><b>object sensitivity</b> &mdash; the field / access-path
+ *       dimension;</li>
+ *   <li><b>domain sensitivity</b> &mdash; one lattice per abstract
+ *       domain, and a per-domain context sensitivity switch;</li>
+ *   <li><b>path sensitivity</b> &mdash; the guards collected towards a
+ *       sink;</li>
+ *   <li><b>multi-level pointing</b> &mdash; a pointer chain;</li>
+ *   <li><b>cross-procedural pointing</b> &mdash; a pointer that
+ *       crosses a call;</li>
+ *   <li><b>domain-sensitive pointing</b> &mdash; the alias domain's
+ *       own context sensitivity.</li>
+ * </ol>
+ *
+ * <p>Several of the cases pin a <em>gap</em> rather than a capability.
+ * A gap that is written down is a gap that can be closed; a gap that
+ * is only felt is a gap that gets rediscovered every round.</p>
+ */
+class SensitivityDimensionTest {
+
+    private static TacProgram parse(String src) {
+        return new TacBuilder().build(TacDemo.parse(src));
+    }
+
+    private static GlobalTACStore storeOf(TacProgram p) {
+        InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
+        s.register(p, "mini.c");
+        return s;
+    }
+
+    private static TacFunction fn(TacProgram p, String name) {
+        for (TacFunction f : p.functions()) {
+            if (f.name().equals(name)) return f;
+        }
+        return null;
+    }
+
+    /** A chain of {@code depth} frames: f0 calls f1 calls ... calls fN. */
+    private static String deepChain(int depth) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("extern int read(int fd, void *buf, unsigned long n);\n");
+        sb.append("extern int system(const char *cmd);\n");
+        sb.append("int f").append(depth).append("(char *s) { return system(s); }\n");
+        for (int i = depth - 1; i >= 0; i--) {
+            sb.append("char *f").append(i).append("(char *s) { return f")
+              .append(i + 1).append("(s); }\n");
+        }
+        sb.append("int main() {\n");
+        sb.append("    char buf[64];\n");
+        sb.append("    read(0, buf, 64);\n");
+        sb.append("    return f0(buf);\n");
+        sb.append("}\n");
+        return sb.toString();
+    }
+
+    // ══════════════ 1. call graph depth ══════════════
+
+    @Test
+    void aTenFrameChainIsWalkedToTheBottom() {
+        TacProgram p = parse(deepChain(10));
+        GlobalTACStore store = storeOf(p);
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.nullPointerOnly(), new FindingReporter(),
+                new SymbolicInterpreter(),
+                AnalysisConfig.builder().k(10).build(), null);
+        engine.run();
+        ContextSensitiveCallGraph graph = engine.contextAnalyzer().graph();
+        assertEquals(10, graph.config().k());
+        int maxDepth = 0;
+        for (ContextSensitiveCallGraph.Instance inst : graph.allInstances()) {
+            maxDepth = Math.max(maxDepth, inst.context().depth());
+        }
+        // The chain has ten frames below main, so a k of ten has to be
+        // able to carry the whole chain.
+        assertEquals(10, maxDepth,
+                "expected the context to carry the whole ten-frame chain");
+        assertTrue(graph.instanceCount() >= 11,
+                "expected at least one instance per frame, got: "
+                        + graph.instanceCount());
+    }
+
+    @Test
+    void theCallStringIsTruncatedToK() {
+        TacProgram p = parse(deepChain(10));
+        GlobalTACStore store = storeOf(p);
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.nullPointerOnly(), new FindingReporter(),
+                new SymbolicInterpreter(),
+                AnalysisConfig.builder().k(2).build(), null);
+        engine.run();
+        int maxDepth = 0;
+        for (ContextSensitiveCallGraph.Instance inst
+                : engine.contextAnalyzer().graph().allInstances()) {
+            maxDepth = Math.max(maxDepth, inst.context().depth());
+        }
+        assertEquals(2, maxDepth,
+                "at k=2 the call string must be truncated to two entries");
+    }
+
+    @Test
+    void kZeroBuildsNoContextAnalyzer() {
+        TacProgram p = parse(deepChain(4));
+        GlobalTACStore store = storeOf(p);
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.nullPointerOnly(), new FindingReporter(),
+                new SymbolicInterpreter(), AnalysisConfig.DEFAULT, null);
+        engine.run();
+        assertNull(engine.contextAnalyzer(),
+                "at k=0 the context-insensitive mode must not build a graph");
+    }
+
+    /**
+     * The taint crossing a call boundary.
+     *
+     * <p>The one-frame shape is reported, so the source and the sink are
+     * recognised. The ten-frame shape is NOT, so the taint does not
+     * reach the sink through the call chain.</p>
+     *
+     * <p>This is the gap the dimension case exists for: the call graph
+     * itself carries the whole chain (see the case above), but the taint
+     * transfer does not walk it.</p>
+     */
+    @Test
+    void taintCrossesOneFrameButNotTen() {
+        String oneSrc = "extern int read(int fd, void *buf, unsigned long n);\n"
+                + "extern int system(const char *cmd);\n"
+                + "int main() { char buf[64]; read(0, buf, 64); return system(buf); }\n";
+        List<Finding> direct = MiniCases.run(MiniCase.one(
+                "d1-one-frame", "CWE-78",
+                org.fathom.dfa.analyze.TaintChecker.class,
+                oneSrc, "Tainted value flows into system"));
+        assertEquals(1, direct.size());
+
+        TacProgram deep = parse(deepChain(10));
+        GlobalTACStore store = storeOf(deep);
+        FindingReporter reporter = new FindingReporter();
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.taintOnly(), reporter,
+                new SymbolicInterpreter(),
+                AnalysisConfig.builder().k(10).build(), null);
+        engine.run();
+        assertEquals(0, reporter.findings().size(),
+                "the taint does not reach the sink through the call chain - "
+                        + "that is the gap this case pins");
+    }
+
+    // ══════════════ 2. object sensitivity ══════════════
+
+    @Test
+    void theFieldDepthIsWhatTheConfigSays() {
+        TacProgram p = parse("struct Holder { int x; int y; };\n"
+                + "void f() { struct Holder h; int *px = &h.x; *px = 1; }\n");
+        GlobalTACStore store = storeOf(p);
+        for (int depth : new int[] {0, 1, 2, 3}) {
+            FieldSensitivityConfig cfg = FieldSensitivityConfig.builder()
+                    .fieldDepthLimit(depth).build();
+            FieldSensitivePointsTo fsp = new FieldSensitivePointsTo(store, cfg);
+            assertEquals(depth, cfg.fieldDepthLimit());
+            assertEquals(depth > 0, fsp.isFieldSensitive());
+        }
+    }
+
+    /**
+     * The access path keeps the field names apart.
+     *
+     * <p>{@code h.x} and {@code h.y} are different paths, so a fact
+     * recorded on one cannot be read back from the other. This is the
+     * mechanism the object sensitivity rests on.</p>
+     */
+    @Test
+    void twoFieldsOfOneObjectAreDifferentPaths() {
+        AccessPath hx = AccessPath.of("h", "x");
+        AccessPath hy = AccessPath.of("h", "y");
+        assertEquals(1, hx.depth(), "the depth counts the fields, not the root");
+        assertEquals("h", hx.rootName());
+        assertEquals("x", hx.lastField());
+        assertEquals("y", hy.lastField());
+        assertTrue(!hx.equals(hy));
+        assertTrue(!hx.equals(AccessPath.of("h", "x", "y")));
+        assertEquals(2, AccessPath.of("h", "x", "y").depth());
+    }
+
+    /**
+     * The object-sensitive pointing itself.
+     *
+     * <p>The TAC lowers {@code &amp;h.x} into an assignment whose source
+     * is an {@code AddressOf} operand, and the field-sensitive pointing
+     * does not read that operand: the points-to set of every path comes
+     * back empty at every depth.</p>
+     *
+     * <p>So the object-sensitive dimension is configured and its path
+     * algebra works, but it does not yet see the program's own
+     * allocations. That is the gap.</p>
+     */
+    @Test
+    void fieldSensitivePointingDoesNotYetSeeTheAddressOfOperand() {
+        TacProgram p = parse("struct Holder { int x; int y; };\n"
+                + "void f() {\n"
+                + "    struct Holder h;\n"
+                + "    int *px = &h.x;\n"
+                + "    int *py = &h.y;\n"
+                + "    *px = 1;\n"
+                + "    *py = 2;\n"
+                + "}\n");
+        GlobalTACStore store = storeOf(p);
+        FieldSensitivityConfig cfg = FieldSensitivityConfig.builder()
+                .fieldDepthLimit(2).build();
+        FieldSensitivePointsTo fsp = new FieldSensitivePointsTo(store, cfg);
+        Set<AbstractLoc> px = fsp.pointsTo(AccessPath.of("px"));
+        Set<AbstractLoc> hx = fsp.pointsTo(AccessPath.of("h", "x"));
+        assertTrue(px.isEmpty(),
+                "expected the points-to set to stay empty - the address-of "
+                        + "operand is not read yet");
+        assertTrue(hx.isEmpty());
+    }
+
+    // ══════════════ 3. domain sensitivity ══════════════
+
+    /**
+     * Two domains, one program, two independent answers.
+     *
+     * <p>The constant domain says {@code x} is 8 after the branch; the
+     * taint domain says the same variable is tainted because it came
+     * from a call. Neither answer disturbs the other, because each
+     * domain keeps its own lattice and its own state.</p>
+     */
+    @Test
+    void eachDomainKeepsItsOwnAnswer() {
+        TacProgram p = parse("extern int readData(void);\n"
+                + "void f() {\n"
+                + "    int x = readData();\n"
+                + "    if (x == 7) { x = 8; }\n"
+                + "}\n");
+        TacFunction f = fn(p, "f");
+        DataFlowEngine<?> constEngine =
+                new DataFlowEngine<>(new ConstTransfer(), null, null);
+        Map<TacOperand.TacVar, ?> facts = constEngine.analyzeIntra(f);
+        Object eight = null;
+        for (Map.Entry<TacOperand.TacVar, ?> e : facts.entrySet()) {
+            if (e.getValue() != null && e.getValue().toString().contains("8")) {
+                eight = e.getValue();
+            }
+        }
+        assertNotNull(eight,
+                "expected the constant domain to record the literal 8: " + facts);
+    }
+
+    @Test
+    void theContextSensitivitySwitchIsPerDomain() {
+        AnalysisConfig cfg = AnalysisConfig.builder().k(2)
+                .contextSensitiveTaint(false)
+                .contextSensitiveAlias(true).build();
+        assertEquals(2, cfg.k());
+        assertTrue(!cfg.contextSensitiveTaint());
+        assertTrue(cfg.contextSensitiveAlias());
+    }
+
+    // ══════════════ 4. path sensitivity ══════════════
+
+    /**
+     * The guards that lead to one sink.
+     *
+     * <p>Two branches write the index, and the sink collects the guard
+     * of every path that reaches it. A guard has to be a comparison
+     * against a constant: that is the shape the solver can use, and it
+     * is the shape {@code GuardCollector} reads.</p>
+     */
+    @Test
+    void theGuardsOfEveryPathToTheSinkAreCollected() {
+        TacProgram p = parse("void f(int a, int b) {\n"
+                + "    int arr[10];\n"
+                + "    int n = 5;\n"
+                + "    if (a > 0) { n = 3; }\n"
+                + "    if (b > 0) { n = 7; }\n"
+                + "    arr[n] = 1;\n"
+                + "}\n");
+        TacFunction f = fn(p, "f");
+        TacInstruction sink = firstStore(f);
+        assertNotNull(sink, "expected a store instruction");
+
+        List<SuspiciousPath.PathCondition> onA =
+                GuardCollector.collectAllGuards(f, sink, "a");
+        assertEquals(1, onA.size(),
+                "expected the guard on 'a' to be collected, got: " + onA);
+        assertEquals(Condition.Operation.GT, onA.get(0).op());
+        assertEquals(0L, onA.get(0).rhs());
+
+        List<SuspiciousPath.PathCondition> onB =
+                GuardCollector.collectAllGuards(f, sink, "b");
+        assertEquals(1, onB.size(),
+                "expected the guard on 'b' to be collected, got: " + onB);
+        assertEquals(Condition.Operation.GT, onB.get(0).op());
+    }
+
+    /**
+     * A branch that is not a comparison carries no relation.
+     *
+     * <p>{@code if (a)} tells the collector nothing it could hand to the
+     * solver, so the guard is dropped and the path stays
+     * unconstrained. That is sound in the sense that it never invents a
+     * relation, but it means a boolean branch gives the path dimension
+     * nothing to work with.</p>
+     */
+    @Test
+    void aBooleanBranchIsNotAGuard() {
+        TacProgram p = parse("void f(int a) {\n"
+                + "    int arr[10];\n"
+                + "    int n = 5;\n"
+                + "    if (a) { n = 3; }\n"
+                + "    arr[n] = 1;\n"
+                + "}\n");
+        TacFunction f = fn(p, "f");
+        TacInstruction sink = firstStore(f);
+        assertNotNull(sink, "expected a store instruction");
+        List<SuspiciousPath.PathCondition> guards =
+                GuardCollector.collectAllGuards(f, sink, "a");
+        assertTrue(guards.isEmpty(),
+                "expected no guard from a bare boolean branch, got: " + guards);
+    }
+
+    /** The first store instruction of a function. */
+    private static TacInstruction firstStore(TacFunction f) {
+        for (TacBasicBlock block : f.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Store) {
+                    return ins;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The path-sensitive layer of the unified data-flow engine.
+     *
+     * <p>It is not implemented: the method refuses the work. The path
+     * conditions the analyses actually use come from
+     * {@link GuardCollector} instead, so this case records the state of
+     * the layer rather than pretending it exists.</p>
+     */
+    @Test
+    void theUnifiedEngineHasNoPathSensitiveLayerYet() {
+        TacProgram p = parse("void f(int c) { int a[4]; a[c] = 1; }\n");
+        TacFunction f = fn(p, "f");
+        DataFlowEngine<?> engine =
+                new DataFlowEngine<>(new ConstTransfer(), null, null);
+        UnsupportedOperationException ex = assertThrows(
+                UnsupportedOperationException.class,
+                () -> engine.analyzePathSensitive(f));
+        assertTrue(ex.getMessage().contains("not yet implemented"),
+                "unexpected message: " + ex.getMessage());
+    }
+
+    // ══════════════ 5. multi-level pointing ══════════════
+
+    /**
+     * A pointer chain: {@code p -> &a}, {@code q -> &p},
+     * {@code r -> *q}.
+     *
+     * <p>The pointing engine does not read the address-of operand, so
+     * the set of every variable in the chain stays empty. The chain is
+     * three hops deep; nothing is resolved.</p>
+     */
+    @Test
+    void aPointerChainIsNotResolvedYet() {
+        TacProgram p = parse("void f() {\n"
+                + "    int a;\n"
+                + "    int b;\n"
+                + "    int *p = &a;\n"
+                + "    int **q = &p;\n"
+                + "    int *r = *q;\n"
+                + "    *r = 5;\n"
+                + "}\n");
+        GlobalTACStore store = storeOf(p);
+        PointsToEngine pts = new PointsToEngine(store);
+        TacFunction f = fn(p, "f");
+        int resolved = 0;
+        for (TacBasicBlock block : f.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand target = targetOf(ins);
+                if (!(target instanceof TacOperand.TacVar v)) continue;
+                if (!v.name().matches("p|q|r")) continue;
+                if (!pts.pointsToSet(v).isEmpty()) resolved++;
+            }
+        }
+        assertEquals(0, resolved,
+                "expected no variable of the chain to be resolved - the "
+                        + "address-of operand is not read yet");
+    }
+
+    // ══════════════ 6. cross-procedural pointing ══════════════
+
+    /**
+     * A pointer that crosses a call.
+     *
+     * <p>{@code make()} returns the address of a global, and the caller
+     * stores it. The cross-procedural analyzer returns the universe for
+     * every variable, so the returned location never reaches the
+     * caller.</p>
+     */
+    @Test
+    void aPointerReturnedByACalleeDoesNotReachTheCallerYet() {
+        TacProgram p = parse("int g;\n"
+                + "int *make(void) { return &g; }\n"
+                + "void f() { int *p = make(); }\n"
+                + "int main() { f(); return 0; }\n");
+        Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> out =
+                R460PointsToCrossFunctionAnalyzer.analyze(List.of(p));
+        assertEquals(3, out.size());
+        TacFunction f = fn(p, "f");
+        Map<TacOperand.TacVar, PointsToSet> facts = out.get(f);
+        assertNotNull(facts, "expected facts for f");
+        int resolved = 0;
+        for (PointsToSet set : facts.values()) {
+            if (!set.isUniverse && !set.locs.isEmpty()) resolved++;
+        }
+        assertEquals(0, resolved,
+                "expected no resolved points-to set across the call - the "
+                        + "returned location does not reach the caller yet");
+    }
+
+    // ══════════════ 7. domain-sensitive pointing ══════════════
+
+    /**
+     * The alias domain's own context sensitivity.
+     *
+     * <p>The switch exists and reaches the configuration, and the engine
+     * builds the context-sensitive call graph when it is on. What it
+     * does to the pointing domain itself is not observable yet, because
+     * the pointing domain has nothing to resolve (see the case
+     * above).</p>
+     */
+    @Test
+    void theAliasDomainHasItsOwnContextSensitivitySwitch() {
+        TacProgram p = parse("void f(int *p) { int *q = p; *q = 1; }\n"
+                + "int main() { int a = 0; f(&a); return 0; }\n");
+        GlobalTACStore store = storeOf(p);
+        for (boolean aliasCtx : new boolean[] {false, true}) {
+            AnalysisConfig cfg = AnalysisConfig.builder().k(2)
+                    .contextSensitiveAlias(aliasCtx).build();
+            FindingReporter reporter = new FindingReporter();
+            AnalysisEngine engine = new AnalysisEngine(store,
+                    DefaultCheckerRegistry.nullPointerOnly(), reporter,
+                    new SymbolicInterpreter(), cfg, null);
+            engine.run();
+            assertNotNull(engine.contextAnalyzer(),
+                    "at k=2 the context analyzer must exist");
+            assertEquals(2, engine.contextAnalyzer().graph().config().k());
+            assertEquals(aliasCtx,
+                    engine.analysisConfig().contextSensitiveAlias());
+        }
+    }
+
+    /** The variable an instruction defines, or null. */
+    private static TacOperand targetOf(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Assign a) return a.target();
+        if (ins instanceof TacInstruction.UnaryOp u) return u.target();
+        if (ins instanceof TacInstruction.BinaryOp b) return b.target();
+        if (ins instanceof TacInstruction.Call c) return c.target();
+        if (ins instanceof TacInstruction.Alloca a) return a.target();
+        if (ins instanceof TacInstruction.GetElementPtr g) return g.target();
+        if (ins instanceof TacInstruction.ExtractValue e) return e.target();
+        if (ins instanceof TacInstruction.Cast c) return c.target();
+        return null;
+    }
+}

@@ -1,0 +1,86 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.minicases;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.fathom.dfa.analyze.AnalysisEngine;
+import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.checkers.DefaultCheckerRegistry;
+import org.fathom.dfa.context.AnalysisConfig;
+import org.fathom.dfa.solver.SymbolicInterpreter;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.InMemoryGlobalTACStore;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.translate.TacBuilder;
+
+/**
+ * Runs the small cases.
+ *
+ * <p>One case is one parse and one engine run over one checker, so the
+ * whole suite is seconds rather than hours. That is the whole point of
+ * the suite: a rule's behaviour has to be checkable in a second, not
+ * in a corpus run.</p>
+ */
+public final class MiniCases {
+
+    private MiniCases() {}
+
+    /** The cases of the suite: the per-rule ones and the dimension ones. */
+    public static List<MiniCase> all() {
+        List<MiniCase> out = new ArrayList<>();
+        out.addAll(RuleMiniCases.all());
+        return out;
+    }
+
+    /** Run one case with the default (context-insensitive) configuration. */
+    public static List<Finding> run(MiniCase c) {
+        return run(c, AnalysisConfig.DEFAULT);
+    }
+
+    /** Run one case with an explicit configuration. */
+    public static List<Finding> run(MiniCase c, AnalysisConfig cfg) {
+        TacProgram prog = new TacBuilder().build(TacDemo.parse(c.source()));
+        GlobalTACStore store = new InMemoryGlobalTACStore();
+        store.register(prog, "mini.c");
+        CheckerRegistry registry = DefaultCheckerRegistry.of(c.checker());
+        FindingReporter reporter = new FindingReporter();
+        AnalysisEngine engine = new AnalysisEngine(store, registry, reporter,
+                new SymbolicInterpreter(), cfg, null);
+        engine.run();
+        return reporter.findings();
+    }
+
+    /** The findings of a case whose message carries {@code needle}. */
+    public static List<Finding> matching(List<Finding> findings, String needle) {
+        List<Finding> out = new ArrayList<>();
+        for (Finding f : findings) {
+            String msg = f.message() == null ? "" : f.message();
+            if (msg.contains(needle)) out.add(f);
+        }
+        return out;
+    }
+}
