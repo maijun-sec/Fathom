@@ -97,6 +97,22 @@ public class TaintChecker extends TaintedChecker {
             elementTaintByFunction = new LinkedHashMap<>();
 
     /**
+     * R285: per function, the field taint the function's own analysis
+     * found - which member of which aggregate carries the taint.
+     *
+     * <p>The map {@code initFunction} fills is kept here by reference, so
+     * that the cross-function match can ask which member of an argument
+     * carries the taint.  Without it the caller can only say "this
+     * argument is tainted", and an argument that is an aggregate - a
+     * struct the caller filled member by member - says nothing about
+     * which member carries the taint.  That is the shape the Juliet
+     * "67" flow variant uses: the caller fills one member of a struct
+     * and hands the struct to a sink helper in another file.</p>
+     */
+    private final Map<TacFunction, Map<String, FieldTaint>>
+            fieldTaintByFunction = new LinkedHashMap<>();
+
+    /**
      * R89-6: per-function taint domain map. Each entry maps a
      * tainted variable name (the same form as
      * {@link #taintedByFunction}'s key) to the {@link TaintDomain}
@@ -2939,6 +2955,11 @@ public class TaintChecker extends TaintedChecker {
         // carries the taint.  The map is the one this function's
         // analysis filled, kept by reference.
         elementTaintByFunction.put(fn, taintedElementByBase);
+        // R285: keep the field taint of this function, so the
+        // cross-function match can ask which member of an argument
+        // carries the taint.  The map is the one this function's
+        // analysis filled, kept by reference.
+        fieldTaintByFunction.put(fn, taintedFieldByAggregate);
         // R89-6: stash the per-variable taint domain map so
         // a future strict-mode check can read it from
         // outside initFunction. The map is empty for
@@ -3271,6 +3292,7 @@ public class TaintChecker extends TaintedChecker {
                     java.util.List<ParamPath> taintedPaths =
                             taintedPathsOfArgument(arg, fn, tainted,
                                     taintedElementByBase,
+                                    taintedFieldByAggregate,
                                     elementProducerByName);
                     if (taintedPaths.isEmpty()) continue;
                     // R90-3: Z3-verified caller-side check.
@@ -4773,6 +4795,24 @@ public class TaintChecker extends TaintedChecker {
             return traceAddressToParam(
                     ld.address(), params, fn, producers, depth + 1);
         }
+        if (producer instanceof TacInstruction.ExtractValue ev) {
+            // R285: a member read out of a formal parameter names the
+            // member the value sits in.  The aggregate the member is
+            // read from is the parameter itself when the struct was
+            // passed by value, and then the value sits one member step
+            // below the parameter.  The member is named by its ordinal:
+            // two names can be the same location - the members of a
+            // union share one slot - and the ordinal is the one
+            // identity both sides of a call agree on.
+            if (ev.indices().isEmpty()) return null;
+            ParamOrigin base = paramOfExpression(
+                    ev.aggregate(), params, fn, producers, depth + 1);
+            if (base == null) return null;
+            java.util.List<String> steps =
+                    new java.util.ArrayList<>(base.path.steps());
+            steps.add(ParamPath.memberStep(ev.indices().get(0)));
+            return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
+        }
         if (producer instanceof TacInstruction.Call mc) {
             // R281: the result of a call through a member is one element
             // of the object the member was read from.  A C++ container
@@ -4896,6 +4936,12 @@ public class TaintChecker extends TaintedChecker {
      *       by dereferencing the parameter.</li>
      * </ul>
      *
+     * <p>R285 adds a fourth shape: an aggregate whose members carry the
+     * taint one by one.  The path then names the member, not the
+     * aggregate - the caller filled one member of a struct and the
+     * other members stayed clean, so naming the aggregate would drag
+     * the clean ones into the finding.</p>
+     *
      * <p>The paths are named from the callee's point of view, because that
      * is the point of view the exposure summary is written in: the
      * parameter is the same object on both sides of the call.</p>
@@ -4905,12 +4951,39 @@ public class TaintChecker extends TaintedChecker {
             TacFunction fn,
             Set<String> tainted,
             java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, FieldTaint> fieldTable,
             java.util.Map<String, TacInstruction> producers) {
         java.util.List<ParamPath> out = new java.util.ArrayList<>();
         if (arg == null) return out;
         if (arg instanceof TacOperand.TacVar av) {
-            if (tainted != null && tainted.contains(av.toString())) {
+            FieldTaint fields = fieldTable == null
+                    ? null : fieldTable.get(av.toString());
+            if (fields != null && !fields.allTainted
+                    && !fields.tainted.isEmpty()) {
+                // R285: the member-level taint is known, so name the
+                // members that carry it.  The aggregate as a whole is
+                // named as well: the callee may expose the parameter as
+                // a whole, and a member path does not stand in for that
+                // one - but one dirty member says nothing about the
+                // others either, so no member of its own is added.
+                for (int ord : fields.tainted) {
+                    out.add(ParamPath.member(ord));
+                }
+                if (tainted != null
+                        && tainted.contains(av.toString())) {
+                    out.add(ParamPath.whole());
+                }
+            } else if (fields != null && fields.allTainted) {
+                // The aggregate carries the taint as a whole, so every
+                // member of it carries it too.
                 out.add(ParamPath.whole());
+                out.add(ParamPath.anyMember());
+            } else if (tainted != null
+                    && tainted.contains(av.toString())) {
+                // The aggregate is dirty and the analysis does not know
+                // its members apart: every member of it is dirty.
+                out.add(ParamPath.whole());
+                out.add(ParamPath.anyMember());
             }
             addElementPathsOf(out, av, fn, elementTable, producers);
             return out;
@@ -5577,6 +5650,7 @@ public class TaintChecker extends TaintedChecker {
                     java.util.List<ParamPath> taintedPaths =
                             taintedPathsOfArgument(arg, fn, tainted,
                                     elementTaintByFunction.get(fn),
+                                    fieldTaintByFunction.get(fn),
                                     elementProducerByFunction.get(fn));
                     if (!anyPathReaches(taintedPaths, exp.path)) continue;
                     exposed.add(cc);
@@ -6045,6 +6119,7 @@ public class TaintChecker extends TaintedChecker {
                     java.util.List<ParamPath> taintedPaths =
                             taintedPathsOfArgument(a, fn, taintSet,
                                     elementTaintByFunction.get(fn),
+                                    fieldTaintByFunction.get(fn),
                                     elementProducerByFunction.get(fn));
                     if (anyPathReaches(taintedPaths, exp.path)) {
                         // R267: the name stored in the exposure is the

@@ -70,6 +70,7 @@ public final class MiniCases {
         out.addAll(R282ReferenceMiniCases.all());
         out.addAll(R283CrossTuGlobalMiniCases.all());
         out.addAll(R284UnionMiniCases.all());
+        out.addAll(R285StructValueMiniCases.all());
         return out;
     }
 

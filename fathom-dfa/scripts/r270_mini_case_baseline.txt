@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=409
-as-expected=372
-known-gaps=30
+cases=419
+as-expected=381
+known-gaps=31
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -57,6 +57,14 @@ case=c131-strlen-quiet AS_EXPECTED 0
 case=c134-quiet AS_EXPECTED 0
 case=c134-r282-printf-clean-reference-quiet AS_EXPECTED 0
 case=c134-r282-printf-reference-report AS_EXPECTED 1
+case=c134-r285-struct-pointer-known-gap KNOWN_GAP 0
+case=c134-r285-struct-value-clean-source-quiet AS_EXPECTED 0
+case=c134-r285-struct-value-good-sink-quiet AS_EXPECTED 0
+case=c134-r285-struct-value-other-member-quiet AS_EXPECTED 0
+case=c134-r285-struct-value-report AS_EXPECTED 1
+case=c134-r285-struct-value-second-member-report AS_EXPECTED 1
+case=c134-r285-struct-value-xtu-report AS_EXPECTED 1
+case=c134-r285-union-value-report AS_EXPECTED 1
 case=c134-report AS_EXPECTED 1
 case=c134-taint-printf-report AS_EXPECTED 1
 case=c134-xtu-report AS_EXPECTED 1
@@ -92,6 +100,7 @@ case=c327-report AS_EXPECTED 1
 case=c36-r283-cross-tu-global-cpp-report AS_EXPECTED 1
 case=c36-r283-cross-tu-global-fopen-report AS_EXPECTED 1
 case=c36-r284-union-typedef-fopen-report AS_EXPECTED 1
+case=c36-r285-struct-value-fopen-report AS_EXPECTED 1
 case=c369-quiet AS_EXPECTED 0
 case=c369-report AS_EXPECTED 1
 case=c401-quiet AS_EXPECTED 0
@@ -375,6 +384,7 @@ case=c78-r284-union-clean-quiet AS_EXPECTED 0
 case=c78-r284-union-in-struct-report AS_EXPECTED 1
 case=c78-r284-union-reverse-report AS_EXPECTED 1
 case=c78-r284-union-same-member-report AS_EXPECTED 1
+case=c78-r285-struct-value-system-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
