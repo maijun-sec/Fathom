@@ -287,6 +287,16 @@ public abstract class AbstractJulietTestRunner {
             java.util.regex.Pattern.compile("^(?:bad|good)(?:[0-9]+|(?:G2B|B2G)[0-9]*)?$");
 
     /**
+     * R283: the helper suffixes a Juliet entry point can be wrapped in.
+     *
+     * <p>The same list the CWE-prefixed cross-product uses, so a bare
+     * entry point and a prefixed one stand for exactly the same set of
+     * helper forms.</p>
+     */
+    private static final String[] HELPER_SUFFIXES = {"", "Sink", "VaSink",
+            "ListSink", "Source", "Helper", "Function", "Global"};
+
+    /**
      * R266: the shape of a CWE-prefixed Juliet function name.
      *
      * <p>The name carries the family stem, the flow-variant number
@@ -1109,10 +1119,32 @@ public abstract class AbstractJulietTestRunner {
      * and suffix axes still cover every split-file variant of
      * the same kind.</p>
      */
-    private static java.util.Set<String> expandFamilyNames(String name) {
+    static java.util.Set<String> expandFamilyNames(String name) {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         if (name == null) return out;
         out.add(name);
+
+        // R283: a bare entry point stands for its helper forms too.
+        //
+        // The C++ families that put their functions in a namespace
+        // name them without the CWE prefix: the entry point is `bad`
+        // and the helper that carries the sink is `badSink`. The
+        // cross-product below only reaches the CWE-prefixed spellings
+        // (`..._68b_badSink`), so a finding that lands on the helper
+        // of a multi-file bucket had nowhere to land and the whole
+        // bucket counted as a miss - while the C-style spelling of the
+        // very same flow variant, whose helper carries the prefix,
+        // was credited all along.
+        //
+        // The names this branch accepts are the ones R266 already
+        // accepts as entry points, so no helper is promoted to a
+        // verdict: `badSink` is still not the verdict, it is the
+        // helper of the verdict `bad`.
+        if (ENTRY_POINT_NAME.matcher(name).matches()) {
+            for (String suffix : HELPER_SUFFIXES) {
+                out.add(name + suffix);
+            }
+        }
 
         // R30 (Juliet 2026-07-17): Pattern extended to recognise
         // the compound "badVaSink" / "badG2BVaSink" / "badB2GVaSink"
@@ -1140,8 +1172,7 @@ public abstract class AbstractJulietTestRunner {
         String kind = m.group(3); // R7 FPR-fix: keep the input's kind, don't
                                   // cross-attribute to other kinds.
 
-        String[] suffixes = {"", "Sink", "VaSink", "ListSink",
-                "Source", "Helper", "Function", "Global"};
+        String[] suffixes = HELPER_SUFFIXES;
         String[] alphas = {"", "a", "b", "c", "d", "e"};
         for (String a : alphas) {
             for (String s : suffixes) {

@@ -68,6 +68,7 @@ public final class MiniCases {
         out.addAll(R280ParamPathMiniCases.all());
         out.addAll(R281ContainerMiniCases.all());
         out.addAll(R282ReferenceMiniCases.all());
+        out.addAll(R283CrossTuGlobalMiniCases.all());
         return out;
     }
 

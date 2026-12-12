@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=395
-as-expected=358
+cases=401
+as-expected=364
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -89,6 +89,8 @@ case=c252-quiet KNOWN_FALSE_POSITIVE 1
 case=c252-report AS_EXPECTED 1
 case=c327-quiet AS_EXPECTED 0
 case=c327-report AS_EXPECTED 1
+case=c36-r283-cross-tu-global-cpp-report AS_EXPECTED 1
+case=c36-r283-cross-tu-global-fopen-report AS_EXPECTED 1
 case=c369-quiet AS_EXPECTED 0
 case=c369-report AS_EXPECTED 1
 case=c401-quiet AS_EXPECTED 0
@@ -361,6 +363,10 @@ case=c78-r282-reference-to-temporary-report AS_EXPECTED 1
 case=c78-r282-reference-two-reads-report AS_EXPECTED 2
 case=c78-r282-struct-reference-write-gap KNOWN_GAP 0
 case=c78-r282-write-through-reference-gap KNOWN_GAP 0
+case=c78-r283-cross-tu-global-clean-quiet AS_EXPECTED 0
+case=c78-r283-cross-tu-global-report AS_EXPECTED 1
+case=c78-r283-cross-tu-global-static-quiet AS_EXPECTED 0
+case=c78-r283-cross-tu-global-writer-only-quiet AS_EXPECTED 0
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
