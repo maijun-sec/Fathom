@@ -61,6 +61,16 @@ corpus, not with ad-hoc probes.
   differ - a batch killed by a time limit is not a batch that finished.
 - The module compiles with `release 17`. Java 21-only constructs (unconditional
   pattern matching) must not appear.
+- A **cell is the flow number**, not the file-name suffix. One flow has several
+  spellings in the corpus (`_83a.cpp`, `_83_bad.cpp`, `_83_goodB2G.cpp`), and a
+  suffix key never sees the second spelling.
+- A file that carries **only a good entry point** is a scoring artefact, not a
+  miss: the runner scores it against the family's bad name, so an engine that
+  stays silent on it lands in the "bad missed" list.
+- The name `w32` is **not** platform noise. Measured on the baseline, 678 of the
+  820 `w32` files of CWE-134 are reported - that family's sink is the standard
+  `vsnprintf`. Report the `w32` count as its own column; do not deduct it.
+  `fathom-dfa/scripts/juliet_flow_gaps.py` prints the table on this shape.
 
 ## Hard constraints
 
