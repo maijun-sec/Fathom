@@ -96,10 +96,18 @@ public final class TacProgram implements Serializable {
      * name is what tells them apart, so the shape of the instruction
      * changed and the version follows.</p>
      *
+     * <p>R282: a C++ reference binding holds the ADDRESS of the object it
+     * is bound to, and every read of the reference loads through that
+     * address.  The binding used to hold the VALUE the object had at the
+     * moment of the binding, which is the semantics of a copy and not of
+     * a reference - so a value the object received afterwards was never
+     * seen through the reference.  The lowering of a reference changed
+     * and the version follows.</p>
+     *
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
      */
-    public static final String IR_VERSION = "r281";
+    public static final String IR_VERSION = "r282";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

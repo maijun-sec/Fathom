@@ -27,6 +27,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -286,6 +287,20 @@ public final class TacBuilderContext {
      */
     private final Map<String, String> ctorFirstAssignFieldByClass = new HashMap<>();
     /**
+     * R282: the names that are C++ reference BINDINGS of this function.
+     *
+     * <p>A local reference ({@code char * &r = data;}) binds to an
+     * OBJECT, so the binding holds that object's address and every read
+     * of the name has to load through it.  A reference PARAMETER is a
+     * different shape: the parameter already holds the caller's value,
+     * so reading it is the parameter's own value and no load belongs
+     * there.  The two are told apart by this set, which is cleared at
+     * every function entry - a name that is a reference binding in one
+     * function says nothing about the next one.</p>
+     */
+    private final Set<String> referenceBindings = new LinkedHashSet<>();
+
+    /**
      * R450 (2026-08-10): JVM-wide cache of
      * className → ctor-first-assign-fieldName.
      * The ctor and the matching dtor are typically
@@ -483,6 +498,8 @@ public final class TacBuilderContext {
         currentFunction = fn;
         versions.clear();
         scopes.clear();
+        // R282: the reference bindings belong to one function.
+        referenceBindings.clear();
         breakLabels.clear();
         continueLabels.clear();
         pendingPhis.clear();
@@ -807,6 +824,30 @@ public final class TacBuilderContext {
      */
     public void resetClassFieldAssignments() {
         ctorFirstAssignFieldByClass.clear();
+    }
+
+    /**
+     * R282: record that {@code name} is a C++ reference binding of the
+     * current function, so that reading it loads through the binding.
+     *
+     * @param name the source-level name of the reference
+     */
+    public void recordReferenceBinding(String name) {
+        if (name != null && !name.isEmpty()) {
+            referenceBindings.add(name);
+        }
+    }
+
+    /**
+     * R282: is {@code name} a C++ reference binding of the current
+     * function?  A reference PARAMETER is not one - it holds the
+     * caller's value already.
+     *
+     * @param name the source-level name
+     * @return whether the name is a local reference binding
+     */
+    public boolean isReferenceBinding(String name) {
+        return name != null && referenceBindings.contains(name);
     }
 
     // ---------------------------------------------------------------- blocks

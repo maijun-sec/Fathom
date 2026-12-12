@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=379
-as-expected=345
-known-gaps=27
+cases=395
+as-expected=358
+known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -55,6 +55,8 @@ case=c131-quiet AS_EXPECTED 0
 case=c131-report AS_EXPECTED 1
 case=c131-strlen-quiet AS_EXPECTED 0
 case=c134-quiet AS_EXPECTED 0
+case=c134-r282-printf-clean-reference-quiet AS_EXPECTED 0
+case=c134-r282-printf-reference-report AS_EXPECTED 1
 case=c134-report AS_EXPECTED 1
 case=c134-taint-printf-report AS_EXPECTED 1
 case=c134-xtu-report AS_EXPECTED 1
@@ -345,6 +347,20 @@ case=c78-r281-vector-back-report AS_EXPECTED 1
 case=c78-r281-vector-index0-report AS_EXPECTED 1
 case=c78-r281-vector-index1-report AS_EXPECTED 1
 case=c78-r281-vector-other-index-quiet AS_EXPECTED 0
+case=c78-r282-clean-reference-quiet AS_EXPECTED 0
+case=c78-r282-file-scope-reference-gap KNOWN_GAP 0
+case=c78-r282-juliet33-shape-report AS_EXPECTED 1
+case=c78-r282-plain-copy-quiet AS_EXPECTED 0
+case=c78-r282-reference-parameter-report AS_EXPECTED 1
+case=c78-r282-reference-parameter-write-report AS_EXPECTED 1
+case=c78-r282-reference-read-report AS_EXPECTED 1
+case=c78-r282-reference-shadow-copy-report AS_EXPECTED 1
+case=c78-r282-reference-tainted-object-report AS_EXPECTED 1
+case=c78-r282-reference-to-clean-temporary-quiet AS_EXPECTED 0
+case=c78-r282-reference-to-temporary-report AS_EXPECTED 1
+case=c78-r282-reference-two-reads-report AS_EXPECTED 2
+case=c78-r282-struct-reference-write-gap KNOWN_GAP 0
+case=c78-r282-write-through-reference-gap KNOWN_GAP 0
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1

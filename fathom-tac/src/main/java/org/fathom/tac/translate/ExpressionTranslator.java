@@ -227,6 +227,23 @@ public final class ExpressionTranslator {
         if (type == null) {
             type = typeMapper.fromCDTType(id.getExpressionType());
         }
+        // R282: a C++ reference binding names an OBJECT, so reading it
+        // loads through the binding rather than reading the binding's
+        // own value.  The binding holds the address of the object (see
+        // InitializerTranslator.apply), and a load through that address
+        // sees whatever the object holds NOW - which is what makes a
+        // value assigned to the object after the binding visible
+        // through the reference.
+        //
+        // A reference PARAMETER is not a binding: the parameter already
+        // holds the caller's value, so reading it is the parameter's own
+        // value and no load belongs there.
+        TacType declared = ctx.declaredType(sourceName);
+        if (declared instanceof TacType.Reference ref
+                && ctx.isReferenceBinding(sourceName)) {
+            TacOperand.TacVar bound = ctx.currentVersion(sourceName, type);
+            return ctx.load(bound, ref.referent());
+        }
         return ctx.currentVersion(sourceName, type);
     }
 
@@ -697,6 +714,21 @@ public final class ExpressionTranslator {
         TacOperand r = translate(rhs);
         if (lhs instanceof IASTIdExpression id) {
             String name = id.getName().getRawSignature();
+            // R282: writing through a C++ reference BINDING writes the
+            // object it is bound to, not the binding.  The binding holds
+            // that object's address, so the write goes through the
+            // address - and the binding keeps its version, so that the
+            // reads that follow still load through the same address.
+            //
+            // A reference PARAMETER is not a binding: it holds the
+            // caller's value, not an address, so writing to it stays
+            // the plain assignment it was before.
+            TacType declared = ctx.declaredType(name);
+            if (declared instanceof TacType.Reference
+                    && ctx.isReferenceBinding(name)) {
+                ctx.store(ctx.currentVersion(name, declared), r);
+                return r;
+            }
             TacOperand.TacVar dst = ctx.freshVersion(name, definitionType(name, type));
             ctx.emit(new TacInstruction.Assign(dst, r));
             return dst;
@@ -1901,6 +1933,38 @@ public final class ExpressionTranslator {
     // --------------------------------------------------------------- utils
 
     // --------------------------------------------------------- address-of --
+
+    /**
+     * R282: the address of an lvalue, for a C++ reference binding.
+     *
+     * <p>A reference binds to an OBJECT, so the binding holds that
+     * object's address.  This is the same shape the unary {@code &}
+     * produces, and it is what makes a value assigned to the object
+     * afterwards visible through the reference.</p>
+     *
+     * <p>A TEMPORARY is not an object: it lives only until the end of
+     * the full expression, and the address of one does not designate a
+     * named object.  A binding to a temporary therefore keeps the copy -
+     * and the class of the temporary stays readable off the constructor
+     * call that made it (R263).</p>
+     *
+     * @param lvalue  the expression the reference is bound to
+     * @param ptrType the type the address carries
+     * @return the address operand, or {@code null} when the lvalue does
+     *         not designate a named object
+     */
+    public TacOperand referenceTarget(IASTExpression lvalue, TacType ptrType) {
+        if (lvalue instanceof IASTUnaryExpression u
+                && u.getOperator() == IASTUnaryExpression.op_star) {
+            // &*p == p: the reference names the object the pointer points
+            // at, and the pointer is that object's address.
+            return translate(u.getOperand());
+        }
+        if (rootIdentifier(lvalue).isEmpty()) {
+            return null;
+        }
+        return translateAddrOf(lvalue, ptrType);
+    }
 
     /**
      * R607: lower {@code &lvalue} to a first-class address value.

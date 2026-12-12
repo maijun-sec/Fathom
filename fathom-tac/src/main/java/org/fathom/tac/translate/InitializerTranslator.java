@@ -75,6 +75,39 @@ public final class InitializerTranslator {
                 applyList(target, list, varName);
                 return;
             }
+            // R282: a C++ reference BINDS to an object; it does not copy
+            // the object's value.  `char * &r = data;` makes `r` another
+            // name for `data`, so a value assigned to `data` afterwards
+            // is seen through `r`.  Lowered as a copy, the binding took
+            // the value `data` had at the moment of the binding - which
+            // is nothing - and the taint that arrived later never
+            // reached the reference.
+            //
+            // The binding is therefore the ADDRESS of the bound object,
+            // which is the shape a pointer to that object has, and every
+            // read of the reference loads through it (see
+            // ExpressionTranslator.translateId).
+            if (clause instanceof IASTExpression e
+                    && target.type() instanceof TacType.Reference ref) {
+                TacOperand addr = expressions.referenceTarget(
+                        e, new TacType.Pointer(ref.referent()));
+                if (addr != null) {
+                    ctx.emit(new TacInstruction.Assign(target, addr));
+                    // R282: the name is a BINDING of an object, so every read
+                    // of it has to load through the address (see
+                    // ExpressionTranslator.translateId).  A reference
+                    // PARAMETER never reaches here - it has no
+                    // initialiser - so it keeps the plain-variable
+                    // behaviour, which is what it wants.
+                    ctx.recordReferenceBinding(varName);
+                    ctx.emitComment("reference binding: " + varName
+                            + " -> " + addr);
+                    return;
+                }
+                // The binding names a temporary, which is not an object:
+                // the copy below keeps the value, and the class of the
+                // temporary stays readable off the call that made it.
+            }
             TacOperand v = translateClause(clause);
             if (v != null) ctx.emit(new TacInstruction.Assign(target, v));
             return;

@@ -1202,6 +1202,21 @@ public final class ClangTranslator {
         if (init != null) {
             if ("InitList".equals(init.kind())) {
                 initializerList(v, init, type);
+            } else if (type instanceof TacType.Reference ref
+                    && bindsToNamedObject(init)) {
+                // R282: a C++ reference BINDS to an object; it does not copy
+                // the object's value.  Lowered as a copy, the binding took
+                // the value the object had at the moment of the binding -
+                // which is nothing, for a binding made before the taint
+                // arrives - and the taint never reached the reference.
+                //
+                // The binding holds the ADDRESS of the object it names, and
+                // every read of the name loads through it (see
+                // reference()).
+                TacOperand addr = addressOf(
+                        init, new TacType.Pointer(ref.referent()));
+                emit(new TacInstruction.Assign(v, addr));
+                ctx.recordReferenceBinding(name);
             } else {
                 TacOperand value = expression(init);
                 emit(new TacInstruction.Assign(v, value));
@@ -1217,7 +1232,36 @@ public final class ClangTranslator {
         }
     }
 
-    /** Field-by-field initialisation of an aggregate. */
+    /**
+     * R282: does this initialiser designate a NAMED object?
+     *
+     * <p>A reference binds to an object.  A temporary - the result of a
+     * constructor call, say - is not one: it lives only until the end of
+     * the full expression, and the address of one does not designate a
+     * named object.  A binding to a temporary therefore keeps the copy,
+     * and the class of the temporary stays readable off the constructor
+     * call that made it (R263).</p>
+     *
+     * @param init the initialiser of the declaration
+     * @return whether the initialiser names an object
+     */
+    private static boolean bindsToNamedObject(AstNode init) {
+        if (init == null) {
+            return false;
+        }
+        if ("Ref".equals(init.kind())) {
+            return true;
+        }
+        if ("Member".equals(init.kind()) || "Index".equals(init.kind())) {
+            AstNode base = init.node("base");
+            return base != null && "Ref".equals(base.kind());
+        }
+        return false;
+    }
+
+    /**
+     * Field-by-field initialisation of an aggregate.
+     */
     private void initializerList(TacOperand.TacVar target, AstNode list, TacType type) {
         TacType aggregate = ClangTypeMapper.aggregateOf(type);
         List<AstNode> inits = list.nodes("inits");
@@ -2533,6 +2577,20 @@ public final class ClangTranslator {
                     + ": read as a global");
             return ctx.currentVersion(name, type);
         }
+        // R282: a reference BINDING names an OBJECT, so reading it loads
+        // through the binding rather than reading the binding's own
+        // value.  The binding holds the object's address (see the
+        // declaration path), and a load through that address sees what
+        // the object holds NOW - which is what makes a value the object
+        // receives after the binding visible through the reference.
+        //
+        // A reference PARAMETER is not a binding: the parameter already
+        // holds the caller's value, so reading it is the parameter's own
+        // value and no load belongs there.
+        if (type instanceof TacType.Reference ref
+                && ctx.isReferenceBinding(name)) {
+            return ctx.load(ctx.currentVersion(name, type), ref.referent());
+        }
         return ctx.currentVersion(name, type);
     }
 
@@ -3345,6 +3403,21 @@ public final class ClangTranslator {
                 // R238: assigning to an object writes the whole object
                 // into its memory.
                 ctx.store(objectAddr, rhs);
+                return rhs;
+            }
+            // R282: writing through a reference BINDING writes the object
+            // it names, not the binding.  The binding holds that object's
+            // address, so the write goes through the address - and the
+            // binding keeps its version, so the reads that follow still
+            // load through the same address.
+            //
+            // A reference PARAMETER is not a binding: it holds the
+            // caller's value, not an address, so writing to it stays the
+            // plain assignment it was before.
+            TacType declared = ctx.declaredType(name);
+            if (declared instanceof TacType.Reference
+                    && ctx.isReferenceBinding(name)) {
+                ctx.store(ctx.currentVersion(name, declared), rhs);
                 return rhs;
             }
             TacOperand.TacVar dst = ctx.freshVersion(name, type);
