@@ -65,6 +65,12 @@ public final class FieldOrdinals {
      * {@code -1} when the aggregate's layout does not place the member.
      *
      * <p>This is the pure lookup: it never invents a position.</p>
+     *
+     * <p>R284: the members of a union share one storage slot, so every
+     * member of a union is at ordinal {@code 0}.  A write through one
+     * member of a union is a write through all of them — that is what a
+     * union is.  (R235 gave the members of a union ordinals of their
+     * own, which is right for a struct and wrong for a union.)</p>
      */
     public static int lookup(TacType aggregate, String field) {
         if (aggregate == null || field == null) {
@@ -74,7 +80,7 @@ public final class FieldOrdinals {
             return s.fieldNames().indexOf(field);
         }
         if (aggregate instanceof TacType.Union u) {
-            return u.memberNames().indexOf(field);
+            return u.memberNames().contains(field) ? 0 : -1;
         }
         return -1;
     }

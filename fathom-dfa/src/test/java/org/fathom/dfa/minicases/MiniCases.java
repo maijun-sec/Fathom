@@ -69,6 +69,7 @@ public final class MiniCases {
         out.addAll(R281ContainerMiniCases.all());
         out.addAll(R282ReferenceMiniCases.all());
         out.addAll(R283CrossTuGlobalMiniCases.all());
+        out.addAll(R284UnionMiniCases.all());
         return out;
     }
 

@@ -38,6 +38,14 @@ import org.junit.jupiter.api.Test;
  * whose position the layout does not know used to fall back to the
  * ordinal {@code 0} as well, so every unresolved member of an aggregate
  * aliased member 0.</p>
+ *
+ * <p>R284: the first of the two was the wrong way round for a union.  A
+ * write through one member of a union <em>is</em> a write through all of
+ * them - the members share one storage slot - so a union's members are
+ * all at ordinal {@code 0}.  What R235 got right is kept: a union names
+ * its members, so a member it does not have is still {@code -1} and does
+ * not silently become member 0.  The second defect stands: an unresolved
+ * member of an aggregate still gets an ordinal of its own.</p>
  */
 class R235FieldOrdinalsTest {
 
@@ -46,8 +54,9 @@ class R235FieldOrdinalsTest {
         TacType.Union union = new TacType.Union("U",
                 List.of(TacType.UNKNOWN, TacType.UNKNOWN),
                 List.of("i", "f"), 8);
+        // R284: the members of a union share one storage slot.
         assertEquals(0, FieldOrdinals.lookup(union, "i"));
-        assertEquals(1, FieldOrdinals.lookup(union, "f"));
+        assertEquals(0, FieldOrdinals.lookup(union, "f"));
         assertEquals(-1, FieldOrdinals.lookup(union, "missing"));
     }
 
@@ -107,6 +116,8 @@ class R235FieldOrdinalsTest {
         TacType union = new TacType.Union("U",
                 List.of(TacType.UNKNOWN, TacType.UNKNOWN),
                 List.of("i", "f"), 8);
-        assertEquals(1, mapper.resolvedFieldOrdinal(union, "f"));
+        // R284: the members of a union share one storage slot, so they
+        // are all at ordinal 0.
+        assertEquals(0, mapper.resolvedFieldOrdinal(union, "f"));
     }
 }

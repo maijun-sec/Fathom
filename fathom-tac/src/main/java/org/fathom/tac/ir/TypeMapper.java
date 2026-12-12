@@ -119,6 +119,10 @@ public final class TypeMapper {
     /**
      * R607: resolve a field's ordinal position inside its owning struct.
      *
+     * <p>R284: the ordinal of a member of a union is {@code 0} — the
+     * members of a union share one storage slot, so a write through one
+     * of them is a write through all of them.</p>
+     *
      * @return the zero-based index of {@code fieldName} in the struct's
      *         declaration order, or {@code -1} when the aggregate is not a
      *         struct / the field is not present (anonymous unions, inherited
@@ -130,8 +134,10 @@ public final class TypeMapper {
             return s.fieldNames().indexOf(fieldName);
         }
         // R235: a union names its members the way a struct does.
+        // R284: and they all live at ordinal 0, because a union's members
+        // share one storage slot.
         if (aggregateType instanceof TacType.Union u) {
-            return u.memberNames().indexOf(fieldName);
+            return u.memberNames().contains(fieldName) ? 0 : -1;
         }
         return -1;
     }
@@ -145,8 +151,13 @@ public final class TypeMapper {
      *
      * <p>{@code fieldTypes} holds the CDT {@link IType} of each member, in
      * declaration order. The list is parallel to {@code fieldNames}.</p>
+     *
+     * <p>R284: {@code isUnion} says the composite is a union rather than a
+     * struct.  A union's members share one storage slot, so they all live
+     * at ordinal {@code 0} - see {@link #indexOf(String)}.</p>
      */
-    public record StructLayout(String name, List<String> fieldNames, List<IType> fieldTypes) {
+    public record StructLayout(String name, List<String> fieldNames,
+                                List<IType> fieldTypes, boolean isUnion) {
         public StructLayout {
             if (name == null || name.isEmpty()) throw new IllegalArgumentException("name");
             fieldNames = List.copyOf(fieldNames);
@@ -155,9 +166,19 @@ public final class TypeMapper {
                 throw new IllegalArgumentException("fieldNames / fieldTypes size mismatch");
             }
         }
-        /** Ordinal of {@code field}, or -1. */
+        /**
+         * Ordinal of {@code field}, or -1.
+         *
+         * <p>R284: the members of a union share one storage slot, so a
+         * member of a union is at ordinal {@code 0} whichever member it
+         * is.  A write through one member is a write through all of them
+         * - that is what a union is.</p>
+         */
         public int indexOf(String field) {
-            return field == null ? -1 : fieldNames.indexOf(field);
+            if (field == null) return -1;
+            int idx = fieldNames.indexOf(field);
+            if (idx < 0) return -1;
+            return isUnion ? 0 : idx;
         }
     }
 
@@ -212,6 +233,15 @@ public final class TypeMapper {
         } catch (Throwable ignored) { }
         if (name == null) name = "";
 
+        // R284: a union is not a struct with one layout.  Its members
+        // share one storage slot, and the aggregate is as large as its
+        // largest member.
+        boolean isUnion = false;
+        try {
+            isUnion = cts.getKey()
+                    == org.eclipse.cdt.core.dom.ast.IASTCompositeTypeSpecifier.k_union;
+        } catch (Throwable ignored) { }
+
         List<String> names = new ArrayList<>();
         List<IType> types = new ArrayList<>();
         org.eclipse.cdt.core.dom.ast.IASTDeclaration[] members = cts.getMembers();
@@ -234,7 +264,7 @@ public final class TypeMapper {
         if (names.isEmpty()) return;
 
         if (!name.isEmpty()) {
-            registerLayout(name, names, types);
+            registerLayout(name, names, types, isUnion);
             return;
         }
         // R607: an anonymous struct. `typedef struct { int a; } S;` —
@@ -244,14 +274,15 @@ public final class TypeMapper {
         // type) finds the layout too.
         String tdName = typedefNameFor(cts);
         if (tdName != null && !tdName.isEmpty()) {
-            registerLayout(tdName, names, types);
-            registerLayout("<anon>", names, types);
+            registerLayout(tdName, names, types, isUnion);
+            registerLayout("<anon>", names, types, isUnion);
         }
     }
 
-    private void registerLayout(String name, List<String> names, List<IType> types) {
+    private void registerLayout(String name, List<String> names, List<IType> types,
+                                boolean isUnion) {
         if (structLayouts.containsKey(name)) return; // first definition wins
-        structLayouts.put(name, new StructLayout(name, names, types));
+        structLayouts.put(name, new StructLayout(name, names, types, isUnion));
     }
 
     /**
@@ -306,17 +337,25 @@ public final class TypeMapper {
 
     /**
      * R607: build the TAC type for a harvested layout.
+     *
+     * <p>R284: a union becomes a {@link TacType.Union}, sized like its
+     * largest member rather than the sum of them - the members share
+     * one storage slot.</p>
      */
     private TacType mapLayout(StructLayout layout) {
         if (!mappingStructs.add(layout.name())) {
             // Self-referential struct — emit a field-less shell so the
             // recursive field reference terminates.
+            if (layout.isUnion()) {
+                return new TacType.Union(layout.name(), List.of(), List.of(), 0);
+            }
             return new TacType.Struct(layout.name(), List.of(), List.of(), 0);
         }
         try {
             List<TacType> fieldTypes = new ArrayList<>(layout.fieldTypes().size());
             List<String> fieldNames = new ArrayList<>(layout.fieldTypes().size());
             long totalSize = 0L;
+            int maxSize = 0;
             int realFieldCount = 0;
             for (int i = 0; i < layout.fieldTypes().size(); i++) {
                 IType cdtType = layout.fieldTypes().get(i);
@@ -329,12 +368,17 @@ public final class TypeMapper {
                     fsz = (TargetConfig.X86_64_LINUX.equals(targetConfig)) ? 8 : 4;
                 }
                 totalSize += fsz;
+                maxSize = Math.max(maxSize, fsz);
                 realFieldCount++;
                 fieldTypes.add(ft);
                 fieldNames.add(layout.fieldNames().get(i));
             }
             if (realFieldCount == 0) {
                 totalSize = (TargetConfig.X86_64_LINUX.equals(targetConfig)) ? 8 : 4;
+                maxSize = (int) totalSize;
+            }
+            if (layout.isUnion()) {
+                return new TacType.Union(layout.name(), fieldTypes, fieldNames, maxSize);
             }
             return new TacType.Struct(layout.name(), fieldTypes, fieldNames, (int) totalSize);
         } finally {
@@ -428,6 +472,17 @@ public final class TypeMapper {
                 if (tdName != null && !tdName.isEmpty()) {
                     return new TacType.Struct(tdName, st.fields(), st.fieldNames(),
                             st.sizeBytes());
+                }
+            }
+            // R284: the same for an anonymous union behind a typedef
+            // (`typedef union { char *a; char *b; } U;`).
+            if (inner instanceof TacType.Union u
+                    && (u.name() == null || u.name().isEmpty()
+                        || "<anon>".equals(u.name()))) {
+                String tdName = td.getName();
+                if (tdName != null && !tdName.isEmpty()) {
+                    return new TacType.Union(tdName, u.alternatives(), u.memberNames(),
+                            u.sizeBytes());
                 }
             }
             return inner;
@@ -552,6 +607,10 @@ public final class TypeMapper {
      * with recursive field-type mapping and a non-zero {@code sizeBytes()}.
      * The size walks the fields once and falls back to 0 if the layout
      * cannot be fully resolved (e.g. unknown field via opaque pointer).
+     *
+     * <p>R284: a {@code union} maps to {@link TacType.Union} instead, and
+     * its size is that of its largest member rather than the sum - the
+     * members share one storage slot.</p>
      */
     private TacType mapComposite(ICompositeType ct) {
         if (ct == null) return TacType.UNKNOWN;
@@ -563,6 +622,12 @@ public final class TypeMapper {
         IField[] fields;
         try { fields = ct.getFields(); } catch (Throwable t) { return TacType.UNKNOWN; }
         if (fields == null) fields = new IField[0];
+
+        // R284: a union is an aggregate of its own, not a struct.
+        boolean isUnion = false;
+        try {
+            isUnion = ct.getKey() == org.eclipse.cdt.core.dom.ast.ICompositeType.k_union;
+        } catch (Throwable ignored) { }
 
         // R607: under this project's index-less parse (the parser is
         // handed `index=null` and an empty-files provider) CDT's
@@ -587,6 +652,7 @@ public final class TypeMapper {
         List<TacType> fieldTypes = new ArrayList<>(fields.length);
         List<String> fieldNames = new ArrayList<>(fields.length);
         long totalSize = 0L;
+        int maxSize = 0;
         int realFieldCount = 0;
         for (IField f : fields) {
             if (f == null) continue;
@@ -604,6 +670,7 @@ public final class TypeMapper {
                 else fsz = 4;
             }
             totalSize += fsz;
+            maxSize = Math.max(maxSize, fsz);
             realFieldCount++;
             fieldTypes.add(ft);
             fieldNames.add(fn);
@@ -613,6 +680,10 @@ public final class TypeMapper {
             // a pointer's worth of size, otherwise sizeof collapses
             // to 0 and downstream memcpy/struct-size checks are wrong.
             totalSize = (TargetConfig.X86_64_LINUX.equals(targetConfig)) ? 8 : 4;
+            maxSize = (int) totalSize;
+        }
+        if (isUnion) {
+            return new TacType.Union(name, fieldTypes, fieldNames, maxSize);
         }
         return new TacType.Struct(name, fieldTypes, fieldNames, (int) totalSize);
     }

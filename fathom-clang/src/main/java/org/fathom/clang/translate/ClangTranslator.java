@@ -1303,8 +1303,7 @@ public final class ClangTranslator {
                         ctx.emitDegradation("designated initialiser names an unknown field: " + field);
                         continue;
                     }
-                    TacType fieldType = ord < fieldTypes.size()
-                            ? fieldTypes.get(ord) : TacType.UNKNOWN;
+                    TacType fieldType = memberType(aggregate, field, fieldNames, fieldTypes, ord);
                     TacOperand value = valueNode == null
                             ? new TacOperand.TacConst(0L, TacType.UNKNOWN)
                             : expression(valueNode);
@@ -1457,8 +1456,7 @@ public final class ClangTranslator {
                 ctx.emitDegradation("initializer names an unknown field: " + field);
                 continue;
             }
-            TacType fieldType = ordinal < fieldTypes.size()
-                    ? fieldTypes.get(ordinal) : TacType.UNKNOWN;
+            TacType fieldType = memberType(aggregate, field, fieldNames, fieldTypes, ordinal);
             TacOperand address = fieldAddress(object, field, fieldType);
             if (address == null) {
                 continue;
@@ -2620,6 +2618,24 @@ public final class ClangTranslator {
         ctx.emitComment("this: the object of the method");
         thisObject = obj;
         return obj;
+    }
+
+    /**
+     * R284: the type of the member an initialiser names.
+     *
+     * <p>Every member of a union is at ordinal {@code 0} - the members
+     * share one storage slot - so the member's type cannot be taken from
+     * the ordinal.  It is taken from the member's name instead.</p>
+     */
+    private static TacType memberType(TacType aggregate, String field,
+                                      List<String> fieldNames, List<TacType> fieldTypes,
+                                      int ordinal) {
+        if (aggregate instanceof TacType.Union) {
+            int idx = fieldNames.indexOf(field);
+            return (idx >= 0 && idx < fieldTypes.size()) ? fieldTypes.get(idx) : TacType.UNKNOWN;
+        }
+        return (ordinal >= 0 && ordinal < fieldTypes.size())
+                ? fieldTypes.get(ordinal) : TacType.UNKNOWN;
     }
 
     /**

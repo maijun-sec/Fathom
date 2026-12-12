@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=401
-as-expected=364
+cases=409
+as-expected=372
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -91,6 +91,7 @@ case=c327-quiet AS_EXPECTED 0
 case=c327-report AS_EXPECTED 1
 case=c36-r283-cross-tu-global-cpp-report AS_EXPECTED 1
 case=c36-r283-cross-tu-global-fopen-report AS_EXPECTED 1
+case=c36-r284-union-typedef-fopen-report AS_EXPECTED 1
 case=c369-quiet AS_EXPECTED 0
 case=c369-report AS_EXPECTED 1
 case=c401-quiet AS_EXPECTED 0
@@ -367,6 +368,13 @@ case=c78-r283-cross-tu-global-clean-quiet AS_EXPECTED 0
 case=c78-r283-cross-tu-global-report AS_EXPECTED 1
 case=c78-r283-cross-tu-global-static-quiet AS_EXPECTED 0
 case=c78-r283-cross-tu-global-writer-only-quiet AS_EXPECTED 0
+case=c78-r284-struct-members-stay-apart-quiet AS_EXPECTED 0
+case=c78-r284-two-unions-quiet AS_EXPECTED 0
+case=c78-r284-union-alias-report AS_EXPECTED 1
+case=c78-r284-union-clean-quiet AS_EXPECTED 0
+case=c78-r284-union-in-struct-report AS_EXPECTED 1
+case=c78-r284-union-reverse-report AS_EXPECTED 1
+case=c78-r284-union-same-member-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1

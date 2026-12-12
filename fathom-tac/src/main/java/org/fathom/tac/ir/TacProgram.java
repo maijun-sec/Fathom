@@ -106,8 +106,13 @@ public final class TacProgram implements Serializable {
      *
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
+     *
+     * <p>R284: a union is now lowered as a union rather than as a struct,
+     * and all of its members share one storage slot, so the index of an
+     * {@code InsertValue} / {@code ExtractValue} on a union member changed
+     * meaning.  The version follows.</p>
      */
-    public static final String IR_VERSION = "r282";
+    public static final String IR_VERSION = "r284";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
