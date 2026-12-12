@@ -2775,7 +2775,7 @@ public final class ClangTranslator {
         if (aggregate == null) {
             emit(new TacInstruction.Assign(dst, new TacOperand.TacConst(0L, type)));
         } else {
-            emit(new TacInstruction.ExtractValue(dst, aggregate, List.of(index)));
+            emit(new TacInstruction.ExtractValue(dst, aggregate, List.of(index), field));
         }
         return dst;
     }
@@ -3498,7 +3498,7 @@ public final class ClangTranslator {
                 index = 0;
             }
             TacOperand.TacVar cur = ctx.freshVersion("field", type);
-            emit(new TacInstruction.ExtractValue(cur, aggregate, List.of(index)));
+            emit(new TacInstruction.ExtractValue(cur, aggregate, List.of(index), field));
             return cur;
         }
         return null;

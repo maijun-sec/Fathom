@@ -66,6 +66,7 @@ public final class MiniCases {
         out.addAll(R278PathRootMiniCases.all());
         out.addAll(R279GlobalScopeMiniCases.all());
         out.addAll(R280ParamPathMiniCases.all());
+        out.addAll(R281ContainerMiniCases.all());
         return out;
     }
 
@@ -81,6 +82,13 @@ public final class MiniCases {
         // a cross-file case is only a cross-file case if both files are
         // there.
         for (MiniFile f : c.files()) {
+            // R281: the member-call name is a per-build flag, so it has
+            // to be set before EVERY unit of the case - a case with two
+            // units would otherwise have its second unit lowered the
+            // other way.
+            if (c.memberCallName()) {
+                TacBuilder.setPreserveMemberCallNameForTU(null);
+            }
             TacProgram prog = new TacBuilder().build(TacDemo.parse(f.source()));
             store.register(prog, f.name());
         }

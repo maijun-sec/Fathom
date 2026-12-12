@@ -1929,12 +1929,36 @@ public class TaintChecker extends TaintedChecker {
                     if (c2.target() instanceof TacOperand.TacVar tv2) target = tv2;
                 } else if (ins instanceof TacInstruction.Assign a) {
                     if (a.target() instanceof TacOperand.TacVar tv3) target = tv3;
+                } else if (ins instanceof TacInstruction.ExtractValue ev) {
+                    // R281: a member read.  The member's name is what
+                    // tells a member function apart from a data member,
+                    // and a member function's result is an element of the
+                    // object it was read from.  The map's new entries
+                    // change no path of their own - `elementPathOf` does
+                    // not resolve a path through a member read - they
+                    // only say what produced the variable.
+                    target = ev.target();
+                } else if (ins instanceof TacInstruction.Call cl) {
+                    // R281: a call's result.  A call through a member is
+                    // how a C++ container reads one of its elements, and
+                    // the trace that names the element has to be able to
+                    // walk back to the call.
+                    if (cl.target() instanceof TacOperand.TacVar tv4) target = tv4;
                 }
                 if (target != null) {
                     elementProducerByName.put(target.toString(), ins);
                 }
             }
         }
+        // R281: the elements the C++ containers of this function are
+        // filled with.  A container keeps its elements on the heap, so
+        // the TAC does not show them; the append that puts a value into
+        // the container is the only place the value shows up.  The
+        // pre-pass runs once, before the fixpoint, so that the element
+        // an append fills does not depend on how many times the
+        // fixpoint walks the function.
+        java.util.Map<String, ContainerSlot> containerSlots =
+                containerSlotsOf(fn, elementProducerByName, file, localNames);
 
         // R395b (2026-08-08): C++ reference taint propagation.
         // When a Call's callee contains a source call and the
@@ -2635,6 +2659,23 @@ public class TaintChecker extends TaintedChecker {
                         tainted.add(caDst2.toString());
                         changed = true;
                     } else if (ins instanceof TacInstruction.Call cc) {
+                        // R281: an append puts a value into one element of
+                        // a container.  The element is the one the
+                        // pre-pass gave this append, so the record does
+                        // not move when the fixpoint walks the function
+                        // again.
+                        if (applyContainerAppend(cc, containerSlots, tainted,
+                                taintedElementByBase)) {
+                            changed = true;
+                        }
+                        // R281: a member that reads one element of a
+                        // container hands that element out, so the
+                        // element's taint reaches the call's result.
+                        if (applyContainerRead(cc, tainted,
+                                taintedElementByBase,
+                                elementProducerByName)) {
+                            changed = true;
+                        }
                         String calleeName2 = calleeOperandName(cc.function());
                         if (calleeName2 != null
                                 && matchesAnyPrefix(calleeName2, propagators)
@@ -3846,6 +3887,356 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
+     * R281: one element of a C++ container that an append fills.
+     *
+     * @param root  the object the container lives in
+     * @param key   the key of the element this append fills
+     * @param value the value the append puts into the element
+     * @param last  is this the container's final append?
+     */
+    private record ContainerSlot(String root, String key,
+                                 TacOperand value, boolean last) {
+    }
+
+    /**
+     * R281: a call through a member of an object - the object, and the
+     * member's name.
+     */
+    private record MemberCall(TacOperand aggregate, String memberName) {
+    }
+
+    /**
+     * R281: the call through a member, when the call is one.
+     *
+     * <p>A member is read into a variable of its own and called through
+     * that variable, so the member's name is one step further back: the
+     * variable's producer is the member read, and the read carries the
+     * name.</p>
+     *
+     * <p>The other lowering keeps the method name as the callee and
+     * records the object as the receiver; there the name is the callee
+     * itself.</p>
+     *
+     * @param call      the call being looked at
+     * @param producers the function's producer map
+     * @return the member call, or {@code null} when the call is not
+     *         through a named member
+     */
+    private static MemberCall memberCallOf(
+            TacInstruction.Call call,
+            java.util.Map<String, TacInstruction> producers) {
+        if (call == null) return null;
+        // R281: the member-call name kept as the callee.  The R88A-1
+        // lowering keeps the method name and drops the member read, so
+        // the name IS the callee and the object is the receiver.  The
+        // other lowering keeps the member read and calls through it, and
+        // the name is one step further back.  Both have to be read here:
+        // the corpus driver turns the first one on for the family
+        // buckets, so a lookup that only knew the second one found
+        // nothing there.
+        if (call.receiver() != null
+                && call.function() instanceof TacOperand.TacConst callee
+                && callee.value() instanceof String name) {
+            return new MemberCall(call.receiver(), name);
+        }
+        if (producers == null) return null;
+        if (!(call.function() instanceof TacOperand.TacVar calleeVar)) {
+            return null;
+        }
+        TacInstruction producer = producers.get(calleeVar.toString());
+        if (!(producer instanceof TacInstruction.ExtractValue read)) {
+            return null;
+        }
+        if (read.memberName() == null) return null;
+        return new MemberCall(read.aggregate(), read.memberName());
+    }
+
+    /**
+     * R281: the elements every append of this function fills.
+     *
+     * <p>A C++ container keeps its elements on the heap, so the TAC does
+     * not show them: {@code v.push_back(x)} is a call through a member,
+     * and the element it fills has no name in the IR.  The pre-pass
+     * walks the function once, in the order the instructions appear, and
+     * gives every append the element it fills - the first append fills
+     * element 0, the second element 1, and so on - so that the fixpoint
+     * can record which element carries the taint.</p>
+     *
+     * <p>The key of an element is the index it sits at, which is how many
+     * elements the container already held.  A container that arrived as a
+     * parameter already holds elements the analysis cannot count, so the
+     * key of an element appended into it is unresolved - and an
+     * unresolved key stands for every element of the container, the rule
+     * Plumb keeps for a map entry whose key is not known.</p>
+     *
+     * @param fn        the function being analysed
+     * @param producers the function's producer map
+     * @param file      the file the function lives in
+     * @param localNames the names the function declares itself
+     * @return the element each append fills, keyed by the append's result
+     */
+    private java.util.Map<String, ContainerSlot> containerSlotsOf(
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> producers,
+            String file,
+            java.util.Set<String> localNames) {
+        java.util.Map<String, ContainerSlot> slots = new java.util.LinkedHashMap<>();
+        if (fn == null) return slots;
+        java.util.Map<String, Integer> lengthByRoot = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> lastKeyByRoot = new java.util.LinkedHashMap<>();
+        java.util.Set<String> rootWithUnknownPosition = new java.util.HashSet<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                if (c.target() == null) continue;
+                MemberCall member = memberCallOf(c, producers);
+                if (member == null
+                        || !ContainerElements.isAppender(member.memberName())) {
+                    continue;
+                }
+                if (!(member.aggregate() instanceof TacOperand.TacVar container)) {
+                    continue;
+                }
+                String root = objectRoot(container, producers);
+                if (root == null) continue;
+                AppendPosition position =
+                        appendPositionOf(c, container, producers);
+                boolean empty = isEmptyContainer(
+                        fn, container, root, producers, file, localNames);
+                int index;
+                String key;
+                if (!empty || position == AppendPosition.UNKNOWN) {
+                    index = 0;
+                    key = ContainerElements.UNRESOLVED;
+                } else if (position == AppendPosition.BEGIN) {
+                    index = 0;
+                    key = "0";
+                } else {
+                    index = lengthByRoot.getOrDefault(root, 0);
+                    key = String.valueOf(index);
+                }
+                if (position == AppendPosition.UNKNOWN) {
+                    // The value went to a position the analysis cannot
+                    // name, so every element after it moved and the
+                    // container's last element is no longer known.
+                    rootWithUnknownPosition.add(root);
+                }
+                TacOperand value = ContainerElements.appendedValue(c.arguments());
+                String callKey = c.target().toString();
+                slots.put(callKey, new ContainerSlot(root, key, value, false));
+                lastKeyByRoot.put(root, callKey);
+                int count = ContainerElements.appendCount(
+                        member.memberName(), c.arguments());
+                lengthByRoot.put(root, index + Math.max(1, count));
+            }
+        }
+        // The container's final append fills its last element.
+        for (java.util.Map.Entry<String, String> e : lastKeyByRoot.entrySet()) {
+            if (rootWithUnknownPosition.contains(e.getKey())) continue;
+            ContainerSlot slot = slots.get(e.getValue());
+            if (slot == null) continue;
+            slots.put(e.getValue(),
+                    new ContainerSlot(slot.root(), slot.key(), slot.value(), true));
+        }
+        return slots;
+    }
+
+    /**
+     * R281: where in the container an append puts the value.
+     */
+    private enum AppendPosition {
+        /** At the end of the container - the next element after the last. */
+        END,
+        /** At the front of the container - the first element. */
+        BEGIN,
+        /** At a place the analysis cannot name. */
+        UNKNOWN
+    }
+
+    /**
+     * R281: where in the container does this append put the value?
+     *
+     * <p>{@code push_back} and {@code emplace_back} always put it at the
+     * end.  {@code insert} puts it where it is told to, and the position
+     * it is given is a member of the container: {@code end()} means the
+     * end, {@code begin()} means the front, and anything else - an
+     * iterator the analysis cannot resolve - is a place it cannot name,
+     * and every element after it moves.</p>
+     */
+    private static AppendPosition appendPositionOf(
+            TacInstruction.Call call,
+            TacOperand.TacVar container,
+            java.util.Map<String, TacInstruction> producers) {
+        MemberCall member = memberCallOf(call, producers);
+        if (member == null) return AppendPosition.UNKNOWN;
+        if (!"insert".equals(member.memberName())) return AppendPosition.END;
+        if (call.arguments().isEmpty()) return AppendPosition.UNKNOWN;
+        String name = containerMemberName(
+                call.arguments().get(0), container, producers);
+        if ("end".equals(name)) return AppendPosition.END;
+        if ("begin".equals(name)) return AppendPosition.BEGIN;
+        return AppendPosition.UNKNOWN;
+    }
+
+    /**
+     * R281: the name of the container member this operand reads, when the
+     * operand reads a member of that very container.
+     *
+     * @param op        the operand
+     * @param container the container the member has to belong to
+     * @param producers the function's producer map
+     * @return the member's name, or {@code null}
+     */
+    private static String containerMemberName(
+            TacOperand op,
+            TacOperand.TacVar container,
+            java.util.Map<String, TacInstruction> producers) {
+        if (!(op instanceof TacOperand.TacVar v)) return null;
+        TacInstruction producer = producers.get(v.toString());
+        if (!(producer instanceof TacInstruction.Call c)) return null;
+        MemberCall member = memberCallOf(c, producers);
+        if (member == null) return null;
+        if (!(member.aggregate() instanceof TacOperand.TacVar agg)) {
+            return null;
+        }
+        String memberRoot = objectRoot(agg, producers);
+        String containerRoot = objectRoot(container, producers);
+        if (memberRoot == null || !memberRoot.equals(containerRoot)) {
+            return null;
+        }
+        return member.memberName();
+    }
+
+    /**
+     * R281: does this container hold nothing yet?
+     *
+     * <p>A container that was declared here and never given a value holds
+     * nothing, so the element an append fills is the one at the end of it.
+     * A container that arrived as a parameter, that was copied from
+     * somewhere, or that lives at file scope already holds elements the
+     * analysis cannot count, so the element an append fills has no known
+     * index - and an element with no known index may be any of them.</p>
+     */
+    private boolean isEmptyContainer(
+            TacFunction fn,
+            TacOperand.TacVar container,
+            String root,
+            java.util.Map<String, TacInstruction> producers,
+            String file,
+            java.util.Set<String> localNames) {
+        if (namesParameter(fn, root)) return false;
+        if (producers != null && producers.containsKey(root)) return false;
+        return globalKeyOf(container, file, localNames) == null;
+    }
+
+    /**
+     * R281: a member that reads one element of a container hands out that
+     * element, so the element's taint is the call result's taint.
+     *
+     * <p>This is the same rule the array flows already follow: a load
+     * through a pointer to a tainted element carries the taint.  A
+     * container's element is read through a member call instead of a
+     * load, so the rule needs its own wire.</p>
+     *
+     * @param call         the member call being seen
+     * @param tainted      the function's tainted values
+     * @param elementTable the element table to read
+     * @param producers    the function's producer map
+     * @return whether the tainted set changed
+     */
+    private boolean applyContainerRead(
+            TacInstruction.Call call,
+            Set<String> tainted,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            java.util.Map<String, TacInstruction> producers) {
+        if (call == null || call.target() == null) return false;
+        MemberCall member = memberCallOf(call, producers);
+        if (member == null
+                || !ContainerElements.isReader(member.memberName())) {
+            return false;
+        }
+        String key = ContainerElements.readerKey(
+                member.memberName(), call.arguments());
+        if (key == null) return false;
+        if (!(member.aggregate() instanceof TacOperand.TacVar container)) {
+            return false;
+        }
+        String root = objectRoot(container, producers);
+        if (root == null) return false;
+        ElementTaint entry = elementTable
+                .getOrDefault(root, java.util.Map.of())
+                .get(key);
+        if (entry == null || !entry.whole) return false;
+        if (tainted.contains(call.target().toString())) return false;
+        tainted.add(call.target().toString());
+        return true;
+    }
+
+    /**
+     * R281: does this name one of the function's parameters?
+     *
+     * @param fn   the function
+     * @param root the SSA name to test
+     * @return whether the name is a parameter's
+     */
+    private static boolean namesParameter(TacFunction fn, String root) {
+        if (fn == null || root == null) return false;
+        for (TacOperand.TacVar p : fn.parameters()) {
+            if (root.equals(p.toString()) || root.equals(p.name())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R281: record the element a container append fills, when the value it
+     * fills it with carries the taint.
+     *
+     * <p>The container itself stays clean: its other elements share it,
+     * and tainting it would report every one of them.</p>
+     *
+     * @param call         the append being seen
+     * @param slots        the elements the appends of this function fill
+     * @param tainted      the function's tainted values
+     * @param elementTable the element table to record into
+     * @return whether the table changed
+     */
+    private boolean applyContainerAppend(
+            TacInstruction.Call call,
+            java.util.Map<String, ContainerSlot> slots,
+            Set<String> tainted,
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable) {
+        if (call == null || call.target() == null || slots == null) {
+            return false;
+        }
+        ContainerSlot slot = slots.get(call.target().toString());
+        if (slot == null || slot.value() == null) return false;
+        if (!(slot.value() instanceof TacOperand.TacVar sv)) return false;
+        if (tainted == null || !tainted.contains(sv.toString())) return false;
+        boolean changed = false;
+        ElementTaint entry = elementTaintEntry(
+                new ElementPath(slot.root(), java.util.List.of(slot.key())),
+                elementTable);
+        if (!entry.whole) {
+            entry.whole = true;
+            changed = true;
+        }
+        if (slot.last()
+                && !ContainerElements.UNRESOLVED.equals(slot.key())) {
+            // The final append of a container of known length fills its
+            // last element, which is the element `back()` reads.
+            ElementTaint lastEntry = elementTaintEntry(
+                    new ElementPath(slot.root(),
+                            java.util.List.of(ContainerElements.LAST)),
+                    elementTable);
+            if (!lastEntry.whole) {
+                lastEntry.whole = true;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
      * R277: do two operands name the same storage?
      *
      * <p>The SSA name is the coarse answer, and it is enough for a plain
@@ -4381,6 +4772,25 @@ public class TaintChecker extends TaintedChecker {
             // content of the location the address names.
             return traceAddressToParam(
                     ld.address(), params, fn, producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.Call mc) {
+            // R281: the result of a call through a member is one element
+            // of the object the member was read from.  A C++ container
+            // reads its elements that way - `list.back()` is a call
+            // through the container's own member - so the element the
+            // value sits in is one step below the parameter.
+            MemberCall member = memberCallOf(mc, producers);
+            if (member == null) return null;
+            String key = ContainerElements.readerKey(
+                    member.memberName(), mc.arguments());
+            if (key == null) return null;
+            ParamOrigin base = paramOfExpression(
+                    member.aggregate(), params, fn, producers, depth + 1);
+            if (base == null) return null;
+            java.util.List<String> steps =
+                    new java.util.ArrayList<>(base.path.steps());
+            steps.add(ParamPath.indexStep(key));
+            return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
         }
         return null;
     }

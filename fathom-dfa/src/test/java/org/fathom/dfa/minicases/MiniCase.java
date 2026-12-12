@@ -57,6 +57,9 @@ import org.fathom.dfa.context.AnalysisConfig;
  *                         carry, or null when the message does not matter
  * @param verdict          how the case relates to what the rule intends
  * @param config           the engine configuration of the case
+ * @param memberCallName   the TAC lowers a C++ member call with the
+ *                         method name as the callee (the R88A-1 shape)
+ *                         instead of keeping the member read
  */
 public record MiniCase(
         String id,
@@ -66,7 +69,8 @@ public record MiniCase(
         int expectedFindings,
         String messageContains,
         Verdict verdict,
-        AnalysisConfig config) {
+        AnalysisConfig config,
+        boolean memberCallName) {
 
     /**
      * How a case's verdict relates to what the rule is meant to do.
@@ -125,14 +129,14 @@ public record MiniCase(
     public static MiniCase quiet(String id, String rule,
                                  Class<? extends Checker> checker, String source) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                0, null, Verdict.AS_EXPECTED, null);
+                0, null, Verdict.AS_EXPECTED, null, false);
     }
 
     /** A case that must produce exactly one finding. */
     public static MiniCase one(String id, String rule,
                                 Class<? extends Checker> checker, String source) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                1, null, Verdict.AS_EXPECTED, null);
+                1, null, Verdict.AS_EXPECTED, null, false);
     }
 
     /** A case that must produce exactly one finding with this text in it. */
@@ -140,7 +144,7 @@ public record MiniCase(
                                 Class<? extends Checker> checker, String source,
                                 String messageContains) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                1, messageContains, Verdict.AS_EXPECTED, null);
+                1, messageContains, Verdict.AS_EXPECTED, null, false);
     }
 
     /** A case that must produce exactly two findings. */
@@ -148,7 +152,7 @@ public record MiniCase(
                                 Class<? extends Checker> checker, String source,
                                 String messageContains) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                2, messageContains, Verdict.AS_EXPECTED, null);
+                2, messageContains, Verdict.AS_EXPECTED, null, false);
     }
 
     /**
@@ -159,7 +163,7 @@ public record MiniCase(
     public static MiniCase gap(String id, String rule,
                                Class<? extends Checker> checker, String source) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                0, null, Verdict.KNOWN_GAP, null);
+                0, null, Verdict.KNOWN_GAP, null, false);
     }
 
     /**
@@ -171,7 +175,7 @@ public record MiniCase(
                                           Class<? extends Checker> checker,
                                           String source, int expectedFindings) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                expectedFindings, null, Verdict.KNOWN_FALSE_POSITIVE, null);
+                expectedFindings, null, Verdict.KNOWN_FALSE_POSITIVE, null, false);
     }
 
     /**
@@ -197,6 +201,7 @@ public record MiniCase(
         private String messageContains;
         private Verdict verdict = Verdict.AS_EXPECTED;
         private AnalysisConfig config;
+        private boolean memberCallName;
 
         private Builder(String id, String rule, Class<? extends Checker> checker) {
             this.id = id;
@@ -240,9 +245,23 @@ public record MiniCase(
             return this;
         }
 
+        /**
+         * Lower the member calls of this case the R88A-1 way: the
+         * method name is the callee and the object is the receiver,
+         * and no member read survives.
+         *
+         * <p>The flag is per build, so a case with several translation
+         * units has to set it before each one - which is what the
+         * runner does.</p>
+         */
+        public Builder memberCallName() {
+            this.memberCallName = true;
+            return this;
+        }
+
         public MiniCase build() {
             return new MiniCase(id, rule, checker, files, expectedFindings,
-                    messageContains, verdict, config);
+                    messageContains, verdict, config, memberCallName);
         }
     }
 }

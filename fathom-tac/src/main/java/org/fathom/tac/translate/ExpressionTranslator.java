@@ -919,7 +919,10 @@ public final class ExpressionTranslator {
                 // level selects from.
                 TacType fieldType = typeMapper.fromCDTType(fr.getExpressionType());
                 TacOperand.TacVar val = ctx.freshVersion("field", fieldType);
-                ctx.emit(new TacInstruction.ExtractValue(val, agg, List.of(index)));
+                // R281: carry the member's name, so a consumer can tell a
+                // member function apart from a data member.
+                ctx.emit(new TacInstruction.ExtractValue(
+                        val, agg, List.of(index), field));
                 current = val;
             }
         }
@@ -1359,7 +1362,10 @@ public final class ExpressionTranslator {
         }
 
         TacOperand.TacVar dst = ctx.freshVersion("field", type);
-        ctx.emit(new TacInstruction.ExtractValue(dst, aggregate, List.of(index)));
+        // R281: carry the member's name, so a consumer can tell a member
+        // function apart from a data member.
+        ctx.emit(new TacInstruction.ExtractValue(
+                dst, aggregate, List.of(index), field));
         return dst;
     }
 

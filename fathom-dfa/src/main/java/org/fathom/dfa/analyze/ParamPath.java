@@ -56,6 +56,19 @@ public record ParamPath(List<String> steps) {
     /** The prefix of a step that reads one element of an array. */
     private static final String INDEX_PREFIX = "i:";
 
+    /**
+     * R281: the key of an element whose position the analysis cannot
+     * resolve.
+     *
+     * <p>A container that already holds elements when the function starts
+     * - a container that arrived as a parameter - has no known length, so
+     * an element appended into it has no known index either.  Such an
+     * element may be any of them, so the key stands for every one: the
+     * same rule Plumb keeps for a map entry whose key is not known
+     * ({@code TacAccessPath.MapKeySet}).</p>
+     */
+    public static final String UNRESOLVED_INDEX = "?";
+
     public ParamPath {
         steps = steps == null ? List.of() : List.copyOf(steps);
     }
@@ -106,13 +119,45 @@ public record ParamPath(List<String> steps) {
      * element taint on the element precisely so that the other elements
      * stay clean.</p>
      *
+     * <p>R281: one index is not like the others.  An element whose
+     * position the analysis cannot resolve may be any of them, so a taint
+     * recorded under it reaches every element of that container - the
+     * rule Plumb keeps for a map entry whose key is not known.</p>
+     *
      * @param other the path of the value that reaches the sink
      * @return whether a taint at this path reaches it
      */
     public boolean reaches(ParamPath other) {
         if (other == null) return false;
         if (steps.equals(other.steps)) return true;
-        return isWhole() && other.isDeref();
+        if (isWhole() && other.isDeref()) return true;
+        return coversUnresolvedIndex(other);
+    }
+
+    /**
+     * R281: does this path cover {@code other} because one of the two
+     * names an element whose position is unknown?
+     *
+     * <p>The two paths have to agree on every other step, and differ only
+     * where one of them says "the position is unknown".</p>
+     */
+    private boolean coversUnresolvedIndex(ParamPath other) {
+        if (steps.size() != other.steps.size()) return false;
+        for (int i = 0; i < steps.size(); i++) {
+            String mine = steps.get(i);
+            String theirs = other.steps.get(i);
+            if (mine.equals(theirs)) continue;
+            if (isUnresolvedIndexStep(mine) || isUnresolvedIndexStep(theirs)) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** Is this step the one that names an element of unknown position? */
+    private static boolean isUnresolvedIndexStep(String step) {
+        return step != null && step.equals(INDEX_PREFIX + UNRESOLVED_INDEX);
     }
 
     @Override

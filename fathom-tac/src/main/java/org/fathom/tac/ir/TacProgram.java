@@ -88,10 +88,18 @@ public final class TacProgram implements Serializable {
      * linkage and the const qualification of a file-scope variable.
      * So the version follows.</p>
      *
+     * <p>R281: a member read carries the member's name.  The read was
+     * addressed by its ordinal alone, and the ordinal of a member whose
+     * owner's layout is not known is a synthetic position that says
+     * nothing about <em>which</em> member was read - so a C++ container's
+     * {@code push_back} and {@code back} were the same instruction.  The
+     * name is what tells them apart, so the shape of the instruction
+     * changed and the version follows.</p>
+     *
      * <p>Bump it whenever the lowering changes what an instruction
      * means.</p>
      */
-    public static final String IR_VERSION = "r269";
+    public static final String IR_VERSION = "r281";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

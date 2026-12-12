@@ -147,13 +147,40 @@ public sealed interface TacInstruction extends java.io.Serializable
         }
     }
 
+    /**
+     * R281: a read of one member of an aggregate.
+     *
+     * <p>The member is addressed by its <em>ordinal</em> — its position in
+     * the owner's member list.  When the owner's layout is known the
+     * ordinal says which member it is; when it is not, the ordinal is a
+     * synthetic position that identifies the member only inside this
+     * translation unit, and nothing about it says what the member
+     * <em>is</em>.</p>
+     *
+     * <p>The name is carried here so a consumer can tell a member
+     * <em>function</em> apart from a data member.  That distinction is
+     * what a C++ container flow needs: {@code v.push_back(x)} and
+     * {@code v.back()} are member reads whose results are elements of
+     * the container, while {@code v.count} is a data member whose result
+     * is not.</p>
+     *
+     * @param memberName the name of the member that was read, or
+     *                   {@code null} when the read has no name to give
+     */
     record ExtractValue(TacOperand.TacVar target, TacOperand aggregate,
-                        List<Integer> indices) implements TacInstruction {
+                        List<Integer> indices, String memberName)
+            implements TacInstruction {
         public ExtractValue {
             requireVar("ExtractValue.target", target);
             if (indices == null || indices.isEmpty())
                 throw new IllegalArgumentException("indices must be non-empty");
             indices = List.copyOf(indices);
+            if (memberName != null && memberName.isEmpty()) memberName = null;
+        }
+        /** A read whose member has no name. */
+        public ExtractValue(TacOperand.TacVar target, TacOperand aggregate,
+                            List<Integer> indices) {
+            this(target, aggregate, indices, null);
         }
         @Override public String toString() {
             StringBuilder sb = new StringBuilder();
