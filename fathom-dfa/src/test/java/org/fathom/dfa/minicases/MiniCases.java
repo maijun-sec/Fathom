@@ -73,6 +73,7 @@ public final class MiniCases {
         out.addAll(R285StructValueMiniCases.all());
         out.addAll(R286CtorDtorMiniCases.all());
         out.addAll(R288ClassFieldDerivedSinkCases.all());
+        out.addAll(R289CreateFileSinkCases.all());
         return out;
     }
 

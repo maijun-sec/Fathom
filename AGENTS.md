@@ -90,6 +90,24 @@ corpus, not with ad-hoc probes.
   other families - two of which do not run the taint checker at all. **Measure a
   runner change on its own**; do not bundle it with an engine change, and do
   not ship it on the strength of a targeted probe alone.
+- Another session building in the same working tree **takes the class files away
+  mid-run**. R289's first corpus A/B lost `fathom-dfa/target/test-classes` to a
+  concurrent build and every driver died with `NoClassDefFound`; `mvn clean`
+  makes it worse, because it deletes the directory the other session is writing
+  into. The fix is not to wait: **snapshot the class directories into a private
+  directory**, run one driver per JVM, and put the old side's baseline resource
+  files in an overlay directory at the front of the classpath. Then the run
+  touches no `target/` directory and the other session can keep building.
+- **Changing the measurement harness changes what the numbers mean.** After
+  switching to the isolated run, prove the harness is equivalent: the old side
+  must reproduce the previous round's surefire numbers **digit for digit** for
+  every family that can move. R289's isolated old side matched R288 on all five
+  such families before the new side was allowed to produce a number.
+- A family whose registry wires **no taint checker** cannot move when the
+  `taint.sinks` family changes, and no checker outside the taint family reads
+  that family. Name the families that can move, run those on both sides, and
+  say which ones you left out on purpose - but never merge two sides with
+  different family sets into one total.
 
 ## Locating a gap
 
