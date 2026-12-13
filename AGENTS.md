@@ -67,6 +67,19 @@ corpus, not with ad-hoc probes.
 - A file that carries **only a good entry point** is a scoring artefact, not a
   miss: the runner scores it against the family's bad name, so an engine that
   stays silent on it lands in the "bad missed" list.
+- The runner's attribution is **bucket-level**, not file-level. One family
+  bucket shares a single `FindingReporter`, and `countFile` matches a finding
+  against the bucket's bad / good name expansion by the function name the
+  finding carries. So one finding on a bad-named function turns **every** file
+  of the bucket into a true positive, and one finding on a good-named function
+  turns the whole bucket into a false positive. A C++ class bucket of the
+  Juliet corpus carries four spellings (`83a`, `83_bad`, `83_goodB2G`,
+  `83_goodG2B`), so **one engine detection is worth four TP rows**. When a
+  round reports a gain, say both numbers - "N buckets, each 1 finding" is the
+  engine-level truth, "N x 4 files" is the runner-level number.
+  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietBucketVerdictProbe.java`
+  replays that attribution and classifies every finding by the function it
+  landed on; use it before quoting a TP number.
 - The name `w32` is **not** platform noise. Measured on the baseline, 678 of the
   820 `w32` files of CWE-134 are reported - that family's sink is the standard
   `vsnprintf`. Report the `w32` count as its own column; do not deduct it.
