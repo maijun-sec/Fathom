@@ -1664,6 +1664,15 @@ public final class ExpressionTranslator {
                     typeName = typeName + "[" + constArraySize + "]";
                 }
             }
+            // R291: an array allocation whose bound is not a
+            // constant (`new char[n]`) still is an array.  The
+            // element type alone does not say so, so the bracket is
+            // appended without a size: the analysis then knows the
+            // allocation is an array (and must be released with
+            // `delete[]`) even though the length is unknown.
+            if (constArraySize == null) {
+                typeName = typeName + "[]";
+            }
         }
         TacOperand.TacVar dst = ctx.freshVersion("alloc", typeMapper.fromCDTType(ne.getExpressionType()));
         // R453: when the array size is a known constant, also
@@ -1700,9 +1709,43 @@ public final class ExpressionTranslator {
 
     // -------------------------------------------------------- delete --
 
+    /**
+     * R291: whether a delete expression is the array form
+     * ({@code delete[] p}).
+     *
+     * <p>CDT's DOM has no accessor for the bracket, so the form is
+     * read from the source text of the expression: the bracket sits
+     * between the {@code delete} keyword and the operand.  When the
+     * source text is not available the form stays unknown, and the
+     * analysis then treats the release as compatible with every
+     * allocation form - a wrong guess would report a correct
+     * program.</p>
+     *
+     * @return {@link Boolean#TRUE} for {@code delete[]},
+     *         {@link Boolean#FALSE} for {@code delete}, {@code null}
+     *         when the form could not be read
+     */
+    private static Boolean deleteIsArrayForm(ICPPASTDeleteExpression de) {
+        String raw = de.getRawSignature();
+        if (raw == null || raw.isEmpty()) return null;
+        String operandRaw = de.getOperand() == null
+                ? "" : de.getOperand().getRawSignature();
+        String head = raw;
+        if (operandRaw != null && !operandRaw.isEmpty()) {
+            int idx = raw.lastIndexOf(operandRaw);
+            if (idx >= 0) head = raw.substring(0, idx);
+        }
+        return head.contains("[]") ? Boolean.TRUE : Boolean.FALSE;
+    }
+
     private TacOperand translateDelete(ICPPASTDeleteExpression de) {
         TacOperand target = translate(de.getOperand());
-        ctx.emit(new TacInstruction.Free(target));
+        // R291: keep the `delete` / `delete[]` form.  The bracket
+        // decides which allocation form the pointer may be released
+        // with, so dropping it makes a `new T` released with
+        // `delete[]` (and a `new T[]` released with `delete`)
+        // indistinguishable from the correct pairing.
+        ctx.emit(new TacInstruction.Free(target, deleteIsArrayForm(de)));
         // R452 (2026-08-10): emit a synthetic Call to the
         // class destructor so the R5 cross-function
         // attribution mechanism sees the dtor as a callee

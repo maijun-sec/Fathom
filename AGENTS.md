@@ -161,6 +161,28 @@ corpus, not with ad-hoc probes.
   assignment, cast, load, element pointer, member read and aggregate read).
   A value that came out of a parameter is the caller's business, and the
   caller is where the difference between the good and the bad variant lives.
+- **A property the front end drops is an IR gap, not a licence to stay quiet.**
+  R84 refused to flag a `delete` / `delete[]` mismatch because the TAC builder
+  lowered both to one `Free` instruction without the bracket - and the comment
+  said so in as many words. That is a real gap, and the fix belongs in the IR
+  (`TacInstruction.Free` now carries the form), not in a guess made by the
+  checker. The Juliet CWE-762 families `new_delete_array_*` and
+  `new_array_delete_*` were silent for exactly this reason.
+- **Carry "not known" as its own value, never as a guess.** A front end that
+  cannot read a property must say so in the IR (`Boolean`, not `boolean`), and
+  the analysis must treat the unknown case as compatible with every form.
+  A wrong guess is not a missed finding - it is a false positive on a correct
+  program, and under the bucket-level attribution it takes the whole category
+  with it.
+- **Do not assume the front end's DOM has the accessor you want - `javap` it.**
+  CDT 9.3's `ICPPASTDeleteExpression` has no `isArray()`; the bracket only
+  survives in the source text (`getRawSignature()`). The same applies to every
+  other "the AST surely tells me" assumption.
+- **A cross-function rule has to cover the whole chain.** One hop (caller ->
+  callee) covers the flow that hands the pointer over, but the Juliet families
+  also pass it through two, three and four functions before it is released.
+  Resolve the parameter kinds to a **fixed point** instead of one round, or the
+  long chains stay silent.
 
 ## Hard constraints
 

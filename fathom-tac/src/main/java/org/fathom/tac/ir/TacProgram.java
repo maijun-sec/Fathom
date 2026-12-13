@@ -118,8 +118,14 @@ public final class TacProgram implements Serializable {
      * The Juliet class flow variants read the field inside a cast, so the
      * destructor carried no key at all before - and the lowered IR for the
      * same source is different now.  The version follows.</p>
+     *
+     * <p>R291: a deallocation carries the {@code delete} / {@code delete[]}
+     * form, and an array allocation whose bound is not a constant keeps the
+     * bracket in its type name.  The form decides which allocation the
+     * pointer may be released with, so the shape of the instruction
+     * changed and the version follows.</p>
      */
-    public static final String IR_VERSION = "r288";
+    public static final String IR_VERSION = "r291";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

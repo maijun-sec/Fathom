@@ -339,9 +339,35 @@ public sealed interface TacInstruction extends java.io.Serializable
         }
     }
 
-    record Free(TacOperand operand) implements TacInstruction {
+    /**
+     * R291: a deallocation.
+     *
+     * <p>{@code arrayForm} is {@link Boolean#TRUE} for {@code delete[]},
+     * {@link Boolean#FALSE} for {@code delete}, and {@code null} when
+     * the form could not be read.  The form is what tells a scalar
+     * {@code new T} apart from an array {@code new T[]} at the
+     * deallocation site, and the two do not match: C++ requires
+     * {@code delete} for the former and {@code delete[]} for the
+     * latter.  Before R291 the bracket was dropped on the floor, so
+     * the mismatch was invisible to the analysis.</p>
+     *
+     * <p>A {@code null} form means "not known", not "scalar": the
+     * analysis then treats the release as compatible with every
+     * allocation form, because a wrong guess would report a correct
+     * program.</p>
+     */
+    record Free(TacOperand operand, Boolean arrayForm) implements TacInstruction {
         public Free { Objects.requireNonNull(operand, "Free.operand"); }
-        @Override public String toString() { return "delete " + operand; }
+        /** Backward-compatible constructor: the form is not known. */
+        public Free(TacOperand operand) { this(operand, null); }
+        /** True for {@code delete[]}, false for {@code delete} and for an unknown form. */
+        public boolean isArrayForm() { return Boolean.TRUE.equals(arrayForm); }
+        /** True when the form could be read. */
+        public boolean isFormKnown() { return arrayForm != null; }
+        @Override public String toString() {
+            if (arrayForm == null) return "delete(?) " + operand;
+            return (arrayForm ? "delete[] " : "delete ") + operand;
+        }
     }
 
     record VAStart(TacOperand vaList) implements TacInstruction {

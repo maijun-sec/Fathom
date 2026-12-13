@@ -21,8 +21,10 @@
  */
 package org.fathom.dfa.checkers;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -84,6 +86,27 @@ import org.fathom.reporter.FindingReporter;
  *       pointer is the CWE-590 case ("free of non-heap memory").</li>
  * </ul>
  *
+ * <h4>R291: the delete / delete[] form is no longer lost</h4>
+ *
+ * <p>R291 keeps the bracket on {@link TacInstruction.Free}
+ * ({@code arrayForm}) and marks an array allocation in the
+ * {@link TacInstruction.Alloc} type name, so the two allocation forms
+ * and the two release forms can be compared:</p>
+ *
+ * <ul>
+ *   <li>{@code delete[]} on a scalar {@code new T} is a mismatch.</li>
+ *   <li>{@code delete} on an array {@code new T[]} is a mismatch.</li>
+ *   <li>{@code delete} on a scalar {@code new T} and {@code delete[]}
+ *       on an array {@code new T[]} are the correct pairings and stay
+ *       silent.</li>
+ * </ul>
+ *
+ * <p>R291 also propagates the allocation kind across a call boundary:
+ * a caller that hands a heap pointer to a callee tells the callee which
+ * allocator owns it, so a {@code delete} of a {@code malloc} pointer
+ * (or a {@code free} of a {@code new} pointer) is visible even when
+ * the allocation and the release sit in different functions.</p>
+ *
  * <p>The v1 path also ignores the wrong-offset variant (CWE-761)
  * because that requires tracking the freed pointer's offset relative
  * to a base pointer. R84 adds a partial CWE-761 detection by
@@ -96,27 +119,83 @@ public final class FreeNonHeapChecker extends DfaChecker {
 
     public enum AllocKind { MALLOC, STACK, STATIC, NEW, NEW_ARRAY, UNKNOWN }
 
+    /**
+     * R291: how the memory was released.  The form is what decides
+     * which allocation form the pointer may carry: {@code delete} and
+     * {@code delete[]} are not interchangeable, and neither is
+     * interchangeable with {@code free}.
+     */
+    private enum DeallocForm {
+        /** {@code delete p} */
+        DELETE,
+        /** {@code delete[] p} */
+        DELETE_ARRAY,
+        /** {@code free(p)} */
+        FREE,
+        /** {@code operator delete(p)} */
+        OPERATOR_DELETE,
+        /** {@code operator delete[](p)} */
+        OPERATOR_DELETE_ARRAY,
+        /**
+         * A C++ delete whose form could not be read.  The release is
+         * then compatible with every allocation form: a wrong guess
+         * would report a correct program.
+         */
+        UNKNOWN;
+
+        /** The release form of an instruction, or {@code null} when the
+         *  instruction does not release anything. */
+        static DeallocForm of(TacInstruction ins) {
+            if (ins instanceof TacInstruction.Free f) {
+                if (!f.isFormKnown()) return UNKNOWN;
+                return f.isArrayForm() ? DELETE_ARRAY : DELETE;
+            }
+            if (ins instanceof TacInstruction.Call c
+                    && !c.arguments().isEmpty()) {
+                String callee = calleeName(c.function());
+                if (matchesAny(Set.of("free", "free_0", "_free"), callee)) {
+                    return FREE;
+                }
+                if (matchesAny(Set.of("operator delete[]"), callee)) {
+                    return OPERATOR_DELETE_ARRAY;
+                }
+                if (matchesAny(Set.of("operator delete"), callee)) {
+                    return OPERATOR_DELETE;
+                }
+            }
+            return null;
+        }
+
+        /** The released operand of an instruction, or {@code null}. */
+        static TacOperand operandOf(TacInstruction ins) {
+            if (ins instanceof TacInstruction.Free f) return f.operand();
+            if (ins instanceof TacInstruction.Call c
+                    && !c.arguments().isEmpty()) return c.arguments().get(0);
+            return null;
+        }
+    }
+
     private final FactKind freeSinkKind = CommonKinds.FREE_SINK;
+
+    /** R291: how many times the cross-function resolution may run
+     *  before it is considered stable.  A pointer travels through at
+     *  most a handful of functions, so a small bound is enough - and
+     *  it keeps a pathological call graph from spinning. */
+    private static final int MAX_RESOLUTION_ROUNDS = 16;
 
     private final Map<TacFunction, Map<String, AllocKind>> allocKindByFunction = new LinkedHashMap<>();
 
-    /** R384: cross-function alloc-kind hint table. When the
-     *  caller (e.g. Juliet CWE-590 {@code _51a bad()}) calls a
-     *  callee (e.g. {@code _51b badSink}) passing a
-     *  non-heap-allocated arg, the callee's parameter is
-     *  UNKNOWN by default (R84) and the {@code free(data)}
-     *  sink check is skipped. The hint records the
-     *  (callee name → param index → caller's arg kind) so
-     *  {@link #postPass} can emit a deferred finding when the
-     *  callee body actually frees the param.
-     *
-     *  <p>The table is built in {@link #initFunction} and
-     *  consumed in {@link #postPass}. It's a
-     *  {@code LinkedHashMap} for determinism and uses the
-     *  callee's name (with the same SSA-stripping rules as
-     *  the rest of the engine) as the key.</p> */
-    private final Map<String, Map<Integer, AllocKind>>
-            pendingCalleeParamKinds = new LinkedHashMap<>();
+    /** R291: every call site of every analyzed function, with the
+     *  <em>name</em> of the variable each argument reads.  The
+     *  allocation kind of the argument is deliberately not resolved
+     *  here: the argument may be a parameter whose own kind is only
+     *  known once the call graph has been walked, so the resolution
+     *  happens in {@link #postPass}. */
+    private final Map<TacFunction, List<CallArgRef>> callArgsByFunction =
+            new LinkedHashMap<>();
+
+    /** R291: one argument of one call site. */
+    private record CallArgRef(String calleeName, int argIndex, String argVarName) {}
 
     /** R84: set of vars per function whose value has been modified
      *  by pointer arithmetic since allocation (e.g. via
@@ -154,21 +233,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // a BinaryOp (PLUS / MINUS) of the same var.
         Set<String> advancedVars = new HashSet<>();
 
-        // R384: collect cross-function alloc-kind hints. When
-        // a Call site passes an arg with a non-UNKNOWN
-        // non-heap kind (STACK / STATIC / NEW / NEW_ARRAY),
-        // record the (callee name → arg index → kind) for the
-        // postPass to consume. The callee's parameter map is
-        // built before this caller runs (RPO), so the postPass
-        // is the only safe time to emit findings against the
-        // callee's free() of that param.
-        // Skip the case where the arg is the result of a free-
-        // returning call (e.g. `data = realloc(data, n)`)
-        // because the kind after the call is what matters;
-        // here the source `data` is the pre-call kind, which
-        // is the conservative choice.
-        Map<String, Map<Integer, AllocKind>> localHints =
-                new LinkedHashMap<>();
+        // R291: the call sites of this function, collected below and
+        // published for the cross-function resolution in postPass.
+        List<CallArgRef> callArgs = new ArrayList<>();
         // First pass: build producerByName (R84 self-advance
         // detection).
         // R84: pre-pass to build a map from TacVar name (with SSA
@@ -205,7 +272,15 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // Scalars are tagged NEW, the "[]" array form is
                     // tagged NEW_ARRAY so a later delete[] mismatch
                     // can be flagged.
-                    AllocKind kind = (al.typeName() != null && al.typeName().endsWith("[]"))
+                    //
+                    // R291: the array form is spelled `char[50]` (a
+                    // constant bound) or `char[]` (a bound the
+                    // translator could not fold), so the bracket -
+                    // not the literal "[]" suffix - is what marks an
+                    // array allocation.  The old `endsWith("[]")`
+                    // test never matched the `char[50]` spelling and
+                    // every `new T[N]` was tagged as a scalar.
+                    AllocKind kind = isArrayAllocType(al.typeName())
                             ? AllocKind.NEW_ARRAY
                             : AllocKind.NEW;
                     map.put(dst.name(), kind);
@@ -271,32 +346,23 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     AllocKind k = map.get(sv.name());
                     if (k != null) map.put(dst.name(), k);
                 }
-                // R384: cross-function alloc-kind hint
-                // collection. Run for EVERY Call instruction
-                // (whether or not the Call has a target), to
-                // collect the caller's arg kind for the
-                // callee. The earlier "Call with target"
-                // branch (line ~155) handles producer-side
-                // kinds; this branch records the same kind
-                // as a caller-side hint for the callee.
+                // R291: record every call site, so the allocation
+                // kind can be resolved across the call boundary in
+                // postPass.  The kind of the argument is deliberately
+                // NOT resolved here: the argument may be a parameter
+                // whose own kind is only known after the call graph
+                // has been walked (a pointer that travels through
+                // several functions before it is released).
                 if (ins instanceof TacInstruction.Call cc) {
                     String calleeNameStr = calleeName(cc.function());
                     if (calleeNameStr == null) continue;
-                    java.util.Map<Integer, AllocKind> perArg =
-                            localHints.computeIfAbsent(
-                                    calleeNameStr,
-                                    k -> new LinkedHashMap<>());
                     for (int ai = 0;
                             ai < cc.arguments().size(); ai++) {
                         TacOperand argOp = cc.arguments().get(ai);
                         if (!(argOp instanceof TacOperand.TacVar av)) {
                             continue;
                         }
-                        AllocKind ak = map.get(av.name());
-                        if (ak == null) continue;
-                        if (ak == AllocKind.UNKNOWN) continue;
-                        if (ak == AllocKind.MALLOC) continue;
-                        perArg.put(ai, ak);
+                        callArgs.add(new CallArgRef(calleeNameStr, ai, av.name()));
                     }
                 }
             }
@@ -310,17 +376,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
         }
         allocKindByFunction.put(fn, map);
         advancedVarsByFunction.put(fn, advancedVars);
-        // R384: merge local hints into the global table.
-        // Use synchronized block because the engine may
-        // run initFunction concurrently (R171a parallel
-        // mode); the hint table is shared.
-        synchronized (pendingCalleeParamKinds) {
-            for (var e : localHints.entrySet()) {
-                pendingCalleeParamKinds
-                        .computeIfAbsent(e.getKey(),
-                                k -> new LinkedHashMap<>())
-                        .putAll(e.getValue());
-            }
+        // R291: publish the call sites. Use a synchronized block
+        // because the engine may run initFunction concurrently
+        // (R171a parallel mode); the table is shared.
+        synchronized (callArgsByFunction) {
+            callArgsByFunction.put(fn, callArgs);
         }
     }
 
@@ -350,89 +410,37 @@ public final class FreeNonHeapChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Map<String, AllocKind> map = allocKindByFunction.get(fn);
         if (map == null) return;
-        Set<String> deleteForms = Set.of("operator delete", "operator delete[]");
-        Set<String> deleteArray = Set.of("operator delete[]");
         Set<String> advanced = advancedVarsByFunction.getOrDefault(fn, Set.of());
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
-                TacOperand target = null;
-                String callee = null;
-                boolean isFreeIrr = false;
-                if (ins instanceof TacInstruction.Free f) {
-                    target = f.operand();
-                    isFreeIrr = true;
-                } else if (ins instanceof TacInstruction.Call c
-                        && matchesAny(Set.of("free", "free_0", "_free",
-                                "operator delete", "operator delete[]"),
-                                calleeName(c.function()))
-                        && !c.arguments().isEmpty()) {
-                    target = c.arguments().get(0);
-                    callee = calleeName(c.function());
-                } else {
-                    continue;
-                }
+                DeallocForm form = DeallocForm.of(ins);
+                if (form == null) continue;
+                TacOperand target = DeallocForm.operandOf(ins);
                 if (!(target instanceof TacOperand.TacVar tv)) continue;
                 AllocKind kind = map.get(tv.name());
                 if (kind == null) continue;
-                String msg = null;
-                if (kind == AllocKind.STACK || kind == AllocKind.STATIC) {
-                    msg = "free() called on " + kind + " memory: " + tv.name();
-                } else if (kind == AllocKind.UNKNOWN) {
-                    // Parameters default to UNKNOWN; we can't
-                    // confirm a heap allocation, so don't report.
-                } else if (isFreeIrr && kind == AllocKind.MALLOC) {
-                    // R84: C++ `delete` / `delete[]` (both lowered to
-                    // TacInstruction.Free by the TAC builder) on a
-                    // malloc/calloc/realloc result is ALWAYS a
-                    // mismatch — those need `free()`. This is the
-                    // CWE-762 s01 basic family (calloc/delete[]) and
-                    // the calloc/delete (no []) sibling. The check
-                    // is unambiguous because `free` is a Call, not a
-                    // Free, so the only way a Free sees a MALLOC var
-                    // is through a C++ delete expression — always
-                    // wrong.
-                    msg = "delete/delete[] called on non-heap (malloc/calloc) pointer: "
-                            + tv.name();
-                } else if (callee != null && deleteArray.contains(callee)
-                        && (kind == AllocKind.MALLOC || kind == AllocKind.NEW)) {
-                    msg = "delete[] called on non-array allocation: " + tv.name();
-                } else if (callee != null && deleteForms.contains(callee)
-                        && kind == AllocKind.NEW_ARRAY) {
-                    msg = "delete (no []) called on new[] allocation: " + tv.name();
-                } else if (callee != null && matchesAny(Set.of("free", "free_0", "_free"), callee)
-                        && (kind == AllocKind.NEW || kind == AllocKind.NEW_ARRAY)) {
-                    // R84: C `free()` on a C++ `new` / `new[]` pointer
-                    // is a mismatch — C++ requires delete / delete[].
-                    // The TAC builder lowers both delete forms to
-                    // `TacInstruction.Free` (covered above), but a
-                    // C-style `free()` call stays as a Call to
-                    // `free`/`free_0`/`_free`. The Juliet CWE-762
-                    // `new_free_*` and `new_array_free_*` families
-                    // hit this branch.
-                    msg = "free() called on C++ new/new[] allocation: " + tv.name();
-                } else if (ins instanceof TacInstruction.Call c2
-                        && isPointerArithmeticArg(c2.arguments().get(0))) {
-                    // R84: CWE-761 partial — `free(data + N)` or
+                String msg = mismatchMessage(kind, form, tv.name());
+                if (msg == null && kind == AllocKind.MALLOC
+                        && form == DeallocForm.FREE) {
+                    // R84: CWE-761 partial - `free(data + N)` or
                     // `free(&data[N])` where `data` is a heap (MALLOC)
-                    // pointer. The freed pointer is offset from the
-                    // start of the buffer; `free()` requires the
-                    // exact start address.
-                    msg = "free() called on offset pointer (not at start of buffer): "
-                            + tv.name();
-                } else if (kind == AllocKind.MALLOC
-                        && (advanced.contains(tv.name())
-                            || advanced.contains(stripSuffix(tv.name())))) {
-                    // R84: CWE-761 — the pointer was modified by
-                    // `p = p + k` (e.g. `data++` in a for-loop
-                    // increment), and the freed var is MALLOC.
+                    // pointer, and `data++` in a for-loop. The freed
+                    // pointer is offset from the start of the buffer;
+                    // `free()` requires the exact start address.
                     // Stripping the SSA-version suffix is needed
                     // because `advanced` may record the var under
-                    // its base name (the Assign's LHS), while
-                    // the Free instruction sees a versioned name
-                    // like `data_2`. `stripSuffix` handles both
+                    // its base name (the Assign's LHS), while the
+                    // free site sees a versioned name like
+                    // `data_2`. `stripSuffix` handles both
                     // directions.
-                    msg = "free() called on advanced pointer (not at start of buffer): "
-                            + tv.name();
+                    if (isPointerArithmeticArg(target)) {
+                        msg = "free() called on offset pointer (not at start of buffer): "
+                                + tv.name();
+                    } else if (advanced.contains(tv.name())
+                            || advanced.contains(stripSuffix(tv.name()))) {
+                        msg = "free() called on advanced pointer (not at start of buffer): "
+                                + tv.name();
+                    }
                 }
                 if (msg != null) {
                     reporter.report(new Finding(
@@ -446,109 +454,229 @@ public final class FreeNonHeapChecker extends DfaChecker {
 
     @Override
     public void postPass(FindingReporter reporter) {
-        // R384: cross-function alloc-kind resolution. The
-        // initFunction pass left hints in
-        // {@link #pendingCalleeParamKinds}. For each hinted
-        // (callee name, arg index, kind), find the callee
-        // function body, look for a `free()` / `delete` /
-        // `delete[]` call on the corresponding formal
-        // parameter, and emit a finding if the body's
-        // existing check missed it (i.e. param kind is
-        // UNKNOWN in the body). We do NOT mutate the body's
-        // map because checkFunction has already run;
-        // instead we directly inspect the callee body and
-        // emit a finding with the original sink call site.
-        // The hint table is cleared at the end so the next
-        // engine run starts clean.
-        synchronized (pendingCalleeParamKinds) {
-            if (pendingCalleeParamKinds.isEmpty()) return;
-            for (var entry : pendingCalleeParamKinds.entrySet()) {
-                String calleeNameStr = entry.getKey();
-                Map<Integer, AllocKind> argHints = entry.getValue();
-                // Skip hints with no actual arg-kind
-                // information (a Call to a void function
-                // like free() leaves argHints empty).
-                if (argHints.isEmpty()) continue;
-                for (TacFunction calleeFn
-                        : findFunctionsByName(calleeNameStr)) {
-                    Map<String, AllocKind> calleeMap =
-                            allocKindByFunction.get(calleeFn);
-                    if (calleeMap == null) continue;
-                    java.util.List<TacOperand.TacVar> params =
-                            calleeFn.parameters();
-                    if (params.isEmpty()) continue;
-                    for (TacBasicBlock block : calleeFn.blocks()) {
-                        for (TacInstruction ins : block.instructions()) {
-                            TacOperand freeArg = null;
-                            String freeCallee = null;
-                            boolean isFreeIrr = false;
-                            if (ins instanceof TacInstruction.Free f) {
-                                freeArg = f.operand();
-                                isFreeIrr = true;
-                            } else if (ins instanceof TacInstruction.Call c
-                                    && matchesAny(Set.of("free", "free_0",
-                                            "_free", "operator delete",
-                                            "operator delete[]"),
-                                            calleeName(c.function()))
-                                    && !c.arguments().isEmpty()) {
-                                freeArg = c.arguments().get(0);
-                                freeCallee = calleeName(c.function());
-                            } else {
-                                continue;
-                            }
-                            if (!(freeArg
-                                    instanceof TacOperand.TacVar tv)) {
-                                continue;
-                            }
-                            // Only consider frees of a
-                            // parameter. Otherwise the
-                            // intra-function check already
-                            // covered it.
-                            int matchedParamIdx = -1;
-                            for (int pi = 0; pi < params.size(); pi++) {
-                                if (params.get(pi).name().equals(
-                                        stripSuffix(tv.name()))) {
-                                    matchedParamIdx = pi;
-                                    break;
-                                }
-                            }
-                            if (matchedParamIdx < 0) continue;
-                            AllocKind hintKind =
-                                    argHints.get(matchedParamIdx);
-                            if (hintKind == null) continue;
-                            if (hintKind == AllocKind.UNKNOWN
-                                    || hintKind == AllocKind.MALLOC) {
-                                continue;
-                            }
-                            AllocKind bodyKind = calleeMap.get(
-                                    tv.name());
-                            if (bodyKind != null
-                                    && bodyKind != AllocKind.UNKNOWN) {
-                                // The body's check already
-                                // handled this. Don't double-emit.
-                                continue;
-                            }
-                            String msg = null;
-                            if (hintKind == AllocKind.STACK
-                                    || hintKind == AllocKind.STATIC) {
-                                msg = "free() called on " + hintKind
-                                        + " memory: " + tv.name();
-                            } else {
-                                // Some other non-heap kind
-                                // (shouldn't happen with
-                                // current AllocKind set).
-                                continue;
-                            }
-                            reporter.report(new Finding(
-                                    Finding.Kind.SUSPICIOUS_PATH,
-                                    defaultSeverity(),
-                                    msg, calleeFn, ins, null, null));
+        // R291: cross-function alloc-kind resolution. A callee that
+        // releases a pointer it received from a caller cannot know on
+        // its own which allocator owns that pointer - the parameter
+        // defaults to UNKNOWN. The call sites collected in
+        // initFunction say who handed over what, so the parameter
+        // kinds are resolved here and the mismatches the callee's own
+        // body could not see are reported at the release site.
+        Map<TacFunction, Map<String, AllocKind>> paramKinds =
+                resolveParamKinds();
+        reportCrossFunctionMismatches(reporter, paramKinds);
+    }
+
+    /**
+     * R291: the allocation kind of every parameter that a caller hands
+     * a known pointer to.
+     *
+     * <p>The resolution runs to a fixed point: a pointer that travels
+     * through several functions before it is released only reaches the
+     * last function after the intermediate ones have been resolved, so
+     * one round over the call sites is not enough.</p>
+     */
+    private Map<TacFunction, Map<String, AllocKind>> resolveParamKinds() {
+        Map<TacFunction, Map<String, AllocKind>> paramKinds =
+                new LinkedHashMap<>();
+        Map<String, List<TacFunction>> byName = indexByName();
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                Map<String, AllocKind> local = allocKindByFunction.get(caller);
+                if (local == null) continue;
+                Map<String, AllocKind> callerParams = paramKinds.get(caller);
+                for (CallArgRef ref : entry.getValue()) {
+                    AllocKind kind = local.get(ref.argVarName());
+                    if ((kind == null || kind == AllocKind.UNKNOWN)
+                            && callerParams != null) {
+                        kind = callerParams.get(ref.argVarName());
+                    }
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    for (TacFunction callee : byName.getOrDefault(
+                            ref.calleeName(), List.of())) {
+                        List<TacOperand.TacVar> params = callee.parameters();
+                        if (ref.argIndex() >= params.size()) continue;
+                        String paramName = params.get(ref.argIndex()).name();
+                        Map<String, AllocKind> kinds = paramKinds
+                                .computeIfAbsent(callee,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = kinds.get(paramName);
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            kinds.put(paramName, kind);
+                            changed = true;
                         }
                     }
                 }
             }
-            pendingCalleeParamKinds.clear();
         }
+        return paramKinds;
+    }
+
+    /**
+     * R291: report the mismatches a callee could not see on its own.
+     *
+     * <p>The finding lands on the callee, at the release site: that is
+     * where the mismatch is, and the callee is the function the
+     * caller hands the pointer to.</p>
+     */
+    private void reportCrossFunctionMismatches(FindingReporter reporter,
+            Map<TacFunction, Map<String, AllocKind>> paramKinds) {
+        for (var entry : paramKinds.entrySet()) {
+            TacFunction calleeFn = entry.getKey();
+            Map<String, AllocKind> resolved = entry.getValue();
+            if (resolved.isEmpty()) continue;
+            Map<String, AllocKind> local = allocKindByFunction.get(calleeFn);
+            if (local == null) continue;
+            Map<String, AllocKind> effective =
+                    effectiveKinds(calleeFn, local, resolved);
+            for (TacBasicBlock block : calleeFn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    DeallocForm form = DeallocForm.of(ins);
+                    if (form == null) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    AllocKind localKind = local.get(tv.name());
+                    if (localKind != null
+                            && localKind != AllocKind.UNKNOWN) {
+                        // The body's own check already handled it.
+                        continue;
+                    }
+                    AllocKind kind = effective.get(tv.name());
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    String msg = mismatchMessage(kind, form, tv.name());
+                    if (msg == null) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            msg, calleeFn, ins, null, null));
+                }
+            }
+        }
+    }
+
+    /**
+     * R291: the allocation kind of every variable of a function, with
+     * the resolved parameter kinds folded in and the copies of a
+     * parameter re-propagated.
+     *
+     * <p>A local copy of a parameter (`char *p = data; delete p;`)
+     * inherits the parameter's kind, so the release of the copy is
+     * seen as well.</p>
+     */
+    private static Map<String, AllocKind> effectiveKinds(TacFunction fn,
+            Map<String, AllocKind> local,
+            Map<String, AllocKind> paramKinds) {
+        Map<String, AllocKind> out = new LinkedHashMap<>(local);
+        for (var e : paramKinds.entrySet()) out.put(e.getKey(), e.getValue());
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand.TacVar dst = null;
+                    TacOperand src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        dst = a.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        src = a.source();
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        dst = c.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        src = c.source();
+                    }
+                    if (dst == null
+                            || !(src instanceof TacOperand.TacVar sv)) {
+                        continue;
+                    }
+                    AllocKind kind = out.get(sv.name());
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    AllocKind current = out.get(dst.name());
+                    if (current == null || current == AllocKind.UNKNOWN) {
+                        out.put(dst.name(), kind);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R291: the mismatch message for an (allocation, release) pair, or
+     * {@code null} when the pair is the correct one.
+     *
+     * <p>A C heap pointer ({@code malloc} / {@code calloc} /
+     * {@code realloc}) is released with {@code free()}; a C++
+     * {@code new T} with {@code delete}; a C++ {@code new T[]} with
+     * {@code delete[]}. Every other combination is a CWE-762
+     * mismatch.</p>
+     */
+    static String mismatchMessage(AllocKind kind, DeallocForm form,
+            String varName) {
+        switch (kind) {
+            case STACK:
+            case STATIC:
+                return "free() called on " + kind + " memory: " + varName;
+            case MALLOC:
+                if (form == DeallocForm.FREE) return null;
+                return "delete/delete[] called on non-heap (malloc/calloc) pointer: "
+                        + varName;
+            case NEW:
+                switch (form) {
+                    case DELETE:
+                        return null;
+                    case DELETE_ARRAY:
+                        return "delete[] called on non-array new allocation: "
+                                + varName;
+                    case FREE:
+                        return "free() called on C++ new/new[] allocation: "
+                                + varName;
+                    case OPERATOR_DELETE:
+                        return null;
+                    case OPERATOR_DELETE_ARRAY:
+                        return "delete[] called on non-array allocation: "
+                                + varName;
+                    default:
+                        return null;
+                }
+            case NEW_ARRAY:
+                switch (form) {
+                    case DELETE_ARRAY:
+                        return null;
+                    case DELETE:
+                        return "delete (no []) called on new[] allocation: "
+                                + varName;
+                    case FREE:
+                        return "free() called on C++ new/new[] allocation: "
+                                + varName;
+                    case OPERATOR_DELETE:
+                        return "delete (no []) called on new[] allocation: "
+                                + varName;
+                    case OPERATOR_DELETE_ARRAY:
+                        return null;
+                    default:
+                        return null;
+                }
+            default:
+                // UNKNOWN: the caller's allocation is not known, so
+                // nothing can be confirmed.
+                return null;
+        }
+    }
+
+    /**
+     * R291: an array allocation spells its type with a bracket:
+     * {@code char[50]} for a constant bound, {@code char[]} for a bound
+     * the translator could not fold.
+     */
+    static boolean isArrayAllocType(String typeName) {
+        return typeName != null && typeName.indexOf('[') >= 0;
     }
 
     /**
@@ -558,22 +686,27 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * but operates on the store directly so we don't need the
      * CalleeResolver hook. Returns an empty list if no match.
      */
-    private java.util.List<TacFunction> findFunctionsByName(
-            String calleeName) {
-        java.util.List<TacFunction> out = new java.util.ArrayList<>();
-        if (calleeName == null) return out;
+    /**
+     * R291: the analyzed functions by their SSA-stripped name.
+     *
+     * <p>The index is built once per resolution: scanning every
+     * analyzed function for every call site would make the
+     * resolution quadratic in the size of the program, and a
+     * codebase scan runs the checker over thousands of functions.</p>
+     */
+    private Map<String, List<TacFunction>> indexByName() {
+        Map<String, List<TacFunction>> index = new LinkedHashMap<>();
         for (TacFunction candidate : allocKindByFunction.keySet()) {
             if (candidate == null) continue;
             String n = candidate.name();
             if (n == null) continue;
-            // Strip SSA-version suffix for comparison.
+            // Strip the SSA-version suffix for comparison.
             String stripped = stripSuffix(n);
-            if (stripped != null
-                    && stripped.equals(calleeName)) {
-                out.add(candidate);
-            }
+            if (stripped == null) continue;
+            index.computeIfAbsent(stripped, k -> new ArrayList<>())
+                    .add(candidate);
         }
-        return out;
+        return index;
     }
 
     /** R84: detect the CWE-761 pattern of a pointer-arithmetic
