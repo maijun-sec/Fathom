@@ -34,9 +34,11 @@ import org.eclipse.cdt.core.dom.ast.IASTFunctionDefinition;
 import org.eclipse.cdt.core.dom.ast.IASTFunctionDeclarator;
 import org.eclipse.cdt.core.dom.ast.IASTInitializer;
 import org.eclipse.cdt.core.dom.ast.IASTName;
+import org.eclipse.cdt.core.dom.ast.IASTNamedTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.IASTParameterDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTSimpleDeclaration;
 import org.eclipse.cdt.core.dom.ast.IASTStandardFunctionDeclarator;
+import org.eclipse.cdt.core.dom.ast.IBinding;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTAliasDeclaration;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTCompositeTypeSpecifier;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTExplicitTemplateInstantiation;
@@ -611,6 +613,13 @@ public final class DeclarationTranslator {
             }
 
             if (name.equals("?")) {
+                // R286: the C++ grammar reads a call with an argument as
+                // a declaration when the callee is not a known type (the
+                // "most vexing parse"). Recover the call before giving
+                // the statement up - see translateMisparsedCall.
+                if (translateMisparsedCall(sd, dtor, spec, declSpecName)) {
+                    continue;
+                }
                 ctx.emitComment("anonymous declarator: " + dtor.getRawSignature());
                 continue;
             }
@@ -1169,6 +1178,136 @@ public final class DeclarationTranslator {
         // Init RHS: currently only support simple identifier (function name)
         if (!initRhs.matches("[A-Za-z_][A-Za-z0-9_]*")) return null;
         return new FuncPtrInfo(varName, initRhs);
+    }
+
+    /**
+     * R286 (2026-12-13): a call the C++ grammar read as a declaration.
+     *
+     * <p>In C++ a statement like {@code printf(data);} is ambiguous: if
+     * {@code printf} names a type, it declares an unnamed variable of that
+     * type; if it names a function, it calls it. The standard resolves the
+     * ambiguity in favour of the declaration - "the most vexing parse" -
+     * and so does the parser, but only when it cannot see that the name is
+     * a type. When the name resolves to nothing at all, the parser hands
+     * us a declaration whose "type" is the callee's name and whose
+     * declarator is the argument list, and the call is gone.</p>
+     *
+     * <p>The Juliet corpus runs into this on every C++ test case whose
+     * sink takes a single argument: the destructor of the CWE-134 "83"
+     * flow variant had no call in it at all, so the sink could not be
+     * seen. A scan of the corpus finds 520 files with a single-argument
+     * {@code printf(data)} call, 140 of them C++.</p>
+     *
+     * <p>This recovers the call. The guards keep it away from the
+     * declarations that are real:</p>
+     * <ul>
+     *   <li>the declaration's type must be a plain identifier - an
+     *       elaborated type ({@code struct S}, {@code class C}) is a real
+     *       declaration;</li>
+     *   <li>the name must not name a type - a declaration of that
+     *       type is real; the binding resolution decides this, because
+     *       the declared-type table cannot: a function is recorded
+     *       there with its return type;</li>
+     *   <li>the declarator must be a parenthesised list with at least one
+     *       argument - {@code f();} declares a function in C++, so it is
+     *       not a call;</li>
+     *   <li>every argument must be a plain identifier - an argument the
+     *       parser could not hand back as a name is left alone.</li>
+     * </ul>
+     *
+     * @return whether the statement was translated as a call
+     */
+    private boolean translateMisparsedCall(
+            IASTSimpleDeclaration sd,
+            IASTDeclarator dtor,
+            IASTDeclSpecifier spec,
+            String declSpecName) {
+        if (ctx.currentFunction() == null) return false;
+        if (!(spec instanceof IASTNamedTypeSpecifier nts)) return false;
+        IASTName specName = nts.getName();
+        if (specName == null) return false;
+        String callee = specName.toString();
+        if (callee == null || callee.isEmpty()) return false;
+        if (callee.indexOf(':') >= 0) return false;
+        // The name must not name a type: a declaration names a type, a
+        // call names a function.
+        if (namesAType(specName)) return false;
+        String raw = dtor.getRawSignature() == null
+                ? "" : dtor.getRawSignature().trim();
+        if (!raw.startsWith("(") || !raw.endsWith(")")) return false;
+        String inner = raw.substring(1, raw.length() - 1).trim();
+        // `f();` declares a function in C++ - not a call.
+        if (inner.isEmpty()) return false;
+        List<TacOperand> args = new ArrayList<>();
+        for (String part : inner.split(",")) {
+            String id = part.trim();
+            if (!id.matches("[A-Za-z_][A-Za-z0-9_]*")) return false;
+            args.add(variableOperand(id));
+        }
+        // The result of the recovered call: the parser has no expression
+        // type for a call it read as a declaration, and the statement
+        // discards the value anyway.
+        TacOperand fn = ctx.currentVersion(callee, TacType.UNKNOWN);
+        TacOperand.TacVar dst = ctx.freshVersion("call", TacType.UNKNOWN);
+        ctx.emit(new TacInstruction.Call(dst, fn, args));
+        ctx.emitComment("recovered call: " + callee + raw
+                + " (the C++ grammar read it as a declaration)");
+        return true;
+    }
+
+    /**
+     * R286: does the name in type-specifier position name a type?
+     *
+     * <p>The binding resolution answers this the way the C++ grammar
+     * does: a name in type-specifier position is looked up among the
+     * types, so a name that resolves to a typedef, a class, an enum or
+     * a template parameter names a type and the declaration is real. A
+     * name that does not resolve at all - the resolver reports it as a
+     * scope problem - cannot be a type, so the statement was a call
+     * the parser mis-read.</p>
+     *
+     * <p>The declared-type table cannot answer this: a function
+     * declaration is recorded there with its RETURN type, so
+     * {@code printf} - declared as {@code int printf(const char *,
+     * ...);} - looks there like a variable of type {@code int} and the
+     * recovery would be skipped for exactly the calls it is meant to
+     * recover.</p>
+     */
+    private static boolean namesAType(IASTName name) {
+        IBinding binding;
+        try {
+            binding = name.resolveBinding();
+        } catch (RuntimeException e) {
+            // The resolver can fail on a name it never looked up;
+            // treat it the way the grammar does - an unresolved name
+            // is not a type.
+            return false;
+        }
+        if (binding == null) return false;
+        // A problem binding is what the resolver returns for a name it
+        // could not find. IProblemBinding is also an IType, so this
+        // check has to come before the "is a type" answer below.
+        if (binding instanceof org.eclipse.cdt.core.dom.ast.IProblemBinding) return false;
+        // A function or a variable in type-specifier position is not a
+        // type either.
+        if (binding instanceof org.eclipse.cdt.core.dom.ast.IFunction) return false;
+        if (binding instanceof org.eclipse.cdt.core.dom.ast.IVariable) return false;
+        return true;
+    }
+
+    /**
+     * R286: the operand for a name the recovered call passes as an
+     * argument. The type follows the same order the expression
+     * translator uses: the declared type first, then the member table
+     * (a field of the enclosing class), then unknown.
+     */
+    private TacOperand variableOperand(String name) {
+        TacType type = ctx.declaredType(name);
+        if (type == null) {
+            type = ctx.memberType(ctx.currentEnclosingClass(), name);
+        }
+        if (type == null) type = TacType.UNKNOWN;
+        return ctx.currentVersion(name, type);
     }
 
     // ====================================================================

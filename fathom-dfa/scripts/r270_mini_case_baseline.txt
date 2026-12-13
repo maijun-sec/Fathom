@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=419
-as-expected=381
+cases=424
+as-expected=386
 known-gaps=31
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -65,6 +65,11 @@ case=c134-r285-struct-value-report AS_EXPECTED 1
 case=c134-r285-struct-value-second-member-report AS_EXPECTED 1
 case=c134-r285-struct-value-xtu-report AS_EXPECTED 1
 case=c134-r285-union-value-report AS_EXPECTED 1
+case=c134-r286-ctor-dtor-clean-field-quiet AS_EXPECTED 0
+case=c134-r286-ctor-dtor-good-sink-quiet AS_EXPECTED 0
+case=c134-r286-ctor-dtor-helper-report AS_EXPECTED 1
+case=c134-r286-ctor-dtor-no-source-quiet AS_EXPECTED 0
+case=c134-r286-ctor-dtor-sink-report AS_EXPECTED 1
 case=c134-report AS_EXPECTED 1
 case=c134-taint-printf-report AS_EXPECTED 1
 case=c134-xtu-report AS_EXPECTED 1

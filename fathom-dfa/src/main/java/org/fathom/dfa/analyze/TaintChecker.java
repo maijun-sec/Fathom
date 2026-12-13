@@ -7183,6 +7183,19 @@ public class TaintChecker extends TaintedChecker {
             int argIdx,
             String sourceFamilyKey) {
         if (fn == null || callSite == null) return true;
+        // R286: the caller's argument may carry the taint through the
+        // class field its constructor wrote, not through a source in the
+        // caller itself. The reverse walker below only looks inside the
+        // caller, so for a destructor - whose source sits in the
+        // constructor - it finds nothing and the deferred candidate was
+        // dropped, which cut the cross-function chain exactly where the
+        // R450 class-field link starts. The class-field pre-scan already
+        // knows the field is written by a tainted writer, so the caller
+        // does have a reachable taint source; it just is not in the
+        // caller's own body.
+        if (classFieldArgumentCarriesSourceTaint(fn, callSite, argIdx)) {
+            return true;
+        }
         Set<String> sourcePatterns =
                 SinkFamilyRegistry.defaults().family(sourceFamilyKey);
         if (sourcePatterns == null) sourcePatterns = Set.of();
@@ -7198,6 +7211,32 @@ public class TaintChecker extends TaintedChecker {
             // continues to drive the cross-function emission.
             return true;
         }
+    }
+
+    /**
+     * R286: does the argument at this call site carry the taint through a
+     * class field that the R450 pre-scan found written by a tainted
+     * writer?
+     *
+     * <p>The R450 pre-scan collects the class-field keys of every function
+     * that has a taint source call and a class-field key - the constructor
+     * that reads the source into the field. The same key is stamped on the
+     * field read in the destructor, so the destructor knows the field
+     * carries the taint even though the source lives in another
+     * function.</p>
+     */
+    private static boolean classFieldArgumentCarriesSourceTaint(
+            TacFunction fn,
+            TacInstruction.Call callSite,
+            int argIdx) {
+        if (classFieldsTaintedBySource.isEmpty()) return false;
+        if (fn == null || callSite == null) return false;
+        if (argIdx < 0 || argIdx >= callSite.arguments().size()) return false;
+        TacOperand arg = callSite.arguments().get(argIdx);
+        if (!(arg instanceof TacOperand.TacVar tv)) return false;
+        String classFieldKey = fn.classFieldKey(tv);
+        return classFieldKey != null
+                && classFieldsTaintedBySource.contains(classFieldKey);
     }
 
     /**
