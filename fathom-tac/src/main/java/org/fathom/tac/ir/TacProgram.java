@@ -111,8 +111,15 @@ public final class TacProgram implements Serializable {
      * and all of its members share one storage slot, so the index of an
      * {@code InsertValue} / {@code ExtractValue} on a union member changed
      * meaning.  The version follows.</p>
+     *
+     * <p>R288: the class-field key of a C++ member function is now stamped
+     * on the variables that read the field through EVERY operand-carrying
+     * instruction kind, not only through an assignment or a call argument.
+     * The Juliet class flow variants read the field inside a cast, so the
+     * destructor carried no key at all before - and the lowered IR for the
+     * same source is different now.  The version follows.</p>
      */
-    public static final String IR_VERSION = "r284";
+    public static final String IR_VERSION = "r288";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

@@ -1625,6 +1625,54 @@ public class TaintChecker extends TaintedChecker {
         // before invoking when fully implemented.
         currentContext = ContextKey.EMPTY;
         Set<String> tainted = new LinkedHashSet<>();
+        // R288: seed the class-field taint BEFORE the intra-function
+        // propagation runs.
+        //
+        // <p>The R450 pre-scan knows which class fields a source
+        // call taints (the constructor writes the socket data into
+        // the field).  The reading member function - the
+        // destructor in the Juliet class flow variants - has to
+        // see that taint on the field itself.</p>
+        //
+        // <p>Until R288 the injection happened at the very END of
+        // this method, after the propagation fixpoint had run. That
+        // was enough when the sink argument IS the field
+        // ({@code fopen(data, "wb+")} - the sink argument is the
+        // class field variable), but not when the sink argument is
+        // a value DERIVED from the field
+        // ({@code inputFile.open((char *)data)} lowers to</p>
+        //
+        // <pre>
+        //   cast_0 = (char*) data_0
+        //   call_0 = "open"(cast_0) [this=inputFile_0]
+        // </pre>
+        //
+        // <p>There the injection landed on {@code data_0} after
+        // the propagation had already finished, so the derived
+        // temporary {@code cast_0} never became tainted and the
+        // sink did not fire.  Seeding before the propagation lets
+        // the existing forward rules (the R88A-1 Cast rule) carry
+        // the field taint to the sink argument.</p>
+        //
+        // <p>The constructor is excluded: its own field is
+        // tainted by the source call that writes into it, and
+        // seeding it early would let the reverse rules mark the
+        // constructor's parameter tainted as well - which would
+        // make the CALLER's argument look tainted (a false
+        // positive).</p>
+        if (!classFieldsTaintedBySource.isEmpty()
+                && fn.ctorFirstAssignField() == null
+                && !fn.classFieldKeys().isEmpty()) {
+            for (java.util.Map.Entry<String, String> entry
+                    : fn.classFieldKeys().entrySet()) {
+                String classFieldKey = entry.getValue();
+                if (classFieldKey != null
+                        && classFieldsTaintedBySource.contains(
+                                classFieldKey)) {
+                    tainted.add(entry.getKey());
+                }
+            }
+        }
         // R89-6: parallel map for taint domains. Populated as
         // sources taint variables; propagators merge the
         // source-side domain into the destination. The

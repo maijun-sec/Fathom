@@ -72,6 +72,7 @@ public final class MiniCases {
         out.addAll(R284UnionMiniCases.all());
         out.addAll(R285StructValueMiniCases.all());
         out.addAll(R286CtorDtorMiniCases.all());
+        out.addAll(R288ClassFieldDerivedSinkCases.all());
         return out;
     }
 

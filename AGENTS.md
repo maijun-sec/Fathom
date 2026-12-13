@@ -84,6 +84,34 @@ corpus, not with ad-hoc probes.
   820 `w32` files of CWE-134 are reported - that family's sink is the standard
   `vsnprintf`. Report the `w32` count as its own column; do not deduct it.
   `fathom-dfa/scripts/juliet_flow_gaps.py` prints the table on this shape.
+- A change to the **runner** changes the parse, so it can move families that do
+  not use the checker you touched. R288 wired a runner change into the parser
+  and it fixed nothing on its target cells while costing 100 TP across three
+  other families - two of which do not run the taint checker at all. **Measure a
+  runner change on its own**; do not bundle it with an engine change, and do
+  not ship it on the strength of a targeted probe alone.
+
+## Locating a gap
+
+- A whole Juliet sub-family silent at once is usually a **sink-family gap**, not
+  an analysis gap. The checker's sink family decides what counts as a sink
+  (`TaintChecker.checkFunction` skips a call whose name the family does not
+  name), so a name that is missing from the family makes the call invisible -
+  no taint, no finding, no matter what the analysis does. Check
+  `fathom-dfa/src/main/resources/sink-families.properties` **first** when a
+  sub-family is silent across every flow. It has happened twice: the
+  wide-char spawn family (`fathom-dfa/docs/JULIET-OPT-2026-07-14.md`) and the
+  Windows file-creation family (R288, `docs/R288-CLASS-FIELD-DERIVED-SINK-2026-12-14.md`).
+- The family that applies is the **runner's** registry, not the rule file. The
+  Juliet path-traversal drivers run the base `TaintChecker`
+  (`DefaultCheckerRegistry.taintOnly()`), whose sink family is `taint.sinks` -
+  not `file-path.sinks`, and not the rule-scoped families in
+  `fathom-rules/src/main/resources/default-rules.properties`.
+- The two properties files carry **two copies** of the same families. A change
+  to a sink list has to land in both, or the engine and the rule set disagree.
+- A finding on a **good**-named function turns its whole bucket into a false
+  positive, so a sub-family that starts reporting is only a gain if the new
+  findings land on the bad-named functions. Check that before quoting a TP.
 
 ## Hard constraints
 

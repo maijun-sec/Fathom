@@ -1758,6 +1758,54 @@ public final class DeclarationTranslator {
                 r450TagFieldVar(idx, fieldPrefix, classFieldKey, fn);
             }
         }
+        // R288: same operand-carrying kinds as the plain-name
+        // tagger - see r450TagMatchingFieldVarInOperands.
+        else if (ins instanceof org.fathom.tac.ir.TacInstruction.Cast cst) {
+            r450TagFieldVar(cst.source(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.BinaryOp bo) {
+            r450TagFieldVar(bo.left(), fieldPrefix, classFieldKey, fn);
+            r450TagFieldVar(bo.right(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.UnaryOp uo) {
+            r450TagFieldVar(uo.operand(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Load ld) {
+            r450TagFieldVar(ld.address(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Store st) {
+            r450TagFieldVar(st.address(), fieldPrefix, classFieldKey, fn);
+            r450TagFieldVar(st.value(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.MemberLoad ml) {
+            r450TagFieldVar(ml.base(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.MemberStore ms) {
+            r450TagFieldVar(ms.base(), fieldPrefix, classFieldKey, fn);
+            r450TagFieldVar(ms.value(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.ExtractValue ev) {
+            r450TagFieldVar(ev.aggregate(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.InsertValue iv) {
+            r450TagFieldVar(iv.aggregate(), fieldPrefix, classFieldKey, fn);
+            r450TagFieldVar(iv.value(), fieldPrefix, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Phi ph) {
+            for (org.fathom.tac.ir.TacInstruction.Phi.Incoming inc : ph.incoming()) {
+                r450TagFieldVar(inc.source(), fieldPrefix, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.LoopPhi lp) {
+            for (org.fathom.tac.ir.TacInstruction.Phi.Incoming inc : lp.incoming()) {
+                r450TagFieldVar(inc.source(), fieldPrefix, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Invoke iv2) {
+            for (org.fathom.tac.ir.TacOperand arg : iv2.arguments()) {
+                r450TagFieldVar(arg, fieldPrefix, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.VariadicCall vc) {
+            for (org.fathom.tac.ir.TacOperand arg : vc.fixedArgs()) {
+                r450TagFieldVar(arg, fieldPrefix, classFieldKey, fn);
+            }
+            for (org.fathom.tac.ir.TacOperand arg : vc.varArgs()) {
+                r450TagFieldVar(arg, fieldPrefix, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Alloc al2) {
+            for (org.fathom.tac.ir.TacOperand arg : al2.ctorArgs()) {
+                r450TagFieldVar(arg, fieldPrefix, classFieldKey, fn);
+            }
+        }
     }
 
     private static void r450TagFieldVar(
@@ -1781,11 +1829,13 @@ public final class DeclarationTranslator {
      * Call (function + args), Return (value),
      * ArrayLoad/Store (base + index), etc. via a
      * best-effort switch on the common operand
-     * positions. A complete sweep would need a
-     * visitor over every TacInstruction subclass;
-     * the dtor's CWE-78 _84 shape only has
-     * Call/Return/Assign so the best-effort is
-     * sufficient.
+     * positions. R288 widened the sweep to the other
+     * operand-carrying kinds (Cast, BinaryOp, UnaryOp,
+     * Load, Store, MemberLoad, MemberStore,
+     * ExtractValue, InsertValue, Phi, LoopPhi, Invoke,
+     * VariadicCall, Alloc) - the Juliet class flow
+     * variants reach the field through a Cast, and the
+     * narrow sweep never saw it.
      */
     private static void r450TagMatchingFieldVarInOperands(
             org.fathom.tac.ir.TacInstruction ins,
@@ -1812,6 +1862,83 @@ public final class DeclarationTranslator {
             r450TagMatchingFieldVar(gep.base(), fieldName, classFieldKey, fn);
             for (org.fathom.tac.ir.TacOperand idx : gep.indices()) {
                 r450TagMatchingFieldVar(idx, fieldName, classFieldKey, fn);
+            }
+        }
+        // R288: the operand-carrying instruction kinds the
+        // original best-effort sweep did not reach.
+        //
+        // <p>The sweep above existed for the CWE-78 _84 shape,
+        // whose destructor body is a plain Call. The Juliet
+        // class flow variants (83 / 84) put the sink in a
+        // destructor too, but the sink argument there is
+        // often a <em>derived</em> value rather than the field
+        // itself - e.g. the CWE-36 stream variant sinks
+        // {@code inputFile.open((char *)data)}, which the TAC
+        // builder lowers to</p>
+        //
+        // <pre>
+        //   cast_0 = (char*) data_0
+        //   call_0 = "open"(cast_0) [this=inputFile_0]
+        // </pre>
+        //
+        // <p>The field read ({@code data_0}) appears in a
+        // Cast instruction, and the sink argument is the
+        // derived temporary ({@code cast_0}) - so neither the
+        // Call-argument sweep nor the Assign sweep ever sees
+        // the field. The destructor therefore got NO
+        // class-field key at all, the R450 taint pre-scan had
+        // nothing to inject into the destructor, and the taint
+        // stopped at the constructor's field.</p>
+        //
+        // <p>Reaching the Cast's source puts the key on the
+        // field read itself. The forward taint propagation
+        // already handles Cast (the R88A-1 rule), so the
+        // derived temporary becomes tainted from the field and
+        // the sink fires.</p>
+        else if (ins instanceof org.fathom.tac.ir.TacInstruction.Cast cst) {
+            r450TagMatchingFieldVar(cst.source(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.BinaryOp bo) {
+            r450TagMatchingFieldVar(bo.left(), fieldName, classFieldKey, fn);
+            r450TagMatchingFieldVar(bo.right(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.UnaryOp uo) {
+            r450TagMatchingFieldVar(uo.operand(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Load ld) {
+            r450TagMatchingFieldVar(ld.address(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Store st) {
+            r450TagMatchingFieldVar(st.address(), fieldName, classFieldKey, fn);
+            r450TagMatchingFieldVar(st.value(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.MemberLoad ml) {
+            r450TagMatchingFieldVar(ml.base(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.MemberStore ms) {
+            r450TagMatchingFieldVar(ms.base(), fieldName, classFieldKey, fn);
+            r450TagMatchingFieldVar(ms.value(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.ExtractValue ev) {
+            r450TagMatchingFieldVar(ev.aggregate(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.InsertValue iv) {
+            r450TagMatchingFieldVar(iv.aggregate(), fieldName, classFieldKey, fn);
+            r450TagMatchingFieldVar(iv.value(), fieldName, classFieldKey, fn);
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Phi ph) {
+            for (org.fathom.tac.ir.TacInstruction.Phi.Incoming inc : ph.incoming()) {
+                r450TagMatchingFieldVar(inc.source(), fieldName, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.LoopPhi lp) {
+            for (org.fathom.tac.ir.TacInstruction.Phi.Incoming inc : lp.incoming()) {
+                r450TagMatchingFieldVar(inc.source(), fieldName, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Invoke iv2) {
+            for (org.fathom.tac.ir.TacOperand arg : iv2.arguments()) {
+                r450TagMatchingFieldVar(arg, fieldName, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.VariadicCall vc) {
+            for (org.fathom.tac.ir.TacOperand arg : vc.fixedArgs()) {
+                r450TagMatchingFieldVar(arg, fieldName, classFieldKey, fn);
+            }
+            for (org.fathom.tac.ir.TacOperand arg : vc.varArgs()) {
+                r450TagMatchingFieldVar(arg, fieldName, classFieldKey, fn);
+            }
+        } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Alloc al2) {
+            for (org.fathom.tac.ir.TacOperand arg : al2.ctorArgs()) {
+                r450TagMatchingFieldVar(arg, fieldName, classFieldKey, fn);
             }
         }
     }
