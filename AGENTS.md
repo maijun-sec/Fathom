@@ -108,6 +108,12 @@ corpus, not with ad-hoc probes.
   that family. Name the families that can move, run those on both sides, and
   say which ones you left out on purpose - but never merge two sides with
   different family sets into one total.
+- **Run the mini-case suite on both sides before the corpus.** It is the
+  cheapest signal for an analysis-side change, and the only one that catches a
+  relaxation that turns a pinned silence into a finding. R290's first gate
+  relaxation ("the sink argument carries taint at all") was green on a targeted
+  probe and turned **41** element cases of the suite red; the corpus run would
+  have read that as a gain.
 
 ## Locating a gap
 
@@ -130,6 +136,31 @@ corpus, not with ad-hoc probes.
 - A finding on a **good**-named function turns its whole bucket into a false
   positive, so a sub-family that starts reporting is only a gain if the new
   findings land on the bad-named functions. Check that before quoting a TP.
+- A silent sub-family can also be a **gate gap**.
+  `TaintChecker.functionHasReachableSinkSource` skips the whole function when
+  it cannot connect a source to a sink argument, so the taint can be known and
+  the finding still never happens - the reverse walker has no def-use chain, so
+  a value that sits in an **array element** is invisible to it. R290's CWE-78
+  `w32` family was exactly that shape (the tainted command line is an `argv`
+  element). When the gate is the gap, **relax it only as far as the gap's own
+  shape**: "the argument carries taint at all" is too wide - it lets the
+  whole-array over-approximation through and the pinned "the element holds a
+  literal" / "the dirty element is a different one" cases go red. The narrow
+  rule (`ParamPath.hasIndexStep`) kept the fix with both sides green.
+- **A tainted parameter is not evidence.** The engine auto-taints every
+  parameter whose value constant propagation cannot pin down (the R91 rule):
+  "the caller may have handed over something dirty". Two Juliet sink helpers
+  with the *same body* and different callers - `badSink` and `goodG2BSink` -
+  therefore carry the same tainted parameter, and a gate that accepts "the
+  argument is dirty" lets the coarse exec-family fallback fire on both, which
+  is how R290's first corpus run produced 900 false positives for 570 true
+  positives. Ask for the taint the function established **itself**
+  (`TaintChecker.hasOwnTaint`: a tainted name that is not a parameter), and
+  for an element's taint, ask whether the value the element holds **derives
+  from a parameter** (`TaintChecker.derivesFromParameter`: the chain through
+  assignment, cast, load, element pointer, member read and aggregate read).
+  A value that came out of a parameter is the caller's business, and the
+  caller is where the difference between the good and the bad variant lives.
 
 ## Hard constraints
 

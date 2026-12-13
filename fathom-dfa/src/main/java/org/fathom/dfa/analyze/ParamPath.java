@@ -176,6 +176,25 @@ public record ParamPath(List<String> steps) {
     }
 
     /**
+     * R290: does this path name an element of an array?
+     *
+     * <p>The element is the one place a path can be that the reverse
+     * walker cannot reach: the walker has no def-use chain, so a value
+     * that sits in an array element is invisible to it even though the
+     * forward analysis knows which element carries the taint.  The
+     * other shapes - the parameter's own value, a dereference, a member
+     * of an aggregate - are all reachable the other way, so a caller
+     * that asks about this one asks about the gap the walker has, not
+     * about the taint in general.</p>
+     */
+    public boolean hasIndexStep() {
+        for (String step : steps) {
+            if (step.startsWith(INDEX_PREFIX)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Does a taint at this path reach the value at {@code other}?
      *
      * <p>A tainted pointer carries the taint of the buffer it points at,

@@ -2591,6 +2591,83 @@ public class TaintChecker extends TaintedChecker {
                                 changed = true;
                             }
                         }
+                    } else if (ins instanceof TacInstruction.ArrayStore as) {
+                        // R290: a plain array store names its element by
+                        // base + index, not by a GEP, so the Store branch
+                        // above never sees it and the element taint table
+                        // stayed empty for every array written this way.
+                        // The Juliet CWE-78 w32 families hand the tainted
+                        // data to execv / spawnv inside an argv array
+                        // (`args[2] = data`), so without this the taint
+                        // was invisible to everything that reads the
+                        // element table - including the gate that
+                        // decides whether a sink is reachable at all,
+                        // which is what dropped the whole w32 family.
+                        if (as.base() instanceof TacOperand.TacVar abv) {
+                            String root = objectRoot(abv, elementProducerByName);
+                            if (root != null) {
+                                ElementPath p = new ElementPath(root,
+                                        java.util.List.of(as.index().toString()));
+                                FieldTaint valueFields =
+                                        as.value() instanceof TacOperand.TacVar avs
+                                                ? taintedFieldByAggregate.get(avs.toString())
+                                                : null;
+                                boolean valueWhole =
+                                        as.value() instanceof TacOperand.TacVar avs2
+                                        && tainted.contains(avs2.toString());
+                                boolean valueFieldsDirty = valueFields != null
+                                        && (valueFields.allTainted
+                                            || !valueFields.tainted.isEmpty());
+                                // R290: a value that comes from a formal
+                                // parameter is not a taint this function
+                                // established.  The parameter is
+                                // auto-tainted (R91) as a blanket "the
+                                // caller may have passed something dirty",
+                                // so a sink helper whose only taint is its
+                                // parameter looks exactly like the same
+                                // helper called with dirty data.  The
+                                // Juliet w32 `goodG2BSink` helper has the
+                                // body of `badSink` and differs only in
+                                // what its caller passes, so recording the
+                                // element here would make the two
+                                // indistinguishable and every good variant
+                                // a false positive.  The tainted value of
+                                // the real case is a local of the function
+                                // that assembles the argv array.
+                                boolean fromParameter =
+                                        as.value() instanceof TacOperand.TacVar avs3
+                                        && derivesFromParameter(avs3, fn,
+                                                elementProducerByName);
+                                if (!fromParameter
+                                        && (valueFieldsDirty || valueWhole)) {
+                                    ElementTaint entry =
+                                            elementTaintEntry(p, taintedElementByBase);
+                                    if (valueFieldsDirty) {
+                                        // The element holds an aggregate:
+                                        // the fields that carry the taint
+                                        // are the fields of the aggregate,
+                                        // and the element itself stays
+                                        // clean.
+                                        if (!entry.fields.sameAs(valueFields)
+                                                || entry.whole) {
+                                            entry.fields.tainted.clear();
+                                            entry.fields.tainted.addAll(
+                                                    valueFields.tainted);
+                                            entry.fields.clean.clear();
+                                            entry.fields.clean.addAll(
+                                                    valueFields.clean);
+                                            entry.fields.allTainted =
+                                                    valueFields.allTainted;
+                                            entry.whole = false;
+                                            changed = true;
+                                        }
+                                    } else if (!entry.whole) {
+                                        entry.whole = true;
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
                     } else if (ins instanceof TacInstruction.ExtractValue ev) {
                         TacOperand evTgt = ev.target();
                         // R276: a field read is field-precise when the
@@ -4253,6 +4330,81 @@ public class TaintChecker extends TaintedChecker {
         if (fn == null || root == null) return false;
         for (TacOperand.TacVar p : fn.parameters()) {
             if (root.equals(p.toString()) || root.equals(p.name())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R290: does the function carry a taint of its own?
+     *
+     * <p>A parameter is auto-tainted (R91): the engine assumes the
+     * caller may have handed over something dirty, because it cannot
+     * see every caller.  That is a useful over-approximation for the
+     * cross-function mechanisms, but it is not evidence: a sink helper
+     * whose only taint is its parameter has established nothing about
+     * the value that reaches the sink.</p>
+     *
+     * <p>The Juliet w32 {@code goodG2BSink} helper is the case that
+     * makes the difference: its body is the same as the {@code badSink}
+     * helper's, the two differ only in what their callers pass, and the
+     * blanket auto-taint cannot tell them apart.  The tainted value of
+     * the real case is a local of the function that assembles the argv
+     * array, so that is what this asks for.</p>
+     *
+     * @param fn      the function
+     * @param tainted the function's tainted names
+     * @return whether at least one of them is not a parameter
+     */
+    private static boolean hasOwnTaint(TacFunction fn, Set<String> tainted) {
+        if (fn == null || tainted == null || tainted.isEmpty()) return false;
+        for (String t : tainted) {
+            if (!namesParameter(fn, t)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R290: does the value come from a formal parameter of the function?
+     *
+     * <p>The walk follows the producer chain the same way the element
+     * path does: an assignment takes its source, a cast takes its
+     * source, and a load takes the address it read from - which is how
+     * {@code char *data = *dataPtr} reaches the parameter
+     * {@code dataPtr}.  A call result ends the walk: the value a call
+     * returns was established by the call, not by the parameter.</p>
+     *
+     * @param value     the value to trace
+     * @param fn        the function the value lives in
+     * @param producers the function's producer map
+     * @return whether the chain reaches one of the function's parameters
+     */
+    private static boolean derivesFromParameter(
+            TacOperand value,
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> producers) {
+        if (fn == null || producers == null) return false;
+        TacOperand cur = value;
+        for (int depth = 0; depth < 8; depth++) {
+            if (!(cur instanceof TacOperand.TacVar tv)) return false;
+            if (namesParameter(fn, tv.toString())) return true;
+            TacInstruction producer = producers.get(tv.toString());
+            if (producer instanceof TacInstruction.Assign a) {
+                cur = a.source();
+            } else if (producer instanceof TacInstruction.Cast c) {
+                cur = c.source();
+            } else if (producer instanceof TacInstruction.Load ld) {
+                cur = ld.address();
+            } else if (producer instanceof TacInstruction.GetElementPtr g) {
+                cur = g.base();
+            } else if (producer instanceof TacInstruction.MemberLoad ml) {
+                cur = ml.base();
+            } else if (producer instanceof TacInstruction.ArrayLoad al) {
+                cur = al.base();
+            } else if (producer instanceof TacInstruction.ExtractValue ev) {
+                cur = ev.aggregate();
+            } else {
+                return false;
+            }
         }
         return false;
     }
@@ -7490,6 +7642,54 @@ public class TaintChecker extends TaintedChecker {
                                             fn, av, sourcePatterns)) {
                                 return true;
                             }
+                        }
+                        // R290: the reverse walker has no def-use chain,
+                        // so it cannot connect a source to a value that
+                        // reaches the sink *inside* an argument.  The
+                        // Juliet CWE-78 w32 families hand the tainted
+                        // data to execv / spawnv inside an argv array
+                        // (`args[2] = data`) and pass the ARRAY to the
+                        // call, so the array itself is an alloca: the
+                        // walker finds nothing and the gate used to
+                        // drop the whole function, even though the
+                        // forward analysis knows exactly which element
+                        // carries the taint.  The R383 fallback above
+                        // covers the whole-variable case; this one
+                        // covers the element case.
+                        //
+                        // Two conditions keep this narrow.  Only the
+                        // paths that carry an index step count: the
+                        // other shapes the helper knows - the
+                        // parameter's own value, a dereference, a
+                        // member of an aggregate - are reachable the
+                        // other way, and taking them here let the
+                        // whole-array over-approximation through (41
+                        // element cases of the mini-case suite went
+                        // red on the first attempt).
+                        //
+                        // And the function has to carry a taint of its
+                        // own.  A parameter is auto-tainted (R91) as a
+                        // blanket "the caller may have passed
+                        // something dirty", so a sink helper whose only
+                        // taint is its parameter has established
+                        // nothing: the Juliet w32 `goodG2BSink` helper
+                        // has the same body as the `badSink` helper and
+                        // differs only in what its caller passes, and
+                        // the blanket auto-taint cannot tell the two
+                        // apart.  The tainted value of the real case
+                        // is a local of the function that assembles the
+                        // argv array, so that is what this asks for.
+                        java.util.List<ParamPath> argPaths =
+                                taintedPathsOfArgument(arg, fn,
+                                        taintedByFunction.get(fn),
+                                        elementTaintByFunction.get(fn),
+                                        fieldTaintByFunction.get(fn),
+                                        elementProducerByFunction.get(fn));
+                        if (!hasOwnTaint(fn, taintedByFunction.get(fn))) {
+                            continue;
+                        }
+                        for (ParamPath p : argPaths) {
+                            if (p.hasIndexStep()) return true;
                         }
                     } catch (Throwable t) {
                         // Defensive: walker error &rarr; treat as
