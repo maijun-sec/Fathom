@@ -56,10 +56,10 @@ import org.fathom.style.StyleCheckRunner;
  *   <li>Both engines find at least one issue in a
  *       deliberately-buggy program.</li>
  *   <li>The two issue kinds don't collide: data-flow
- *       findings carry CWE-NNN ruleIds, style findings
- *       carry CWE-NNN ruleIds from the style registry,
- *       and the post-processor never produces a null
- *       ruleId for any reported finding.</li>
+ *       findings carry the engine's own {@code fathom:CWE-NNN}
+ *       ids, style findings carry the content-derived name of
+ *       the rule that fired, and the post-processor never
+ *       produces a null ruleId for any reported finding.</li>
  * </ul>
  */
 class MixedPipelineEndToEndTest {
@@ -129,10 +129,10 @@ class MixedPipelineEndToEndTest {
                 "expected a CWE-401 memory-leak finding, got: "
                         + ruleIdCounts(findings));
 
-        // Style: gets() is dangerous (CWE-676).
+        // Style: gets() is dangerous (the dangerous-function rule).
         assertTrue(findings.stream().anyMatch(
-                f -> "fathom:CWE-676".equals(f.ruleId())),
-                "expected a CWE-676 dangerous-function finding, got: "
+                f -> "dangerous-function".equals(f.ruleId())),
+                "expected a dangerous-function finding, got: "
                         + ruleIdCounts(findings));
     }
 

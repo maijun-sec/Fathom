@@ -51,9 +51,11 @@ import org.fathom.style.StyleCheckRunner;
  * </pre>
  *
  * <p>Style findings are emitted with a non-null
- * {@code ruleId} (e.g. {@code "fathom:CWE-676"}) so the
- * reporter can attribute them to a human-readable rule
- * definition.</p>
+ * {@code ruleId} - the content-derived name of the rule that
+ * fired (e.g. {@code "dangerous-function"}) - so the reporter
+ * can attribute them to a human-readable rule definition. The
+ * standards a rule belongs to (its CWE, its MISRA section)
+ * live beside that id, not inside it.</p>
  */
 class StyleEndToEndTest {
 
@@ -130,54 +132,54 @@ class StyleEndToEndTest {
                         Collectors.counting()));
     }
 
-    private static boolean hasRuleId(List<Finding> findings, String ruleIdPrefix) {
+    private static boolean hasRule(List<Finding> findings, String ruleId) {
         return findings.stream()
                 .map(Finding::ruleId)
                 .filter(java.util.Objects::nonNull)
-                .anyMatch(rid -> rid.startsWith(ruleIdPrefix));
+                .anyMatch(rid -> rid.equals(ruleId));
     }
 
     // ────────── tests ──────────
 
     @Test void getsIsFlaggedAsDangerous() {
         List<Finding> findings = runStyle(USES_GETS);
-        assertTrue(hasRuleId(findings, "fathom:CWE-676"),
-                "expected a CWE-676 DangerousFunction finding for gets(), got: "
+        assertTrue(hasRule(findings, "dangerous-function"),
+                "expected a dangerous-function finding for gets(), got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void strcpyIsFlaggedAsDangerous() {
         List<Finding> findings = runStyle(USES_STRCPY);
-        assertTrue(hasRuleId(findings, "fathom:CWE-676"),
-                "expected a CWE-676 DangerousFunction finding for strcpy(), got: "
+        assertTrue(hasRule(findings, "dangerous-function"),
+                "expected a dangerous-function finding for strcpy(), got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void safeSnprintfProducesNoDangerousFunctionFinding() {
         List<Finding> findings = runStyle(CLEAN_NO_DANGEROUS);
-        assertFalse(hasRuleId(findings, "fathom:CWE-676"),
-                "snprintf/printf is safe, should not trigger CWE-676, got: "
+        assertFalse(hasRule(findings, "dangerous-function"),
+                "snprintf/printf is safe, should not trigger dangerous-function, got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void missingDefaultCaseIsFlagged() {
         List<Finding> findings = runStyle(MISSING_DEFAULT_CASE);
-        assertTrue(hasRuleId(findings, "fathom:CWE-478"),
-                "expected a CWE-478 MissingDefaultCase finding, got: "
+        assertTrue(hasRule(findings, "missing-default-case"),
+                "expected a missing-default-case finding, got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void infiniteWhileIsFlagged() {
         List<Finding> findings = runStyle(INFINITE_WHILE);
-        assertTrue(hasRuleId(findings, "fathom:CWE-835"),
-                "expected a CWE-835 InfiniteLoop finding for while(1), got: "
+        assertTrue(hasRule(findings, "infinite-loop"),
+                "expected an infinite-loop finding for while(1), got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void uncheckedMallocIsFlagged() {
         List<Finding> findings = runStyle(UNCHECKED_MALLOC);
-        assertTrue(hasRuleId(findings, "fathom:CWE-690"),
-                "expected a CWE-690 UncheckedMalloc finding, got: "
+        assertTrue(hasRule(findings, "unchecked-malloc"),
+                "expected an unchecked-malloc finding, got: "
                         + ruleIdsByCount(findings));
     }
 
