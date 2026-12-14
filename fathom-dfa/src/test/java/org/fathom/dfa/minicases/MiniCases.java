@@ -76,6 +76,7 @@ public final class MiniCases {
         out.addAll(R289CreateFileSinkCases.all());
         out.addAll(R290ArgvArraySinkCases.all());
         out.addAll(R291AllocatorMismatchCases.all());
+        out.addAll(R293ReturnValueAllocatorCases.all());
         return out;
     }
 

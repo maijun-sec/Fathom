@@ -197,6 +197,23 @@ public final class FreeNonHeapChecker extends DfaChecker {
     /** R291: one argument of one call site. */
     private record CallArgRef(String calleeName, int argIndex, String argVarName) {}
 
+    /** R293: the variable whose pointer a function hands back.
+     *
+     *  <p>A function that allocates and then returns the pointer
+     *  ({@code char * f() { char * p = new char; return p; }}) tells
+     *  its caller what the pointer is - but the caller only learns it
+     *  across the call boundary, so the kind is resolved in
+     *  {@link #postPass}.</p> */
+    private final Map<TacFunction, String> returnSourceByFunction =
+            new LinkedHashMap<>();
+
+    /** R293: every call site whose result lands in a variable. */
+    private final Map<TacFunction, List<CallResultRef>> callResultsByFunction =
+            new LinkedHashMap<>();
+
+    /** R293: one call result: the callee and the variable it lands in. */
+    private record CallResultRef(String calleeName, String resultVarName) {}
+
     /** R84: set of vars per function whose value has been modified
      *  by pointer arithmetic since allocation (e.g. via
      *  {@code data++} in a for-loop). Freeing such a var is the
@@ -236,6 +253,10 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // R291: the call sites of this function, collected below and
         // published for the cross-function resolution in postPass.
         List<CallArgRef> callArgs = new ArrayList<>();
+        // R293: the call sites whose result lands in a variable, and the
+        // pointer this function hands back.
+        List<CallResultRef> callResults = new ArrayList<>();
+        String returnSource = null;
         // First pass: build producerByName (R84 self-advance
         // detection).
         // R84: pre-pass to build a map from TacVar name (with SSA
@@ -288,6 +309,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         && c.target() instanceof TacOperand.TacVar dst) {
                     String name = calleeName(c.function());
                     if (name == null) continue;
+                    // R293: the result of the call carries the callee's
+                    // return value into this function.  The kind is
+                    // resolved in postPass - the callee may only learn
+                    // it from its own caller.
+                    callResults.add(new CallResultRef(name, dst.name()));
                     String lower = name.toLowerCase(java.util.Locale.ROOT);
                     while (lower.startsWith("_")) lower = lower.substring(1);
                     if (lower.startsWith("operator new[]")) {
@@ -345,6 +371,12 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         && c.source() instanceof TacOperand.TacVar sv) {
                     AllocKind k = map.get(sv.name());
                     if (k != null) map.put(dst.name(), k);
+                } else if (ins instanceof TacInstruction.Return r
+                        && r.value() instanceof TacOperand.TacVar rv) {
+                    // R293: the pointer this function hands back.  Only
+                    // the variable is recorded here; its kind is
+                    // resolved across the call boundary in postPass.
+                    if (returnSource == null) returnSource = rv.name();
                 }
                 // R291: record every call site, so the allocation
                 // kind can be resolved across the call boundary in
@@ -381,6 +413,15 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // (R171a parallel mode); the table is shared.
         synchronized (callArgsByFunction) {
             callArgsByFunction.put(fn, callArgs);
+        }
+        // R293: publish the returned pointer and the call results.
+        synchronized (returnSourceByFunction) {
+            if (returnSource != null) {
+                returnSourceByFunction.put(fn, returnSource);
+            }
+        }
+        synchronized (callResultsByFunction) {
+            callResultsByFunction.put(fn, callResults);
         }
     }
 
@@ -461,23 +502,41 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // initFunction say who handed over what, so the parameter
         // kinds are resolved here and the mismatches the callee's own
         // body could not see are reported at the release site.
-        Map<TacFunction, Map<String, AllocKind>> paramKinds =
-                resolveParamKinds();
-        reportCrossFunctionMismatches(reporter, paramKinds);
+        //
+        // R293: the same view has to cover the pointer that travels
+        // the other way - the callee allocates and hands the pointer
+        // back, and the caller releases it.
+        Map<TacFunction, Map<String, AllocKind>> extraKinds = resolveKinds();
+        reportCrossFunctionMismatches(reporter, extraKinds);
     }
 
     /**
-     * R291: the allocation kind of every parameter that a caller hands
-     * a known pointer to.
+     * R291/R293: the allocation kinds that only a cross-function view
+     * can produce.
+     *
+     * <p>Three things travel across a call boundary:</p>
+     * <ul>
+     *   <li>a <b>parameter</b> - the caller hands a pointer over and the
+     *       callee releases it;</li>
+     *   <li>a <b>return value</b> - the callee allocates and hands the
+     *       pointer back, and the caller releases it;</li>
+     *   <li>a <b>call result</b> - the variable the call's return value
+     *       lands in.</li>
+     * </ul>
      *
      * <p>The resolution runs to a fixed point: a pointer that travels
      * through several functions before it is released only reaches the
      * last function after the intermediate ones have been resolved, so
      * one round over the call sites is not enough.</p>
+     *
+     * @return the kinds each function learned from outside its own body
      */
-    private Map<TacFunction, Map<String, AllocKind>> resolveParamKinds() {
+    private Map<TacFunction, Map<String, AllocKind>> resolveKinds() {
         Map<TacFunction, Map<String, AllocKind>> paramKinds =
                 new LinkedHashMap<>();
+        Map<TacFunction, Map<String, AllocKind>> callResultKinds =
+                new LinkedHashMap<>();
+        Map<TacFunction, AllocKind> returnKinds = new LinkedHashMap<>();
         Map<String, List<TacFunction>> byName = indexByName();
         boolean changed = true;
         int rounds = 0;
@@ -512,20 +571,122 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     }
                 }
             }
+            // R293: the kind a function hands back.
+            for (var entry : returnSourceByFunction.entrySet()) {
+                TacFunction fn = entry.getKey();
+                AllocKind kind = kindOf(fn, entry.getValue(),
+                        paramKinds, callResultKinds, 0);
+                if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                AllocKind current = returnKinds.get(fn);
+                if (current == null || current == AllocKind.UNKNOWN) {
+                    returnKinds.put(fn, kind);
+                    changed = true;
+                }
+            }
+            // R293: the kind a call site receives.
+            for (var entry : callResultsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallResultRef ref : entry.getValue()) {
+                    for (TacFunction callee : byName.getOrDefault(
+                            ref.calleeName(), List.of())) {
+                        AllocKind kind = returnKinds.get(callee);
+                        if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                        Map<String, AllocKind> kinds = callResultKinds
+                                .computeIfAbsent(caller,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = kinds.get(ref.resultVarName());
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            kinds.put(ref.resultVarName(), kind);
+                            changed = true;
+                        }
+                    }
+                }
+            }
         }
-        return paramKinds;
+        Map<TacFunction, Map<String, AllocKind>> extra = new LinkedHashMap<>();
+        for (var e : paramKinds.entrySet()) {
+            extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
+                    .putAll(e.getValue());
+        }
+        for (var e : callResultKinds.entrySet()) {
+            extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
+                    .putAll(e.getValue());
+        }
+        return extra;
     }
 
     /**
-     * R291: report the mismatches a callee could not see on its own.
+     * R293: the allocation kind of a variable of a function, as far as
+     * the cross-function view knows it.
      *
-     * <p>The finding lands on the callee, at the release site: that is
-     * where the mismatch is, and the callee is the function the
-     * caller hands the pointer to.</p>
+     * <p>The body's own kinds come first, then the kinds the function
+     * received for a parameter or for a call result, and finally the
+     * variable the name was copied from - the returned pointer is often
+     * a copy of what the function received.</p>
+     */
+    private AllocKind kindOf(TacFunction fn, String varName,
+                             Map<TacFunction, Map<String, AllocKind>> paramKinds,
+                             Map<TacFunction, Map<String, AllocKind>> callResultKinds,
+                             int depth) {
+        if (depth > 4) return null;
+        Map<String, AllocKind> local = allocKindByFunction.get(fn);
+        AllocKind kind = local == null ? null : local.get(varName);
+        if (kind == null || kind == AllocKind.UNKNOWN) {
+            Map<String, AllocKind> p = paramKinds.get(fn);
+            if (p != null) kind = p.get(varName);
+        }
+        if (kind == null || kind == AllocKind.UNKNOWN) {
+            Map<String, AllocKind> c = callResultKinds.get(fn);
+            if (c != null) kind = c.get(varName);
+        }
+        if (kind == null || kind == AllocKind.UNKNOWN) {
+            String copyOf = copySource(fn, varName);
+            if (copyOf != null && !copyOf.equals(varName)) {
+                kind = kindOf(fn, copyOf, paramKinds, callResultKinds, depth + 1);
+            }
+        }
+        return kind;
+    }
+
+    /**
+     * R293: the variable a local was copied from, when the copy is the
+     * last thing that happened to it.
+     */
+    private static String copySource(TacFunction fn, String varName) {
+        String found = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand dst = null;
+                TacOperand src = null;
+                if (ins instanceof TacInstruction.Assign a) {
+                    dst = a.target();
+                    src = a.source();
+                } else if (ins instanceof TacInstruction.Cast c) {
+                    dst = c.target();
+                    src = c.source();
+                }
+                if (dst instanceof TacOperand.TacVar d
+                        && d.name().equals(varName)
+                        && src instanceof TacOperand.TacVar s) {
+                    found = s.name();
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * R291/R293: report the mismatches a function could not see on its
+     * own.
+     *
+     * <p>The finding lands on the function that holds the release: that
+     * is where the mismatch is.  A release whose kind the function's
+     * own body already knew is skipped - the body's own check reported
+     * it.</p>
      */
     private void reportCrossFunctionMismatches(FindingReporter reporter,
-            Map<TacFunction, Map<String, AllocKind>> paramKinds) {
-        for (var entry : paramKinds.entrySet()) {
+            Map<TacFunction, Map<String, AllocKind>> extraKinds) {
+        for (var entry : extraKinds.entrySet()) {
             TacFunction calleeFn = entry.getKey();
             Map<String, AllocKind> resolved = entry.getValue();
             if (resolved.isEmpty()) continue;
