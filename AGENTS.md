@@ -183,6 +183,31 @@ corpus, not with ad-hoc probes.
   also pass it through two, three and four functions before it is released.
   Resolve the parameter kinds to a **fixed point** instead of one round, or the
   long chains stay silent.
+- **A cross-function view has to work in both directions.** The caller-to-callee
+  direction (the caller hands a pointer over) is only half of it. A callee that
+  allocates a pointer and *returns* it hands the allocator back to the caller,
+  and the caller is where the release usually sits - that is the Juliet CWE-762
+  flows 42 and 61. The TAC already carries the pieces (`return <var>` and
+  `<var> = <call result>`); the analysis has to connect them.
+- **"The engine did not report" and "the engine reported but nobody counted it"
+  are two different gaps.** Before R292 the Juliet CWE-762 flows 52/53/54 had
+  888 misses that the engine had been reporting all along - the finding landed
+  on a split helper (`badSink_c`) and the runner's name expansion did not
+  reach that name. Replay the attribution over the real sources before
+  concluding that an analysis gap needs more analysis.
+- **Fixing the attribution can expose a pre-existing engine false positive -
+  count it, do not hide it.** R292 turned CWE-122's 48 hidden false positives
+  into counted ones (the good side's body is byte-identical to the bad side's;
+  Juliet tells them apart by whether the data is bounded, which the checker
+  cannot prove). Suppressing them would only make the family's precision look
+  better than it is. Report the trade as it is: +1272 true positives for +48
+  false positives.
+- **A runner change is measured on its own, and the old side has to reproduce
+  the previous round's numbers.** R292 changed only the runner, so the old side
+  held exactly the classes the previous round's new side held - it reproduced
+  all 21 drivers digit for digit, which is what makes the comparison mean
+  something. And keep both class trees: the next round can reuse the previous
+  round's new side as its old side and skip a whole run.
 
 ## Hard constraints
 
