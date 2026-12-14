@@ -103,6 +103,13 @@ corpus, not with ad-hoc probes.
   must reproduce the previous round's surefire numbers **digit for digit** for
   every family that can move. R289's isolated old side matched R288 on all five
   such families before the new side was allowed to produce a number.
+- **Total over the drivers, not over the slugs.** Several drivers share one
+  family - CWE-122 and CWE-127 each have three over the same family - and a
+  total taken over the slugs counts one of them and drops the others (about
+  2800 files). The rounds' printed totals were slug-collapsed, so they are
+  **not comparable** with a per-driver total; when a round compares against
+  an earlier round's numbers, take both sides from the per-driver JSONs, and
+  say which caliber the numbers are in.
 - A family whose registry wires **no taint checker** cannot move when the
   `taint.sinks` family changes, and no checker outside the taint family reads
   that family. Name the families that can move, run those on both sides, and
@@ -114,9 +121,36 @@ corpus, not with ad-hoc probes.
   relaxation ("the sink argument carries taint at all") was green on a targeted
   probe and turned **41** element cases of the suite red; the corpus run would
   have read that as a gain.
+- **Another session's uncommitted changes contaminate the baseline, not just the
+  class files.** The class-file race is handled by snapshotting, but a *resource*
+  file another session edited (`fathom-rules/src/main/resources/...`) lands in the
+  snapshot too, and then the old side is no longer HEAD. Put **HEAD's** copy of
+  every changed resource into **both** sides, so the round measures the round.
+- **The old side is HEAD's engine compiled into a copy of the new side's tree.**
+  That gives one property the incremental build does not: every class the two
+  sides share is *the same file*, not merely equivalent. Compile
+  `git show HEAD:<file>` over the snapshot's class directory, delete the classes
+  that HEAD does not have, and let the build script refuse to continue if the
+  two trees differ in anything but the code under test.
 
 ## Locating a gap
 
+- **An indirect call is invisible to every cross-function view that does not
+  resolve the pointer first.** A call through a function pointer names a
+  *variable*, so a checker that reads the callee's name off the operand sees
+  `"funcPtr"` and matches no function. The target is in the IR: the C/C++ front
+  end keeps the target's **name as a string constant** (`funcPtr_0 = "badSink"`).
+  R44 had already written that resolution for the memory-leak checker, as a
+  *private* helper - R294 moved it to `CalleeTargets` and gave it to the
+  allocator checker as well. **Before writing a resolution, look for one in
+  another checker and share it.**
+- **A property the front end lowered away may still be in the IR.** The C++
+  reference *binding* is lowered to a copy (the assignment is an ordinary
+  `Assign`), but the reference survives in the **parameter's type**
+  (`TacType.Reference`, printed `char*&`). So "is this parameter a reference?"
+  is decidable, not a guess - and the difference between a reference parameter
+  and a by-value pointer parameter is exactly the difference between a real
+  finding and a manufactured one. Pin that discriminator with its own case.
 - A whole Juliet sub-family silent at once is usually a **sink-family gap**, not
   an analysis gap. The checker's sink family decides what counts as a sink
   (`TaintChecker.checkFunction` skips a call whose name the family does not

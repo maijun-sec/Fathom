@@ -77,6 +77,7 @@ public final class MiniCases {
         out.addAll(R290ArgvArraySinkCases.all());
         out.addAll(R291AllocatorMismatchCases.all());
         out.addAll(R293ReturnValueAllocatorCases.all());
+        out.addAll(R294IndirectCallReferenceCases.all());
         return out;
     }
 

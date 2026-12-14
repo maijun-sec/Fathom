@@ -1432,72 +1432,15 @@ public final class MemoryLeakChecker extends DfaChecker {
      */
     private static java.util.Set<String> resolveCalleeNames(
             TacInstruction.Call c, TacFunction fn) {
-        java.util.Set<String> out = new java.util.HashSet<>();
-        TacOperand callee = c.function();
-        if (callee == null) return out;
-        if (callee instanceof TacOperand.TacConst cn
-                && cn.value() instanceof String s) {
-            out.add(s);
-            return out;
-        }
-        if (callee instanceof TacOperand.TacVar tv) {
-            // Path B: walk the Assign chain.
-            java.util.Set<String> visited = new java.util.HashSet<>();
-            walkCalleeAssigns(fn, tv, 4, visited, out);
-            if (out.isEmpty()) {
-                // Fallback: the immediate callee name
-                // (TacVar with SSA suffix stripped). This
-                // matches the R0 behaviour and covers
-                // function-pointer calls whose Assign
-                // chain we can't statically resolve
-                // (e.g. funcPtr is a function parameter
-                // or a struct field — neither of which
-                // has a target binding in the IR).
-                out.add(calleeOperandName(callee));
-            }
-        }
-        return out;
-    }
-
-    private static void walkCalleeAssigns(
-            TacFunction fn, TacOperand.TacVar v, int depth,
-            java.util.Set<String> visited,
-            java.util.Set<String> out) {
-        if (depth <= 0) return;
-        String key = v.name() + "#" + v.version();
-        if (!visited.add(key)) return;
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (ins instanceof TacInstruction.Assign a
-                        && a.target() instanceof TacOperand.TacVar dst
-                        && dst.name().equals(v.name())
-                        && dst.version() == v.version()) {
-                    TacOperand src = a.source();
-                    if (src instanceof TacOperand.TacConst cn
-                            && cn.value() instanceof String s) {
-                        out.add(s);
-                    } else if (src instanceof TacOperand.TacVar srcVar) {
-                        walkCalleeAssigns(fn, srcVar, depth - 1, visited, out);
-                    }
-                }
-            }
-        }
+        // R294: the resolution moved to CalleeTargets, where the
+        // allocator checker can use it too - a call through a function
+        // pointer is invisible to every cross-function view that does
+        // not resolve the pointer first.
+        return CalleeTargets.resolveCalleeNames(c, fn);
     }
 
     private static String calleeOperandName(TacOperand calleeOp) {
-        if (calleeOp instanceof TacOperand.TacConst cn
-                && cn.value() instanceof String s) return s;
-        if (calleeOp instanceof TacOperand.TacVar tv) {
-            int idx = tv.name().lastIndexOf('_');
-            if (idx > 0) {
-                String tail = tv.name().substring(idx + 1);
-                if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
-                    return tv.name().substring(0, idx);
-                }
-            }
-            return tv.name();
-        }
-        return null;
+        return CalleeTargets.operandName(calleeOp);
     }
 
     /**

@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=449
-as-expected=411
-known-gaps=31
+cases=457
+as-expected=418
+known-gaps=32
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -192,6 +192,14 @@ case=c762-r293-return-new-array-delete-array-quiet AS_EXPECTED 0
 case=c762-r293-return-new-delete-array-report AS_EXPECTED 1
 case=c762-r293-return-new-delete-quiet AS_EXPECTED 0
 case=c762-r293-return-two-hops-report AS_EXPECTED 1
+case=c762-r294-by-value-parameter-quiet AS_EXPECTED 0
+case=c762-r294-funcptr-delete-array-report AS_EXPECTED 1
+case=c762-r294-funcptr-free-quiet AS_EXPECTED 0
+case=c762-r294-funcptr-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r294-reference-delete-array-report AS_EXPECTED 1
+case=c762-r294-reference-malloc-free-quiet AS_EXPECTED 0
+case=c762-r294-reference-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r294-reference-two-hops-gap KNOWN_GAP 0
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1

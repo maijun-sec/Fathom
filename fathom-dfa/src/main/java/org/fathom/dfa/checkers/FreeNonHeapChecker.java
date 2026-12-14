@@ -32,6 +32,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.DfaChecker;
@@ -106,6 +107,25 @@ import org.fathom.reporter.FindingReporter;
  * allocator owns it, so a {@code delete} of a {@code malloc} pointer
  * (or a {@code free} of a {@code new} pointer) is visible even when
  * the allocation and the release sit in different functions.</p>
+ *
+ * <h4>R294: a function pointer, and a C++ reference parameter</h4>
+ *
+ * <p>Two shapes of call were still invisible to the cross-function
+ * view:</p>
+ *
+ * <ul>
+ *   <li>a call through a <b>function pointer</b> names a variable, and
+ *       the IR carries the function it points at as a string constant
+ *       ({@code funcPtr = "badSink"}).  Resolving the pointer makes
+ *       the call site reach the function it really calls - the Juliet
+ *       CWE-762 flows 44 and 65 are that shape.</li>
+ *   <li>a C++ <b>reference parameter</b> is the caller's own variable,
+ *       so an assignment to it inside the callee changes what the
+ *       caller holds.  The front end keeps the reference in the
+ *       parameter's type ({@code char *&}), so the write is visible
+ *       and the caller can learn the new pointer from it - the Juliet
+ *       CWE-762 flows 43 and 62 are that shape.</li>
+ * </ul>
  *
  * <p>The v1 path also ignores the wrong-offset variant (CWE-761)
  * because that requires tracking the freed pointer's offset relative
@@ -214,6 +234,28 @@ public final class FreeNonHeapChecker extends DfaChecker {
     /** R293: one call result: the callee and the variable it lands in. */
     private record CallResultRef(String calleeName, String resultVarName) {}
 
+    /** R294: the reference parameters of every analyzed function. */
+    private final Map<TacFunction, ReferenceParams> referenceParamsByFunction =
+            new LinkedHashMap<>();
+
+    /**
+     * R294: the reference parameters of a function, and what it writes
+     * into them.
+     *
+     * <p>A C++ reference parameter <em>is</em> the caller's variable:
+     * when the callee assigns to it, the caller's variable changes
+     * too.  The front end keeps the reference in the parameter's type
+     * ({@code char *&}), so the reference is visible in the IR even
+     * though the assignment itself is lowered as an ordinary store.</p>
+     */
+    private static final class ReferenceParams {
+        /** The base name of each reference parameter, by parameter index. */
+        final Map<Integer, String> baseByIndex = new LinkedHashMap<>();
+        /** The variable whose value is assigned to the parameter, by
+         *  parameter index. */
+        final Map<Integer, String> reboundFrom = new LinkedHashMap<>();
+    }
+
     /** R84: set of vars per function whose value has been modified
      *  by pointer arithmetic since allocation (e.g. via
      *  {@code data++} in a for-loop). Freeing such a var is the
@@ -313,7 +355,15 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // return value into this function.  The kind is
                     // resolved in postPass - the callee may only learn
                     // it from its own caller.
-                    callResults.add(new CallResultRef(name, dst.name()));
+                    //
+                    // R294: the call may go through a function pointer,
+                    // and then the callee is the function the pointer
+                    // points at.
+                    for (String resolved
+                            : CalleeTargets.resolveCalleeNames(c, fn)) {
+                        callResults.add(
+                                new CallResultRef(resolved, dst.name()));
+                    }
                     String lower = name.toLowerCase(java.util.Locale.ROOT);
                     while (lower.startsWith("_")) lower = lower.substring(1);
                     if (lower.startsWith("operator new[]")) {
@@ -386,15 +436,21 @@ public final class FreeNonHeapChecker extends DfaChecker {
                 // has been walked (a pointer that travels through
                 // several functions before it is released).
                 if (ins instanceof TacInstruction.Call cc) {
-                    String calleeNameStr = calleeName(cc.function());
-                    if (calleeNameStr == null) continue;
-                    for (int ai = 0;
-                            ai < cc.arguments().size(); ai++) {
-                        TacOperand argOp = cc.arguments().get(ai);
-                        if (!(argOp instanceof TacOperand.TacVar av)) {
-                            continue;
+                    // R294: the callee may be a function pointer, and
+                    // the IR carries the function it points at - so the
+                    // call site is recorded under the name of the
+                    // function the call really reaches.
+                    for (String calleeNameStr
+                            : CalleeTargets.resolveCalleeNames(cc, fn)) {
+                        for (int ai = 0;
+                                ai < cc.arguments().size(); ai++) {
+                            TacOperand argOp = cc.arguments().get(ai);
+                            if (!(argOp instanceof TacOperand.TacVar av)) {
+                                continue;
+                            }
+                            callArgs.add(new CallArgRef(
+                                    calleeNameStr, ai, av.name()));
                         }
-                        callArgs.add(new CallArgRef(calleeNameStr, ai, av.name()));
                     }
                 }
             }
@@ -407,6 +463,52 @@ public final class FreeNonHeapChecker extends DfaChecker {
             map.putIfAbsent(p.name(), AllocKind.UNKNOWN);
         }
         allocKindByFunction.put(fn, map);
+
+        // R294: the reference parameters of this function.  Only a
+        // reference *to a pointer* can be rebound: for `T &obj` the
+        // assignment writes the object's contents, it does not change
+        // what the caller's variable points at.
+        ReferenceParams referenceParams = new ReferenceParams();
+        List<TacOperand.TacVar> params = fn.parameters();
+        for (int i = 0; i < params.size(); i++) {
+            TacType ptype = params.get(i).type();
+            if (!(ptype instanceof TacType.Reference ref)) continue;
+            if (!(ref.referent() instanceof TacType.Pointer)) continue;
+            referenceParams.baseByIndex.put(i,
+                    stripSuffix(params.get(i).name()));
+        }
+        // R294: the assignments that rebind them.  An assignment to a
+        // reference parameter is a write through the caller's
+        // variable, so the caller has to learn the new pointer from it.
+        if (!referenceParams.baseByIndex.isEmpty()) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand dst = null;
+                    TacOperand src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        dst = a.target();
+                        src = a.source();
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        dst = c.target();
+                        src = c.source();
+                    }
+                    if (!(dst instanceof TacOperand.TacVar dv)
+                            || !(src instanceof TacOperand.TacVar sv)) {
+                        continue;
+                    }
+                    String base = stripSuffix(dv.name());
+                    for (var e : referenceParams.baseByIndex.entrySet()) {
+                        if (e.getValue().equals(base)) {
+                            referenceParams.reboundFrom.putIfAbsent(
+                                    e.getKey(), sv.name());
+                        }
+                    }
+                }
+            }
+        }
+        synchronized (referenceParamsByFunction) {
+            referenceParamsByFunction.put(fn, referenceParams);
+        }
         advancedVarsByFunction.put(fn, advancedVars);
         // R291: publish the call sites. Use a synchronized block
         // because the engine may run initFunction concurrently
@@ -537,6 +639,12 @@ public final class FreeNonHeapChecker extends DfaChecker {
         Map<TacFunction, Map<String, AllocKind>> callResultKinds =
                 new LinkedHashMap<>();
         Map<TacFunction, AllocKind> returnKinds = new LinkedHashMap<>();
+        // R294: the kind a function writes into a reference parameter,
+        // and the kind that write hands back to the caller.
+        Map<TacFunction, Map<Integer, AllocKind>> referenceWrites =
+                new LinkedHashMap<>();
+        Map<TacFunction, Map<String, AllocKind>> writeBackKinds =
+                new LinkedHashMap<>();
         Map<String, List<TacFunction>> byName = indexByName();
         boolean changed = true;
         int rounds = 0;
@@ -602,6 +710,49 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     }
                 }
             }
+            // R294: the kind a function writes into a reference
+            // parameter.  A reference parameter is the caller's own
+            // variable, so the caller has to learn the pointer from
+            // this edge.
+            for (var entry : referenceParamsByFunction.entrySet()) {
+                TacFunction fn = entry.getKey();
+                for (var e : entry.getValue().reboundFrom.entrySet()) {
+                    AllocKind kind = kindOf(fn, e.getValue(),
+                            paramKinds, callResultKinds, 0);
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    Map<Integer, AllocKind> writes = referenceWrites
+                            .computeIfAbsent(fn, k -> new LinkedHashMap<>());
+                    AllocKind current = writes.get(e.getKey());
+                    if (current == null || current == AllocKind.UNKNOWN) {
+                        writes.put(e.getKey(), kind);
+                        changed = true;
+                    }
+                }
+            }
+            // R294: the write reaches the caller.  The argument the
+            // caller passed is the variable the callee rebound, so the
+            // caller holds that pointer after the call.
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallArgRef ref : entry.getValue()) {
+                    for (TacFunction callee : byName.getOrDefault(
+                            ref.calleeName(), List.of())) {
+                        Map<Integer, AllocKind> writes =
+                                referenceWrites.get(callee);
+                        if (writes == null) continue;
+                        AllocKind kind = writes.get(ref.argIndex());
+                        if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                        Map<String, AllocKind> kinds = writeBackKinds
+                                .computeIfAbsent(caller,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = kinds.get(ref.argVarName());
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            kinds.put(ref.argVarName(), kind);
+                            changed = true;
+                        }
+                    }
+                }
+            }
         }
         Map<TacFunction, Map<String, AllocKind>> extra = new LinkedHashMap<>();
         for (var e : paramKinds.entrySet()) {
@@ -609,6 +760,12 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     .putAll(e.getValue());
         }
         for (var e : callResultKinds.entrySet()) {
+            extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
+                    .putAll(e.getValue());
+        }
+        // R294: the kinds the caller learned from a callee's write
+        // through a reference parameter.
+        for (var e : writeBackKinds.entrySet()) {
             extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
                     .putAll(e.getValue());
         }
