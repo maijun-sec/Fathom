@@ -289,13 +289,15 @@ CWE-590 的 216 条增益全部落在 flow 52a–54e（多跳链）—— 说明
 
 | flow | FN | 性质 | 证据 |
 |---|---|---|---|
-| 52a–54e（14 个 flow） | 1036 | **runner 归属缺口** —— 引擎**报了**，finding 落在 `badSink_c` 一类的分片助手上，而 runner 的名字扩展认不出这个形状 | 归属探针：bucket `new_delete_array_char_52` 产出 1 条 finding，落在 `badSink_c`；good 侧全部沉默 |
+| 81 / 82 / 83 / 84（C 风格拼法） | 888 | 引擎缺口 —— 虚方法 / 构造析构 | 探针：bucket `new_delete_array_char_81` 产出 2 条 finding，都落在 `action` |
+| 61a–74b（22 个 flow） | 1628 | 引擎缺口 —— 容器（vector / list / map）、指针到数据、结构体等形状，各需要自己的传播机制 | 探针：这些 bucket **一条 finding 都没有** |
+| 52a–54e（12 个 flow） | 888 | **runner 归属缺口** —— 引擎**报了**，finding 落在 `badSink_c` 一类的分片助手上，而 runner 的名字扩展认不出这个形状 | 归属探针：bucket `new_delete_array_char_52` 产出 1 条 finding，落在 `badSink_c`；good 侧全部沉默 |
 | 42 / 43 / 44 / 45 | 296 | 引擎缺口 —— 分配种类**通过返回值 / 引用 / 函数指针 / 全局变量**传递，本轮只做了「调用方 → 被调方」 | 探针：这几个 bucket **一条 finding 都没有** |
-| 61a–74b（20 个 flow） | 1480 | 引擎缺口 —— 容器（vector / list / map）、指针到数据、结构体等形状，各需要自己的传播机制 | 同上 |
-| 81a–84a | 296 | 引擎缺口 + 归属缺口 —— finding 落在虚方法 `action` 上，这个名字既不是 `bad*` 也不是 `good*` | 探针：bucket `new_delete_array_char_81` 产出 2 条 finding，都落在 `action` |
+| 81a–84a | 296 | 引擎缺口 + 归属缺口 —— finding 落在虚方法 `action` 上，这个名字既不是 `bad*` 也不是 `good*` | 同上 |
 | 01 的类字段形状 | 24 | 引擎缺口 —— 构造 / 析构里配对释放 | — |
+| **合计** | **4020** | | |
 
-### 5.1 flow 52/53/54 这 1036 条不是引擎的问题
+### 5.1 flow 52/53/54 这 888 条不是引擎的问题
 
 Juliet 的 flow 52 是「三个源文件接力传参」：
 

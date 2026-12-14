@@ -297,6 +297,24 @@ public abstract class AbstractJulietTestRunner {
             "ListSink", "Source", "Helper", "Function", "Global"};
 
     /**
+     * R292: Juliet's split markers.
+     *
+     * <p>A Juliet family that hands its data over in several source
+     * files splits the chain into {@code _a} .. {@code _e} parts, and
+     * every part after the first carries the marker on its function
+     * names: the {@code _a} part holds the entry point
+     * ({@code bad}), and the {@code _b} .. {@code _e} parts hold the
+     * helpers ({@code badSink_b}, {@code badSink_c}, ...).</p>
+     *
+     * <p>The marker set is measured, not guessed: no Juliet source
+     * declares a short helper with the {@code _a} marker (the
+     * {@code _a} part is the entry point's own file), and the
+     * C-style sources do not use the short names at all - they carry
+     * the CWE-prefixed spelling.</p>
+     */
+    private static final String[] SPLIT_MARKERS = {"_b", "_c", "_d", "_e"};
+
+    /**
      * R266: the shape of a CWE-prefixed Juliet function name.
      *
      * <p>The name carries the family stem, the flow-variant number
@@ -1143,6 +1161,15 @@ public abstract class AbstractJulietTestRunner {
         if (ENTRY_POINT_NAME.matcher(name).matches()) {
             for (String suffix : HELPER_SUFFIXES) {
                 out.add(name + suffix);
+                // R292: the split helpers of a multi-part family
+                // carry Juliet's marker (`badSink_c`).  A finding
+                // that lands on one of them belongs to the entry
+                // point's verdict, but without these forms the name
+                // matched nothing and the whole bucket was scored
+                // as a miss even though the engine had reported it.
+                for (String marker : SPLIT_MARKERS) {
+                    out.add(name + suffix + marker);
+                }
             }
         }
 
