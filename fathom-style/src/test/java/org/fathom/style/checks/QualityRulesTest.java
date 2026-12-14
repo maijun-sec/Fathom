@@ -786,6 +786,23 @@ class QualityRulesTest {
     }
 
     @Test
+    void missingDefaultCase_flagsSwitchWithoutABody() {
+        // A switch with no body at all has no default label either. The
+        // rule used to skip that shape; it was taken over from the twin
+        // rule that judged the same defect under another id.
+        assertEquals(1, count(new MissingDefaultCaseChecker(),
+                "void f(int x) { switch (x); }"));
+    }
+
+    @Test
+    void missingDefaultCase_silentWhenTheDefaultIsInTheMiddle() {
+        // The label's position does not matter: a default anywhere in the
+        // switch body answers the clause.
+        assertEquals(0, count(new MissingDefaultCaseChecker(),
+                "void f(int x) { switch (x) { case 1: break; default: break; case 2: break; } }"));
+    }
+
+    @Test
     void missingDefaultCase_matchesMisraExample() throws IOException {
         String src = example("9.4.2");
         List<Finding> findings = run(new MissingDefaultCaseChecker(), src);
@@ -889,6 +906,35 @@ class QualityRulesTest {
     void infiniteLoop_silentOnForLoopWithABreak() {
         assertEquals(0, count(new InfiniteLoopChecker(),
                 "void f() { for (;;) { break; } }"));
+    }
+
+    @Test
+    void infiniteLoop_flagsWhileWithTheConstantOne() {
+        assertEquals(1, count(new InfiniteLoopChecker(),
+                "void f() { while (1) { } }"));
+    }
+
+    @Test
+    void infiniteLoop_silentOnLoopWithACondition() {
+        assertEquals(0, count(new InfiniteLoopChecker(),
+                "void f(int a) { while (a > 0) { } }"));
+    }
+
+    @Test
+    void infiniteLoop_silentOnLoopThatJumpsOut() {
+        // A goto leaves the loop, so the loop can end. The twin rule that
+        // judged the same defect under another id did not see the goto and
+        // reported this loop; the merged rule does not.
+        assertEquals(0, count(new InfiniteLoopChecker(),
+                "void f() { while (true) { goto out; } out: ; }"));
+    }
+
+    @Test
+    void infiniteLoop_isRequiredBecauseTheClauseIsRequired() {
+        List<Finding> findings = run(new InfiniteLoopChecker(),
+                "void f() { while (true) { } }");
+        assertEquals(1, findings.size());
+        assertEquals(Finding.Severity.MEDIUM, findings.get(0).severity());
     }
 
     @Test

@@ -49,7 +49,14 @@ import org.fathom.style.ast.StyleContext;
  * <p>Detects: a loop that can never end.</p>
  *
  * <p>The rule covers MISRA C++:2023 rule 0.0.2 - a controlling expression
- * should not be invariant.</p>
+ * should not be invariant. That clause is a Required one, so the rule is
+ * Required too.</p>
+ *
+ * <p>This rule used to have a twin, {@code infinite-while}, that judged the
+ * same defect under a second id. The twin was merged into this one: it
+ * looked only at {@code while} statements, and it did not see a {@code goto}
+ * or a {@code throw} as a way out of the loop, so it reported loops that
+ * really could end.</p>
  *
  * <h2>What makes a loop endless</h2>
  * <p>The loop has no condition at all ({@code for (;;)}) or a condition
@@ -63,7 +70,7 @@ public final class InfiniteLoopChecker extends AbstractStyleCheck {
 
     public InfiniteLoopChecker() {
         super("infinite-loop", "loop that can never terminate",
-              ADVISORY, IASTForStatement.class, IASTWhileStatement.class);
+              REQUIRED, IASTForStatement.class, IASTWhileStatement.class);
     }
 
     @Override

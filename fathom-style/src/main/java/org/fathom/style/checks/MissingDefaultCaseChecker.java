@@ -37,7 +37,13 @@ import org.fathom.style.ast.StyleContext;
  *
  * <p>The rule covers MISRA C++:2023 rule 9.4.2 - a switch has to have a
  * default label, so that a value the author did not think of does not run
- * past the end of the switch silently.</p>
+ * past the end of the switch silently. It also covers MISRA C:2012 rule
+ * 16.4, which asks for the same thing.</p>
+ *
+ * <p>This rule used to have a twin, {@code switch-missing-default}, that
+ * judged the same defect under a second id. The two were merged into this
+ * one: the defect is reported once, under the id that carries the Juliet
+ * CWE-478 family mapping.</p>
  */
 public final class MissingDefaultCaseChecker extends AbstractStyleCheck {
 
@@ -50,15 +56,24 @@ public final class MissingDefaultCaseChecker extends AbstractStyleCheck {
     public void visit(IASTNode node, StyleContext ctx) {
         if (!(node instanceof IASTSwitchStatement statement)) return;
         IASTStatement body = statement.getBody();
-        if (body == null) return;
+        if (body == null) {
+            // A switch with no body at all has no default label either.
+            flag(ctx, statement, "switch statement without a default label");
+            return;
+        }
         if (hasDefault(body)) return;
         flag(ctx, statement, "switch statement without a default label");
     }
 
     /** True when the body of the switch holds a default label. */
     private static boolean hasDefault(IASTStatement body) {
-        if (!(body instanceof IASTCompoundStatement compound)) return false;
-        for (IASTNode child : compound.getChildren()) {
+        if (body instanceof IASTCompoundStatement compound) {
+            for (IASTStatement statement : compound.getStatements()) {
+                if (statement instanceof IASTDefaultStatement) return true;
+            }
+            return false;
+        }
+        for (IASTNode child : body.getChildren()) {
             if (child instanceof IASTDefaultStatement) return true;
         }
         return false;

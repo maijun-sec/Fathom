@@ -73,7 +73,6 @@ empty-switch	EmptySwitchChecker	statement
 for-init-declaration	ForInitDeclarationChecker	statement
 range-based-for	RangeBasedForChecker	statement
 else-after-return	ElseAfterReturnChecker	statement
-infinite-while	InfiniteWhileChecker	statement
 continue-statement	ContinueStatementChecker	statement
 break-outside-loop	BreakOutsideLoopChecker	statement
 return-in-void	ReturnInVoidFunctionChecker	statement
@@ -88,7 +87,6 @@ backward-goto	BackwardGotoChecker	statement
 goto-into-block	GotoIntoBlockChecker	statement
 default-not-first-or-last	DefaultNotFirstOrLastChecker	statement
 switch-single-clause	SwitchSingleClauseChecker	statement
-switch-missing-default	SwitchMissingDefaultChecker	statement
 case-in-nested-block	CaseInNestedBlockChecker	statement
 empty-else-branch	EmptyElseBranchChecker	statement
 loop-floating-counter	LoopFloatingCounterChecker	statement

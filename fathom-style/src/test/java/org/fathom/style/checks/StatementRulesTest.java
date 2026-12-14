@@ -614,34 +614,6 @@ class StatementRulesTest {
     }
 
     @Test
-    void switchWithoutDefaultIsReported() {
-        String src = """
-                void f(int x) {
-                    switch (x) {
-                        case 1:
-                            break;
-                    }
-                }
-                """;
-        assertEquals(1, count(new SwitchMissingDefaultChecker(), src));
-    }
-
-    @Test
-    void switchWithDefaultIsAccepted() {
-        String src = """
-                void f(int x) {
-                    switch (x) {
-                        case 1:
-                            break;
-                        default:
-                            break;
-                    }
-                }
-                """;
-        assertEquals(0, count(new SwitchMissingDefaultChecker(), src));
-    }
-
-    @Test
     void caseInNestedBlockIsReported() {
         String src = """
                 void f(int x) {
@@ -805,36 +777,6 @@ class StatementRulesTest {
     }
 
     @Test
-    void switchWithTwoCasesAndNoDefaultIsReported() {
-        String src = """
-                void f(int x) {
-                    switch (x) {
-                        case 1:
-                            break;
-                        case 2:
-                            break;
-                    }
-                }
-                """;
-        assertEquals(1, count(new SwitchMissingDefaultChecker(), src));
-    }
-
-    @Test
-    void switchWithADefaultInTheMiddleIsAccepted() {
-        String src = """
-                void f(int x) {
-                    switch (x) {
-                        default:
-                            break;
-                        case 1:
-                            break;
-                    }
-                }
-                """;
-        assertEquals(0, count(new SwitchMissingDefaultChecker(), src));
-    }
-
-    @Test
     void caseLabelInANestedLoopIsReported() {
         String src = """
                 void f(int x) {
@@ -910,32 +852,6 @@ class StatementRulesTest {
                 }
                 """;
         assertEquals(0, count(new RangeBasedForChecker(), src));
-    }
-
-    @Test
-    void infiniteWhileIsReported() {
-        String src = """
-                void f() {
-                    while (true) {
-                        g();
-                    }
-                }
-                void g();
-                """;
-        assertEquals(1, count(new InfiniteWhileChecker(), src));
-    }
-
-    @Test
-    void whileWithAConditionIsAccepted() {
-        String src = """
-                void f(int a) {
-                    while (a > 0) {
-                        g();
-                    }
-                }
-                void g();
-                """;
-        assertEquals(0, count(new InfiniteWhileChecker(), src));
     }
 
     @Test
@@ -1182,33 +1098,6 @@ class StatementRulesTest {
                 }
                 """;
         assertEquals(0, count(new RangeBasedForChecker(), src));
-    }
-
-    @Test
-    void whileWithTheConstantOneIsReported() {
-        String src = """
-                void f() {
-                    while (1) {
-                        g();
-                    }
-                }
-                void g();
-                """;
-        assertEquals(1, count(new InfiniteWhileChecker(), src));
-    }
-
-    @Test
-    void whileTrueWithABreakIsAccepted() {
-        String src = """
-                void f(int a) {
-                    while (true) {
-                        if (a > 0) {
-                            break;
-                        }
-                    }
-                }
-                """;
-        assertEquals(0, count(new InfiniteWhileChecker(), src));
     }
 
     @Test
