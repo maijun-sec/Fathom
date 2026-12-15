@@ -78,6 +78,15 @@ class MiniCaseSuiteTest {
                             + "carrying \"" + c.messageContains()
                             + "\" but got: " + messages(findings));
         }
+        if (c.expectedFunction() != null) {
+            boolean onIt = findings.stream().anyMatch(f ->
+                    f.function() != null
+                            && c.expectedFunction().equals(f.function().name()));
+            assertTrue(onIt,
+                    "case " + c.id() + " (" + c.rule() + ") expected a finding on "
+                            + "function " + c.expectedFunction() + " but got: "
+                            + functions(findings));
+        }
     }
 
     @Test
@@ -148,6 +157,17 @@ class MiniCaseSuiteTest {
         for (Finding f : findings) {
             if (sb.length() > 0) sb.append(" | ");
             sb.append(f.message());
+        }
+        return sb.toString();
+    }
+
+    /** The functions the findings sit on, for a failure message. */
+    private static String functions(List<Finding> findings) {
+        if (findings.isEmpty()) return "<none>";
+        StringBuilder sb = new StringBuilder();
+        for (Finding f : findings) {
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(f.function() == null ? "?" : f.function().name());
         }
         return sb.toString();
     }

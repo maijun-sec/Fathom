@@ -122,6 +122,15 @@ final class BufferSizeSummary {
     public enum Unit { BYTES, ELEMENTS, UNKNOWN }
     private final Map<String, Unit> unitsByName = new LinkedHashMap<>();
 
+    /** R301: {@code name -> size in bytes}. The size tables above carry
+     *  a <em>unit</em> as well as a number - a declared array is counted
+     *  in elements, a heap buffer in bytes - and converting needs the
+     *  element size, which an <em>address</em> does not carry: the
+     *  address of a variable names it, and nothing else.  So the byte
+     *  size is recorded next to the number, at the place that knows the
+     *  type. */
+    private final Map<String, Long> bytesByName = new LinkedHashMap<>();
+
     /** Conservative default when we can't pin down a real
      *  bound. 1 MiB &gt;&gt; any sane stack array. */
     static final long UNKNOWN_BOUND = 1L << 20;
@@ -173,6 +182,12 @@ final class BufferSizeSummary {
                                 a.allocatedType() instanceof TacType.Array
                                         ? Unit.ELEMENTS
                                         : Unit.BYTES);
+                        // R301: the byte size, for the callers that ask
+                        // about an address rather than an operand.
+                        Long bytes = a.allocatedType() instanceof TacType.Array
+                                ? len * Math.max(1, elementByteSize(a.allocatedType()))
+                                : len;
+                        s.bytesByName.putIfAbsent(a.target().name(), bytes);
                     }
                 }
                 // R-NEW-3.1: track the alloca() / ALLOCA() library
@@ -192,17 +207,32 @@ final class BufferSizeSummary {
                         s.sizesByName.putIfAbsent(dst.name(), size);
                         s.sizesBySsa.putIfAbsent(ssaKey(dst), size);
                         s.unitsByName.putIfAbsent(dst.name(), Unit.BYTES);
+                        s.bytesByName.putIfAbsent(dst.name(), size);
                     }
                 }
                 if (ins instanceof TacInstruction.Assign asg
                         && asg.target() instanceof TacOperand.TacVar dst
                         && asg.source() instanceof TacOperand.TacVar src) {
                     Long srcLen = s.sizesByName.get(src.name());
+                    Long srcBytes = s.bytesByName.get(src.name());
                     if (srcLen == null) {
                         srcLen = arrayLength(src.type());
+                        if (srcLen != null) {
+                            // R301: a declared array is counted in
+                            // elements, so the byte size needs the
+                            // element size - which the type carries.
+                            int esz = elementByteSize(src.type());
+                            if (esz > 0) srcBytes = srcLen * esz;
+                        }
+                    } else if (srcBytes == null) {
+                        Unit su = s.unitsByName.get(src.name());
+                        if (su == Unit.BYTES) srcBytes = srcLen;
                     }
                     if (srcLen != null && srcLen > 1) {
                         s.pointsToByName.put(dst.name(), srcLen);
+                        if (srcBytes != null) {
+                            s.bytesByName.putIfAbsent(dst.name(), srcBytes);
+                        }
                     }
                     // R53: unit propagation through the
                     // Assign chain. Even when srcLen is
@@ -245,6 +275,7 @@ final class BufferSizeSummary {
                         s.sizesByName.putIfAbsent(dst.name(), size);
                         s.sizesBySsa.putIfAbsent(ssaKey(dst), size);
                         s.unitsByName.putIfAbsent(dst.name(), Unit.BYTES);
+                        s.bytesByName.putIfAbsent(dst.name(), size);
                     }
                 }
             }
@@ -772,6 +803,51 @@ final class BufferSizeSummary {
         public final long size;
         public final Unit unit;
         SizeResult(long size, Unit unit) { this.size = size; this.unit = unit; }
+    }
+
+    /**
+     * R301: the size of the buffer the named variable designates, in
+     * bytes, or null when the summary has no size for it.
+     *
+     * <p>The question a caller asks about the buffer it hands over is
+     * asked about a <em>name</em>, because an address carries a name and
+     * nothing else - the type of the designated variable is not
+     * recoverable from the address. The byte size is therefore recorded
+     * where the type is known.</p>
+     *
+     * <p>A pointer whose element count is known but whose element size is
+     * not has no byte size: the count is in elements and the element
+     * size is exactly what is missing. Such a variable answers null, and
+     * the caller stays silent - the safe direction.</p>
+     *
+     * @param name the variable's name
+     */
+    public Long bytesOfNamed(String name) {
+        if (name == null) return null;
+        return bytesByName.get(name);
+    }
+
+    /**
+     * The size of one element of the type, in bytes.
+     *
+     * <p>An array is counted in elements and a pointer in bytes, so the
+     * two have to meet somewhere; this is that place. The OOB checker
+     * reads it through {@link OutOfBoundsChecker#elementByteSize} so
+     * that one reader answers for both.</p>
+     */
+    static int elementByteSize(TacType t) {
+        if (t == null) return 1;
+        if (t instanceof TacType.Pointer) {
+            TacType.Pointer pt = (TacType.Pointer) t;
+            if (pt.pointee() == null) return 1;
+            return Math.max(1, pt.pointee().sizeBytes());
+        }
+        if (t instanceof TacType.Array) {
+            TacType.Array arr = (TacType.Array) t;
+            if (arr.element() == null) return 1;
+            return Math.max(1, arr.element().sizeBytes());
+        }
+        return 1;
     }
 
     private long sizeOfInternal(TacOperand.TacVar v,

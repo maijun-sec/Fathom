@@ -55,6 +55,8 @@ import org.fathom.dfa.context.AnalysisConfig;
  * @param expectedFindings how many findings the snippet has to produce
  * @param messageContains  a fragment at least one finding's message has to
  *                         carry, or null when the message does not matter
+ * @param expectedFunction the function at least one finding has to sit on,
+ *                         or null when the function does not matter
  * @param verdict          how the case relates to what the rule intends
  * @param config           the engine configuration of the case
  * @param memberCallName   the TAC lowers a C++ member call with the
@@ -68,6 +70,7 @@ public record MiniCase(
         List<MiniFile> files,
         int expectedFindings,
         String messageContains,
+        String expectedFunction,
         Verdict verdict,
         AnalysisConfig config,
         boolean memberCallName) {
@@ -129,14 +132,14 @@ public record MiniCase(
     public static MiniCase quiet(String id, String rule,
                                  Class<? extends Checker> checker, String source) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                0, null, Verdict.AS_EXPECTED, null, false);
+                0, null, null, Verdict.AS_EXPECTED, null, false);
     }
 
     /** A case that must produce exactly one finding. */
     public static MiniCase one(String id, String rule,
                                 Class<? extends Checker> checker, String source) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                1, null, Verdict.AS_EXPECTED, null, false);
+                1, null, null, Verdict.AS_EXPECTED, null, false);
     }
 
     /** A case that must produce exactly one finding with this text in it. */
@@ -144,7 +147,7 @@ public record MiniCase(
                                 Class<? extends Checker> checker, String source,
                                 String messageContains) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                1, messageContains, Verdict.AS_EXPECTED, null, false);
+                1, messageContains, null, Verdict.AS_EXPECTED, null, false);
     }
 
     /** A case that must produce exactly two findings. */
@@ -152,7 +155,7 @@ public record MiniCase(
                                 Class<? extends Checker> checker, String source,
                                 String messageContains) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                2, messageContains, Verdict.AS_EXPECTED, null, false);
+                2, messageContains, null, Verdict.AS_EXPECTED, null, false);
     }
 
     /**
@@ -163,7 +166,7 @@ public record MiniCase(
     public static MiniCase gap(String id, String rule,
                                Class<? extends Checker> checker, String source) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                0, null, Verdict.KNOWN_GAP, null, false);
+                0, null, null, Verdict.KNOWN_GAP, null, false);
     }
 
     /**
@@ -175,7 +178,7 @@ public record MiniCase(
                                           Class<? extends Checker> checker,
                                           String source, int expectedFindings) {
         return new MiniCase(id, rule, checker, List.of(new MiniFile("mini.c", source)),
-                expectedFindings, null, Verdict.KNOWN_FALSE_POSITIVE, null, false);
+                expectedFindings, null, null, Verdict.KNOWN_FALSE_POSITIVE, null, false);
     }
 
     /**
@@ -199,6 +202,7 @@ public record MiniCase(
         private final List<MiniFile> files = new ArrayList<>();
         private int expectedFindings;
         private String messageContains;
+        private String expectedFunction;
         private Verdict verdict = Verdict.AS_EXPECTED;
         private AnalysisConfig config;
         private boolean memberCallName;
@@ -233,6 +237,19 @@ public record MiniCase(
             return this;
         }
 
+        /**
+         * The function at least one finding has to sit on.
+         *
+         * <p>The count alone cannot say <em>where</em> a finding landed,
+         * and where it lands is the question a domain-sensitive case
+         * asks: two callers of one helper, one of them wrong, and the
+         * finding has to appear on the wrong one and nowhere else.</p>
+         */
+        public Builder function(String name) {
+            this.expectedFunction = name;
+            return this;
+        }
+
         /** How the case relates to what the rule intends. */
         public Builder verdict(Verdict v) {
             this.verdict = v;
@@ -261,7 +278,7 @@ public record MiniCase(
 
         public MiniCase build() {
             return new MiniCase(id, rule, checker, files, expectedFindings,
-                    messageContains, verdict, config, memberCallName);
+                    messageContains, expectedFunction, verdict, config, memberCallName);
         }
     }
 }

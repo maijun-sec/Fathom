@@ -431,6 +431,41 @@ corpus, not with ad-hoc probes.
   one of its elements. `TaintChecker.traceElementStoresToParam` is the reader
   for that shape; `ParamPath.reaches` is the matcher, and it is deliberately
   one-directional (`whole` reaches `deref`, never the other way).
+- **The callee's statement about itself and the caller's statement about one
+  call are two different things.** The first is a summary ("this function
+  writes N bytes into its formal parameter 0"); the second is a binding ("at
+  this call site, the buffer I pass holds M bytes"). Merge them and the
+  callee's facts get overwritten by one caller's facts, and the next caller
+  reads the first caller's answer. Keeping them apart is also where
+  **domain sensitivity comes from**: the caller judges its own argument
+  against the callee's summary, so two callers of one helper with different
+  buffer sizes get different verdicts, and the verdict lands on the caller -
+  the function that owns the too-small buffer. Plumb draws the same line
+  (`FunctionSummary` vs `CallSiteBinding`); R301 copies it.
+- **One shape, one reader.** The "which formal parameter does this write
+  land on" walk (a formal, a load of a formal, an element of a formal) lived
+  in `ParamWriteTaintCauses` for the taint side; the buffer-overflow side
+  needs the same walk. Two readers of one shape drift apart, and the drift
+  shows up as a flow that is silent on one side and reported on the other.
+  R301 lifted it into `ParameterTargets` and both sides read it.
+- **An address carries a name and nothing else - so the size has to be
+  recorded where the type is.** A call argument that is `&p` is a
+  `TacConst` with an `AddressOf` payload: the buffer's *type* is not
+  recoverable from it, so the byte size cannot be derived there. It has to
+  be recorded next to the number at the place that knows the element size
+  (`BufferSizeSummary.bytesByName`). A size that cannot be derived must make
+  the caller stay silent, not guess.
+- **Silence is not always a gap - write down which kind it is.** Unsigned
+  wrap-around is *well defined* in C, and the engine stays silent on it on
+  purpose (R394): the Juliet `unsigned_int_min_*` families use exactly that
+  shape to ask that it is NOT reported. The capability matrix therefore
+  records such a cell as "silent by design", and the case pins the silence,
+  so the day somebody "fixes" it the suite says so.
+- **A matrix has to pin *where* the finding landed, not only how many.**
+  Two callers of one helper, one of them wrong: the count is 1 either way,
+  so a count-only case cannot tell "reported on the wrong caller" from
+  "reported on the right one". `MiniCase` grew an `expectedFunction` for
+  exactly this, and the domain-sensitive cells pin the function.
 
 ## Hard constraints
 

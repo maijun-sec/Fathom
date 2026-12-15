@@ -29,6 +29,7 @@ import java.util.Set;
 
 import org.fathom.dfa.solver.Z3Solver;
 import org.fathom.dfa.suppress.SuppressionRegistry;
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -43,6 +44,8 @@ import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.ParameterWriteSizes;
+import org.fathom.dfa.analyze.ReverseTaintWalker;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.solver.TacToZ3;
 
@@ -110,6 +113,12 @@ public final class OutOfBoundsChecker extends DfaChecker {
 
     /** Per-function buffer summary, populated in {@code initFunction}. */
     private final Map<TacFunction, BufferSizeSummary> summaries = new LinkedHashMap<>();
+
+    /** R301: the callee's statement about itself - how many bytes it
+     *  writes into each of its formal parameters. Cached per callee,
+     *  because the answer depends on the callee's body alone. */
+    private final Map<TacFunction, ParameterWriteSizes> writeSizes =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /** R460-47 (2026-08-17): cross-function constant
      *  return-value propagation. The map is keyed
@@ -304,6 +313,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
             // flag if the size exceeds the bound.
             if (ins instanceof TacInstruction.Call c) {
                 checkCallSize(s, c);
+                // R301: the caller judges the buffer it hands over
+                // against what the callee says it writes into it.
+                checkCalleeWriteSize(s, c);
             }
             return;
         }
@@ -1428,6 +1440,80 @@ public final class OutOfBoundsChecker extends DfaChecker {
                          // walk; see upperBoundForSymbolicSize.
         }
         return null;
+    }
+
+    /**
+     * R301: the caller's statement about one call.
+     *
+     * <p>The callee says how many bytes it writes into each of its formal
+     * parameters ({@link ParameterWriteSizes}); the caller says how many
+     * bytes the buffer it hands over holds. When the callee writes more
+     * than the caller's buffer holds, the caller is the function that
+     * owns the too-small buffer, so the finding belongs to the caller.
+     * Because the verdict is made <em>per call site</em>, two callers of
+     * one helper with different buffer sizes get different verdicts -
+     * the domain sensitivity falls out of the split rather than being
+     * bolted on.</p>
+     *
+     * <p>Only a copy whose size the callee can pin down counts. A copy of
+     * an unknown size says nothing about the size of the write, and a
+     * write of an unknown size is the shape that turns a sound check
+     * into a guessing one.</p>
+     */
+    private void checkCalleeWriteSize(DfaState s, TacInstruction.Call c) {
+        String calleeName = calleeNameOf(c.function());
+        if (calleeName == null) return;
+        TacFunction callee = ReverseTaintWalker.resolveCallee(calleeName);
+        if (callee == null) return;
+        ParameterWriteSizes writes = writeSizesOf(callee);
+        if (writes.isEmpty()) return;
+        TacFunction caller = s.functionState().function();
+        BufferSizeSummary summary = summaries.get(caller);
+        if (summary == null) return;
+        for (int i = 0; i < c.arguments().size(); i++) {
+            Long written = writes.bytesFor(i);
+            if (written == null) continue;
+            long capacity = argumentCapacity(c.arguments().get(i), summary);
+            if (capacity < 0) continue;
+            if (written <= capacity) continue;
+            s.annotate(arrayAccessKind);
+            s.addSuspiciousPath(new SuspiciousPath(
+                    this,
+                    arrayAccessKind,
+                    indexKind,
+                    "callee-write=" + written + " capacity=" + capacity
+                            + " callee=" + calleeName,
+                    null,
+                    java.util.List.of(),
+                    Condition.ge(capacity),
+                    SuspiciousPath.PathFlags.NONE));
+        }
+    }
+
+    /**
+     * R301: how many bytes the buffer the argument designates holds, or -1
+     * when the size cannot be pinned down.
+     *
+     * <p>An argument is either an operand - and the summary knows its
+     * size - or an address, and an address carries a name and nothing
+     * else. For the address the byte size is looked up by that name.</p>
+     */
+    private long argumentCapacity(TacOperand arg, BufferSizeSummary summary) {
+        if (arg instanceof TacOperand.TacVar v) {
+            BufferSizeSummary.SizeResult sr = summary.sizeOfWithUnit(v);
+            if (sr.size == BufferSizeSummary.UNKNOWN_BOUND) return -1;
+            if (sr.unit == BufferSizeSummary.Unit.BYTES) return sr.size;
+            return sr.size * Math.max(1, elementByteSize(v.type()));
+        }
+        String root = TacAddresses.rootVariable(arg);
+        if (root == null) return -1;
+        Long bytes = summary.bytesOfNamed(root);
+        return bytes == null ? -1 : bytes;
+    }
+
+    /** R301: the callee's statement about itself, computed once. */
+    private ParameterWriteSizes writeSizesOf(TacFunction callee) {
+        return writeSizes.computeIfAbsent(callee, ParameterWriteSizes::of);
     }
 
     private static String calleeNameOf(TacOperand calleeOp) {
@@ -2640,18 +2726,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
      *  shape is neither {@link TacType.Pointer} nor
      *  {@link TacType.Array}. */
     private static int elementByteSize(TacType t) {
-        if (t == null) return 1;
-        if (t instanceof TacType.Pointer) {
-            TacType.Pointer pt = (TacType.Pointer) t;
-            if (pt.pointee() == null) return 1;
-            return Math.max(1, pt.pointee().sizeBytes());
-        }
-        if (t instanceof TacType.Array) {
-            TacType.Array arr = (TacType.Array) t;
-            if (arr.element() == null) return 1;
-            return Math.max(1, arr.element().sizeBytes());
-        }
-        return 1;
+        // R301: the reader lives with the size tables, which are the
+        // ones that have to convert a count into bytes.
+        return BufferSizeSummary.elementByteSize(t);
     }
 
     private static TacBasicBlock findBlockOf(TacFunction fn, TacInstruction target) {

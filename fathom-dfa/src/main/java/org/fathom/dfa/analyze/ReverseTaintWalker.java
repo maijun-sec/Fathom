@@ -554,7 +554,7 @@ public final class ReverseTaintWalker {
      * standalone unit tests, the resolver is wired through a
      * test-only setStoreForTest hook.</p>
      */
-    static TacFunction resolveCallee(String calleeName) {
+    public static TacFunction resolveCallee(String calleeName) {
         if (calleeName == null) return null;
         if (RESOLVER != null) {
             return RESOLVER.apply(calleeName);

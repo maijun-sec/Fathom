@@ -216,54 +216,19 @@ final class ParamWriteTaintCauses {
     }
 
     /**
-     * R278: the path of the written address, relative to a parameter.
+     * The path of the written address, relative to a parameter.
      *
-     * <p>The path is walked from the address outwards, the same way the
-     * element path of a read is: a GEP appends its indices to the path of
-     * its base, and a load continues the path of the address it read from.
-     * That is what makes a path of more than one step visible -
-     * {@code slot[1][2] = v;} lowers to</p>
-     *
-     * <pre>
-     *   gep_0 = gep slot_0, 1
-     *   load_0 = *(gep_0)
-     *   gep_1 = gep load_0, 2
-     *   *(gep_1) = v_0
-     * </pre>
-     *
-     * <p>and the path inside the pointee is {@code [1, 2]}: the outer GEP
-     * contributes the last step, because the path of a read is built the
-     * same way round.</p>
-     *
-     * <p>The walk only succeeds when it ends at a formal parameter.  A
-     * path through a local array is a path of the callee's own storage,
-     * which the caller has no say over, so it is not a write through a
-     * parameter at all.</p>
+     * <p>R301: the walk itself lives in {@link ParameterTargets}, which
+     * the buffer-overflow side reads as well - one reader of one
+     * shape, so the two sides cannot drift apart.</p>
      */
     private GepWrite relativePathOf(TacFunction fn, TacOperand addr,
                                     List<TacOperand.TacVar> params, int depth) {
         if (addr == null || depth > 8) return null;
         if (!(addr instanceof TacOperand.TacVar av)) return null;
-        TacInstruction def = definitionOf(fn, av);
-        if (def instanceof TacInstruction.GetElementPtr g) {
-            GepWrite inner = relativePathOf(fn, g.base(), params, depth + 1);
-            if (inner == null) return null;
-            java.util.List<String> rel = new java.util.ArrayList<>(inner.path());
-            for (TacOperand idx : g.indices()) {
-                String text = indexText(fn, idx, params);
-                if (text == null) return null;
-                rel.add(text);
-            }
-            return new GepWrite(inner.parameter(), List.copyOf(rel));
-        }
-        if (def instanceof TacInstruction.Load ld) {
-            // The address was read from memory, so the path continues
-            // from the place it was read from.
-            return relativePathOf(fn, ld.address(), params, depth + 1);
-        }
-        int base = parameterIndexOf(fn, addr, params, 0);
-        if (base < 0) return null;
-        return new GepWrite(base, List.of());
+        ParameterTargets.Target target = ParameterTargets.of(fn, addr, params);
+        if (target == null) return null;
+        return new GepWrite(target.parameter(), target.path());
     }
 
     /** R277: the parameter whose pointee is written, and the path inside it. */
@@ -278,18 +243,7 @@ final class ParamWriteTaintCauses {
      */
     private String indexText(TacFunction fn, TacOperand idx,
                               List<TacOperand.TacVar> params) {
-        if (idx instanceof TacOperand.TacConst c) {
-            Object v = c.value();
-            if (v instanceof Integer || v instanceof Long) {
-                return c.toString();
-            }
-            return null;
-        }
-        if (idx instanceof TacOperand.TacVar v) {
-            int p = parameterIndex(v, params);
-            if (p >= 0) return "$" + p;
-        }
-        return null;
+        return ParameterTargets.indexText(fn, idx, params);
     }
 
     /**
@@ -297,15 +251,7 @@ final class ParamWriteTaintCauses {
      */
     private int parameterIndexOf(TacFunction fn, TacOperand op,
                                  List<TacOperand.TacVar> params, int depth) {
-        if (op == null || depth > 4) return -1;
-        if (!(op instanceof TacOperand.TacVar v)) return -1;
-        int idx = parameterIndex(v, params);
-        if (idx >= 0) return idx;
-        TacInstruction def = definitionOf(fn, v);
-        if (def instanceof TacInstruction.Cast c) {
-            return parameterIndexOf(fn, c.source(), params, depth + 1);
-        }
-        return -1;
+        return ParameterTargets.parameterIndexOf(fn, op, params, depth);
     }
 
     /**
@@ -363,11 +309,7 @@ final class ParamWriteTaintCauses {
 
     /** The index of the formal parameter the operand is, or -1. */
     private static int parameterIndex(TacOperand op, List<TacOperand.TacVar> params) {
-        if (!(op instanceof TacOperand.TacVar v)) return -1;
-        for (int i = 0; i < params.size(); i++) {
-            if (params.get(i).name().equals(v.name())) return i;
-        }
-        return -1;
+        return ParameterTargets.parameterIndex(op, params);
     }
 
     /**
@@ -397,44 +339,11 @@ final class ParamWriteTaintCauses {
      * first definition of the name, which is the conservative direction.</p>
      */
     private static TacInstruction definitionOf(TacFunction fn, TacOperand.TacVar v) {
-        TacInstruction byName = null;
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                TacOperand.TacVar dst = targetOf(ins);
-                if (dst == null || !dst.name().equals(v.name())) continue;
-                if (dst.version() == v.version()) return ins;
-                if (byName == null) byName = ins;
-            }
-        }
-        return byName;
+        return ParameterTargets.definitionOf(fn, v);
     }
 
     /** The variable an instruction defines, or null. */
     private static TacOperand.TacVar targetOf(TacInstruction ins) {
-        if (ins instanceof TacInstruction.Assign a) {
-            return a.target() instanceof TacOperand.TacVar v ? v : null;
-        }
-        if (ins instanceof TacInstruction.Cast c) {
-            return c.target() instanceof TacOperand.TacVar v ? v : null;
-        }
-        if (ins instanceof TacInstruction.Call c) {
-            return c.target() instanceof TacOperand.TacVar v ? v : null;
-        }
-        if (ins instanceof TacInstruction.InsertValue iv) {
-            return iv.target();
-        }
-        if (ins instanceof TacInstruction.Load ld) {
-            // R278: the path of a write may continue from a load - the
-            // address that was read from is where the path lives.
-            return ld.target() instanceof TacOperand.TacVar v ? v : null;
-        }
-        if (ins instanceof TacInstruction.Alloca a) return a.target();
-        if (ins instanceof TacInstruction.GetElementPtr g) {
-            // The GEP's target is already a TacVar, so an instanceof on
-            // it would be an unconditional pattern - a Java 21 form the
-            // module does not compile with.
-            return g.target();
-        }
-        return null;
+        return ParameterTargets.targetOf(ins);
     }
 }
