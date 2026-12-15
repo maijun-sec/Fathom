@@ -27,7 +27,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,6 +69,15 @@ import org.fathom.tac.translate.TacBuilder;
  * there.  Without that every finding lands in {@code OTHER} and the
  * probe reports silence for a bucket that in fact fired.</p>
  *
+ * <p>R298: a member function of the bucket's C++ class carries the
+ * class in its <em>qualified</em> name
+ * ({@code CWE590_..._81_bad::action}) while its plain name
+ * ({@code action}) is the same on both sides of the test case, so the
+ * plain name says nothing about which side a finding belongs to.  The
+ * probe therefore classifies on the qualified name first - exactly as
+ * the runner's {@code qualifiedMatches} does - and falls back to the
+ * plain name only when the qualified name carries no class.</p>
+ *
  * <p>Usage:</p>
  *
  * <pre>
@@ -82,7 +91,7 @@ public final class FreeNonHeapBucketProbe {
     /** The bucket stem: the category and the flow number, without the
      * variant spelling. */
     private static final Pattern BUCKET =
-            Pattern.compile("^(CWE\\d+_[A-Za-z0-9_]+)_(\\d{2,3})([a-zA-Z]*)\\.(?:c|cpp)$");
+            Pattern.compile("^(CWE\\d+_[A-Za-z0-9_]+_[0-9]{2,3})([a-z]|_(?:bad|good\\w*))?\\.(?:c|cpp)$");
 
     /** The runner's default short-name harvest: the helper functions a
      * Juliet file declares without the CWE prefix.  The engine's
@@ -91,10 +100,69 @@ public final class FreeNonHeapBucketProbe {
     private static final Pattern SHORT_NAME = Pattern.compile(
             "(?:static\\s+)?(?:void|int|char|size_t|wchar_t|long|unsigned)\\s+(bad\\w*|good\\w*)\\s*\\(");
 
-    private static String classify(String fn, Set<String> badNames, Set<String> goodNames) {
-        if (badNames.contains(fn)) return "BAD";
-        if (goodNames.contains(fn)) return "GOOD";
-        return "OTHER:" + fn;
+    /** The flow number at the end of a bucket stem. */
+    private static String flowOf(String stem) {
+        java.util.regex.Matcher m =
+                Pattern.compile("_(\\d{2,3})$").matcher(stem);
+        // find(), not matches(): the flow number sits at the END of
+        // the stem, so the pattern must not be anchored at its start.
+        return m.find() ? m.group(1) : "?";
+    }
+
+    /**
+     * The OLD attribution rule: the plain name of the function, matched
+     * against the bucket's name expansion.
+     */
+    private static String classifyByPlainName(String plain,
+            Set<String> badNames, Set<String> goodNames) {
+        if (badNames.contains(plain)) return "BAD";
+        if (goodNames.contains(plain)) return "GOOD";
+        return "OTHER:" + plain;
+    }
+
+    /**
+     * The NEW attribution rule (R298): the qualified name of the
+     * function, matched against the bucket's name expansion.  A member
+     * function carries its class in the qualified name, and the class
+     * is what separates the bad side from the good side - the plain
+     * name of a member is the same on both sides.
+     *
+     * <p>The rule is the one {@code AbstractJulietTestRunner} uses, and
+     * it is written out here rather than called so that the probe does
+     * not depend on the runner's revision: the same probe then runs on
+     * both sides of the A/B and measures the engine, not the harness.
+     * </p>
+     */
+    private static String classifyByQualifiedName(String plain, String qualified,
+            Set<String> badNames, Set<String> goodNames) {
+        if (qualified == null || qualified.isEmpty()) {
+            return classifyByPlainName(plain, badNames, goodNames);
+        }
+        if (qualified.contains("::")) {
+            if (qualifiedMatches(badNames, qualified)) return "BAD";
+            if (qualifiedMatches(goodNames, qualified)) return "GOOD";
+            return "OTHER:" + plain + "@" + qualified;
+        }
+        return classifyByPlainName(plain, badNames, goodNames);
+    }
+
+    /**
+     * Does a qualified function name belong to one of the names?
+     *
+     * <p>The name has to be followed by {@code "::"} <em>and</em> a
+     * member name, so the class {@code CWE590_..._81_bad} does not
+     * claim the members of a class called {@code ..._81_badness}, and a
+     * qualified name that ends at the separator names no member at
+     * all.</p>
+     */
+    private static boolean qualifiedMatches(Set<String> names, String qualified) {
+        if (qualified == null || qualified.isEmpty()) return false;
+        for (String n : names) {
+            if (n == null || n.isEmpty()) continue;
+            if (!qualified.startsWith(n + "::")) continue;
+            if (qualified.length() > n.length() + 2) return true;
+        }
+        return false;
     }
 
     public static void main(String[] args) throws IOException {
@@ -103,6 +171,7 @@ public final class FreeNonHeapBucketProbe {
         for (int i = 1; i < args.length; i++) flows.add(args[i]);
 
         Map<String, List<Path>> buckets = new TreeMap<>();
+        int[] seen = new int[3];
         try (Stream<Path> s = Files.walk(root)) {
             s.filter(Files::isRegularFile)
              .filter(p -> {
@@ -111,26 +180,37 @@ public final class FreeNonHeapBucketProbe {
              })
              .sorted(Comparator.comparing(p -> p.getFileName().toString()))
              .forEach(p -> {
+                 seen[0]++;
                  Matcher m = BUCKET.matcher(p.getFileName().toString());
                  if (!m.matches()) return;
-                 String stem = m.group(1) + "_" + m.group(2);
-                 if (!flows.isEmpty() && !flows.contains(m.group(2))) return;
+                 seen[1]++;
+                 String stem = m.group(1);
+                 if (!flows.isEmpty() && !flows.contains(flowOf(stem))) return;
+                 seen[2]++;
                  buckets.computeIfAbsent(stem, k -> new ArrayList<>()).add(p);
              });
         }
 
+        System.out.println("files seen: " + seen[0]
+                + " / matched the bucket pattern: " + seen[1]
+                + " / in the requested flow: " + seen[2]);
         System.out.println("buckets: " + buckets.size());
 
         int bucketsWithBad = 0;
         int bucketsWithGood = 0;
         int bucketsSilent = 0;
         int findingsOnBad = 0;
+        int findingsOnGood = 0;
+        // The same findings under the OLD rule (plain name only) - the
+        // number the runner used before R298.
+        int oldRuleBad = 0;
+        int oldRuleGood = 0;
         Map<Integer, Integer> findingsPerBucket = new TreeMap<>();
 
         for (Map.Entry<String, List<Path>> e : buckets.entrySet()) {
             String stem = e.getKey();
             Set<String> badNames = AbstractJulietTestRunner.expandFamilyNames(stem + "_bad");
-            Set<String> goodNames = new java.util.LinkedHashSet<>();
+            Set<String> goodNames = new LinkedHashSet<>();
             for (String g : new String[]{stem + "_goodG2B", stem + "_goodB2G", stem + "_good"}) {
                 goodNames.addAll(AbstractJulietTestRunner.expandFamilyNames(g));
             }
@@ -170,10 +250,14 @@ public final class FreeNonHeapBucketProbe {
             List<String> goods = new ArrayList<>();
             List<String> others = new ArrayList<>();
             for (Finding f : rep.findings()) {
-                String fn = f.function() == null ? "?" : f.function().name();
-                String c = classify(fn, badNames, goodNames);
-                if (c.equals("BAD")) bads.add(fn);
-                else if (c.equals("GOOD")) goods.add(fn);
+                String plain = f.function() == null ? "?" : f.function().name();
+                String qualified = f.function() == null ? "" : f.function().qualifiedName();
+                String old = classifyByPlainName(plain, badNames, goodNames);
+                if (old.equals("BAD")) oldRuleBad++;
+                else if (old.equals("GOOD")) oldRuleGood++;
+                String c = classifyByQualifiedName(plain, qualified, badNames, goodNames);
+                if (c.equals("BAD")) bads.add(plain + "@" + qualified);
+                else if (c.equals("GOOD")) goods.add(plain + "@" + qualified);
                 else others.add(c);
             }
 
@@ -187,6 +271,7 @@ public final class FreeNonHeapBucketProbe {
                 System.out.println("  SILENT " + stem);
             }
             findingsOnBad += bads.size();
+            findingsOnGood += goods.size();
             findingsPerBucket.merge(bads.size(), 1, Integer::sum);
             if (!others.isEmpty()) {
                 System.out.println("  OTHER " + stem + " : " + others);
@@ -197,6 +282,9 @@ public final class FreeNonHeapBucketProbe {
         System.out.println("buckets with a good-name finding: " + bucketsWithGood);
         System.out.println("buckets silent                  : " + bucketsSilent);
         System.out.println("findings on bad-named functions  : " + findingsOnBad);
+        System.out.println("findings on good-named functions: " + findingsOnGood);
+        System.out.println("OLD rule (plain name)  bad/good : " + oldRuleBad + " / " + oldRuleGood);
+        System.out.println("NEW rule (qualified)   bad/good : " + findingsOnBad + " / " + findingsOnGood);
         System.out.println("findings per bucket histogram   : " + findingsPerBucket);
     }
 }

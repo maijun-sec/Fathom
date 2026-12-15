@@ -1066,6 +1066,19 @@ public abstract class AbstractJulietTestRunner {
             String fn = f.function() == null ? "" : f.function().name();
             if (badNames.contains(fn)) badHit = true;
             if (goodNames.contains(fn)) goodHit = true;
+            // R298: a finding that landed on a MEMBER FUNCTION of the
+            // bucket's class carries the class in its qualified name
+            // ("CWE590_..._81_bad::action"), while the plain name of a
+            // member is the same on both sides of the test case
+            // ("action"), so the plain name matches nothing at all and
+            // the bucket counted as a miss even though the engine had
+            // found the defect.  The qualified name says which class
+            // the member belongs to, and that is what the bucket's
+            // names are built from.
+            String qfn = f.function() == null
+                    ? "" : f.function().qualifiedName();
+            if (qualifiedMatches(badNames, qfn)) badHit = true;
+            if (qualifiedMatches(goodNames, qfn)) goodHit = true;
         }
         int tp = badHit ? 1 : 0;
         int fp = goodHit ? 1 : 0;
@@ -1275,6 +1288,40 @@ public abstract class AbstractJulietTestRunner {
             }
         }
         return out;
+    }
+
+    /**
+     * R298: does a qualified function name belong to one of the names?
+     *
+     * <p>A Juliet family that hands its data to a C++ class defines the
+     * class's methods with the class's name in front of them, so the
+     * method of the bad class and the method of the good class share
+     * their <em>plain</em> name ({@code action}) and differ only in the
+     * qualified one ({@code CWE590_..._81_bad::action} against
+     * {@code CWE590_..._81_goodG2B::action}).  The qualified name is
+     * what says which side a finding belongs to.</p>
+     *
+     * <p>The separator matters: a name matches only when it is followed
+     * by {@code "::"} <em>and</em> a member name, so the class
+     * {@code CWE590_..._81_bad} does not claim the members of a class
+     * called {@code CWE590_..._81_badness}, and a qualified name that
+     * ends at the separator names no member at all.</p>
+     *
+     * @param names     the bucket's names for one side
+     * @param qualified the qualified name of the function the finding
+     *                  landed on
+     * @return whether the function belongs to that side
+     */
+    static boolean qualifiedMatches(java.util.Set<String> names,
+            String qualified) {
+        if (qualified == null || qualified.isEmpty()) return false;
+        for (String n : names) {
+            if (n == null || n.isEmpty()) continue;
+            if (!qualified.startsWith(n + "::")) continue;
+            // The member's own name has to follow the separator.
+            if (qualified.length() > n.length() + 2) return true;
+        }
+        return false;
     }
 
     /** Pull a stable per-file category label out of the file name

@@ -318,6 +318,17 @@ corpus, not with ad-hoc probes.
   and the caller is where the release usually sits - that is the Juliet CWE-762
   flows 42 and 61. The TAC already carries the pieces (`return <var>` and
   `<var> = <call result>`); the analysis has to connect them.
+- **A finding on a class member is attributed by its QUALIFIED name.** A C++
+  Juliet family that hands its data to a class defines the class's methods as
+  `CWE590_..._81_bad::action`, and the bad class's method and the good
+  class's method share their **plain** name (`action`) - so the plain name
+  says nothing about which side a finding belongs to, and the runner's name
+  expansion matched nothing. The qualified name carries the class, and the
+  class is exactly what the bucket's names are built from. Before R298 those
+  findings were produced by the engine and then counted as misses
+  (CWE-762 flows 81-84, CWE-590 flows 81/82). The separator matters: a name
+  matches only when it is followed by `::` **and** a member name, so
+  `..._81_bad` does not claim the members of `..._81_badness`.
 - **"The engine did not report" and "the engine reported but nobody counted it"
   are two different gaps.** Before R292 the Juliet CWE-762 flows 52/53/54 had
   888 misses that the engine had been reporting all along - the finding landed
