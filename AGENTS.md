@@ -329,6 +329,33 @@ corpus, not with ad-hoc probes.
   (CWE-762 flows 81-84, CWE-590 flows 81/82). The separator matters: a name
   matches only when it is followed by `::` **and** a member name, so
   `..._81_bad` does not claim the members of `..._81_badness`.
+- **A member call names the METHOD, not the class - and the class is what
+  tells the two overrides apart.** A C++ member call carries only the
+  method's name, so a view that matches a call site by the method's name
+  alone hands the caller's pointer to **both** overrides: the bad class's
+  method and the good class's method have the same name, and the good
+  one is then judged against the bad one's pointer. The receiver says
+  which object the call is made on, and the program says which class
+  that object is - a temporary bound to a reference is built by a
+  **constructor call**, and a constructor is named after its class (a
+  `new` carries the class in `TacInstruction.Alloc`'s `typeName`).
+  => the call reaches exactly the override of that class. Narrow only
+  when the class is certain: a receiver that came from a parameter, or
+  an object of several possible classes, reaches every override the
+  static type allows.
+- **The two sides of a member call must spell the class the SAME way.** A
+  method defined inside its class body carries the class in the
+  **enclosing-class** field; a method defined out of line carries it in
+  the **qualified name**. A key built from one shape does not meet a key
+  built from the other, and the pointer then reaches nobody - the
+  finding is lost, not moved.
+- **Two methods of the same name in ONE translation unit are one
+  function.** The IR keys a function by its **leaf name** unless the
+  translator recorded the class it is defined in, so the second
+  definition overwrites the first and is never analysed. The Juliet
+  families are laid out with one class per file for that reason - and
+  a self-written case has to be laid out the same way, or it measures
+  the collision instead of the dispatch.
 - **"The engine did not report" and "the engine reported but nobody counted it"
   are two different gaps.** Before R292 the Juliet CWE-762 flows 52/53/54 had
   888 misses that the engine had been reporting all along - the finding landed

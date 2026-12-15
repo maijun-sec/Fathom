@@ -47,6 +47,7 @@ import org.fathom.dfa.analyze.GlobalVarScopes;
 import org.fathom.dfa.analyze.MemberCalls;
 import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.StorageScopes;
+import org.fathom.dfa.cg.ReceiverAllocation;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.TUCatalogEntry;
@@ -461,6 +462,17 @@ public final class FreeNonHeapChecker extends DfaChecker {
     private final Map<TacFunction, Map<String, String>> globalOriginByFunction =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** R299: the names that are classes in the analysed program.
+     *
+     *  <p>A member function carries the class it lives in at the front
+     *  of its qualified name, so the prefix of that name is a class -
+     *  and a class is what a <em>constructor</em> call names.  The
+     *  table is what tells the two apart: a call to a plain function
+     *  does not build an object, a call to a class does.</p>
+     */
+    private final Set<String> classNames =
+            java.util.Collections.synchronizedSet(new HashSet<>());
+
     public FreeNonHeapChecker() {
         declareKinds(freeSinkKind);
     }
@@ -541,6 +553,14 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // R295: the cell model, which knows which object an address
         // designates.
         AddressCells cells = AddressCells.of(fn);
+        // R299: the class each of this function's objects was built as,
+        // so that a member call can be resolved to the override it
+        // really runs.  The walk is done once for the function: a
+        // function with many member calls would otherwise pay for one
+        // walk per call.
+        Map<String, Set<String>> receiverClasses =
+                ReceiverAllocation.allocatedClassesByVariable(fn,
+                        this::isClassName);
         // R297: how many elements each container of this function
         // holds, so the element an append fills can be named.  The
         // count is per container and per function: a container that
@@ -725,6 +745,14 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // the IR carries the function it points at - so the
                     // call site is recorded under the name of the
                     // function the call really reaches.
+                    //
+                    // R299: a member call names the method and not the
+                    // class it runs on, and the bad class and the good
+                    // class of a test case share that name.  The
+                    // receiver says which class the object really is,
+                    // so the call site is recorded under the qualified
+                    // name of the override it reaches.
+                    String dynamicClass = memberCalleeClass(cc, receiverClasses);
                     for (String calleeNameStr
                             : CalleeTargets.resolveCalleeNames(cc, fn)) {
                         for (int ai = 0;
@@ -737,8 +765,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                     cells);
                             if (at == null) continue;
                             callArgs.add(new CallArgRef(
-                                    calleeNameStr, ai, at.varName(),
-                                    at.form()));
+                                    calleeKey(dynamicClass, calleeNameStr),
+                                    ai, at.varName(), at.form()));
                         }
                     }
                 }
@@ -962,9 +990,23 @@ public final class FreeNonHeapChecker extends DfaChecker {
             if (globalStore == store && globalVarScopes != null) return;
             GlobalVarScopes scopes = GlobalVarScopes.of(store);
             Map<TacFunction, String> files = new LinkedHashMap<>();
+            // R299: the classes of the program, read off the qualified
+            // names of its functions.
+            Set<String> classes = new HashSet<>();
             for (GlobalFunctionId id : store.allFunctionIds()) {
                 TacFunction fn = store.function(id).orElse(null);
                 if (fn == null) continue;
+                String qualified = fn.qualifiedName();
+                if (qualified != null) {
+                    int colon = qualified.lastIndexOf("::");
+                    if (colon > 0) classes.add(qualified.substring(0, colon));
+                }
+                // A method defined inside its class body carries the
+                // class in the enclosing-class field instead.
+                String enclosing = fn.enclosingClass();
+                if (enclosing != null && !enclosing.isEmpty()) {
+                    classes.add(enclosing);
+                }
                 String file = StorageScopes.fileOf(id);
                 if (file == null) continue;
                 files.putIfAbsent(fn, file);
@@ -984,6 +1026,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
             fileByFunction.putAll(files);
             globalsByFile.clear();
             globalsByFile.putAll(globals);
+            classNames.clear();
+            classNames.addAll(classes);
             // The store is published last: a reader that sees it has to
             // see the tables that belong to it.
             globalStore = store;
@@ -1236,6 +1280,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
         Map<TacFunction, Map<String, AllocKind>> writeBackKinds =
                 new LinkedHashMap<>();
         Map<String, List<TacFunction>> byName = indexByName();
+        // R299: the same functions, by their qualified name - a member
+        // call whose receiver's class is known reaches one override.
+        Map<String, List<TacFunction>> byQualifiedName = indexByQualifiedName();
         boolean changed = true;
         int rounds = 0;
         while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
@@ -1258,8 +1305,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         kind = callerParams.get(ref.argVarName());
                     }
                     if (kind == null || kind == AllocKind.UNKNOWN) continue;
-                    for (TacFunction callee : byName.getOrDefault(
-                            ref.calleeName(), List.of())) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
                         List<TacOperand.TacVar> params = callee.parameters();
                         if (ref.argIndex() >= params.size()) continue;
                         String paramName = params.get(ref.argIndex()).name();
@@ -1290,8 +1337,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
             for (var entry : callResultsByFunction.entrySet()) {
                 TacFunction caller = entry.getKey();
                 for (CallResultRef ref : entry.getValue()) {
-                    for (TacFunction callee : byName.getOrDefault(
-                            ref.calleeName(), List.of())) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
                         AllocKind kind = returnKinds.get(callee);
                         if (kind == null || kind == AllocKind.UNKNOWN) continue;
                         Map<String, AllocKind> kinds = callResultKinds
@@ -1312,8 +1359,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
             for (var entry : callArgsByFunction.entrySet()) {
                 TacFunction caller = entry.getKey();
                 for (CallArgRef ref : entry.getValue()) {
-                    for (TacFunction callee : byName.getOrDefault(
-                            ref.calleeName(), List.of())) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
                         Map<String, ParamRead> reads =
                                 paramReadsByFunction.get(callee);
                         if (reads == null) continue;
@@ -1365,8 +1412,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
             for (var entry : callArgsByFunction.entrySet()) {
                 TacFunction caller = entry.getKey();
                 for (CallArgRef ref : entry.getValue()) {
-                    for (TacFunction callee : byName.getOrDefault(
-                            ref.calleeName(), List.of())) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
                         Map<Integer, AllocKind> writes =
                                 referenceWrites.get(callee);
                         if (writes == null) continue;
@@ -1660,6 +1707,116 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     .add(candidate);
         }
         return index;
+    }
+
+    /**
+     * R299: the functions of the analysed program, by their qualified
+     * name.
+     *
+     * <p>A member function's qualified name carries the class it lives
+     * in, and that is what tells the bad class's method from the good
+     * class's method - they share their plain name.</p>
+     */
+    private Map<String, List<TacFunction>> indexByQualifiedName() {
+        Map<String, List<TacFunction>> index = new LinkedHashMap<>();
+        for (TacFunction candidate : allocKindByFunction.keySet()) {
+            if (candidate == null) continue;
+            String qualified = qualifiedKeyOf(candidate);
+            if (qualified == null || qualified.isEmpty()) continue;
+            index.computeIfAbsent(qualified, k -> new ArrayList<>())
+                    .add(candidate);
+        }
+        return index;
+    }
+
+    /**
+     * R299: the name a member function is known by, class and method.
+     *
+     * <p>Two shapes carry the class.  A method defined inside the class
+     * body has the class in its enclosing-class field and only the
+     * method's name as its qualified name; a method defined out of
+     * line has the class in its qualified name.  The key is the same
+     * either way, so a call site and a definition meet.</p>
+     */
+    private static String qualifiedKeyOf(TacFunction fn) {
+        String cls = fn.enclosingClass();
+        if (cls != null && !cls.isEmpty()) {
+            String name = fn.name();
+            return (name == null || name.isEmpty()) ? null : cls + "::" + name;
+        }
+        return fn.qualifiedName();
+    }
+
+    /**
+     * R299: the functions a recorded call site reaches.
+     *
+     * <p>A qualified key names one function: the override the
+     * receiver's class runs.  A plain name may name several - the bad
+     * class and the good class of a test case define the same method
+     * name, and without the receiver's class there is no way to tell
+     * them apart.</p>
+     *
+     * <p>A qualified key that names no definition falls back to the
+     * method's plain name: the class the receiver was built as may not
+     * be the class that defines the method, and the plain name is the
+     * only answer left.</p>
+     */
+    private static List<TacFunction> calleesOf(String key,
+            Map<String, List<TacFunction>> byName,
+            Map<String, List<TacFunction>> byQualifiedName) {
+        if (key != null && key.indexOf("::") >= 0) {
+            List<TacFunction> qualified = byQualifiedName.get(key);
+            if (qualified != null && !qualified.isEmpty()) return qualified;
+            String leaf = key.substring(key.lastIndexOf("::") + 2);
+            return byName.getOrDefault(leaf, List.of());
+        }
+        return byName.getOrDefault(key, List.of());
+    }
+
+    /**
+     * R299: the class of the object a member call is made on, when the
+     * program says which object it is.
+     *
+     * <p>The receiver holds the object.  The object was built by a
+     * constructor call - a temporary bound to a reference never goes
+     * through {@code new} - and a constructor is named after its
+     * class, so the class of the object is the name of that call.  The
+     * walk that finds it is the one the call graph uses
+     * ({@link ReceiverAllocation}), so both sides of a call agree on
+     * what "the class of the receiver" means.</p>
+     *
+     * <p>Nothing is returned when the class is not certain: a receiver
+     * that came from a parameter, or an object that may be of several
+     * classes, leaves the call reaching every override the static type
+     * allows.  Guessing a class would report a defect against a method
+     * the program never runs.</p>
+     */
+    private String memberCalleeClass(TacInstruction.Call call,
+                                     Map<String, Set<String>> receiverClasses) {
+        TacOperand receiver = call.receiver();
+        if (!(receiver instanceof TacOperand.TacVar rv)) return null;
+        Set<String> classes = receiverClasses.get(rv.name());
+        if (classes == null || classes.size() != 1) return null;
+        return classes.iterator().next();
+    }
+
+    /** R299: is this name a class of the analysed program? */
+    private boolean isClassName(String name) {
+        return name != null && !name.isEmpty() && classNames.contains(name);
+    }
+
+    /**
+     * R299: the key a call site is recorded under.
+     *
+     * <p>A call whose receiver's class is known reaches one override, so
+     * it is recorded under the qualified name of that override.  A call
+     * whose receiver's class is not known reaches every override the
+     * static type allows, and those share their plain name - so it is
+     * recorded under that name, as before.</p>
+     */
+    private static String calleeKey(String dynamicClass, String calleeName) {
+        if (dynamicClass == null || dynamicClass.isEmpty()) return calleeName;
+        return dynamicClass + "::" + calleeName;
     }
 
     /** R84: detect the CWE-761 pattern of a pointer-arithmetic

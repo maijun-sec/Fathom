@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=506
-as-expected=467
+cases=512
+as-expected=473
 known-gaps=32
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -249,6 +249,12 @@ case=c762-r297-container-xtu-report AS_EXPECTED 1
 case=c762-r297-map-malloc-delete-array-report AS_EXPECTED 1
 case=c762-r297-map-new-array-delete-array-quiet AS_EXPECTED 0
 case=c762-r297-map-other-element-quiet AS_EXPECTED 0
+case=c762-r299-member-dispatch-cross-file-report AS_EXPECTED 1
+case=c762-r299-member-dispatch-good-path-quiet AS_EXPECTED 0
+case=c762-r299-member-dispatch-inherited-method-report AS_EXPECTED 1
+case=c762-r299-member-dispatch-pointer-report AS_EXPECTED 1
+case=c762-r299-member-dispatch-two-callers-report AS_EXPECTED 1
+case=c762-r299-member-dispatch-unknown-receiver-report AS_EXPECTED 1
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1

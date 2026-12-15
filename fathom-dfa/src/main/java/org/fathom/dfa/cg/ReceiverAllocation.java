@@ -94,14 +94,42 @@ public final class ReceiverAllocation {
                                                java.util.function.Predicate<String> isClassName) {
         if (fn == null) return Set.of();
         if (!(receiver instanceof TacOperand.TacVar rv)) return Set.of();
-        Map<String, Set<String>> allocated = new LinkedHashMap<>();
-        Map<String, Set<String>> constructed = new LinkedHashMap<>();
+        Set<String> out = allocatedClassesByVariable(fn, isClassName)
+                .get(rv.name());
+        return out == null ? Set.of()
+                : java.util.Collections.unmodifiableSet(out);
+    }
+
+    /**
+     * R299: the classes the objects of a function's variables were
+     * allocated as, by variable name.
+     *
+     * <p>The same walk as {@link #allocatedClasses}, but computed for
+     * the whole function at once: a caller that asks about several
+     * receivers would otherwise walk the function's instructions once
+     * per receiver, and a function with many member calls would pay
+     * for a quadratic walk.</p>
+     *
+     * <p>The allocation and the construction are one map here: the
+     * answer for a variable is the union of the two anyway, and the
+     * union is what the propagation carries along a path.</p>
+     *
+     * @param fn          the function whose variables are asked about
+     * @param isClassName tells whether a name is a class in the
+     *                   program - see
+     *                   {@link #allocatedClasses(TacFunction, TacOperand, java.util.function.Predicate)}
+     * @return the class names of every variable that has any
+     */
+    public static Map<String, Set<String>> allocatedClassesByVariable(
+            TacFunction fn, java.util.function.Predicate<String> isClassName) {
+        Map<String, Set<String>> classes = new LinkedHashMap<>();
         Map<String, Set<String>> flows = new LinkedHashMap<>();
+        if (fn == null) return classes;
         for (var block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Alloc al) {
                     if (al.target() instanceof TacOperand.TacVar at) {
-                        allocated
+                        classes
                                 .computeIfAbsent(at.name(), k -> new LinkedHashSet<>())
                                 .add(al.typeName());
                     }
@@ -117,7 +145,7 @@ public final class ReceiverAllocation {
                             && c.function() instanceof TacOperand.TacVar fv
                             && fv.name().indexOf("::") < 0
                             && isClassName.test(fv.name())) {
-                        constructed
+                        classes
                                 .computeIfAbsent(tv.name(), k -> new LinkedHashSet<>())
                                 .add(fv.name());
                     }
@@ -134,19 +162,11 @@ public final class ReceiverAllocation {
                 }
             }
         }
-        if (allocated.isEmpty() && constructed.isEmpty()) return Set.of();
+        if (classes.isEmpty()) return classes;
         // A fixpoint over the edges: the knowledge of an allocation
         // flows along every path a value can take to its variable.
-        propagate(allocated, flows);
-        propagate(constructed, flows);
-        // The allocation comes first: when a variable is built both
-        // ways, the explicit allocation is the better answer.
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        Set<String> viaAlloc = allocated.get(rv.name());
-        if (viaAlloc != null) out.addAll(viaAlloc);
-        Set<String> viaCtor = constructed.get(rv.name());
-        if (viaCtor != null) out.addAll(viaCtor);
-        return java.util.Collections.unmodifiableSet(out);
+        propagate(classes, flows);
+        return classes;
     }
 
     /** Flow the class names along the value edges until nothing changes. */
