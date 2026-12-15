@@ -135,6 +135,49 @@ corpus, not with ad-hoc probes.
 
 ## Locating a gap
 
+- **A pointer that travels inside a container needs a path, not just a
+  variable.** The cross-function view that carries "the caller handed this
+  pointer over" cannot see a call in which the caller hands over
+  something that *holds* the pointer.  Three shapes - the address of the
+  caller's pointer, an array element, a struct member - are one
+  mechanism, and the thing that says "which place" is a **path**: a
+  dereference, an element, a member.  Fathom already keeps that path on
+  the taint side (`ParamPath`); the allocator side has to use the same
+  vocabulary, and the two sides of a call have to name the *same* place.
+- **A path that matches "some element of this container" is not a path.**
+  The caller fills element 2 and the callee reads element 3, and nothing
+  travels.  Pin that with a case that reads a *different* element on
+  purpose - a view that only knew "this array holds a dirty pointer"
+  would report it.
+- **The two sides of a call must agree on the place, and the shapes are
+  not the same on both sides.**  A load from a *pointer* reads what the
+  pointer points at (one dereference below it); a load from an *element
+  address* reads the element itself (the element is a place of its own).
+  Which one it is comes from the type - `TacType.Array` against
+  `TacType.Pointer` - and guessing it manufactures findings.
+- **In TAC, `&x` is a value inside a constant, not an operand kind.**
+  `TacOperand` is sealed over `TacVar` and `TacConst` only; the address
+  rides in a `TacConst` that carries an `AddressOf` payload.  So
+  `x instanceof TacOperand.AddressOf` does not even compile - read the
+  address with `TacAddresses` and the cell model `AddressCells`, which
+  already know how to follow a producer chain down to the address leaf.
+- **`TacVar.name()` is the base name; `TacVar.toString()` is the
+  versioned one.**  Two name spaces, and mixing them is silent: a map
+  keyed by the base name cannot tell `data_1` from `data_2`, and a map
+  keyed by the versioned name does not line up with a map that is keyed
+  by the base name.  Decide which one each map is keyed by, and keep
+  the kinds that have to line up in the same one.
+- **Two callers that fill a parameter with different allocators are two
+  contexts, not one unknown.**  Merging them into "the kind is unknown"
+  loses a real bug; merging them into "the first one wins" invents one
+  on the caller that was right.  Keep the kinds apart and judge the
+  release against each of them.
+- **A green suite on the new side does not prove the new code produced
+  the finding.**  Run the *new* cases against the *old* engine: the
+  cases that must fail there are the ones that pin the new capability.
+  A case that passes on both sides pins nothing about the change - it
+  may even be pinning the old behaviour.
+
 - **An indirect call is invisible to every cross-function view that does not
   resolve the pointer first.** A call through a function pointer names a
   *variable*, so a checker that reads the callee's name off the operand sees

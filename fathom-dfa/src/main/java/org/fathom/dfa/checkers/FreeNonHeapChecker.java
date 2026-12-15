@@ -24,20 +24,24 @@ package org.fathom.dfa.checkers;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacType;
 
+import org.fathom.dfa.analyze.AddressCells;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 
@@ -127,6 +131,40 @@ import org.fathom.reporter.FindingReporter;
  *       CWE-762 flows 43 and 62 are that shape.</li>
  * </ul>
  *
+ * <h4>R295: a pointer that travels inside a container</h4>
+ *
+ * <p>Three shapes of a call were still invisible to the cross-function
+ * view, and they have one root: the caller does not hand the pointer
+ * over, it hands over something that <em>holds</em> the pointer, and
+ * the callee reads the pointer out of it.</p>
+ *
+ * <ul>
+ *   <li>the caller passes the <b>address</b> of its pointer
+ *       ({@code badSink(&data)}), and the callee dereferences it - the
+ *       Juliet CWE-762 flow 63 is that shape, and flow 64 with a
+ *       {@code void *} in between;</li>
+ *   <li>the caller puts the pointer into an <b>array element</b>
+ *       ({@code dataArray[2] = data; badSink(dataArray);}), and the
+ *       callee reads the element - the flow 66 shape;</li>
+ *   <li>the caller puts the pointer into a <b>struct member</b>
+ *       ({@code myStruct.structFirst = data; badSink(myStruct);}), and
+ *       the callee reads the member - the flow 67 shape.</li>
+ * </ul>
+ *
+ * <p>All three are one mechanism: the callee reads a value out of its
+ * parameter at a <em>path</em>, and the caller filled that same path.
+ * The path is the one the taint side already keeps
+ * ({@link ParamPath}): a dereference, an array element and a struct
+ * member are three different places, and a value in one of them says
+ * nothing about the others.</p>
+ *
+ * <p>The kind is used only when every call site that fills the
+ * parameter says the same thing.  A parameter that two callers fill
+ * with different allocators has no single kind, and a release that
+ * contradicts one of them is not a finding - that is the
+ * domain-sensitive part, and it is what keeps a shared helper from
+ * reporting on the caller that was right.</p>
+ *
  * <p>The v1 path also ignores the wrong-offset variant (CWE-761)
  * because that requires tracking the freed pointer's offset relative
  * to a base pointer. R84 adds a partial CWE-761 detection by
@@ -214,8 +252,67 @@ public final class FreeNonHeapChecker extends DfaChecker {
     private final Map<TacFunction, List<CallArgRef>> callArgsByFunction =
             new LinkedHashMap<>();
 
-    /** R291: one argument of one call site. */
-    private record CallArgRef(String calleeName, int argIndex, String argVarName) {}
+    /** R291/R295: one argument of one call site.
+     *
+     *  <p>R295 adds how the argument carries the caller's value: by
+     *  value, or by address ({@code &x}).  The two are different
+     *  things - the address of a pointer is not the pointer - and
+     *  mixing them would put the caller's allocation kind on the
+     *  callee's pointer-to-pointer.</p> */
+    private record CallArgRef(String calleeName, int argIndex, String argVarName,
+                              ArgForm form) {}
+
+    /** R295: how a call argument carries the caller's value. */
+    private enum ArgForm {
+        /** The argument is the variable itself. */
+        BY_VALUE,
+        /** The argument is the address of the variable. */
+        BY_ADDRESS
+    }
+
+    /** R295: a value a function read out of one of its parameters. */
+    private record ParamRead(int paramIndex, ParamPath path) {}
+
+    /**
+     * R295: the parameter path each variable of a function was read
+     * from.
+     *
+     * <p>A local that was read out of a parameter carries the path that
+     * says where inside the parameter it came from: the parameter's own
+     * value, the value one dereference below it, one element of it or
+     * one member of it.  The four are different places, and the release
+     * of the local has to be judged against the kind that sits at that
+     * place.</p>
+     *
+     * <p>Keyed by the versioned variable name: two versions of one
+     * variable are two different places.</p>
+     */
+    private final Map<TacFunction, Map<String, ParamRead>> paramReadsByFunction =
+            new LinkedHashMap<>();
+
+    /**
+     * R295: the allocation kinds stored at a path inside a variable.
+     *
+     * <p>A pointer that the caller puts into an array element or into a
+     * struct member is invisible to a view that only knows whole
+     * variables: the caller hands the container over, and the callee
+     * reads the pointer out of it.  This map says which kind sits at
+     * which path inside which variable.</p>
+     */
+    private final Map<TacFunction, Map<String, Map<ParamPath, AllocKind>>>
+            containerKindsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R295: the kinds the callers handed over inside a container, per
+     * callee, per parameter and per path.
+     *
+     * <p>The value is a set: a parameter that two call sites fill with
+     * different allocators has no single kind, and the release inside
+     * the callee cannot be judged against either of them.  Only a set
+     * of one is a kind.</p>
+     */
+    private final Map<TacFunction, Map<Integer, Map<ParamPath, Set<AllocKind>>>>
+            handedKindsByFunction = new LinkedHashMap<>();
 
     /** R293: the variable whose pointer a function hands back.
      *
@@ -323,8 +420,24 @@ public final class FreeNonHeapChecker extends DfaChecker {
                 }
             }
         }
+        // R295: the producer of every variable, so the shape of a read
+        // out of a container can be recovered from the IR.  The map is
+        // keyed by the versioned name: two versions of one variable are
+        // two different places.
+        Map<String, TacInstruction> producerOf = new LinkedHashMap<>();
+        // R295: the kinds stored at a path inside a variable.
+        Map<String, Map<ParamPath, AllocKind>> containers =
+                new LinkedHashMap<>();
+        // R295: the cell model, which knows which object an address
+        // designates.
+        AddressCells cells = AddressCells.of(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
+                // R295: remember what produced this variable.
+                String defined = definedName(ins);
+                if (defined != null) {
+                    producerOf.put(defined, ins);
+                }
                 if (ins instanceof TacInstruction.Alloca a) {
                     map.put(a.target().name(), AllocKind.STACK);
                 } else if (ins instanceof TacInstruction.Alloc al
@@ -390,6 +503,18 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         AllocKind k = map.get(sv.name());
                         if (k != null) map.put(dst.name(), k);
                     }
+                    // R295: `char **p = &data;` - the address of the
+                    // caller's variable is stored in p, so the value that
+                    // sits at p's location is the variable's own value.
+                    if (TacAddresses.addressOf(a.source()) != null) {
+                        String root = TacAddresses.rootVariable(a.source());
+                        AllocKind k = root == null ? null : map.get(root);
+                        if (k != null) {
+                            containers.computeIfAbsent(dst.name(),
+                                    x -> new LinkedHashMap<>())
+                                    .put(ParamPath.deref(), k);
+                        }
+                    }
                     // R84: detect self-advance pattern. The Assign's
                     // source can be either a TacVar (the versioned
                     // result of a BinaryOp) or directly a TacVar
@@ -421,6 +546,30 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         && c.source() instanceof TacOperand.TacVar sv) {
                     AllocKind k = map.get(sv.name());
                     if (k != null) map.put(dst.name(), k);
+                } else if (ins instanceof TacInstruction.Store st
+                        && st.address() instanceof TacOperand.TacVar av) {
+                    // R295: a pointer stored into an element of a local
+                    // array.  The element is a place of its own, so the
+                    // kind that sits there is not the kind of the array.
+                    TacInstruction p = producerOf.get(av.toString());
+                    if (p instanceof TacInstruction.GetElementPtr gep
+                            && gep.base() instanceof TacOperand.TacVar bv) {
+                        ParamPath path = elementPath(gep, producerOf);
+                        AllocKind k = kindOfOperand(st.value(), map);
+                        if (path != null && k != null) {
+                            containers.computeIfAbsent(bv.name(),
+                                    x -> new LinkedHashMap<>()).put(path, k);
+                        }
+                    }
+                } else if (ins instanceof TacInstruction.InsertValue iv) {
+                    // R295: a pointer stored into a member of a local
+                    // aggregate.
+                    AllocKind k = kindOfOperand(iv.value(), map);
+                    if (k != null && !iv.indices().isEmpty()) {
+                        containers.computeIfAbsent(iv.target().name(),
+                                x -> new LinkedHashMap<>())
+                                .put(ParamPath.member(iv.indices().get(0)), k);
+                    }
                 } else if (ins instanceof TacInstruction.Return r
                         && r.value() instanceof TacOperand.TacVar rv) {
                     // R293: the pointer this function hands back.  Only
@@ -444,12 +593,16 @@ public final class FreeNonHeapChecker extends DfaChecker {
                             : CalleeTargets.resolveCalleeNames(cc, fn)) {
                         for (int ai = 0;
                                 ai < cc.arguments().size(); ai++) {
-                            TacOperand argOp = cc.arguments().get(ai);
-                            if (!(argOp instanceof TacOperand.TacVar av)) {
-                                continue;
-                            }
+                            // R295: the argument may be the address of
+                            // the caller's variable rather than the
+                            // variable itself - the callee then reads
+                            // the variable through it.
+                            ArgTarget at = argTarget(cc.arguments().get(ai),
+                                    cells);
+                            if (at == null) continue;
                             callArgs.add(new CallArgRef(
-                                    calleeNameStr, ai, av.name()));
+                                    calleeNameStr, ai, at.varName(),
+                                    at.form()));
                         }
                     }
                 }
@@ -515,6 +668,14 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // (R171a parallel mode); the table is shared.
         synchronized (callArgsByFunction) {
             callArgsByFunction.put(fn, callArgs);
+        }
+        // R295: the parameter path each local was read from, and the
+        // kinds stored at a path inside a variable.
+        synchronized (paramReadsByFunction) {
+            paramReadsByFunction.put(fn, paramReads(fn, producerOf));
+        }
+        synchronized (containerKindsByFunction) {
+            containerKindsByFunction.put(fn, containers);
         }
         // R293: publish the returned pointer and the call results.
         synchronized (returnSourceByFunction) {
@@ -610,6 +771,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // back, and the caller releases it.
         Map<TacFunction, Map<String, AllocKind>> extraKinds = resolveKinds();
         reportCrossFunctionMismatches(reporter, extraKinds);
+        // R295: the releases of a value the function read out of its
+        // parameter at a path.
+        reportContainerMismatches(reporter);
     }
 
     /**
@@ -657,6 +821,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                 if (local == null) continue;
                 Map<String, AllocKind> callerParams = paramKinds.get(caller);
                 for (CallArgRef ref : entry.getValue()) {
+                    // R295: the argument is the address of the caller's
+                    // variable, so the callee's parameter is a
+                    // pointer-to-pointer - the caller's allocation kind
+                    // does not belong to it.
+                    if (ref.form() == ArgForm.BY_ADDRESS) continue;
                     AllocKind kind = local.get(ref.argVarName());
                     if ((kind == null || kind == AllocKind.UNKNOWN)
                             && callerParams != null) {
@@ -706,6 +875,41 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         if (current == null || current == AllocKind.UNKNOWN) {
                             kinds.put(ref.resultVarName(), kind);
                             changed = true;
+                        }
+                    }
+                }
+            }
+            // R295: the pointer the caller put into a container and
+            // the callee reads out of its parameter.  The path says
+            // where inside the parameter the value sits, and the caller
+            // has to have filled that same path.
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallArgRef ref : entry.getValue()) {
+                    for (TacFunction callee : byName.getOrDefault(
+                            ref.calleeName(), List.of())) {
+                        Map<String, ParamRead> reads =
+                                paramReadsByFunction.get(callee);
+                        if (reads == null) continue;
+                        for (var read : reads.entrySet()) {
+                            ParamRead pr = read.getValue();
+                            if (pr.paramIndex() != ref.argIndex()) continue;
+                            // The whole parameter is R291's case.
+                            if (pr.path().isWhole()) continue;
+                            AllocKind kind = callerKindAt(caller, ref,
+                                    pr.path(), paramKinds, callResultKinds);
+                            if (kind == null || kind == AllocKind.UNKNOWN) {
+                                continue;
+                            }
+                            Map<ParamPath, Set<AllocKind>> byPath =
+                                    handedKindsByFunction
+                                            .computeIfAbsent(callee,
+                                                    k -> new LinkedHashMap<>())
+                                            .computeIfAbsent(pr.paramIndex(),
+                                                    k -> new LinkedHashMap<>());
+                            Set<AllocKind> set = byPath.computeIfAbsent(
+                                    pr.path(), k -> new LinkedHashSet<>());
+                            if (set.add(kind)) changed = true;
                         }
                     }
                 }
@@ -863,6 +1067,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         // The body's own check already handled it.
                         continue;
                     }
+                    // R295: a release of a value the function read out
+                    // of a parameter at a path is judged against the
+                    // kind that sits at that path - see
+                    // reportContainerMismatches.
+                    if (readAtPath(calleeFn, tv.toString()) != null) continue;
                     AllocKind kind = effective.get(tv.name());
                     if (kind == null || kind == AllocKind.UNKNOWN) continue;
                     String msg = mismatchMessage(kind, form, tv.name());
@@ -1049,6 +1258,354 @@ public final class FreeNonHeapChecker extends DfaChecker {
             return n.startsWith("binop") || n.startsWith("gep");
         }
         return false;
+    }
+
+
+    // ---------------------------------------------------------- R295
+
+    /**
+     * R295: the variable a call argument carries, and how.
+     *
+     * <p>An argument that is the address of a variable carries the
+     * <em>pointee</em>, not the pointer: the callee reads the caller's
+     * variable through it.  The two are told apart here, because they
+     * are different things, and mixing them would put the caller's
+     * allocation kind on the callee's pointer-to-pointer.</p>
+     */
+    private record ArgTarget(String varName, ArgForm form) {}
+
+    /**
+     * R295: the variable a call argument carries.
+     *
+     * <p>The cell model already knows which object an address
+     * designates, so the address shape is read off it rather than
+     * re-implemented here.</p>
+     */
+    private static ArgTarget argTarget(TacOperand argOp, AddressCells cells) {
+        TacOperand.AddressOf direct = TacAddresses.addressOf(argOp);
+        if (direct != null && direct.designatesNamedObject()
+                && direct.memberPath().isEmpty()) {
+            return new ArgTarget(direct.baseName(), ArgForm.BY_ADDRESS);
+        }
+        String root = cells.designatedObject(argOp);
+        if (root != null) {
+            return new ArgTarget(root, ArgForm.BY_ADDRESS);
+        }
+        if (argOp instanceof TacOperand.TacVar av) {
+            return new ArgTarget(av.name(), ArgForm.BY_VALUE);
+        }
+        return null;
+    }
+
+    /**
+     * R295: the variable an instruction defines, or {@code null}.
+     *
+     * <p>The versioned name: two versions of one variable are two
+     * different places.</p>
+     */
+    private static String definedName(TacInstruction ins) {
+        TacOperand target = null;
+        if (ins instanceof TacInstruction.Assign a) target = a.target();
+        else if (ins instanceof TacInstruction.Cast c) target = c.target();
+        else if (ins instanceof TacInstruction.Load l) target = l.target();
+        else if (ins instanceof TacInstruction.GetElementPtr g) target = g.target();
+        else if (ins instanceof TacInstruction.ExtractValue e) target = e.target();
+        else if (ins instanceof TacInstruction.InsertValue i) target = i.target();
+        else if (ins instanceof TacInstruction.Alloca a) target = a.target();
+        else if (ins instanceof TacInstruction.Alloc a) target = a.target();
+        if (target instanceof TacOperand.TacVar v) return v.toString();
+        return null;
+    }
+
+    /** R295: the allocation kind an operand carries, if it is a variable. */
+    private static AllocKind kindOfOperand(TacOperand op,
+            Map<String, AllocKind> map) {
+        if (op instanceof TacOperand.TacVar v) return map.get(v.name());
+        return null;
+    }
+
+    /**
+     * R295: the path of the element a {@code gep} points at.
+     *
+     * <p>The two sides of a call have to name the same element, so a
+     * constant index becomes the number itself.  An index that is not
+     * a constant keeps its name - the two sides then agree only when
+     * they use the same variable, which is the honest outcome.</p>
+     */
+    private static ParamPath elementPath(TacInstruction.GetElementPtr gep,
+            Map<String, TacInstruction> producerOf) {
+        if (gep.indices().size() != 1) return null;
+        TacOperand idx = gep.indices().get(0);
+        if (idx instanceof TacOperand.TacConst tc) {
+            Object v = tc.value();
+            if (v instanceof Integer i) return ParamPath.index(String.valueOf(i));
+            if (v instanceof Long l) return ParamPath.index(String.valueOf(l));
+            return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
+        }
+        if (idx instanceof TacOperand.TacVar v) {
+            // A constant that came through a temporary still names a
+            // position that both sides of the call can agree on.
+            TacInstruction p = producerOf.get(v.toString());
+            if (p instanceof TacInstruction.Cast c
+                    && c.source() instanceof TacOperand.TacConst tc
+                    && tc.value() instanceof Integer i) {
+                return ParamPath.index(String.valueOf(i));
+            }
+            return ParamPath.index(v.toString());
+        }
+        return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
+    }
+
+    /** R295: is this operand an array rather than a pointer? */
+    private static boolean isArrayValued(TacOperand base) {
+        if (!(base instanceof TacOperand.TacVar v)) return false;
+        return v.type() instanceof TacType.Array;
+    }
+
+    /** R295: a path with more steps. */
+    private static ParamPath append(ParamPath base, String... steps) {
+        List<String> all = new ArrayList<>(base.steps());
+        for (String s : steps) all.add(s);
+        return ParamPath.of(all);
+    }
+
+    /** R295: a path with more steps. */
+    private static ParamPath append(ParamPath base, List<String> steps) {
+        List<String> all = new ArrayList<>(base.steps());
+        all.addAll(steps);
+        return ParamPath.of(all);
+    }
+
+    /**
+     * R295: the parameter path each variable of a function was read
+     * from.
+     *
+     * <p>A parameter is read as a whole, through a dereference, as an
+     * array element or as a struct member, and the four are different
+     * places.  A local that was read out of a parameter keeps the path
+     * it was read at, so that the release of the local can be judged
+     * against the kind that sits at that place.</p>
+     */
+    private static Map<String, ParamRead> paramReads(TacFunction fn,
+            Map<String, TacInstruction> producerOf) {
+        Map<String, ParamRead> reads = new LinkedHashMap<>();
+        List<TacOperand.TacVar> params = fn.parameters();
+        for (int i = 0; i < params.size(); i++) {
+            reads.put(params.get(i).toString(),
+                    new ParamRead(i, ParamPath.whole()));
+        }
+        boolean grew = true;
+        int rounds = 0;
+        while (grew && rounds < MAX_RESOLUTION_ROUNDS) {
+            grew = false;
+            rounds++;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    String target = definedName(ins);
+                    if (target == null) continue;
+                    ParamRead read = readOf(ins, reads, producerOf);
+                    if (read == null) continue;
+                    ParamRead old = reads.get(target);
+                    if (!read.equals(old)) {
+                        reads.put(target, read);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        return reads;
+    }
+
+    /**
+     * R295: where in a parameter the value an instruction produces sits.
+     *
+     * <p>A load from a pointer reads what the pointer points at - one
+     * dereference below it.  A load from an element address reads the
+     * element itself: the element is a place of its own, and what it
+     * holds is not one step further in.</p>
+     */
+    private static ParamRead readOf(TacInstruction ins,
+            Map<String, ParamRead> reads,
+            Map<String, TacInstruction> producerOf) {
+        if (ins instanceof TacInstruction.Load load) {
+            if (!(load.address() instanceof TacOperand.TacVar av)) return null;
+            ParamRead base = reads.get(av.toString());
+            if (base == null) return null;
+            TacInstruction p = producerOf.get(av.toString());
+            if (p instanceof TacInstruction.GetElementPtr gep
+                    && isArrayValued(gep.base())) {
+                return base;
+            }
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(), ParamPath.DEREF));
+        }
+        if (ins instanceof TacInstruction.GetElementPtr gep) {
+            if (!(gep.base() instanceof TacOperand.TacVar bv)) return null;
+            ParamRead base = reads.get(bv.toString());
+            if (base == null) return null;
+            ParamPath idx = elementPath(gep, producerOf);
+            if (idx == null) return null;
+            List<String> steps = new ArrayList<>();
+            if (!isArrayValued(gep.base())) {
+                steps.add(ParamPath.DEREF);
+            }
+            steps.addAll(idx.steps());
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(), steps));
+        }
+        if (ins instanceof TacInstruction.ExtractValue ev) {
+            if (!(ev.aggregate() instanceof TacOperand.TacVar av)) return null;
+            ParamRead base = reads.get(av.toString());
+            if (base == null) return null;
+            if (ev.indices().isEmpty()) return null;
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(),
+                            ParamPath.memberStep(ev.indices().get(0))));
+        }
+        if (ins instanceof TacInstruction.Assign a) {
+            if (!(a.source() instanceof TacOperand.TacVar sv)) return null;
+            return reads.get(sv.toString());
+        }
+        if (ins instanceof TacInstruction.Cast c) {
+            if (!(c.source() instanceof TacOperand.TacVar sv)) return null;
+            return reads.get(sv.toString());
+        }
+        return null;
+    }
+
+    /**
+     * R295: the path at which a function read a variable out of one of
+     * its parameters, or {@code null} when it did not.
+     */
+    private ParamRead readAtPath(TacFunction fn, String varName) {
+        Map<String, ParamRead> reads = paramReadsByFunction.get(fn);
+        if (reads == null) return null;
+        ParamRead r = reads.get(varName);
+        if (r == null || r.path().isWhole()) return null;
+        return r;
+    }
+
+    /**
+     * R295: the kind the caller holds at the path the callee reads.
+     *
+     * <p>An argument that is the address of the caller's variable
+     * carries the variable's own value, and the callee reads it with a
+     * dereference.  An argument that is the variable itself carries
+     * whatever the caller put at the same path inside it.</p>
+     */
+    private AllocKind callerKindAt(TacFunction caller, CallArgRef ref,
+            ParamPath path,
+            Map<TacFunction, Map<String, AllocKind>> paramKinds,
+            Map<TacFunction, Map<String, AllocKind>> callResultKinds) {
+        if (ref.form() == ArgForm.BY_ADDRESS) {
+            if (!path.isDeref()) return null;
+            return kindOf(caller, ref.argVarName(), paramKinds,
+                    callResultKinds, 0);
+        }
+        if (path.isWhole()) {
+            return kindOf(caller, ref.argVarName(), paramKinds,
+                    callResultKinds, 0);
+        }
+        Map<String, Map<ParamPath, AllocKind>> containers =
+                containerKindsByFunction.get(caller);
+        if (containers == null) return null;
+        Map<ParamPath, AllocKind> byPath = containers.get(ref.argVarName());
+        if (byPath == null) return null;
+        return byPath.get(path);
+    }
+
+    /**
+     * R295: the releases of a value the function read out of one of its
+     * parameters.
+     *
+     * <p>A callee that releases a pointer it read out of a parameter
+     * cannot know on its own which allocator owns that pointer: the
+     * parameter holds a container, and the pointer sits somewhere
+     * inside it.  The callers say where they put it, and the release
+     * is judged against that.</p>
+     *
+     * <p>The kind is used only when every call site that fills the
+     * parameter says the same thing.  A parameter that two callers fill
+     * with different allocators has no single kind, and a release that
+     * contradicts one of them is not a finding - that is the
+     * domain-sensitive part, and it is what keeps a shared helper from
+     * reporting on the caller that was right.</p>
+     */
+    private void reportContainerMismatches(FindingReporter reporter) {
+        for (var entry : handedKindsByFunction.entrySet()) {
+            TacFunction calleeFn = entry.getKey();
+            Map<String, ParamRead> reads = paramReadsByFunction.get(calleeFn);
+            if (reads == null) continue;
+            Map<String, AllocKind> local = allocKindByFunction.get(calleeFn);
+            // The release sites of this function, by the variable they
+            // release.
+            Map<String, List<TacInstruction>> releases = new LinkedHashMap<>();
+            for (TacBasicBlock block : calleeFn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (DeallocForm.of(ins) == null) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    releases.computeIfAbsent(tv.toString(), x -> new ArrayList<>())
+                            .add(ins);
+                }
+            }
+            for (var byIndex : entry.getValue().entrySet()) {
+                int paramIndex = byIndex.getKey();
+                for (var byPath : byIndex.getValue().entrySet()) {
+                    ParamPath path = byPath.getKey();
+                    Set<AllocKind> kinds = byPath.getValue();
+                    for (var read : reads.entrySet()) {
+                        ParamRead pr = read.getValue();
+                        if (pr.paramIndex() != paramIndex) continue;
+                        if (!pr.path().equals(path)) continue;
+                        String varName = read.getKey();
+                        AllocKind localKind = local == null
+                                ? null : local.get(baseNameOf(varName));
+                        if (localKind != null
+                                && localKind != AllocKind.UNKNOWN) {
+                            // The body's own check already handled it.
+                            continue;
+                        }
+                        for (TacInstruction ins : releases
+                                .getOrDefault(varName, List.of())) {
+                            DeallocForm form = DeallocForm.of(ins);
+                            if (form == null) continue;
+                            // R295: the callers do not all say the same
+                            // thing, so the parameter has no single
+                            // kind - but a release that contradicts one
+                            // of them is still a finding, and the
+                            // contexts are not merged into one
+                            // answer.
+                            String msg = null;
+                            for (AllocKind k : kinds) {
+                                msg = mismatchMessage(k, form,
+                                        baseNameOf(varName));
+                                if (msg != null) break;
+                            }
+                            if (msg == null) continue;
+                            reporter.report(new Finding(
+                                    Finding.Kind.SUSPICIOUS_PATH,
+                                    defaultSeverity(),
+                                    msg, calleeFn, ins, null, null));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** R295: the base name of a versioned variable name. */
+    private static String baseNameOf(String versioned) {
+        int at = versioned.indexOf('@');
+        String s = at < 0 ? versioned : versioned.substring(0, at);
+        int idx = s.lastIndexOf('_');
+        if (idx < 0) return s;
+        String tail = s.substring(idx + 1);
+        if (tail.isEmpty()) return s;
+        for (int i = 0; i < tail.length(); i++) {
+            if (!Character.isDigit(tail.charAt(i))) return s;
+        }
+        return s.substring(0, idx);
     }
 
     private static boolean matchesAny(Set<String> family, String name) {

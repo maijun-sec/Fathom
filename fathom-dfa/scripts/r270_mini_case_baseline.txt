@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=457
-as-expected=418
+cases=469
+as-expected=430
 known-gaps=32
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -200,6 +200,18 @@ case=c762-r294-reference-delete-array-report AS_EXPECTED 1
 case=c762-r294-reference-malloc-free-quiet AS_EXPECTED 0
 case=c762-r294-reference-new-array-delete-array-quiet AS_EXPECTED 0
 case=c762-r294-reference-two-hops-gap KNOWN_GAP 0
+case=c762-r295-address-delete-array-report AS_EXPECTED 1
+case=c762-r295-address-free-quiet AS_EXPECTED 0
+case=c762-r295-address-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r295-array-element-delete-array-report AS_EXPECTED 1
+case=c762-r295-array-element-free-quiet AS_EXPECTED 0
+case=c762-r295-array-element-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r295-array-other-element-quiet AS_EXPECTED 0
+case=c762-r295-cross-file-address-delete-array-report AS_EXPECTED 1
+case=c762-r295-domain-two-callers-agree-quiet AS_EXPECTED 0
+case=c762-r295-domain-two-callers-report AS_EXPECTED 1
+case=c762-r295-struct-member-delete-array-report AS_EXPECTED 1
+case=c762-r295-struct-member-free-quiet AS_EXPECTED 0
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1
