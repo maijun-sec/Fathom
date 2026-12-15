@@ -3192,25 +3192,49 @@ public class TaintChecker extends TaintedChecker {
                             selfExposures.add(
                                     new SinkExposure(pIdx, calleeName));
                             anyArgTracedToParam = true;
-                        } else {
-                            // R280: the argument reaches the sink
-                            // through a pointer or through an element of
-                            // the object the parameter points at, so the
-                            // exposure says WHERE inside the parameter
-                            // the value sits.  The whole-value trace
-                            // above cannot see those shapes, and
-                            // without this entry the caller's
-                            // cross-function chain has nothing to match
-                            // for the Juliet "63" / "64" / "66" flow
-                            // variants.
-                            ParamOrigin origin = traceSinkArgToParam(
-                                    sc.arguments().get(i), params, fn,
-                                    elementProducerByName, 0);
-                            if (origin != null && !origin.path.isWhole()) {
-                                selfExposures.add(new SinkExposure(
-                                        origin.paramIdx, calleeName,
-                                        origin.path));
-                            }
+                            continue;
+                        }
+                        // R280: the argument reaches the sink
+                        // through a pointer or through an element of
+                        // the object the parameter points at, so the
+                        // exposure says WHERE inside the parameter
+                        // the value sits.  The whole-value trace
+                        // above cannot see those shapes, and
+                        // without this entry the caller's
+                        // cross-function chain has nothing to match
+                        // for the Juliet "63" / "64" / "66" flow
+                        // variants.
+                        ParamOrigin origin = traceSinkArgToParam(
+                                sc.arguments().get(i), params, fn,
+                                elementProducerByName, 0);
+                        if (origin != null && !origin.path.isWhole()) {
+                            selfExposures.add(new SinkExposure(
+                                    origin.paramIdx, calleeName,
+                                    origin.path));
+                            continue;
+                        }
+                        // R300: the sink argument is an object the
+                        // function filled ITSELF - the argv array of
+                        // the Juliet CWE-78 w32 families - and one of
+                        // its elements holds a value that came from a
+                        // formal parameter.  The value that reaches
+                        // the sink sits in that element, so the
+                        // exposure has to say where inside the
+                        // parameter it is: the caller knows the taint
+                        // is at `*param` (it handed over the address of
+                        // a tainted pointer) or at one element of the
+                        // array the parameter points at (it filled
+                        // that element), and a summary that says only
+                        // "the parameter's own value reaches the sink"
+                        // names a place the caller's taint never
+                        // reaches.
+                        for (ParamOrigin viaElement
+                                : traceElementStoresToParam(
+                                        sc.arguments().get(i), params, fn,
+                                        elementProducerByName)) {
+                            selfExposures.add(new SinkExposure(
+                                    viaElement.paramIdx, calleeName,
+                                    viaElement.path));
                         }
                     }
                     // R151 step 3: virtual-dispatch fallback
@@ -5015,6 +5039,77 @@ public class TaintChecker extends TaintedChecker {
             return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
         }
         return null;
+    }
+
+    /**
+     * R300: the formal parameters whose values reach a sink through an
+     * element of the object the sink argument names.
+     *
+     * <p>The Juliet CWE-78 w32 families assemble the command line in an
+     * {@code argv} array, so the value that reaches the sink is not the
+     * sink argument but an <em>element</em> of it - and that element
+     * holds a value that came from a formal parameter.  The exposure
+     * summary has to name that place: the caller knows the taint is at
+     * {@code *param} (it handed over the address of a tainted pointer)
+     * or at one element of the object the parameter points at (it filled
+     * that element), while a summary that says only "the parameter's
+     * own value reaches the sink" names a place the caller's taint
+     * never reaches - so the cross-function chain dies at the call.</p>
+     *
+     * <p>The answer is structural, not a taint question.  The function
+     * filled the object itself, so the store that put the value there
+     * says where the value came from.  A value that came from a
+     * parameter is not a taint this function established - the
+     * parameter is auto-tainted as a blanket "the caller may have
+     * passed something dirty" - so this says where the value sits, not
+     * that it is dirty.  The taint question stays on the caller's
+     * side, which is the side that can answer it.</p>
+     *
+     * <p>Both store forms count.  An initializer list lowers to a plain
+     * indexed store ({@code args[2] = data}), and a statement lowers
+     * to a GEP plus a store through it ({@code *(gep) = data}); the
+     * Juliet families use the first, the hand-written cases the
+     * second, and the two name the same place.</p>
+     *
+     * @param arg       the sink argument
+     * @param params    the function's formal parameters
+     * @param fn        the function
+     * @param producers the function's producer map
+     * @return one entry per parameter whose value reaches the sink
+     *         through an element of the object the argument names
+     */
+    private static java.util.List<ParamOrigin> traceElementStoresToParam(
+            TacOperand arg,
+            java.util.List<TacOperand.TacVar> params,
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> producers) {
+        java.util.List<ParamOrigin> out = new java.util.ArrayList<>();
+        if (!(arg instanceof TacOperand.TacVar av)) return out;
+        String root = objectRoot(av, producers);
+        if (root == null) return out;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand value = null;
+                String storeRoot = null;
+                if (ins instanceof TacInstruction.ArrayStore as) {
+                    value = as.value();
+                    if (as.base() instanceof TacOperand.TacVar abv) {
+                        storeRoot = objectRoot(abv, producers);
+                    }
+                } else if (ins instanceof TacInstruction.Store st) {
+                    value = st.value();
+                    ElementPath p = elementPathOf(st.address(), producers);
+                    if (p != null) storeRoot = p.root();
+                }
+                if (value == null || storeRoot == null) continue;
+                if (!storeRoot.equals(root)) continue;
+                ParamOrigin origin = traceSinkArgToParam(
+                        value, params, fn, producers, 0);
+                if (origin == null || origin.path.isWhole()) continue;
+                out.add(origin);
+            }
+        }
+        return out;
     }
 
     /**

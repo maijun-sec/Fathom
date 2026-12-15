@@ -82,6 +82,7 @@ public final class MiniCases {
         out.addAll(R296GlobalVariableCases.all());
         out.addAll(R297ContainerElementCases.all());
         out.addAll(R299MemberDispatchCases.all());
+        out.addAll(R300ArgvElementExposureCases.all());
         return out;
     }
 

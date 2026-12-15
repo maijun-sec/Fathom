@@ -403,6 +403,34 @@ corpus, not with ad-hoc probes.
   it. The same applies to the taint side's container vocabulary
   (`ContainerElements`) - the allocation-kind side now speaks it too, instead of
   inventing a second way to name a container's element.
+- **The same C statement has two lowerings, and an analysis that knows one
+  form does not know the other.** An initializer list (`char *args[] = {a, b,
+  c};`) lowers to `TacInstruction.ArrayStore`; a statement (`args[2] = c;`)
+  lowers to `GetElementPtr` plus a `Store`. R290 taught the element-taint table
+  the `ArrayStore` form; R300 found the exposure summary still knew only the
+  GEP form - so the Juliet CWE-78 argv families (which use initializer lists)
+  stayed silent while a hand-written case with statements reported. **Read the
+  TAC of every variant before believing one form is "the" form.**
+- **Where a value sits is not the same question as whether it is dirty.** The
+  exposure summary (`TaintChecker.exposureByName`) answers "which place inside
+  the parameter does the value that reaches the sink sit in"; the element
+  taint table answers "is this element dirty". A value that came from a formal
+  parameter is *not* a taint the callee established - the parameter is
+  auto-tainted as a blanket "the caller may have passed something dirty", and
+  the Juliet `badSink` / `goodG2BSink` twins have identical bodies - so it
+  must not enter the taint table. It still belongs in the summary, because the
+  summary is a statement about **structure**. R300 fixed the summary and left
+  the table alone; mixing the two either loses the cross-function chain or
+  fires on the good twin.
+- **The two sides of a call have to name the same place, and the summary needs
+  the whole chain.** The caller knows the taint is at `*param` (it handed over
+  the address of a tainted pointer) or at one element of the object the
+  parameter points at (it filled that element). The callee's summary has to
+  name that same place - including when the sink argument is an object the
+  callee filled ITSELF (the argv array) and the value reaches the sink through
+  one of its elements. `TaintChecker.traceElementStoresToParam` is the reader
+  for that shape; `ParamPath.reaches` is the matcher, and it is deliberately
+  one-directional (`whole` reaches `deref`, never the other way).
 
 ## Hard constraints
 
