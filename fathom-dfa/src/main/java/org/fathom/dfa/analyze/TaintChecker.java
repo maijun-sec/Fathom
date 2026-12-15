@@ -4072,30 +4072,12 @@ public class TaintChecker extends TaintedChecker {
     private static MemberCall memberCallOf(
             TacInstruction.Call call,
             java.util.Map<String, TacInstruction> producers) {
-        if (call == null) return null;
-        // R281: the member-call name kept as the callee.  The R88A-1
-        // lowering keeps the method name and drops the member read, so
-        // the name IS the callee and the object is the receiver.  The
-        // other lowering keeps the member read and calls through it, and
-        // the name is one step further back.  Both have to be read here:
-        // the corpus driver turns the first one on for the family
-        // buckets, so a lookup that only knew the second one found
-        // nothing there.
-        if (call.receiver() != null
-                && call.function() instanceof TacOperand.TacConst callee
-                && callee.value() instanceof String name) {
-            return new MemberCall(call.receiver(), name);
-        }
-        if (producers == null) return null;
-        if (!(call.function() instanceof TacOperand.TacVar calleeVar)) {
-            return null;
-        }
-        TacInstruction producer = producers.get(calleeVar.toString());
-        if (!(producer instanceof TacInstruction.ExtractValue read)) {
-            return null;
-        }
-        if (read.memberName() == null) return null;
-        return new MemberCall(read.aggregate(), read.memberName());
+        // R297: the reading of a member call moved to MemberCalls, so
+        // the allocation-kind view and the taint view read the same
+        // thing.  The two lowerings are described there.
+        MemberCalls.MemberCall m = MemberCalls.of(call, producers);
+        if (m == null) return null;
+        return new MemberCall(m.aggregate(), m.memberName());
     }
 
     /**

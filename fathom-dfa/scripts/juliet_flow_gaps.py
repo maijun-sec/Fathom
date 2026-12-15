@@ -70,19 +70,47 @@ CORPUS = (r'D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master'
 FN_HEADER = re.compile(r'^False negatives \(bad missed\):')
 RUNNING = re.compile(r'Running\s+(\S+)')
 # _67a.c / _67b.c / _83a.cpp / _83_bad.cpp / _83_goodB2G.cpp
-FLOW = re.compile(r'_(\d+)([a-z]?|_bad|_goodB2G|_goodG2B|_good)\.(?:c|cpp)$')
+# The variant spelling may carry digits of its own (`_01_good1`), so it
+# is matched as a word rather than as a fixed list of forms.
+FLOW = re.compile(r'_(\d+)((?:_bad|_good)[A-Za-z0-9]*|[a-z]\d*)?\.(?:c|cpp)$')
 
 NOISE = 'w32'
 
 TAINT_DRIVERS = ['JulietTestRunnerCwe78', 'JulietTestRunnerCwe134',
                  'JulietTestRunnerCwe36', 'JulietTestRunnerCwe23']
 
+# The families the memory-leak checkers own.  They are listed here too:
+# the gap table is about the corpus, not about one checker.
+MEMORY_DRIVERS = ['JulietTestRunnerCwe762', 'JulietTestRunnerCwe590',
+                  'JulietTestRunnerCwe761', 'JulietTestRunnerCwe773']
+
+DRIVERS = TAINT_DRIVERS + MEMORY_DRIVERS
+
 FAMILY = {
     'JulietTestRunnerCwe78': 'CWE78_OS_Command_Injection',
     'JulietTestRunnerCwe134': 'CWE134_Uncontrolled_Format_String',
     'JulietTestRunnerCwe36': 'CWE36_Absolute_Path_Traversal',
     'JulietTestRunnerCwe23': 'CWE23_Relative_Path_Traversal',
+    'JulietTestRunnerCwe762':
+        'CWE762_Mismatched_Memory_Management_Routines',
+    'JulietTestRunnerCwe590': 'CWE590_Free_Memory_Not_on_Heap',
+    'JulietTestRunnerCwe761':
+        'CWE761_Free_Pointer_Not_at_Start_of_Buffer',
+    'JulietTestRunnerCwe773':
+        'CWE773_Missing_Reference_to_Active_File_Descriptor_or_Handle',
 }
+
+# The driver a log belongs to, taken from the log's own file name.  The
+# corpus runner writes one log per driver, and that file name is the only
+# place the driver is named - a combined log names it with a "Running
+# <driver>" line instead.
+LOG_DRIVER = re.compile(r'(JulietTestRunnerCwe\d+\w*)')
+
+
+def driver_of_log(path):
+    """The driver a log belongs to, or None when it cannot be told."""
+    m = LOG_DRIVER.search(os.path.basename(path))
+    return m.group(1) if m else None
 
 
 def fn_files(path):
@@ -90,7 +118,7 @@ def fn_files(path):
     with io.open(path, 'r', encoding='utf-8', errors='replace') as fh:
         lines = fh.read().splitlines()
     out = []
-    current = None
+    current = driver_of_log(path)
     in_fn = False
     for line in lines:
         m = RUNNING.search(line)
@@ -139,7 +167,8 @@ def misses(fn_list, driver):
         if not m:
             continue
         flow = m.group(1)
-        if '_good' in m.group(2):
+        variant = m.group(2) or ''
+        if '_good' in variant:
             out[(flow, 'good')] += 1
         else:
             out[(flow, 'missed')] += 1
@@ -150,7 +179,7 @@ def misses(fn_list, driver):
 
 def table(fn_list, corpus):
     rows = []
-    for driver in TAINT_DRIVERS:
+    for driver in DRIVERS:
         fam = FAMILY[driver]
         counts = corpus.get(fam, Counter())
         m = misses(fn_list, driver)

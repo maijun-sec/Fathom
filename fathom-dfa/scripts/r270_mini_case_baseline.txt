@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=485
-as-expected=446
+cases=506
+as-expected=467
 known-gaps=32
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -228,6 +228,27 @@ case=c762-r296-global-two-writers-agree-report AS_EXPECTED 1
 case=c762-r296-global-two-writers-disagree-quiet AS_EXPECTED 0
 case=c762-r296-global-xtu-malloc-delete-array-report AS_EXPECTED 1
 case=c762-r296-global-xtu-static-quiet AS_EXPECTED 0
+case=c762-r297-container-domain-two-callers-agree-report AS_EXPECTED 1
+case=c762-r297-container-domain-two-callers-correct-quiet AS_EXPECTED 0
+case=c762-r297-container-domain-two-callers-disagree-report AS_EXPECTED 1
+case=c762-r297-container-first-element-quiet AS_EXPECTED 0
+case=c762-r297-container-list-back-last-element-quiet AS_EXPECTED 0
+case=c762-r297-container-list-back-last-element-report AS_EXPECTED 1
+case=c762-r297-container-list-back-new-array-quiet AS_EXPECTED 0
+case=c762-r297-container-list-back-report AS_EXPECTED 1
+case=c762-r297-container-malloc-delete-array-report AS_EXPECTED 1
+case=c762-r297-container-malloc-free-quiet AS_EXPECTED 0
+case=c762-r297-container-modern-list-back-report AS_EXPECTED 1
+case=c762-r297-container-modern-malloc-delete-array-report AS_EXPECTED 1
+case=c762-r297-container-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r297-container-new-array-delete-report AS_EXPECTED 1
+case=c762-r297-container-other-element-quiet AS_EXPECTED 0
+case=c762-r297-container-reference-parameter-report AS_EXPECTED 1
+case=c762-r297-container-second-element-report AS_EXPECTED 1
+case=c762-r297-container-xtu-report AS_EXPECTED 1
+case=c762-r297-map-malloc-delete-array-report AS_EXPECTED 1
+case=c762-r297-map-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r297-map-other-element-quiet AS_EXPECTED 0
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1

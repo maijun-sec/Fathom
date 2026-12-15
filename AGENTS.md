@@ -79,7 +79,15 @@ corpus, not with ad-hoc probes.
   engine-level truth, "N x 4 files" is the runner-level number.
   `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietBucketVerdictProbe.java`
   replays that attribution and classifies every finding by the function it
-  landed on; use it before quoting a TP number.
+  landed on; use it before quoting a TP number. It runs the **taint-only**
+  registry, so for the memory-leak families use
+  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java`
+  - and copy the bucket's **short** helper names (`badSink`) into the bad /
+  good sets the way `countFile` does, or every finding lands in `OTHER` and
+  the probe reports silence for a bucket that in fact fired. The number of
+  spellings per bucket is not fixed: R297's CWE-762 container buckets carry
+  two (`_72a`, `_72b`), so that round's 360 detections were worth **720** TP
+  rows, not 1440.
 - The name `w32` is **not** platform noise. Measured on the baseline, 678 of the
   820 `w32` files of CWE-134 are reported - that family's sink is the standard
   `vsnprintf`. Report the `w32` count as its own column; do not deduct it.
@@ -121,6 +129,18 @@ corpus, not with ad-hoc probes.
   relaxation ("the sink argument carries taint at all") was green on a targeted
   probe and turned **41** element cases of the suite red; the corpus run would
   have read that as a gain.
+- **Know the noise floor of the timing method before quoting a percentage.**
+  The alternating min-of-N timing (`tmp/r296/time_driver2.py`) on this host has
+  a floor of roughly **+/-6%** on a 0.35-minute driver. That is not a guess:
+  R297 measured **+6.4%** on a driver whose registry runs only
+  `UninitializedReadChecker`, so none of the classes that round changed were
+  ever executed on that path - the 6.4% was the instrument.
+  Calibrate the floor by timing a change that is **provably inert** on the
+  attribution driver, and when the effect is smaller than the floor, say
+  "not measurable" instead of printing the number. R296's "+5~7%" is exactly
+  that case: it sits at the floor, and the attempt to split it into a
+  front-end part and a checker part produced two numbers that were both
+  noise.
 - **Another session's uncommitted changes contaminate the baseline, not just the
   class files.** The class-file race is handled by snapshotting, but a *resource*
   file another session edited (`fathom-rules/src/main/resources/...`) lands in the
@@ -317,6 +337,34 @@ corpus, not with ad-hoc probes.
   all 21 drivers digit for digit, which is what makes the comparison mean
   something. And keep both class trees: the next round can reuse the previous
   round's new side as its old side and skip a whole run.
+- **"Element position" and "pointer arithmetic" are told apart by one
+  discriminator, and the discriminator has to be "is it a pointer".** A step on
+  a *pointer* addresses the memory the pointer points at, one dereference
+  below it; a step on anything else - an array, an aggregate, a container, a
+  reference - addresses a place of its own. Asking "is it an array" instead is
+  wrong for every standard-library container, because the front end cannot name
+  its type (`UNKNOWN`). Get this wrong and the two sides of a call disagree by
+  **one step** - the caller says "element 0", the callee says "the thing
+  element 0 points at" - and the flow is silent, not noisy. That one step was
+  the whole reason the Juliet `map` flow (CWE-762 flow 74) never fired.
+- **The same word in the corpus can be three different shapes.** CWE-762 flows
+  72 / 73 / 74 are `vector` / `list` / `map`, and their TAC is not one shape:
+  `insert` and `push_back` are member calls, while `m[k] = v` lowers to a
+  pointer arithmetic step plus a store. Read the TAC of **every** variant
+  before extrapolating one shape over the family - R297's first draft of its
+  own document listed "map: not done" and was wrong by 296 files.
+- **The instruction list a fix-point computation reads is decided by the
+  function that names the value.** `FreeNonHeapChecker.definedName` decides
+  which instructions `readOf` is ever called for. `Call` was missing from it,
+  so every value a call produced never took part in the path computation and a
+  freshly written branch was **dead code that compiled and ran**. Before adding
+  a kind of value, check that the naming function knows it.
+- **Share a reader instead of writing a second one.** `TaintChecker.memberCallOf`
+  was a private helper; the memory-leak checker needed the same reading of a
+  member call, so it became `org.fathom.dfa.analyze.MemberCalls` and both call
+  it. The same applies to the taint side's container vocabulary
+  (`ContainerElements`) - the allocation-kind side now speaks it too, instead of
+  inventing a second way to name a container's element.
 
 ## Hard constraints
 

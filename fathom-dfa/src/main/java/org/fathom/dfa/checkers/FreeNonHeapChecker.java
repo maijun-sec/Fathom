@@ -38,11 +38,13 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.analyze.AddressCells;
+import org.fathom.dfa.analyze.ContainerElements;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.GlobalVarScopes;
+import org.fathom.dfa.analyze.MemberCalls;
 import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.StorageScopes;
 import org.fathom.dfa.store.GlobalFunctionId;
@@ -539,12 +541,31 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // R295: the cell model, which knows which object an address
         // designates.
         AddressCells cells = AddressCells.of(fn);
+        // R297: how many elements each container of this function
+        // holds, so the element an append fills can be named.  The
+        // count is per container and per function: a container that
+        // arrived as a parameter already holds elements the function
+        // cannot see, and then the names are off - which costs a
+        // finding, not a false one, because the two sides of a call
+        // have to name the same element.
+        Map<String, Integer> containerLength = new LinkedHashMap<>();
+        // R297: the kind each container's final append put in, which is
+        // the element the container's last element holds.
+        Map<String, AllocKind> lastAppend = new LinkedHashMap<>();
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 // R295: remember what produced this variable.
                 String defined = definedName(ins);
                 if (defined != null) {
                     producerOf.put(defined, ins);
+                }
+                // R297: a container that takes a pointer in.  The
+                // container is what travels to the callee, so the kind
+                // of the pointer has to be remembered at the element
+                // the append fills.
+                if (ins instanceof TacInstruction.Call appendCall) {
+                    recordContainerAppend(appendCall, producerOf, map,
+                            containers, containerLength, lastAppend);
                 }
                 if (ins instanceof TacInstruction.Alloca a) {
                     // R296: a block-scope `static` has STATIC storage
@@ -722,6 +743,14 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     }
                 }
             }
+        }
+        // R297: the container's final append fills its last element, and
+        // the callee may read that one without ever seeing how many
+        // elements the container holds.  The element is named on both
+        // sides, so the two meet.
+        for (var e : lastAppend.entrySet()) {
+            containers.computeIfAbsent(e.getKey(), x -> new LinkedHashMap<>())
+                    .put(ParamPath.index(ContainerElements.LAST), e.getValue());
         }
         // Parameters: default UNKNOWN — we don't know the
         // caller's allocation kind; tagging them STATIC would
@@ -1710,8 +1739,64 @@ public final class FreeNonHeapChecker extends DfaChecker {
         else if (ins instanceof TacInstruction.InsertValue i) target = i.target();
         else if (ins instanceof TacInstruction.Alloca a) target = a.target();
         else if (ins instanceof TacInstruction.Alloc a) target = a.target();
+        // R297: the result of a call is a value too.  The list of
+        // instructions the path computation looks at is this one, so a
+        // call that was missing here was never looked at at all - and
+        // the element a container read through a member call came out
+        // of nowhere.
+        else if (ins instanceof TacInstruction.Call c) target = c.target();
         if (target instanceof TacOperand.TacVar v) return v.toString();
         return null;
+    }
+
+    /**
+     * R297: a container that takes a pointer in.
+     *
+     * <p>{@code v.insert(v.end(), 1, p)} and {@code v.push_back(p)} put
+     * the pointer into the container, and the container - not the pointer
+     * - is what the caller hands to the callee.  The kind of the pointer
+     * therefore has to be remembered at the element the append fills, so
+     * that the callee can read it back out of its own parameter.</p>
+     *
+     * <p>The element an append fills is the one after the elements the
+     * container already holds, so the appends are counted.  A container
+     * that arrived as a parameter already holds elements this function
+     * cannot see, and the names are then off - which costs a finding
+     * rather than making one, because the two sides of a call have to
+     * name the same element.</p>
+     *
+     * @param call            the call
+     * @param producerOf      what produced each variable of the function
+     * @param map             the allocation kinds this function knows
+     * @param containers      the kinds stored at a path inside a variable
+     * @param containerLength how many elements each container holds
+     */
+    private static void recordContainerAppend(TacInstruction.Call call,
+            Map<String, TacInstruction> producerOf,
+            Map<String, AllocKind> map,
+            Map<String, Map<ParamPath, AllocKind>> containers,
+            Map<String, Integer> containerLength,
+            Map<String, AllocKind> lastAppend) {
+        MemberCalls.MemberCall member = MemberCalls.of(call, producerOf);
+        if (member == null) return;
+        if (!ContainerElements.isAppender(member.memberName())) return;
+        if (!(member.aggregate() instanceof TacOperand.TacVar container)) {
+            return;
+        }
+        // An append of several elements at once takes several places,
+        // and the first of them is the one the container holds now.
+        int count = Math.max(1, ContainerElements.appendCount(
+                member.memberName(), call.arguments()));
+        int index = containerLength.merge(container.name(), count,
+                Integer::sum) - count;
+        TacOperand value = ContainerElements.appendedValue(call.arguments());
+        AllocKind kind = kindOfOperand(value, map);
+        if (kind == null || kind == AllocKind.UNKNOWN) return;
+        containers.computeIfAbsent(container.name(), x -> new LinkedHashMap<>())
+                .put(ParamPath.index(String.valueOf(index)), kind);
+        // The container's final append fills its last element, and the
+        // callee may read that one without ever seeing the count.
+        lastAppend.put(container.name(), kind);
     }
 
     /** R295: the allocation kind an operand carries, if it is a variable. */
@@ -1753,10 +1838,34 @@ public final class FreeNonHeapChecker extends DfaChecker {
         return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
     }
 
-    /** R295: is this operand an array rather than a pointer? */
-    private static boolean isArrayValued(TacOperand base) {
+    /**
+     * R297: is this operand a pointer - something a step on it moves
+     * along?
+     *
+     * <p>R295's discriminator was "an array or not", which was right
+     * for the two shapes it knew - an array and a pointer.  A
+     * standard-library container is neither: the TAC gives it no usable
+     * type, and the element of it is read with a pointer arithmetic
+     * step anyway.</p>
+     *
+     * <p>So the discriminator becomes the other way round: a step on a
+     * <em>pointer</em> addresses the memory the pointer points at, one
+     * dereference below it, while a step on anything else addresses a
+     * place of its own - an array's element, an aggregate's member, an
+     * element of a container.  A reference names an object rather than
+     * an address, so it is one of those too: {@code v[0]} on a
+     * {@code vector&lt;char *&gt; &amp;} is the container's first
+     * element, not the memory below it.</p>
+     */
+    private static boolean isPointerValued(TacOperand base) {
         if (!(base instanceof TacOperand.TacVar v)) return false;
-        return v.type() instanceof TacType.Array;
+        return isPointerType(v.type());
+    }
+
+    /** R297: does this type name a pointer? */
+    private static boolean isPointerType(TacType t) {
+        if (t instanceof TacType.Qualified q) return isPointerType(q.inner());
+        return t instanceof TacType.Pointer;
     }
 
     /** R295: a path with more steps. */
@@ -1830,7 +1939,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
             if (base == null) return null;
             TacInstruction p = producerOf.get(av.toString());
             if (p instanceof TacInstruction.GetElementPtr gep
-                    && isArrayValued(gep.base())) {
+                    && !isPointerValued(gep.base())) {
                 return base;
             }
             return new ParamRead(base.paramIndex(),
@@ -1843,7 +1952,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
             ParamPath idx = elementPath(gep, producerOf);
             if (idx == null) return null;
             List<String> steps = new ArrayList<>();
-            if (!isArrayValued(gep.base())) {
+            if (isPointerValued(gep.base())) {
                 steps.add(ParamPath.DEREF);
             }
             steps.addAll(idx.steps());
@@ -1866,6 +1975,26 @@ public final class FreeNonHeapChecker extends DfaChecker {
         if (ins instanceof TacInstruction.Cast c) {
             if (!(c.source() instanceof TacOperand.TacVar sv)) return null;
             return reads.get(sv.toString());
+        }
+        if (ins instanceof TacInstruction.Call call) {
+            // R297: the element a member call reads out of a container
+            // is a place inside the parameter, and the member's name
+            // says which one: `back()` reads the last element, `at(2)`
+            // reads the third.  The same vocabulary the taint side
+            // uses (ContainerElements), so the two say the same thing.
+            MemberCalls.MemberCall member = MemberCalls.of(call, producerOf);
+            if (member == null) return null;
+            if (!ContainerElements.isReader(member.memberName())) return null;
+            if (!(member.aggregate() instanceof TacOperand.TacVar av)) {
+                return null;
+            }
+            ParamRead base = reads.get(av.toString());
+            if (base == null) return null;
+            String key = ContainerElements.readerKey(
+                    member.memberName(), call.arguments());
+            if (key == null) return null;
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(), ParamPath.indexStep(key)));
         }
         return null;
     }
@@ -1908,7 +2037,16 @@ public final class FreeNonHeapChecker extends DfaChecker {
         if (containers == null) return null;
         Map<ParamPath, AllocKind> byPath = containers.get(ref.argVarName());
         if (byPath == null) return null;
-        return byPath.get(path);
+        // R297: the two sides have to name the same element - but a
+        // place whose position the caller could not resolve covers
+        // every element of its container, so the match is the one
+        // ParamPath.reaches decides.  A caller that filled element 2 and
+        // a callee that reads element 3 still do not match: that is
+        // what keeps the two apart.
+        for (var e : byPath.entrySet()) {
+            if (e.getKey().reaches(path)) return e.getValue();
+        }
+        return null;
     }
 
     /**
