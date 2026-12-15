@@ -34,6 +34,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.analyze.AddressCells;
@@ -41,7 +42,12 @@ import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.GlobalVarScopes;
 import org.fathom.dfa.analyze.ParamPath;
+import org.fathom.dfa.analyze.StorageScopes;
+import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.TUCatalogEntry;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 
@@ -172,6 +178,39 @@ import org.fathom.reporter.FindingReporter;
  * the canonical "free of offset pointer" pattern; the {@code data++}
  * in a loop case is not yet handled (loop induction tracking is
  * out of scope).</p>
+ *
+ * <h4>R296: a file-scope variable</h4>
+ *
+ * <p>Every mechanism above hands a pointer over <em>through a
+ * call</em>.  A file-scope variable does it without one: the write and
+ * the release sit in two functions and the object between them is the
+ * variable itself, so there is no call site to look at.</p>
+ *
+ * <p>The IR had no way to say that a variable is file-scope: a use of
+ * a file-scope variable and a local of the same name were the same
+ * SSA name ({@code data_0}).  R296 adds the marker
+ * ({@link TacFunction#globalRefs()}), and this checker uses it for two
+ * things:</p>
+ *
+ * <ul>
+ *   <li>a <b>write</b> to a file-scope variable establishes the
+ *       allocation kind of that object for every function that reads
+ *       it - across functions and across translation units, because a
+ *       variable with external linkage is one object for the whole
+ *       program;</li>
+ *   <li>a file-scope variable that <em>is</em> an object in static
+ *       storage (an array, a struct) has the kind STATIC by
+ *       definition - that is where it lives.</li>
+ * </ul>
+ *
+ * <p>The kind of a global is a <em>set</em>, not a single value: two
+ * functions may write two different allocators into the same
+ * variable, and the release sees whichever ran last.  A release is
+ * therefore reported only when <em>every</em> kind the variable can
+ * hold contradicts the release - a release that one of the writers
+ * would make correct stays silent.  That is the domain-sensitive part
+ * of this round, and it is what keeps a shared helper from reporting
+ * on the caller that was right.</p>
  */
 public final class FreeNonHeapChecker extends DfaChecker {
 
@@ -363,6 +402,63 @@ public final class FreeNonHeapChecker extends DfaChecker {
      *  {@link #isPointerArithmeticArg} handles that). */
     private final Map<TacFunction, Set<String>> advancedVarsByFunction = new LinkedHashMap<>();
 
+    /** R296: the store the analysed functions came from.  The scope
+     *  tables below are built from it, once per analysis. */
+    private volatile GlobalTACStore globalStore;
+
+    /** R296: the file each analysed function belongs to.  A
+     *  file-scope variable with internal linkage is one object per
+     *  translation unit, so the file is part of its identity. */
+    private final Map<TacFunction, String> fileByFunction =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** R296: the scope key of every file-scope variable of every
+     *  translation unit - the same keys the taint side uses, so the two
+     *  sides of an analysis name the same object the same way. */
+    private GlobalVarScopes globalVarScopes;
+
+    /** R296: the file-scope variables of every translation unit, by
+     *  file and by name.  The table says which of them are objects in
+     *  static storage (an array, a struct, a union) - those have the
+     *  kind STATIC by definition. */
+    private final Map<String, Map<String, TacProgram.GlobalVariable>>
+            globalsByFile = new LinkedHashMap<>();
+
+    /** R296: every write to a file-scope variable the analysis saw.
+     *
+     *  <p>A write says which object was written (its scope key) and
+     *  what was written into it: a kind the writing function knew, or
+     *  the scope key of another global the value was copied from.  The
+     *  second form is what makes a chain - a global that holds
+     *  another global's pointer - resolvable.</p>
+     */
+    private final List<GlobalWrite> globalWrites =
+            java.util.Collections.synchronizedList(new ArrayList<>());
+
+    /**
+     * R296: one write to a file-scope variable.
+     *
+     * @param targetKey the scope key of the written variable
+     * @param localKind the kind the writing function knew, or null
+     * @param sourceKey the scope key of the global the value was
+     *                  copied from, or null
+     */
+    private record GlobalWrite(String targetKey, AllocKind localKind,
+                                String sourceKey) {}
+
+    /** R296: the file-scope variable each variable of a function got
+     *  its value from, by scope key.
+     *
+     *  <p>The release of a file-scope variable usually happens on a
+     *  <em>copy</em> of it: {@code char *data = global; delete[] data;}
+     *  releases the copy, and the copy is a local - so the local is
+     *  the thing the release names, and the global is the thing whose
+     *  kind decides the verdict.  This table says which global each
+     *  local carries.</p>
+     */
+    private final Map<TacFunction, Map<String, String>> globalOriginByFunction =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     public FreeNonHeapChecker() {
         declareKinds(freeSinkKind);
     }
@@ -380,6 +476,18 @@ public final class FreeNonHeapChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
         Map<String, AllocKind> map = new LinkedHashMap<>();
+        // R296: the file-scope references of this function, and the
+        // scope tables they are keyed by.
+        ensureGlobalScopeTables(fs.store());
+        Map<String, String> globalRefs = fn.globalRefs();
+        String file = fileByFunction.get(fn);
+        // R296: a file-scope variable that IS an object in static
+        // storage (an array, a struct, a union) has the kind STATIC
+        // by definition - that is where it lives.
+        for (var e : globalRefs.entrySet()) {
+            if (!isStaticStorage(file, e.getValue())) continue;
+            map.putIfAbsent(baseNameOf(e.getKey()), AllocKind.STATIC);
+        }
         // R84: track the set of vars that have been modified by
         // pointer arithmetic (e.g. `data = data + 1` from
         // `data++`, or `data = data + k` from `data += k`).
@@ -439,7 +547,14 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     producerOf.put(defined, ins);
                 }
                 if (ins instanceof TacInstruction.Alloca a) {
-                    map.put(a.target().name(), AllocKind.STACK);
+                    // R296: a block-scope `static` has STATIC storage
+                    // duration - it lives for the whole run of the
+                    // program, not for the life of the block.  The IR
+                    // says so ({@code Alloca.staticLocal}), and the
+                    // kind follows: a release of it is a release of
+                    // static memory.
+                    map.put(a.target().name(), a.staticLocal()
+                            ? AllocKind.STATIC : AllocKind.STACK);
                 } else if (ins instanceof TacInstruction.Alloc al
                         && al.target() instanceof TacOperand.TacVar dst) {
                     // R13: C++ `new T` lowers to TacInstruction.Alloc
@@ -617,6 +732,28 @@ public final class FreeNonHeapChecker extends DfaChecker {
         }
         allocKindByFunction.put(fn, map);
 
+        // R296: which file-scope variable each variable of this
+        // function carries, and which file-scope variables this
+        // function writes.
+        Map<String, String> origins = globalOrigins(fn, globalRefs, file);
+        if (!origins.isEmpty()) {
+            synchronized (globalOriginByFunction) {
+                globalOriginByFunction.put(fn, origins);
+            }
+        }
+        if (!globalRefs.isEmpty() && file != null) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Assign a)) continue;
+                    if (!(a.target() instanceof TacOperand.TacVar dst)) continue;
+                    String globalName = globalRefs.get(dst.toString());
+                    if (globalName == null) continue;
+                    recordGlobalWrite(file, globalName, a.source(),
+                            map, globalRefs, origins);
+                }
+            }
+        }
+
         // R294: the reference parameters of this function.  Only a
         // reference *to a pointer* can be rebound: for `T &obj` the
         // assignment writes the object's contents, it does not change
@@ -774,6 +911,266 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // R295: the releases of a value the function read out of its
         // parameter at a path.
         reportContainerMismatches(reporter);
+        // R296: the releases of a file-scope variable - the object
+        // outlives the function that wrote it.
+        reportGlobalMismatches(reporter, resolveGlobalKinds());
+    }
+
+    // ---------------------------------------------------------- R296
+
+    /**
+     * R296: build the scope tables the file-scope references need.
+     *
+     * <p>The tables are built once per analysis: the store has already
+     * loaded every translation unit by the time a function is walked,
+     * so the walk costs one pass over the units and one over the
+     * functions.</p>
+     */
+    private void ensureGlobalScopeTables(GlobalTACStore store) {
+        if (store == null) return;
+        if (globalStore == store && globalVarScopes != null) return;
+        synchronized (this) {
+            if (globalStore == store && globalVarScopes != null) return;
+            GlobalVarScopes scopes = GlobalVarScopes.of(store);
+            Map<TacFunction, String> files = new LinkedHashMap<>();
+            for (GlobalFunctionId id : store.allFunctionIds()) {
+                TacFunction fn = store.function(id).orElse(null);
+                if (fn == null) continue;
+                String file = StorageScopes.fileOf(id);
+                if (file == null) continue;
+                files.putIfAbsent(fn, file);
+            }
+            Map<String, Map<String, TacProgram.GlobalVariable>> globals =
+                    new LinkedHashMap<>();
+            for (TUCatalogEntry tu : store.allTUs()) {
+                Map<String, TacProgram.GlobalVariable> vars =
+                        new LinkedHashMap<>();
+                for (TacProgram.GlobalVariable g : tu.program().globals()) {
+                    vars.put(g.name(), g);
+                }
+                globals.put(tu.sourceFile(), vars);
+            }
+            globalVarScopes = scopes;
+            fileByFunction.clear();
+            fileByFunction.putAll(files);
+            globalsByFile.clear();
+            globalsByFile.putAll(globals);
+            // The store is published last: a reader that sees it has to
+            // see the tables that belong to it.
+            globalStore = store;
+        }
+    }
+
+    /**
+     * R296: whether a file-scope variable is an object in static
+     * storage - an array, a struct or a union.
+     *
+     * <p>Such a variable <em>is</em> the memory it holds: it lives for
+     * the whole run of the program, so a release of it is a release of
+     * static memory whatever the pointer arithmetic says.</p>
+     *
+     * <p>A pointer is not one of them: a file-scope pointer holds an
+     * address, and the memory at that address may be anywhere.</p>
+     */
+    private boolean isStaticStorage(String file, String name) {
+        if (file == null || name == null) return false;
+        Map<String, TacProgram.GlobalVariable> vars = globalsByFile.get(file);
+        if (vars == null) return false;
+        TacProgram.GlobalVariable g = vars.get(name);
+        if (g == null) return false;
+        TacType t = g.type();
+        return t instanceof TacType.Array
+                || t instanceof TacType.Struct
+                || t instanceof TacType.Union;
+    }
+
+    /**
+     * R296: which file-scope variable each variable of a function got
+     * its value from.
+     *
+     * <p>A release of a file-scope variable usually happens on a
+     * <em>copy</em> of it - {@code char *data = global; delete[] data;}
+     * releases the local copy, and the copy is what the release names.
+     * The copy carries the global's value, so the copy carries the
+     * global's scope key, and the verdict is the global's to decide.</p>
+     *
+     * <p>The resolution runs to a fixed point: a copy of a copy only
+     * learns where it came from once the first copy has.</p>
+     *
+     * @param fn         the function
+     * @param globalRefs the function's file-scope references
+     * @param file       the file the function belongs to
+     * @return the scope key of the file-scope variable each variable
+     *         carries, by variable name
+     */
+    private Map<String, String> globalOrigins(TacFunction fn,
+            Map<String, String> globalRefs, String file) {
+        if (globalRefs.isEmpty() || file == null) return Map.of();
+        Map<String, String> origins = new LinkedHashMap<>();
+        boolean grew = true;
+        int rounds = 0;
+        while (grew && rounds < MAX_RESOLUTION_ROUNDS) {
+            grew = false;
+            rounds++;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand dst = null;
+                    TacOperand src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        dst = a.target();
+                        src = a.source();
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        dst = c.target();
+                        src = c.source();
+                    }
+                    if (!(dst instanceof TacOperand.TacVar dv)
+                            || !(src instanceof TacOperand.TacVar sv)) {
+                        continue;
+                    }
+                    String origin = globalRefs.get(sv.toString());
+                    if (origin == null) {
+                        origin = origins.get(sv.name());
+                    } else {
+                        origin = globalVarScopes.keyOfInFile(origin, file);
+                        if (origin == null) continue;
+                    }
+                    if (origin == null) continue;
+                    String old = origins.put(dv.name(), origin);
+                    if (!origin.equals(old)) grew = true;
+                }
+            }
+        }
+        return origins;
+    }
+
+    /**
+     * R296: record a write to a file-scope variable.
+     *
+     * <p>The write says which object was written (its scope key) and
+     * what was written into it: the kind the writing function knew, or
+     * the scope key of another global the value was copied from.  The
+     * second form is what lets a chain resolve - a global that holds
+     * another global's pointer.</p>
+     */
+    private void recordGlobalWrite(String file, String globalName,
+            TacOperand source, Map<String, AllocKind> map,
+            Map<String, String> globalRefs, Map<String, String> origins) {
+        String targetKey = globalVarScopes.keyOfInFile(globalName, file);
+        if (targetKey == null) return;
+        AllocKind localKind = null;
+        String sourceKey = null;
+        if (source instanceof TacOperand.TacVar sv) {
+            AllocKind k = map.get(sv.name());
+            if (k != null && k != AllocKind.UNKNOWN) localKind = k;
+            String srcGlobal = globalRefs.get(sv.toString());
+            if (srcGlobal != null) {
+                sourceKey = globalVarScopes.keyOfInFile(srcGlobal, file);
+            } else {
+                sourceKey = origins.get(sv.name());
+            }
+        }
+        if (localKind == null && sourceKey == null) return;
+        globalWrites.add(new GlobalWrite(targetKey, localKind, sourceKey));
+    }
+
+    /**
+     * R296: the allocation kinds each file-scope variable can hold.
+     *
+     * <p>The resolution runs to a fixed point: a global that holds
+     * another global's pointer only learns its kind once the other
+     * global's kind is known, so one round over the writes is not
+     * enough.</p>
+     */
+    private Map<String, Set<AllocKind>> resolveGlobalKinds() {
+        Map<String, Set<AllocKind>> kinds = new LinkedHashMap<>();
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            for (GlobalWrite w : globalWrites) {
+                Set<AllocKind> target = kinds.computeIfAbsent(
+                        w.targetKey(), k -> new LinkedHashSet<>());
+                int before = target.size();
+                if (w.localKind() != null) target.add(w.localKind());
+                if (w.sourceKey() != null) {
+                    Set<AllocKind> src = kinds.get(w.sourceKey());
+                    if (src != null) target.addAll(src);
+                }
+                if (target.size() != before) changed = true;
+            }
+        }
+        return kinds;
+    }
+
+    /**
+     * R296: the releases of a file-scope variable.
+     *
+     * <p>The release sits in a function that did not write the
+     * variable, so the function's own body knows nothing about the
+     * kind - the writers do.  A variable with external linkage is one
+     * object for the whole program, so a writer in another translation
+     * unit counts too.</p>
+     *
+     * <p>The kind is a set: two functions may write two different
+     * allocators into the same variable, and the release sees whichever
+     * ran last.  The release is therefore reported only when
+     * <em>every</em> kind the variable can hold contradicts it - a
+     * release one of the writers would make correct stays silent.</p>
+     */
+    private void reportGlobalMismatches(FindingReporter reporter,
+            Map<String, Set<AllocKind>> kinds) {
+        if (kinds == null || kinds.isEmpty()) return;
+        for (var entry : allocKindByFunction.entrySet()) {
+            TacFunction fn = entry.getKey();
+            Map<String, AllocKind> local = entry.getValue();
+            Map<String, String> globalRefs = fn.globalRefs();
+            if (globalRefs.isEmpty()) continue;
+            String file = fileByFunction.get(fn);
+            if (file == null) continue;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    DeallocForm form = DeallocForm.of(ins);
+                    if (form == null) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    // The release names either the file-scope variable
+                    // itself, or a local that carries its value.
+                    String key = null;
+                    String globalName = globalRefs.get(tv.toString());
+                    if (globalName != null) {
+                        key = globalVarScopes.keyOfInFile(globalName, file);
+                    } else {
+                        Map<String, String> origins =
+                                globalOriginByFunction.get(fn);
+                        if (origins != null) key = origins.get(tv.name());
+                    }
+                    if (key == null) continue;
+                    AllocKind localKind = local.get(tv.name());
+                    if (localKind != null && localKind != AllocKind.UNKNOWN) {
+                        // The body's own check already handled it.
+                        continue;
+                    }
+                    Set<AllocKind> possible = kinds.get(key);
+                    if (possible == null || possible.isEmpty()) continue;
+                    String msg = null;
+                    boolean allMismatch = true;
+                    for (AllocKind k : possible) {
+                        String m = mismatchMessage(k, form, tv.name());
+                        if (m == null) {
+                            allMismatch = false;
+                            break;
+                        }
+                        msg = m;
+                    }
+                    if (!allMismatch || msg == null) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            msg, fn, ins, null, null));
+                }
+            }
+        }
     }
 
     /**

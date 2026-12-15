@@ -599,6 +599,10 @@ public final class DeclarationTranslator {
                         // enclosing function entry).
                         TacOperand.TacVar g0 = ctx.freshVersion(name, fpType);
                         ctx.addGlobal(g0);
+                        // R296: a file-scope function pointer is a
+                        // file-scope variable like any other.
+                        ctx.noteFileScopeVar(name,
+                                org.fathom.tac.ir.TacProgram.Linkage.EXTERNAL);
                         ctx.recordGlobalLocation(name, dtor);
                         ctx.recordVariableLocation(g0, dtor);
                         ctx.recordDeclaredType(name, fpType);
@@ -687,6 +691,10 @@ public final class DeclarationTranslator {
                 // initializer, which means "value unknown".
                 ctx.addGlobal(global, constantInitializer(init, varType),
                         link, isConstSpec(spec), isVolatileSpec(spec));
+                // R296: remember that this name is a file-scope
+                // variable, so a use of it inside a function can be
+                // told apart from a local of the same name.
+                ctx.noteFileScopeVar(name, link);
                 ctx.recordGlobalLocation(name, dtor);
                 ctx.emitComment("global var: " + name + " " + declSpecName + " linkage=" + link);
                 TacOperand.TacVar tmp = ctx.freshVersion(name, varType);

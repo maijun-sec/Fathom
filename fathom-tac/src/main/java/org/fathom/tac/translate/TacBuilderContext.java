@@ -157,6 +157,45 @@ public final class TacBuilderContext {
     /** R269: the names the current function declares itself. */
     private final java.util.Set<String> localNames = new java.util.HashSet<>();
 
+    /**
+     * R296: the file-scope variables of this translation unit, by their
+     * source name, with the linkage each one has.
+     *
+     * <p>A file-scope variable is one object that outlives every
+     * function: a write in one function and a read in another are two
+     * ends of the same object.  The IR had no way to say so - a use of
+     * a file-scope variable and a local of the same name were the same
+     * SSA name - so an analysis could not tell "the caller handed this
+     * pointer over" from "the callee happens to use the same
+     * name".</p>
+     *
+     * <p>The table is keyed by the <em>source</em> name, not by the
+     * qualified name: the declaration of a C++ namespace-scope variable
+     * is recorded under its leaf name, and a use inside or outside the
+     * namespace is spelled with the namespace prefix.  A lookup
+     * therefore compares leaves (see {@link #leafOf}).</p>
+     *
+     * <p>The table belongs to the translation unit, not to a function:
+     * a file-scope variable is declared once and used by every function
+     * of the unit.</p>
+     */
+    private final Map<String, org.fathom.tac.ir.TacProgram.Linkage> fileScopeVars =
+            new LinkedHashMap<>();
+
+    /**
+     * R296: the variables of the current function that <em>may</em>
+     * denote a file-scope object, by their {@code name_version} form.
+     *
+     * <p>The value is the leaf name of the file-scope variable.  A
+     * candidate becomes a real file-scope reference when the function
+     * turns out not to declare that name itself - the decision is made
+     * in {@link #exitFunction()}, because a function's own
+     * declarations are only complete when its body has been
+     * lowered.</p>
+     */
+    private final Map<String, TacOperand.TacVar> globalCandidates =
+            new LinkedHashMap<>();
+
     /** R134: enum declarations encountered by {@link DeclarationTranslator}
      *  (key: enum name; value: the structured {@link org.fathom.tac.ir.EnumDeclInfo}
      *  record carrying enumerator names + constant values + C++
@@ -508,6 +547,9 @@ public final class TacBuilderContext {
         pendingWires.clear();
         // R269: the names this function declares itself start empty.
         localNames.clear();
+        // R296: the file-scope reference candidates belong to one
+        // function.
+        globalCandidates.clear();
         // R269: the seeded-block and loop-header sets are keyed by block
         // label, and the label counter restarts at zero for every function
         // (see labelCounter below). Without clearing them here, the second
@@ -545,6 +587,10 @@ public final class TacBuilderContext {
         if (currentFunction == null) {
             throw new IllegalStateException("exitFunction called with no active function");
         }
+        // R296: the function's own declarations are complete now, so
+        // the candidates that a local does not shadow become the
+        // function's file-scope references.
+        publishGlobalRefs(currentFunction);
         if (currentBlock != null && !currentBlock.isTerminated()) {
             emit(new TacInstruction.Return(null));
             sealCurrentBlock(TacFunction.EXIT_LABEL);
@@ -1632,6 +1678,7 @@ public final class TacBuilderContext {
         // those vars, and the merge Phi would not see
         // the path's def.
         if (isNew) currentDefs.put(name, tv);
+        noteGlobalCandidate(tv, name);
         return tv;
     }
 
@@ -1736,6 +1783,78 @@ public final class TacBuilderContext {
 
     public boolean hasLocalName(String name) {
         return name != null && localNames.contains(name);
+    }
+
+    /**
+     * R296: record a file-scope variable of this translation unit.
+     *
+     * <p>Called from the declaration translator when a declaration is
+     * lowered outside any function body.  The name is the source name;
+     * the linkage says whether the variable is one object for the whole
+     * program ({@code EXTERNAL}) or one per translation unit
+     * ({@code INTERNAL}).</p>
+     *
+     * @param name    the variable's source name
+     * @param linkage the variable's linkage
+     */
+    public void noteFileScopeVar(String name,
+            org.fathom.tac.ir.TacProgram.Linkage linkage) {
+        if (name == null || name.isEmpty()) return;
+        fileScopeVars.put(name, linkage == null
+                ? org.fathom.tac.ir.TacProgram.Linkage.EXTERNAL : linkage);
+    }
+
+    /**
+     * R296: the leaf of a name - the part after the last namespace
+     * qualifier.
+     *
+     * <p>A file-scope variable of a C++ namespace is declared under its
+     * leaf name and used under a qualified one, so the two sides of the
+     * lookup only meet at the leaf.</p>
+     */
+    static String leafOf(String name) {
+        if (name == null) return null;
+        int colon = name.lastIndexOf("::");
+        return colon < 0 ? name : name.substring(colon + 2);
+    }
+
+    /**
+     * R296: note that a variable of the current function may denote a
+     * file-scope object.
+     *
+     * <p>The name is compared leaf-wise against the translation unit's
+     * file-scope variables.  The decision whether the variable really
+     * denotes the file-scope object - rather than a local that
+     * shadows it - is deferred to {@link #exitFunction()}, because a
+     * function's own declarations are only complete when its body has
+     * been lowered.</p>
+     */
+    private void noteGlobalCandidate(TacOperand.TacVar var, String name) {
+        if (var == null || currentFunction == null) return;
+        String leaf = leafOf(name);
+        if (leaf == null || leaf.isEmpty()) return;
+        if (!fileScopeVars.containsKey(leaf)) return;
+        globalCandidates.put(var.toString(), var);
+    }
+
+    /**
+     * R296: publish the file-scope references of the function that is
+     * being finished.
+     *
+     * <p>A candidate is a real reference unless the function declares
+     * the name itself: a local shadows a file-scope variable of the
+     * same name, and the two are different objects.  The function's own
+     * declarations are complete only now, which is why the decision
+     * cannot be made while the body is lowered.</p>
+     */
+    private void publishGlobalRefs(TacFunction fn) {
+        if (fn == null || globalCandidates.isEmpty()) return;
+        for (TacOperand.TacVar var : globalCandidates.values()) {
+            String leaf = leafOf(var.name());
+            if (leaf == null || leaf.isEmpty()) continue;
+            if (localNames.contains(leaf)) continue;
+            fn.recordGlobalRef(var, leaf);
+        }
     }
 
     /**
@@ -1953,6 +2072,7 @@ public final class TacBuilderContext {
         // so insertPhiNodes can build a Phi at the next
         // merge block.
         currentDefs.put(name, tv);
+        noteGlobalCandidate(tv, name);
         if (Boolean.getBoolean("fathom.dumpPhi")) {
             System.err.println("[freshVersion] " + name + " prev=" + prev
                     + " next=" + next + " tv=" + tv

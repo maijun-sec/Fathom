@@ -194,6 +194,38 @@ corpus, not with ad-hoc probes.
   is decidable, not a guess - and the difference between a reference parameter
   and a by-value pointer parameter is exactly the difference between a real
   finding and a manufactured one. Pin that discriminator with its own case.
+- **"Is this variable file-scope?" is a front-end fact, not an analysis-side
+  reconstruction.** A use of a file-scope variable and a local of the same name
+  are the *same SSA name* (`data_0`) - the IR had no way to tell them apart, so
+  R296 added `TacFunction.globalRefs()`. The analysis side cannot rebuild it: a
+  scalar local has no `Alloca`, so "what does this function declare itself" is
+  invisible from the IR (R279 §7). The marker has to be stamped by the front
+  end, and the **shadowing decision must be deferred to the end of the
+  function** - the function's own declarations are only complete once its body
+  has been lowered.
+- **A name is not an object: the scope key carries the linkage.** A file-scope
+  variable with external linkage is one object for the whole program
+  (`global#name`); one with internal linkage (`static`) is one object per
+  translation unit (`static:<file>#name`). Reuse the taint side's keys
+  (`GlobalVarScopes`) instead of inventing a second set - two analyses that
+  name the same object differently is a silent bug.
+- **The kind of a shared object is a set, and the verdict rule is the opposite
+  of a parameter's.** Two functions can write two different allocators into one
+  global, and the writers have no order relation - unlike parameter call sites,
+  which are attributable contexts. So a release is reported only when
+  **every** kind the object can hold contradicts it. Reporting on "any mismatch"
+  fires on a release that one of the writers made correct.
+- **The release usually names a copy, not the object.** `char *data = global;
+  delete[] data;` releases a local. The copy has to carry the object's
+  identity, or a cross-object view never reaches the release site.
+- **Storage duration is not the same as scope.** A block-scope `static` has
+  STATIC storage duration - it lives for the whole run - and the IR says so
+  (`TacInstruction.Alloca.staticLocal`). Treating it as STACK produces a
+  finding with the wrong wording.
+- **A round that changes the IR must put the front end back on the old side
+  too.** Otherwise the old side measures a hybrid that never existed: HEAD's
+  engine compiled against the new front end, or the new engine against HEAD's
+  front end, are both something no user ever ran.
 - A whole Juliet sub-family silent at once is usually a **sink-family gap**, not
   an analysis gap. The checker's sink family decides what counts as a sink
   (`TaintChecker.checkFunction` skips a call whose name the family does not

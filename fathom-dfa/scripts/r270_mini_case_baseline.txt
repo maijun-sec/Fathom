@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=469
-as-expected=430
+cases=485
+as-expected=446
 known-gaps=32
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -172,6 +172,9 @@ case=c562-xproc-report AS_EXPECTED 1
 case=c563-quiet KNOWN_FALSE_POSITIVE 1
 case=c563-report AS_EXPECTED 1
 case=c590-quiet AS_EXPECTED 0
+case=c590-r296-block-static-delete-array-report AS_EXPECTED 1
+case=c590-r296-global-array-free-report AS_EXPECTED 1
+case=c590-r296-global-pointer-unassigned-free-quiet AS_EXPECTED 0
 case=c590-report KNOWN_GAP 0
 case=c674-quiet AS_EXPECTED 0
 case=c674-report AS_EXPECTED 1
@@ -212,6 +215,19 @@ case=c762-r295-domain-two-callers-agree-quiet AS_EXPECTED 0
 case=c762-r295-domain-two-callers-report AS_EXPECTED 1
 case=c762-r295-struct-member-delete-array-report AS_EXPECTED 1
 case=c762-r295-struct-member-free-quiet AS_EXPECTED 0
+case=c762-r296-global-chain-report AS_EXPECTED 1
+case=c762-r296-global-copy-release-quiet AS_EXPECTED 0
+case=c762-r296-global-copy-release-report AS_EXPECTED 1
+case=c762-r296-global-malloc-delete-array-report AS_EXPECTED 1
+case=c762-r296-global-malloc-free-quiet AS_EXPECTED 0
+case=c762-r296-global-new-array-delete-array-quiet AS_EXPECTED 0
+case=c762-r296-global-new-array-delete-report AS_EXPECTED 1
+case=c762-r296-global-same-function-delete-array-report AS_EXPECTED 1
+case=c762-r296-global-shadowed-local-quiet AS_EXPECTED 0
+case=c762-r296-global-two-writers-agree-report AS_EXPECTED 1
+case=c762-r296-global-two-writers-disagree-quiet AS_EXPECTED 0
+case=c762-r296-global-xtu-malloc-delete-array-report AS_EXPECTED 1
+case=c762-r296-global-xtu-static-quiet AS_EXPECTED 0
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1

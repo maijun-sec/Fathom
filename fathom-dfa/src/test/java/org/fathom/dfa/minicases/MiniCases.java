@@ -79,6 +79,7 @@ public final class MiniCases {
         out.addAll(R293ReturnValueAllocatorCases.all());
         out.addAll(R294IndirectCallReferenceCases.all());
         out.addAll(R295ContainerPathCases.all());
+        out.addAll(R296GlobalVariableCases.all());
         return out;
     }
 

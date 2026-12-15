@@ -124,8 +124,16 @@ public final class TacProgram implements Serializable {
      * bracket in its type name.  The form decides which allocation the
      * pointer may be released with, so the shape of the instruction
      * changed and the version follows.</p>
+     *
+     * <p>R296: a function now records which of its variables denote a
+     * <em>file-scope</em> object ({@link TacFunction#globalRefs()}).
+     * Before R296 a use of a file-scope variable and a local of the same
+     * name were the same SSA name, so nothing in the IR said that a
+     * variable outlives its function - an analysis could not reason
+     * about a value one function writes and another one reads.  The
+     * side table is new information, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r291";
+    public static final String IR_VERSION = "r296";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

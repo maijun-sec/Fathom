@@ -144,6 +144,32 @@ public final class TacFunction implements Serializable {
     private final Map<String, String> enumTags = new java.util.HashMap<>();
 
     /**
+     * R296: the variables of this function that denote a <b>file-scope</b>
+     * object, and the file-scope variable each of them denotes.
+     *
+     * <p>Before R296 the IR said nothing about <em>where</em> a variable
+     * lives.  A use of a file-scope variable and a local of the same name
+     * were the same SSA name ({@code data_0}), and only the name told
+     * them apart - and a name is not an object: two functions' locals
+     * that share a name are two objects, and a local that shadows a
+     * file-scope variable is a third.  An analysis that had to reason
+     * about a variable that outlives its function therefore had nothing
+     * to hold on to.</p>
+     *
+     * <p>The key is {@link TacOperand.TacVar#toString()} (the
+     * {@code name_version} form), the same convention the R134 enum-tag
+     * table uses: the TAC builder creates several {@code TacVar} record
+     * instances for one SSA version, and structural equality is what
+     * makes them look up the same entry.  The value is the source name
+     * of the file-scope variable the variable denotes.</p>
+     *
+     * <p>A variable the function declares itself is never in this table:
+     * a local shadows a file-scope variable of the same name, and the
+     * two are different objects.</p>
+     */
+    private final Map<String, String> globalRefs = new LinkedHashMap<>();
+
+    /**
      * R132: per-loop structural side-table keyed by the loop's
      * header label. Populated by
      * {@code StatementTranslator.translateFor} /
@@ -527,6 +553,44 @@ public final class TacFunction implements Serializable {
      */
     public Map<String, String> enumTags() {
         return Collections.unmodifiableMap(enumTags);
+    }
+
+    /**
+     * R296: record that a variable of this function denotes the
+     * file-scope variable named {@code globalName}.
+     *
+     * <p>Idempotent: a second call for the same variable overwrites the
+     * prior entry (the same contract the R134 enum-tag table follows).
+     * The key is the variable's {@code name_version} form, so the
+     * builder's repeated record instances for one SSA version all land
+     * on the same entry.</p>
+     *
+     * @param var        the variable that denotes the file-scope object
+     * @param globalName the source name of the file-scope variable
+     */
+    public void recordGlobalRef(TacOperand.TacVar var, String globalName) {
+        if (var == null || globalName == null || globalName.isEmpty()) return;
+        globalRefs.put(var.toString(), globalName);
+    }
+
+    /**
+     * R296: read-only view of the file-scope variables this function's
+     * variables denote.  The key is the variable's {@code name_version}
+     * form, the value the source name of the file-scope variable.
+     */
+    public Map<String, String> globalRefs() {
+        return Collections.unmodifiableMap(globalRefs);
+    }
+
+    /**
+     * R296: the file-scope variable a variable of this function denotes,
+     * or {@code null} when it denotes a local.
+     *
+     * @param var the variable to look up
+     * @return the file-scope variable's source name, or null
+     */
+    public String globalRefOf(TacOperand.TacVar var) {
+        return var == null ? null : globalRefs.get(var.toString());
     }
 
     /**
