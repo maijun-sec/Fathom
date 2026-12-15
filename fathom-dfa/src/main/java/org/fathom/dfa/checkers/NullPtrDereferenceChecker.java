@@ -47,6 +47,8 @@ import org.fathom.dfa.analyze.CopyEquivalence;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.GlobalVarScopes;
+import org.fathom.dfa.analyze.NullPlaces;
 import org.fathom.dfa.analyze.SuspiciousPath;
 
 /**
@@ -135,6 +137,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     // make the lazy build thread-safe.
     private volatile Set<String> nullGlobalsCache = java.util.Collections.emptySet();
     private volatile boolean nullGlobalsBuilt = false;
+
+    // R302: the scope table of the program's file-scope variables.
+    // Built once per engine run, under the same monitor as the
+    // null-globals set that reads it.
+    private volatile GlobalVarScopes globalVarScopesCache = null;
 
     // R180b++: per-engine-run handle to the R29 context analyzer
     // (null when context-sensitive analysis is OFF, i.e. k=0).
@@ -457,14 +464,25 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // an extra pass: any local assigned from a null global
             // is itself null. The "no propagation" effect is
             // identical to the in-function Assign-from-null-var
-            // pass above, but the source is now a global name.
+            // pass above, but the source is now a global.
+            //
+            // R302: the set holds SCOPE KEYS, not names. A name is
+            // not an object: the local `p` of one function and the
+            // local `p` of another function are two objects, and a
+            // name-keyed set made the second one null because the
+            // first one was. The key is the one the taint side uses
+            // (GlobalVarScopes), so the two analyses cannot name the
+            // same object differently.
+            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(store);
             for (TacBasicBlock gb : fn.blocks()) {
                 for (TacInstruction gins : gb.instructions()) {
                     if (gins instanceof TacInstruction.Assign asg
                             && asg.target() instanceof TacOperand.TacVar dst
-                            && asg.source() instanceof TacOperand.TacVar src
-                            && nullGlobals.contains(src.name())) {
-                        nulls.add(dst.name());
+                            && asg.source() instanceof TacOperand.TacVar src) {
+                        String key = scopes.keyOfInFunction(fn.name(), src.name());
+                        if (key != null && nullGlobals.contains(key)) {
+                            nulls.add(dst.name());
+                        }
                     }
                 }
             }
@@ -532,6 +550,25 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // pre-loop run is O(F + E) instead of O(F² × B×I), so
         // dropping the duplicate is safe and a 2x speedup on
         // top of the cache.
+
+        // R302: the null channel of the points-to model. Everything
+        // above reasons about a null that lives in a NAME; a null that
+        // lives in a PLACE - a struct member, an array element, the
+        // slot behind a pointer to a pointer - is invisible to it, and
+        // so is the dereference that reads it back. The model is
+        // seeded with the names this function already knows to be null,
+        // so a load out of a place that holds null is turned into a
+        // null name here.
+        //
+        // Only the names the model DERIVED are added: the seed is this
+        // function's own set, and the model does not re-derive it with
+        // rules of its own.
+        //
+        // It runs BEFORE the loop handling below, so a name the model
+        // derived is subject to the same "assigned in a loop" rule as
+        // every other name.
+        NullPlaces places = NullPlaces.of(fn, nulls);
+        nulls.addAll(places.derivedNullNames());
 
         // v1.2.3: loop-modified pointer handling. A var that is
         // assigned inside a loop may no longer be null after the
@@ -939,12 +976,22 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * Idempotent and thread-safe (synchronized on the monitor to
      * ensure exactly-once build under R171b bb-parallel
      * initFunction dispatch).
+     *
+     * <p>R302: the set holds <b>scope keys</b>, not names. A name is
+     * not an object: two functions' locals that share a name are two
+     * objects, and a name-keyed set made the second one null because
+     * the first one was. The key is the one the taint side uses
+     * ({@link GlobalVarScopes}), so the two analyses cannot name the
+     * same object differently. A variable that is not a file-scope
+     * variable of the file its function lives in has no key and is
+     * therefore not in the set at all.</p>
      */
     private Set<String> ensureNullGlobalsBuilt(GlobalTACStore store) {
         if (nullGlobalsBuilt) return nullGlobalsCache;
         synchronized (this) {
             if (nullGlobalsBuilt) return nullGlobalsCache;
             Set<String> ng = new HashSet<>();
+            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(store);
             for (GlobalFunctionId gid : store.allFunctionIds()) {
                 var gfn = store.function(gid).orElse(null);
                 if (gfn == null) continue;
@@ -953,7 +1000,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         if (gins instanceof TacInstruction.Assign asg
                                 && asg.target() instanceof TacOperand.TacVar dst
                                 && NullSourceDetector.isNullSource(asg.source(), gfn)) {
-                            ng.add(dst.name());
+                            String key = scopes.keyOfInFunction(gfn.name(), dst.name());
+                            if (key != null) ng.add(key);
                         }
                     }
                 }
@@ -961,6 +1009,27 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             nullGlobalsCache = java.util.Collections.unmodifiableSet(ng);
             nullGlobalsBuilt = true;
             return nullGlobalsCache;
+        }
+    }
+
+    /**
+     * R302: the scope table of the program's file-scope variables,
+     * built once per engine run.
+     *
+     * <p>It is the table the taint side uses, so a variable that is
+     * null here and a variable that carries taint there are the same
+     * object - two analyses that name the same object differently is
+     * a silent bug. Built under the monitor because
+     * {@code initFunction} runs from the bb-parallel workers.</p>
+     */
+    private GlobalVarScopes ensureGlobalVarScopesBuilt(GlobalTACStore store) {
+        GlobalVarScopes scopes = globalVarScopesCache;
+        if (scopes != null) return scopes;
+        synchronized (this) {
+            if (globalVarScopesCache == null) {
+                globalVarScopesCache = GlobalVarScopes.of(store);
+            }
+            return globalVarScopesCache;
         }
     }
 

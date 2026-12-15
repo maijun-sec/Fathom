@@ -84,6 +84,7 @@ public final class MiniCases {
         out.addAll(R299MemberDispatchCases.all());
         out.addAll(R300ArgvElementExposureCases.all());
         out.addAll(R301CapabilityMatrixCases.all());
+        out.addAll(R302PointsToCases.all());
         return out;
     }
 

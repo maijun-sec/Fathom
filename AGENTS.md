@@ -466,6 +466,38 @@ corpus, not with ad-hoc probes.
   so a count-only case cannot tell "reported on the wrong caller" from
   "reported on the right one". `MiniCase` grew an `expectedFunction` for
   exactly this, and the domain-sensitive cells pin the function.
+- **A null that lives in a PLACE is invisible to a set keyed by NAME.**
+  A name says which *variable* holds the null; the place says *where* the
+  value lives. The place vocabulary has three kinds - a variable's own
+  slot, a field of an aggregate, a cell of an array - and one rule reads
+  them: **a load of a place that holds null makes the loaded value null**
+  (Plumb's null channel, `PointsToSolver`). The store side and the load
+  side of a place have to name the *same* place, or the flow is silent.
+- **A zero CHARACTER is not a null pointer.** `buf[99] = '\0'` writes the
+  byte that terminates a string; reading it back yields a character, not
+  an address. The discriminator is the type of the **loaded value**
+  (`TacType.Pointer`), and a value of unknown type must stay silent - the
+  other direction is a finding on a correct program.
+- **A set keyed by the bare NAME conflates two SSA variables of one
+  function.** `call_0` (an allocation's result) and `call_4` (a call that
+  returned 0) are one entry, so a name that is null for one of them says
+  nothing about the other. A new capability that *propagates* those names
+  turns the existing defect into new false positives - which is exactly
+  what happened when the null model carried the seed along. **A derived
+  model propagates its own conclusions and reads the seed; it never
+  re-derives the caller's.**
+- **A bucket that is already saturated cannot move in the runner's
+  numbers.** The runner's attribution is bucket-level: one finding on a
+  good-named function makes the whole bucket a false positive, so a family
+  that several checkers fire on stays a false positive when one checker
+  stops firing. Report the engine-level truth ("6 files, one finding
+  each") next to the runner-level number, and say why the two differ.
+- **When the full corpus is out of bounds, a sample of EVERY family
+  answers "did this move anything else?".** The Juliet drivers all run
+  `DefaultCheckerRegistry.all()`, so a change to one checker can move any
+  family. Sampling every family's files with the one changed checker and
+  diffing the two sides is cheap, and it is what caught the two false
+  positives the first version of the null model introduced.
 
 ## Hard constraints
 
