@@ -498,6 +498,33 @@ corpus, not with ad-hoc probes.
   family. Sampling every family's files with the one changed checker and
   diffing the two sides is cheap, and it is what caught the two false
   positives the first version of the null model introduced.
+- **An object's identity cannot be the allocating INSTRUCTION.** TAC
+  instructions are records, so two `malloc(10)` calls in two different
+  callers are *equal* - the model then says they are one object and
+  domain sensitivity has nothing left to separate. The identity is
+  (scope, instruction index); the scope is the global function id, so two
+  translation units' same-named functions are two scopes.
+- **A points-to set keyed by the variable alone mixes two functions.**
+  `name@version` separates two SSA variables of one function but not the
+  same local name in two functions, so one caller's allocation lands in
+  the other caller's set. The key needs the scope too.
+- **A cast and a phi are not new objects.** A cast changes the static
+  type and a phi merges two paths; neither creates an object, so the
+  model needs a rule for each (a cast inherits the source's set, a phi
+  takes the union). Without the cast rule the chain breaks at the cast
+  and both aliases have an empty set - the question "are these the same
+  object" cannot even be asked.
+- **"I do not know" is not an answer.** Treating an unknown pointer as
+  "possibly the same object" turns every free in a function into a
+  possible repeat of every other free (R303: `free(data)` and
+  `delete baseObject` became one object). Unknown means two objects for
+  a cross-name comparison; the "same source variable" rule stays as the
+  recall side.
+- **A checker is stateful: one registry cannot be reused across
+  files.** The heap model belongs to one store, so a registry built once
+  outside the loop reports the first file's objects for every later
+  file. The symptom is "the new side finds LESS", which reads like an
+  improvement of the opposite kind.
 
 ## Hard constraints
 

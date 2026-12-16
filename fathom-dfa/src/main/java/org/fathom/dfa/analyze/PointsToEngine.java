@@ -49,16 +49,32 @@ import org.fathom.dfa.store.GlobalTACStore;
  * <pre>
  *   p = &amp;q        →  pts(p) = { q }
  *   p = q          →  unify( pts(p), pts(q) )
+ *   p = (T*)q      →  pts(p) = pts(q)          (R303: a cast is not a new object)
  *   p = malloc()   →  pts(p) = { new alloc }
  *   *p = q         →  for each o in pts(p): unify( pts(o), pts(q) )
  *   p = *q         →  for each o in pts(q): unify( pts(p), pts(o) )
  *   GEP            →  propagate (base's pts flows to the result's pts)
  * </pre>
  *
+ * <h3>Scoping (R303)</h3>
+ *
+ * <p>A variable's points-to set belongs to the <em>function</em> that
+ * holds it.  The key is the scope (the global function id) plus the
+ * SSA identity of the variable, so two functions' locals that share a
+ * name are two different sets - otherwise one caller's allocation
+ * would land in the other caller's set and the two callers could not
+ * be told apart.</p>
+ *
+ * <p>An abstract heap object is identified by the (scope, index) pair
+ * of the instruction that allocated it, not by the instruction itself:
+ * a TAC instruction is a record, so two functions' identical
+ * {@code call_0 = malloc_0(10)} are the same value and would
+ * otherwise be the same heap block.</p>
+ *
  * <h3>Usage</h3>
  * <pre>
  *   PointsToEngine pts = new PointsToEngine(store);
- *   boolean may = pts.mayAlias(varA, varB);
+ *   boolean may = pts.mayAlias(fid, varA, varB);
  * </pre>
  *
  * <p>v1 conservatively treats every call to a function in the {@code alloc}
@@ -70,8 +86,8 @@ import org.fathom.dfa.store.GlobalTACStore;
 public final class PointsToEngine {
 
     private final GlobalTACStore store;
-    /** {@code (SSA identity of the variable) → points-to set}. An empty
-     *  set means "unknown / not yet tracked".
+    /** {@code (scope + SSA identity of the variable) → points-to set}.
+     *  An empty set means "unknown / not yet tracked".
      *
      *  <p>R260: the key used to be the bare variable name. That made
      *  {@code p_0} and {@code p_1} — two different SSA definitions of
@@ -79,7 +95,10 @@ public final class PointsToEngine {
      *  {@code p = malloc(); free(p); p = malloc(); free(p);} reported
      *  the second {@code free} as a double free of the second
      *  allocation. The key is now the full SSA identity
-     *  (name + version), so each definition carries its own set.</p> */
+     *  (name + version), so each definition carries its own set.</p>
+     *
+     *  <p>R303: the key also carries the scope, so that two functions'
+     *  locals that share a name are two different sets.</p> */
     private final Map<String, Set<AbstractLoc>> pointsTo = new HashMap<>();
     /** Union-find over {@link AbstractLoc}: each loc's representative is
      *  itself, or its parent after a merge. */
@@ -111,6 +130,19 @@ public final class PointsToEngine {
     private Map<String, Map<String, org.fathom.tac.ir.TacProgram.Linkage>> globalScopes =
             Map.of();
     private String currentFile = "";
+    /**
+     * R303: the scope of the function being scanned - the global
+     * function id.  It keys the points-to sets and names the
+     * allocation sites, so two functions' locals and two callers'
+     * allocations stay apart.
+     */
+    private String currentScope = "";
+    /**
+     * R303: the id of every function the scan met, by its name.  The
+     * scope of a points-to set is the function's id, and a reader that
+     * holds a name rather than an id needs the way to get there.
+     */
+    private final Map<String, GlobalFunctionId> idByName = new HashMap<>();
 
     public PointsToEngine(GlobalTACStore store) {
         this.store = store;
@@ -118,7 +150,8 @@ public final class PointsToEngine {
     }
 
     /**
-     * The points-to key of a variable: its SSA identity.
+     * The points-to key of a variable inside one scope: the scope
+     * plus the variable's SSA identity.
      *
      * <p>R260: this used to be {@code TacVar.name()}. The bare name
      * cannot distinguish two SSA definitions of the same source
@@ -127,19 +160,29 @@ public final class PointsToEngine {
      * double-free / use-after-free checks report a free of an
      * allocation that the pointer no longer refers to.
      *
+     * <p>R303: the scope joins it, because a bare name plus a version
+     * still names two different variables when two functions have a
+     * local of the same name.</p>
+     *
      * <p>The separator is {@code '@'} because a C identifier cannot
      * contain it, so {@code name@version} cannot collide with a
      * variable literally called {@code p_1}.</p>
      */
-    private static String key(TacOperand.TacVar v) {
-        return v.name() + "@" + v.version();
+    private static String key(String scope, TacOperand.TacVar v) {
+        return scope + "|" + v.name() + "@" + v.version();
+    }
+
+    /** The points-to key of a variable in the function the id names. */
+    private static String key(GlobalFunctionId fid, TacOperand.TacVar v) {
+        return key(fid.toString(), v);
     }
 
     /** Whether two variables may point to the same location. */
-    public boolean mayAlias(TacOperand.TacVar a, TacOperand.TacVar b) {
+    public boolean mayAlias(GlobalFunctionId fid,
+                            TacOperand.TacVar a, TacOperand.TacVar b) {
         if (a == null || b == null) return true; // conservative
-        Set<AbstractLoc> pa = pointsTo.get(key(a));
-        Set<AbstractLoc> pb = pointsTo.get(key(b));
+        Set<AbstractLoc> pa = pointsTo.get(key(fid, a));
+        Set<AbstractLoc> pb = pointsTo.get(key(fid, b));
         if (pa == null || pb == null || pa.isEmpty() || pb.isEmpty()) {
             return true; // unknown — assume may-alias
         }
@@ -151,11 +194,42 @@ public final class PointsToEngine {
         return false;
     }
 
+    /**
+     * R303: the heap objects a variable may hold.
+     *
+     * <p>This is the question "which object does this pointer hold",
+     * and it is the question the release side asks: two pointers that
+     * hold the same object are two names for one heap block, so
+     * releasing both is a double free.  Only the ALLOC locations
+     * count - a pointer into a stack slot is not a heap block, and
+     * releasing it twice is a different weakness (CWE-590).</p>
+     *
+     * <p>An empty set means the model did not place this variable on
+     * any heap block.  What that means is the caller's decision, and
+     * the two callers decide differently: an alias question wants
+     * "cannot rule it out", while the release side wants "these are
+     * two objects" - treating an unknown block as "possibly the same"
+     * would say that every release may be a release of every other
+     * release in the function.</p>
+     */
+    public Set<AbstractLoc> heapObjects(GlobalFunctionId fid,
+                                         TacOperand.TacVar v) {
+        if (v == null) return Set.of();
+        Set<AbstractLoc> ps = pointsTo.get(key(fid, v));
+        if (ps == null || ps.isEmpty()) return Set.of();
+        Set<AbstractLoc> out = new LinkedHashSet<>();
+        for (AbstractLoc l : ps) {
+            if (l.kind() == AbstractLoc.Kind.ALLOC) out.add(find(l));
+        }
+        return out;
+    }
+
     /** Read-only view of {@code v}'s points-to set. Returns empty if the
      *  variable hasn't been tracked. */
-    public Set<AbstractLoc> pointsToSet(TacOperand.TacVar v) {
+    public Set<AbstractLoc> pointsToSet(GlobalFunctionId fid,
+                                         TacOperand.TacVar v) {
         if (v == null) return Set.of();
-        Set<AbstractLoc> s = pointsTo.get(key(v));
+        Set<AbstractLoc> s = pointsTo.get(key(fid, v));
         return s == null ? Set.of() : s;
     }
 
@@ -181,7 +255,8 @@ public final class PointsToEngine {
     }
 
     private Set<AbstractLoc> pointSet(TacOperand.TacVar v) {
-        return pointsTo.computeIfAbsent(key(v), k -> new LinkedHashSet<>());
+        return pointsTo.computeIfAbsent(key(currentScope, v),
+                k -> new LinkedHashSet<>());
     }
 
     private static String calleeName(TacOperand calleeOp) {
@@ -220,13 +295,32 @@ public final class PointsToEngine {
             if (fn == null) continue;
             currentFunction = fn.name();
             currentFile = StorageScopes.fileOf(fid);
+            // R303: the scope of the function being scanned.  It keys
+            // the points-to sets, so two functions' locals that share
+            // a name are two different sets.
+            currentScope = fid.toString();
+            idByName.putIfAbsent(fn.name(), fid);
             latestDef.clear();
+            int index = 0;
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
-                    transfer(ins);
+                    transfer(ins, index++);
                 }
             }
         }
+    }
+
+    /**
+     * R303: the id of the function with this name, or null.
+     *
+     * <p>The scope of a points-to set is the global function id, so a
+     * reader that holds a function's <em>name</em> rather than its id
+     * needs this to ask the question.  Two translation units can
+     * define the same name; the first one the scan met wins, and a
+     * reader that means a particular one says so.</p>
+     */
+    public GlobalFunctionId functionIdOf(String name) {
+        return idByName.get(name);
     }
 
     /**
@@ -282,7 +376,7 @@ public final class PointsToEngine {
         if (s == null) return null;
         TacOperand.TacVar v = latestDef.get(s.name());
         if (v == null) return null;
-        Set<AbstractLoc> pts = pointsTo.get(key(v));
+        Set<AbstractLoc> pts = pointsTo.get(key(currentScope, v));
         return (pts == null || pts.isEmpty()) ? null : pts;
     }
 
@@ -305,18 +399,48 @@ public final class PointsToEngine {
         return (op instanceof TacOperand.TacVar v) ? v : null;
     }
 
-    private void transfer(TacInstruction ins) {
+    private void transfer(TacInstruction ins, int index) {
         // R271: remember which variable this instruction defines, so
         // that "what does the storage of x hold" can be answered later.
         TacOperand.TacVar def = definedBy(ins);
         if (def != null) latestDef.put(def.name(), def);
 
+        // R303: x = phi(a, b, ...) → the merged value is one of the
+        // incoming ones.  A merge is not a new object: the merged
+        // variable holds whatever the predecessor held, so its
+        // points-to set is the union of the incoming sets.  Without
+        // this rule a pointer that was merged out of a branch had no
+        // object at all, and every question that needed it - "is this
+        // the same block as that one?" - had no answer to give.
+        if (ins instanceof TacInstruction.Phi p
+                && p.target() instanceof TacOperand.TacVar dst) {
+            for (TacInstruction.Phi.Incoming inc : p.incoming()) {
+                if (inc.source() instanceof TacOperand.TacVar src) {
+                    Set<AbstractLoc> ps = pointsTo.get(key(currentScope, src));
+                    if (ps != null && !ps.isEmpty()) pointSet(dst).addAll(ps);
+                }
+            }
+            return;
+        }
+        if (ins instanceof TacInstruction.LoopPhi lp
+                && lp.target() instanceof TacOperand.TacVar dst) {
+            for (TacInstruction.Phi.Incoming inc : lp.incoming()) {
+                if (inc.source() instanceof TacOperand.TacVar src) {
+                    Set<AbstractLoc> ps = pointsTo.get(key(currentScope, src));
+                    if (ps != null && !ps.isEmpty()) pointSet(dst).addAll(ps);
+                }
+            }
+            return;
+        }
         // p = malloc(): pts(p) = { new alloc }
         if (ins instanceof TacInstruction.Call c
                 && c.target() instanceof TacOperand.TacVar dst
                 && isAllocCall(calleeName(c.function()))) {
             pointSet(dst).clear();
-            pointSet(dst).add(AbstractLoc.alloc(ins));
+            // R303: the allocation site is named by its scope and its
+            // index, not by the instruction - two functions' identical
+            // `call_0 = malloc_0(10)` are two heap blocks, not one.
+            pointSet(dst).add(AbstractLoc.allocSite(currentScope, index, ins));
             return;
         }
         // p = q → merge pts(p) with pts(q)
@@ -339,6 +463,18 @@ public final class PointsToEngine {
                 pointSet(dst).add(designated);
                 return;
             }
+            // R303: cast_0 = (char *) call_0  ->  pts(cast_0) = pts(call_0).
+            // A cast changes the static type, not the object: the
+            // value the cast produces is the very object its source
+            // holds.  Without this rule the chain
+            // `malloc -> cast -> p -> q` broke at the cast, and every
+            // pointer that reached a heap block through one was
+            // unknown - which is what kept the double-free checker
+            // from seeing two names for one object.
+            if (c.source() instanceof TacOperand.TacVar src) {
+                unifyVars(dst, src);
+                return;
+            }
         }
         if (ins instanceof TacInstruction.Assign a
                 && a.target() instanceof TacOperand.TacVar dst
@@ -356,7 +492,7 @@ public final class PointsToEngine {
                     && baseOp instanceof TacOperand.TacVar) {
                 TacOperand.TacVar dst = (TacOperand.TacVar) dstOp;
                 TacOperand.TacVar base = (TacOperand.TacVar) baseOp;
-                Set<AbstractLoc> src = pointsTo.get(key(base));
+                Set<AbstractLoc> src = pointsTo.get(key(currentScope, base));
                 if (src != null && !src.isEmpty()) {
                     pointSet(dst).clear();
                     pointSet(dst).addAll(src);
@@ -368,8 +504,8 @@ public final class PointsToEngine {
         if (ins instanceof TacInstruction.Store st
                 && st.address() instanceof TacOperand.TacVar addr
                 && st.value() instanceof TacOperand.TacVar val) {
-            Set<AbstractLoc> pa = pointsTo.get(key(addr));
-            Set<AbstractLoc> pv = pointsTo.get(key(val));
+            Set<AbstractLoc> pa = pointsTo.get(key(currentScope, addr));
+            Set<AbstractLoc> pv = pointsTo.get(key(currentScope, val));
             if (pa != null && pv != null && !pa.isEmpty() && !pv.isEmpty()) {
                 for (AbstractLoc o : pa) {
                     for (AbstractLoc v : pv) union(o, v);
@@ -390,7 +526,7 @@ public final class PointsToEngine {
                 return;
             }
             if (ld.address() instanceof TacOperand.TacVar addr) {
-                Set<AbstractLoc> pa = pointsTo.get(key(addr));
+                Set<AbstractLoc> pa = pointsTo.get(key(currentScope, addr));
                 if (pa != null && !pa.isEmpty()) {
                     pointSet(dst).clear();
                     for (AbstractLoc o : pa) {
@@ -408,8 +544,8 @@ public final class PointsToEngine {
     }
 
     private void unifyVars(TacOperand.TacVar a, TacOperand.TacVar b) {
-        Set<AbstractLoc> pa = pointsTo.get(key(a));
-        Set<AbstractLoc> pb = pointsTo.get(key(b));
+        Set<AbstractLoc> pa = pointsTo.get(key(currentScope, a));
+        Set<AbstractLoc> pb = pointsTo.get(key(currentScope, b));
         if (pa == null || pa.isEmpty()) {
             if (pb != null && !pb.isEmpty()) {
                 pointSet(a).addAll(pb);

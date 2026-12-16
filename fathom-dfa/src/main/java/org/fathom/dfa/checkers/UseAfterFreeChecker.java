@@ -412,7 +412,8 @@ public class UseAfterFreeChecker extends DfaChecker {
         // only returns false when the var is explicitly non-heap (e.g.
         // all points-to entries are stack / variable addresses).
         ensureHeapModel(s);
-        if (heapModel != null && !heapModel.isHeapAlloc(tv)) {
+        if (heapModel != null && !heapModel.isHeapAlloc(
+                s.functionState().functionId(), tv)) {
             return;
         }
 

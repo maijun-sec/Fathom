@@ -114,8 +114,14 @@ public class R260EngineCapabilityTest {
                 "the two definitions must be distinct SSA versions");
 
         PointsToEngine pts = new PointsToEngine(store);
-        List<AbstractLoc> setFirst = new ArrayList<>(pts.pointsToSet(first));
-        List<AbstractLoc> setSecond = new ArrayList<>(pts.pointsToSet(second));
+        // R303: a variable's points-to set belongs to the function that
+        // holds it, so the query names the scope it is read from.
+        org.fathom.dfa.store.GlobalFunctionId fid =
+                store.allFunctionIds().stream()
+                        .filter(id -> "test".equals(id.symbol()))
+                        .findFirst().orElseThrow();
+        List<AbstractLoc> setFirst = new ArrayList<>(pts.pointsToSet(fid, first));
+        List<AbstractLoc> setSecond = new ArrayList<>(pts.pointsToSet(fid, second));
 
         assertFalse(setFirst.isEmpty(),
                 "the first definition must still point at its allocation");

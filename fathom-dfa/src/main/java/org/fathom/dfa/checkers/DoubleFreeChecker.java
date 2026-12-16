@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.Set;
 
 import org.fathom.dfa.analyze.*;
-import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -117,9 +116,23 @@ public final class DoubleFreeChecker extends DfaChecker {
      *  The list is ordered, so "was this variable already freed
      *  <em>before</em> this point" is a question the list can
      *  answer.</p>
+     *
+     * <p>R303: the list is flat and each site names the <em>variable</em>
+     *  it releases, not the name of the variable.  The comparison of
+     *  two sites is a question about the <em>object</em> the two
+     *  variables hold, because two names for one object have to meet
+     *  somewhere - and a name is not an object.  Keying the list by
+     *  the name meant that {@code free(q)} and {@code free(p)} never
+     *  met, however clearly {@code q} was a copy of {@code p}.</p>
      */
-    private final Map<TacFunction, Map<String, List<TacInstruction>>>
-            freeSitesByFunction = new LinkedHashMap<>();
+    private final Map<TacFunction, List<FreeSite>> freeSitesByFunction =
+            new LinkedHashMap<>();
+
+    /**
+     * R303: one free site: where the free happens, and the variable
+     * whose object it releases.
+     */
+    private record FreeSite(TacInstruction at, TacOperand.TacVar freed) { }
 
     /**
      * R273: {@code TacFunction -> { call instruction -> the caller's
@@ -281,22 +294,25 @@ public final class DoubleFreeChecker extends DfaChecker {
      * caller's variable.  The list is built in the order the
      * instructions appear, so a free that happens before the current
      * one can be told from a free that happens after it.</p>
+     *
+     * <p>R303: the list is flat and each site carries the variable it
+     * releases.  The name of the variable is not enough - the two
+     * names of one object have to meet, and they meet on the
+     * object.</p>
      */
-    private Map<String, List<TacInstruction>> buildFreeSites(TacFunction fn) {
-        Map<String, List<TacInstruction>> out = new LinkedHashMap<>();
+    private List<FreeSite> buildFreeSites(TacFunction fn) {
+        List<FreeSite> out = new java.util.ArrayList<>();
         Map<TacInstruction, List<TacOperand.TacVar>> calleeFreed =
                 calleeFreedArgsByFunction.getOrDefault(fn, Map.of());
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
-                String direct = varNameOfFree(ins);
+                TacOperand.TacVar direct = varOfFree(ins);
                 if (direct != null) {
-                    out.computeIfAbsent(direct,
-                            k -> new java.util.ArrayList<>()).add(ins);
+                    out.add(new FreeSite(ins, direct));
                 }
                 for (TacOperand.TacVar v :
                         calleeFreed.getOrDefault(ins, List.of())) {
-                    out.computeIfAbsent(v.name(),
-                            k -> new java.util.ArrayList<>()).add(ins);
+                    out.add(new FreeSite(ins, v));
                 }
             }
         }
@@ -306,11 +322,16 @@ public final class DoubleFreeChecker extends DfaChecker {
     /**
      * R273: the name of the variable a free instruction frees, or null
      * when the instruction is not a free.
+     *
+     * <p>R303: it returns the variable itself rather than its name,
+     * because the comparison of two free sites asks about the object
+     * the variable holds, and the name says nothing about the
+     * object.</p>
      */
-    private static String varNameOfFree(TacInstruction ins) {
+    private static TacOperand.TacVar varOfFree(TacInstruction ins) {
         if (ins instanceof TacInstruction.Free f
                 && f.operand() instanceof TacOperand.TacVar v) {
-            return v.name();
+            return v;
         }
         if (ins instanceof TacInstruction.Call c
                 && isFreeCall(c, java.util.Set.of(
@@ -318,7 +339,7 @@ public final class DoubleFreeChecker extends DfaChecker {
                         "delete", "operator delete", "operator delete[]"))
                 && !c.arguments().isEmpty()
                 && c.arguments().get(0) instanceof TacOperand.TacVar cv) {
-            return cv.name();
+            return cv;
         }
         return null;
     }
@@ -358,28 +379,78 @@ public final class DoubleFreeChecker extends DfaChecker {
 
     private void checkFree(DfaState s, TacOperand.TacVar tv, TacInstruction ins) {
         TacFunction fn = s.functionState().function();
+        GlobalFunctionId fid = s.functionState().functionId();
 
         // R6.M4: build heap model lazily on first need.
         ensureHeapModel(s);
 
-        // R273: the ordered free sites of this variable.  A second
-        // free of the same variable, with no re-allocation in between,
+        // R273: the ordered free sites of this function.  A second
+        // free of the same object, with no re-allocation in between,
         // is a double free.  The order matters: a free that happens
         // after the current one is not a double free, and the old
         // order-blind summary could not tell the two apart.
-        Map<String, List<TacInstruction>> sites = freeSitesByFunction.get(fn);
+        //
+        // R303: the sites are compared by the <em>object</em> they
+        // release, not by the name of the variable.  Two names for
+        // one object - a copy, or a pointer handed to a helper that
+        // frees it - are the same heap block, and releasing both is
+        // the double free the name keyed comparison could not see.
+        List<FreeSite> sites = freeSitesByFunction.get(fn);
         if (sites == null) return;
-        List<TacInstruction> list = sites.get(tv.name());
-        if (list == null) return;
         Map<TacInstruction, Integer> idx = insnIdxByFunction.get(fn);
-        for (TacInstruction site : list) {
-            if (site == ins) continue;
-            if (!isEarlier(site, ins, idx)) continue;
-            if (isReallocatedAfter(fn, site, tv)) continue;
+        for (FreeSite site : sites) {
+            if (site.at() == ins) continue;
+            if (!isEarlier(site.at(), ins, idx)) continue;
+            if (!sameObject(fid, site.freed(), tv)) continue;
+            if (isReallocatedAfter(fn, site.at(), tv)) continue;
             reportDoubleFree(s, tv);
             return;
         }
 
+    }
+
+    /**
+     * R303: do the two variables hold the same heap object?
+     *
+     * <p>The question is about the object, not the name.  An object is
+     * identified by the allocation site it came from, so two callers'
+     * allocations are two objects and two names of one allocation are
+     * one object.</p>
+     *
+     * <p>Two answers, and the second one is the older, weaker
+     * one:</p>
+     * <ul>
+     *   <li>the model <em>shows</em> one object: the two pointers may
+     *       hold the same heap block.  This is the answer the round
+     *       adds - two names that the model can tie to one block are
+     *       one block, whether the names are the same or not;</li>
+     *   <li>the two are the same <em>source variable</em>: the name is
+     *       what they have in common, and the reallocation guard is
+     *       what tells two generations of it apart.</li>
+     * </ul>
+     *
+     * <p>What is deliberately <em>not</em> an answer: "not known".
+     * Two different names whose objects the model could not place are
+     * two different objects as far as this checker is concerned.
+     * Treating an unknown answer as "they may be the same" would say
+     * that every release may be a release of every other release in
+     * the function - and the Juliet {@code CWE415_..._82} family is
+     * the shape that shows it: the buffer is released, and the object
+     * the {@code new} expression produced is released, and those are
+     * two different blocks.</p>
+     */
+    private boolean sameObject(GlobalFunctionId fid,
+                               TacOperand.TacVar a, TacOperand.TacVar b) {
+        if (a == null || b == null) return true;
+        // The model shows one object.
+        Set<AbstractLoc> objA = heapModel.heapObjectsFor(fid, a);
+        Set<AbstractLoc> objB = heapModel.heapObjectsFor(fid, b);
+        for (AbstractLoc x : objA) {
+            if (objB.contains(x)) return true;
+        }
+        // The model does not show it, but the two are the same source
+        // variable - the name is all they have in common.
+        return a.name().equals(b.name());
     }
 
     /**
@@ -397,61 +468,18 @@ public final class DoubleFreeChecker extends DfaChecker {
     }
 
     /**
-     * R7 FPR-fix: returns true when the points-to set of {@code tv}
-     * contains at least one ALLOC location that the previously-recorded
-     * callee free also targets. Conservative — returns false only when
-     * the heap model has BOTH non-empty points-to sets and they share
-     * no common ALLOC location. Returns true (assume shared) when
-     * the points-to set is unknown for either side.
-     */
-    private boolean interprocSharesAllocSite(TacOperand.TacVar tv) {
-        if (heapModel == null) return true;
-        java.util.Set<AbstractLoc> pa = heapModel.allocSitesFor(tv);
-        if (pa == null || pa.isEmpty()) {
-            return true; // unknown → assume shared (preserve recall)
-        }
-        // The caller already verified that at least one recorded
-        // callee-free exists for tv.name(). Without a way to ask
-        // HeapModel about the callee's alloc sites, fall back to
-        // asking whether tv itself points to a single heap block —
-        // if so, assume the callee-free targeted the same block
-        // (the typical Juliet badSink pattern frees the very
-        // pointer the caller passed in).
-        for (AbstractLoc x : pa) {
-            if (x.kind() == AbstractLoc.Kind.ALLOC) return true;
-        }
-        return true;
-    }
-
-    /**
-     * R6.M4: true iff the points-to sets of {@code a} and {@code b}
-     * are known (from {@link PointsToEngine}) and share at least
-     * one common {@link AbstractLoc}. Two vars that point to
-     * disjoint alloc sites are NOT aliased — they cannot be the
-     * same heap block, so freeing both is not a double-free of
-     * the same memory.
+     * R303: the two helpers that used to sit here - {@code
+     * interprocSharesAllocSite} and {@code sameAllocSite} - are
+     * gone.  Both were dead code (nothing called them), and both
+     * answered "do these two pointers share an allocation site" with
+     * a question the model could not yet ask: the points-to set was
+     * keyed by the variable's name alone, so it mixed the two
+     * callers' variables of the same name and could not tell one
+     * caller's allocation from another's.
      *
-     * <p>Conservative: returns {@code true} (assume aliased) when
-     * the points-to set is unknown for either var — user accepts
-     * the false-positive cost in exchange for higher Recall.</p>
+     * <p>The question they asked is now {@link #sameObject}, and it is
+     * asked with a scope and an object identity that exist.</p>
      */
-    private boolean sameAllocSite(TacOperand.TacVar a, TacOperand.TacVar b) {
-        if (heapModel == null) return true;
-        java.util.Set<AbstractLoc> pa = heapModel.allocSitesFor(a);
-        java.util.Set<AbstractLoc> pb = heapModel.allocSitesFor(b);
-        if (pa == null || pa.isEmpty() || pb == null || pb.isEmpty()) {
-            return true; // unknown → assume aliased
-        }
-        for (AbstractLoc x : pa) {
-            if (x.kind() != AbstractLoc.Kind.ALLOC) return true;
-            for (AbstractLoc y : pb) {
-                if (y.kind() == AbstractLoc.Kind.ALLOC && x.equals(y)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
 
     private void ensureHeapModel(DfaState s) {
         if (heapModelBuilt) return;
@@ -498,39 +526,11 @@ public final class DoubleFreeChecker extends DfaChecker {
         return freed;
     }
 
-    /** BFS over the call graph starting from {@code fn}.
-     *  Returns the set of function ids that are reachable
-     *  through any number of call edges (transitive
-     *  closure, including {@code fn} itself). The
-     *  iteration is bounded by the call graph's total
-     *  function count so it cannot loop on a cycle. */
-    private static java.util.Set<GlobalFunctionId> reachableFrom(
-            GlobalCallGraph cg, TacFunction fn,
-            GlobalTACStore store) {
-        java.util.Set<GlobalFunctionId> out = new java.util.HashSet<>();
-        if (fn == null) return out;
-        GlobalFunctionId start = null;
-        for (GlobalFunctionId id : store.allFunctionIds()) {
-            TacFunction f = store.function(id).orElse(null);
-            if (f == fn) { start = id; break; }
-        }
-        if (start == null) {
-            // No id mapping for this fn; fall back to the
-            // legacy every-function behaviour so we don't
-            // regress.
-            out.addAll(store.allFunctionIds());
-            return out;
-        }
-        return cg.reachableFrom(start);
-    }
-
-    private static boolean calleeHasParameter(TacFunction callee, String name) {
-        for (TacOperand.TacVar p : callee.parameters()) {
-            if (p.name().equals(name)) return true;
-        }
-        return false;
-    }
-
+    /**
+     * R273: whether the variable is written again - from an
+     * allocation - after the first free.  Two generations of one
+     * name are two objects, so the second free is not a double free.
+     */
     private static boolean isReallocatedAfter(TacFunction fn,
                                               TacInstruction firstFree,
                                               TacOperand.TacVar v) {

@@ -94,12 +94,16 @@ class PointingCapabilityTest {
     private static Set<AbstractLoc> pointsToOf(PointsToEngine pts,
                                                TacFunction f, String name) {
         if (f == null) return Set.of();
+        // R303: a variable's points-to set belongs to the function that
+        // holds it, so the query names the scope it is read from.
+        org.fathom.dfa.store.GlobalFunctionId fid = pts.functionIdOf(f.name());
+        if (fid == null) return Set.of();
         for (TacBasicBlock block : f.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 TacOperand target = targetOf(ins);
                 if (target instanceof TacOperand.TacVar v
                         && v.name().equals(name)) {
-                    Set<AbstractLoc> s = pts.pointsToSet(v);
+                    Set<AbstractLoc> s = pts.pointsToSet(fid, v);
                     if (!s.isEmpty()) return s;
                 }
             }

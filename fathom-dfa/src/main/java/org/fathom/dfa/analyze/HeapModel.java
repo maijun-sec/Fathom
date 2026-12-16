@@ -30,6 +30,7 @@ import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 
 import org.fathom.dfa.checkers.SinkFamilyRegistry;
+import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
 
 /**
@@ -118,9 +119,13 @@ public final class HeapModel {
      * sets under the R6.M2 Steinsgaard analysis, and all UAF findings were
      * swallowed). This fix aligns with the "false positive over false negative"
      * principle.</p>
+     *
+     * <p>R303: the question is asked about one function.  The points-to
+     * set belongs to the function that holds the variable, so the id
+     * names the scope the answer is read from.</p>
      */
-    public boolean isHeapAlloc(TacOperand.TacVar v) {
-        Set<AbstractLoc> ps = pts.pointsToSet(v);
+    public boolean isHeapAlloc(GlobalFunctionId fid, TacOperand.TacVar v) {
+        Set<AbstractLoc> ps = pts.pointsToSet(fid, v);
         // Empty set = untracked → assume heap (conservative).
         if (ps == null || ps.isEmpty()) return true;
         for (AbstractLoc l : ps) {
@@ -135,8 +140,26 @@ public final class HeapModel {
         return false;
     }
 
-    public Set<AbstractLoc> allocSitesFor(TacOperand.TacVar v) {
-        return pts.pointsToSet(v);
+    /**
+     * R303: the allocation instructions the variable may point to.
+     *
+     * <p>The set belongs to the function that holds the variable, so
+     * the id names the scope the answer is read from.</p>
+     */
+    public Set<AbstractLoc> allocSitesFor(GlobalFunctionId fid,
+                                          TacOperand.TacVar v) {
+        return pts.pointsToSet(fid, v);
+    }
+
+    /**
+     * The heap objects the variable may hold.
+     *
+     * <p>This is the question the release side asks: two pointers
+     * that hold the same heap object are two names for one block.</p>
+     */
+    public Set<AbstractLoc> heapObjectsFor(GlobalFunctionId fid,
+                                            TacOperand.TacVar v) {
+        return pts.heapObjects(fid, v);
     }
 
     /**
@@ -145,11 +168,12 @@ public final class HeapModel {
      * {@code true} (conservative); otherwise, check whether their points-to
      * sets intersect on {@link AbstractLoc.Kind#ALLOC} locations.
      */
-    public boolean mayAliasAcrossAllocations(TacOperand.TacVar a,
+    public boolean mayAliasAcrossAllocations(GlobalFunctionId fid,
+                                             TacOperand.TacVar a,
                                              TacOperand.TacVar b) {
         if (a == null || b == null) return true;
-        Set<AbstractLoc> pa = pts.pointsToSet(a);
-        Set<AbstractLoc> pb = pts.pointsToSet(b);
+        Set<AbstractLoc> pa = pts.pointsToSet(fid, a);
+        Set<AbstractLoc> pb = pts.pointsToSet(fid, b);
         if (pa == null || pa.isEmpty()
                 || pb == null || pb.isEmpty()) {
             return true; // unknown → conservative

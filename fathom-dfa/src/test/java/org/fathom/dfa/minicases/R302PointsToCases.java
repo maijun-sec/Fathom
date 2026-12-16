@@ -60,9 +60,10 @@ import org.fathom.dfa.checkers.OutOfBoundsChecker;
  * <p>Every cell has a reporting shape and a quiet shape, and both are
  * pinned. The quiet shape is the one that matters - a checker that fires
  * on everything passes every reporting shape and is wrong about the whole
- * column. The two double-free cells are the exception: the engine is
- * silent on them today, so they are pinned as <em>known gaps</em> and the
- * count of outstanding gaps stays visible instead of implied.</p>
+ * column. The two double-free cells were the exception: the engine was
+ * silent on them, so they were pinned as <em>known gaps</em>; R303 gave
+ * the allocation side a notion of "the same object under two names", and
+ * they are ordinary reporting cells now.</p>
  */
 public final class R302PointsToCases {
 
@@ -226,9 +227,9 @@ public final class R302PointsToCases {
         // one row deep and four rows shallow.
         // =====================================================
 
-        // The same buffer is freed through a copy of the pointer. The
-        // engine is silent on it today: the allocation side has no
-        // notion of "the same object under two names".
+        // The same buffer is freed through a copy of the pointer.
+        // R303: the allocation side has a notion of "the same object
+        // under two names" now, so this is no longer a gap.
         out.add(cell("c415-r302-pt-copy", "CWE-415", DoubleFreeChecker.class,
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
@@ -239,7 +240,7 @@ public final class R302PointsToCases {
                 + "  free(q);\n"
                 + "  free(p);\n"
                 + "}\n"),
-                0, null, MiniCase.Verdict.KNOWN_GAP,
+                1, null, MiniCase.Verdict.AS_EXPECTED,
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
                 + "extern void free(void *p);\n"
@@ -250,6 +251,7 @@ public final class R302PointsToCases {
                 0));
 
         // The helper frees the copy and the caller frees the original.
+        // R303: the same object under two names, across a call.
         out.add(cell("c415-r302-pt-cross-proc", "CWE-415", DoubleFreeChecker.class,
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
@@ -261,7 +263,7 @@ public final class R302PointsToCases {
                 + "  r302_release(q);\n"
                 + "  r302_release(p);\n"
                 + "}\n"),
-                0, null, MiniCase.Verdict.KNOWN_GAP,
+                1, null, MiniCase.Verdict.AS_EXPECTED,
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
                 + "extern void free(void *p);\n"

@@ -76,16 +76,68 @@ public final class AbstractLoc {
      */
     public record FieldOrigin(AbstractLoc base, String name) { }
 
+    /**
+     * The origin of an abstract heap object: the scope that allocated
+     * it and the index of the allocating instruction in that scope.
+     *
+     * <p>R303: the origin of an ALLOC used to be the allocating
+     * instruction itself, and a TAC instruction is a record - so two
+     * functions' identical {@code call_0 = malloc_0(10)} were the same
+     * value and therefore the same object.  Two callers' allocations
+     * have to be two objects, or a domain-sensitive verdict cannot
+     * exist: the bad caller and the good caller would share one heap
+     * block, and the good caller would be judged against the bad
+     * one's block.</p>
+     *
+     * <p>The scope is the global function id, so two translation units
+     * that define the same function name are two scopes.</p>
+     */
+    public record AllocOrigin(String scope, int index) { }
+
     private final Kind kind;
     private final Object origin;
+    /**
+     * R303: the instruction an ALLOC location names.  Display only -
+     * two locations are equal by their <em>origin</em>, never by their
+     * instruction, because the instruction is a value and two
+     * allocation sites in different functions can be the same value.
+     */
+    private final TacInstruction site;
 
     private AbstractLoc(Kind kind, Object origin) {
+        this(kind, origin, null);
+    }
+
+    private AbstractLoc(Kind kind, Object origin, TacInstruction site) {
         this.kind = kind;
         this.origin = origin;
+        this.site = site;
     }
 
     public static AbstractLoc alloc(TacInstruction site) {
         return new AbstractLoc(Kind.ALLOC, site);
+    }
+
+    /**
+     * R303: an abstract heap object allocated at a named site.
+     *
+     * <p>The identity of the object is the (scope, index) pair, not the
+     * instruction - see {@link AllocOrigin}.  The instruction is kept
+     * for the diagnostic rendering.</p>
+     */
+    public static AbstractLoc allocSite(String scope, int index, TacInstruction site) {
+        if (scope == null) return alloc(site);
+        return new AbstractLoc(Kind.ALLOC, new AllocOrigin(scope, index), site);
+    }
+
+    /** The instruction this location names, or null. */
+    public TacInstruction site() {
+        return site;
+    }
+
+    /** The origin of an abstract heap object, or null. */
+    public AllocOrigin allocOrigin() {
+        return (origin instanceof AllocOrigin a) ? a : null;
     }
 
     public static AbstractLoc var(TacOperand.TacVar v) {
@@ -173,7 +225,10 @@ public final class AbstractLoc {
     @Override
     public String toString() {
         switch (kind) {
-            case ALLOC: return "alloc(" + origin + ")";
+            case ALLOC:
+                return (origin instanceof AllocOrigin a)
+                        ? "alloc(" + a.scope() + "#" + a.index() + ")"
+                        : "alloc(" + origin + ")";
             case VAR:
                 return (origin instanceof Storage s)
                         ? "storage(" + s.function() + "." + s.name() + ")"
