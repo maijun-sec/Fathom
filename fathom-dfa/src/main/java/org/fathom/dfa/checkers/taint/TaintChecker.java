@@ -84,6 +84,12 @@ import org.fathom.tac.ir.TacProgram;
  */
 public class TaintChecker extends TaintedChecker {
 
+    /** The detector's id, and the built-in rule's id. Every checker
+     *  that inherits this detector - the scalar variant, and a rule
+     *  that stands for the built-in taint rule - carries its own rule
+     *  id but is this detector, so the two names are one constant. */
+    public static final String DETECTOR_ID = "Taint";
+
     /** Per function: name → set of tainted variable names (base names, no version).
      *  Reset on every {@code initFunction}, so checker order matters: taint
      *  first, then sink. */
@@ -1070,7 +1076,16 @@ public class TaintChecker extends TaintedChecker {
         // The TaintedChecker constructor already declares the two common kinds.
     }
 
-    @Override public String id() { return "Taint"; }
+    @Override public String id() { return DETECTOR_ID; }
+
+    /**
+     * The detector's id. A rule that stands for the built-in taint
+     * rule - a MISRA section reported by this detector - carries its
+     * own rule id and would otherwise be answered "not a taint path",
+     * which silently skips the whole refinement for that rule.
+     */
+    @Override public String detectorId() { return DETECTOR_ID; }
+
     @Override public String description() {
         return "Taint family: CWE-134 / CWE-78 / CWE-22 (configurable)";
     }
@@ -7962,8 +7977,12 @@ public class TaintChecker extends TaintedChecker {
     public boolean reverseValidatePath(SuspiciousPath path,
                                        TacFunction function) {
         if (path == null) return true;
-        if (!"Taint".equals(path.checker().id())
-                && !"TaintedScalar".equals(path.checker().id())) {
+        // "Is this path one of mine?" is asked of the DETECTOR, not of
+        // the rule id: a rule that stands for the built-in taint rule
+        // (a MISRA section reported by this detector) carries its own
+        // id and would otherwise be answered "no" - which silently
+        // skips the whole refinement for that rule.
+        if (!detectorId().equals(path.checker().detectorId())) {
             return true;   // not a taint path; nothing to validate
         }
         if (function == null) return true;

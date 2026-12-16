@@ -39,11 +39,12 @@ import org.fathom.reporter.Finding;
  * the id the finding should carry.</p>
  *
  * <p>One difference from the built-in rule: the built-in rule's
- * reallocation refinement (R201) recognises its own paths by the
- * literal string {@code "UseAfterFree"}, so under
- * {@code --reverse-validate} this rule's paths skip that refinement.
- * The forward check - the one that decides whether a use is reported at
- * all - is the same code.</p>
+ * reallocation refinement (R201) asks "is this path one of mine?",
+ * and it used to answer that question with the rule id. This rule
+ * carries its own id, so the question was answered "no" and the
+ * refinement was skipped for it. The question is now asked of the
+ * detector ({@link #detectorId()}), which this rule inherits from the
+ * built-in one - so the refinement runs here too.</p>
  */
 public final class MisraObjectLifetimeChecker extends UseAfterFreeChecker {
 

@@ -133,8 +133,9 @@ public final class UseAfterFreeNarrowChecker extends DfaChecker {
      * {@code "UafUseSink"} is namespaced to avoid collision
      * with CommonKinds' {@code "FreeSink"} / {@code "Freed"}.
      * The shared OOB regex is not relevant here (UAF is not
-     * an OOB); suppression is handled by
-     * {@link #reverseValidatePath} below.
+     * an OOB).  The suppression rules (S1/S2/S3) are applied inline
+     * where the pattern is matched - this checker does not override
+     * the reverse-validate hook, so the engine keeps its paths.
      */
     private final FactKind useSinkKind =
             FactKind.builder("UafUseSink")

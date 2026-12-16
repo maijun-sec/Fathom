@@ -40,6 +40,10 @@ import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
+import org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintedScalarChecker;
 import org.fathom.dfa.context.AnalysisConfig;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.fathom.dfa.store.GlobalTACStore;
@@ -221,6 +225,43 @@ class MisraCpp2023FlowRulesTest {
         assertNotNull(profile.byId("OutOfBounds"));
         assertNotNull(profile.byId("DoubleFree"));
         assertNotNull(profile.byId("IntegerOverflow"));
+    }
+
+    // ─────────────────── the detector behind the rule ───────────────────
+
+    /**
+     * A rule that stands for a built-in rule is a different rule with
+     * a different id, and the same detector.  The analyses that
+     * dispatch on the detector - the reverse-validate refinement - ask
+     * the detector, not the rule.
+     */
+    @Test
+    void aStandingRuleIsTheDetectorOfTheRuleItStandsFor() {
+        assertEquals("UseAfterFree",
+                new UseAfterFreeChecker().detectorId());
+        assertEquals("UseAfterFree",
+                rules.profile(DefaultCheckerRegistry.all())
+                        .byId("MisraCpp_6_8_1").detectorId(),
+                "the MISRA lifetime rule is the use-after-free detector");
+
+        assertEquals("Taint", new TaintChecker().detectorId());
+        assertEquals("Taint", new TaintedScalarChecker().detectorId(),
+                "the scalar variant shares the taint detector");
+        assertEquals("Taint",
+                rules.profile(DefaultCheckerRegistry.all())
+                        .byId("MisraCpp_4_1_3").detectorId(),
+                "the MISRA undefined-behaviour rule is the taint detector");
+    }
+
+    /**
+     * A checker that is its own detector keeps its own id - the seam
+     * changes nothing for the built-in rules.
+     */
+    @Test
+    void aCheckerThatIsItsOwnDetectorKeepsItsId() {
+        NullPointerDereferenceNarrowChecker own =
+                new NullPointerDereferenceNarrowChecker();
+        assertEquals(own.id(), own.detectorId());
     }
 
     // ─────────────────── behaviour ───────────────────

@@ -609,6 +609,32 @@ corpus, not with ad-hoc probes.
   that only its own unit test instantiates has never produced a
   finding, and its correctness is a claim, not a result. Reachability
   is part of the rule.
+- **A checker that recognises its own paths by its RULE id cannot see a
+  rule that stands for it.** The rule id and the detector id are two
+  identities. A rule that stands for a built-in rule - a MISRA section
+  reported by the built-in detector - has its own id and is the same
+  detector, so a refinement that asks "is this path one of mine?" of
+  the rule id answers "no" and skips the whole refinement for that
+  rule. Ask the DETECTOR (`Checker#detectorId()`), and let a standing
+  rule inherit it.
+- **An opt-in refinement needs a harness that turns it on.** The
+  reverse-validate post-pass is off by default, so a corpus A/B with
+  the default settings cannot see a change in it at all - the two
+  sides agree trivially and the agreement proves nothing. Turn the
+  post-pass on, and prove the harness is sensitive first: the
+  post-pass has to move something on that family, otherwise the
+  family cannot witness the change.
+- **"The guard is wrong" and "the guard changes the findings" are two
+  different claims.** A checker that reports its findings directly
+  rather than as suspicious paths never reaches the post-pass, and a
+  refinement the forward check already covers is a safety net - fixing
+  either guard changes nothing observable. Measure which one is true
+  before writing the expectation, and say which in the report.
+- **A javadoc `{@link}` is not evidence that the method exists.** A
+  stale link in a comment ("suppression is handled by
+  `{@link #reverseValidatePath}`") reads as a description of a shared
+  mechanism, and a reader can build a whole conclusion on it. Grep
+  for the member before repeating the claim.
 
 ## Hard constraints
 

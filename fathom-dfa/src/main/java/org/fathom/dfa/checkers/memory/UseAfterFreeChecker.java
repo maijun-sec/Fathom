@@ -106,6 +106,11 @@ import org.fathom.reporter.format.Severity;
  */
 public class UseAfterFreeChecker extends DfaChecker {
 
+    /** The detector's id, and the built-in rule's id. A rule that
+     *  stands for the built-in rule carries its own id but is this
+     *  detector, so the two names are one constant. */
+    public static final String DETECTOR_ID = "UseAfterFree";
+
     private final FactKind freedKind = CommonKinds.FREED;
     private final FactKind pointerUseKind = CommonKinds.POINTER_USE;
 
@@ -164,7 +169,16 @@ public class UseAfterFreeChecker extends DfaChecker {
         declareKinds(freedKind, pointerUseKind);
     }
 
-    @Override public String id() { return "UseAfterFree"; }
+    @Override public String id() { return DETECTOR_ID; }
+
+    /**
+     * The detector's id. A rule that stands for this rule - a MISRA
+     * section reported by this detector - is the same detector under a
+     * different rule id, and the inherited refinement has to apply to
+     * it too.
+     */
+    @Override public String detectorId() { return DETECTOR_ID; }
+
     @Override public String description() {
         return "CWE-416: use after free of heap memory";
     }
@@ -189,7 +203,12 @@ public class UseAfterFreeChecker extends DfaChecker {
     @Override
     public boolean reverseValidatePath(SuspiciousPath path,
                                        TacFunction function) {
-        if (!"UseAfterFree".equals(path.checker().id())) {
+        // "Is this path one of mine?" is asked of the DETECTOR, not of
+        // the rule id: a rule that stands for this rule (a MISRA
+        // section reported by this detector) carries its own id and
+        // would otherwise be answered "no" - which silently skips the
+        // whole refinement for that rule.
+        if (!detectorId().equals(path.checker().detectorId())) {
             return true;   // not our path; keep
         }
         if (path.sinkVar() == null) return true;

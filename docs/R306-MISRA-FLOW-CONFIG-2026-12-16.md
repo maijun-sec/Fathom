@@ -202,6 +202,164 @@ R305 的基线是 2025 / 0 / 0 / 3；本轮删掉旧规则集的 7 条、加上�
 | 项 | 为什么没做 | 代价 |
 |---|---|---|
 | MISRA profile 的 **CLI 开关** | 要让 `--rule` 能选到它们，得把规则放进 `RuleRegistry`（那里按**类名**找检查器），而它们是配置构建的实例 ⇒ 需要"每条规则一个类" ⇒ 再加上默认集合的开关 ⇒ **这是 runner 改动，必须单独一轮、单独测量** | MISRA profile 目前只能从代码调用 |
-| `--reverse-validate` 下的 R201 精化 | `UseAfterFreeChecker.reverseValidatePath` 用**字面量** `"UseAfterFree"` 认自己的路径 ⇒ MISRA 的生命周期规则会跳过这一步精化（正向判定不受影响） | 改它要动一个被 `UseAfterFreeNarrowChecker` 共享的判断 ⇒ 会改变既有规则的 `--reverse-validate` 行为 |
 | MISRA 文件里的 `family.taint.sources` / `family.taint.sinks` | 它们与引擎的 `taint.sources` / `taint.sinks` **不是同一份名单**（前者更短）。4.1.3 用的是引擎那份（与内置污点规则一致）⇒ 这两个族至今无人消费 | 改用 MISRA 那份会改变 4.1.3 报什么 ⇒ 单独一轮 |
 | `MisraCpp2023FlowRuleSet` 的旧 API（`runFunction` / `runAll` / `defaultRegistry`） | 新规则集面向 profile，`runFunction`/`runAll` 是那段死代码的配套 | 无 |
+
+> 上一版这里还有一行「`--reverse-validate` 下的 R201 精化」。它已经不在遗留里了 —— 见 §8。
+> 那一行对 `UseAfterFreeNarrowChecker` 的描述是**错的**：那个类**根本没有** `reverseValidatePath`
+> （它自己的 javadoc 里那句 `{@link #reverseValidatePath}` 指向一个不存在的成员）。
+> 共享的是 `UseAfterFreeChecker` 与 `TaintChecker` 两个**可被子类继承**的探测器，
+> 而它们的子类里恰好就有一个 MISRA 规则。
+
+## 8. R306 收尾：让 MISRA 规则参与内置规则的精化
+
+### 8.1 缺陷
+
+`--reverse-validate` 的后处理会问每条路径的检查器一句话：「这条路径是不是我的？」
+
+| 检查器 | 旧问法 | 后果 |
+|---|---|---|
+| `UseAfterFreeChecker` | `path.checker().id()` 等于字面量 `"UseAfterFree"` | MISRA 生命周期规则（id `MisraCpp_6_8_1`）⇒ 回答「不是」⇒ **整个 R201 精化被跳过** |
+| `TaintChecker` | id 等于 `"Taint"` 或 `"TaintedScalar"` | MISRA 未定义行为规则（id `MisraCpp_4_1_3`，载体是 `TaintRuleChecker`）⇒ 同样被跳过 |
+
+⇒ 两条规则**用比它们所替代的规则更弱的通道被分析**。这不是「少报了一些」，是**分析通道不同**。
+
+（第三条 MISRA 规则 11.6.2 不在此列：`UninitializedReadChecker` **没有**覆写
+`reverseValidatePath`，它走的是 `Checker` 的默认实现（恒为 true），
+所以 MISRA 的 11.6.2 与内置规则走的是同一条通道，没有东西可跳过。）
+
+### 8.2 为什么「规则 id」问不出这个答案
+
+**规则 id 与探测器 id 是两个身份。**「顶替内置规则的规则」有它自己的规则 id（MISRA 段号），
+却是同一个探测器。所以这个问句必须问**探测器**。
+
+修法：`Checker` 增加一个接缝
+
+```java
+default String detectorId() { return id(); }
+```
+
+默认值就是 `id()` ⇒ 对「自己就是自己探测器」的检查器**逐字没有变化**。
+`UseAfterFreeChecker` 与 `TaintChecker` 各自把它覆写成一个常量，
+**顶替它们的规则继承这个常量** ⇒ 第一次与被顶替的规则落进同一个判定。
+
+| 探测器 | 子类 | 旧判定接受 | 新判定接受 | 差集 | 生产影响 |
+|---|---|---|---|---|---|
+| `UseAfterFreeChecker` | `MisraObjectLifetimeChecker` | {UAF} | {UAF, MISRA 6.8.1} | MISRA 6.8.1 | 仅 MISRA |
+| `TaintChecker` | `TaintedScalarChecker`、`TaintRuleChecker`、`FlowRuleChecker` | {Taint, TaintedScalar} | 上述全部 | `TaintRuleChecker`、`FlowRuleChecker` | `TaintRuleChecker` 在主代码里**只有 MISRA 规则集**实例化 ⇒ 仅 MISRA 4.1.3；`FlowRuleChecker` 只出现在测试里 |
+
+⇒ **没有任何内置规则的判定结果发生变化**（它们的 `detectorId()` 就是原来的 id）。
+
+### 8.3 但「修好」不等于「发现有变化」
+
+这一点必须说清楚，否则会把一个空改动报成收益。两条精化各自的情况：
+
+- **UAF 的 R201 精化是安全网。** 前向检查（R83）已经用同一套 freed map、同一个
+  `isReallocatedAfter` 判过一遍，精化只在「前向检查根本不会产生这条路径」时才丢它
+  （陈旧路径泄漏）。正常代码上它几乎不丢路径 —— 它自己的注释也这么写。
+- **污点的精化在今天的扫描里根本不会运行。** `TaintChecker` **从不调用** `addSuspiciousPath`，
+  它的发现是直接 `reporter.report(...)` 上报的 ⇒ 引擎的 post-pass 队列里没有污点路径，
+  精化无从谈起。（引擎注释里「typically drops 20-40% of taint paths」说的是 post-pass 的
+  **设计意图**，不是当前扫描的实测。）
+
+⇒ 所以这次修复**不改变任何一条发现**。它改的是**通道**：一条将来会被精化覆盖的规则，
+今天不再被跳过。这也是为什么回归测试要钉**守卫的行为**，而不是发现条数。
+
+### 8.4 回归测试
+
+新测试类 `MisraReverseValidateTest`（4 条）只使用**旧引擎就已存在**的 API，
+所以同一个文件能在旧引擎上编译并运行 —— 这正是「旧侧必须失败」的必要条件。
+
+| 用例 | 钉住什么 | 旧引擎 | 新引擎 |
+|---|---|---|---|
+| `theLifetimeRuleDropsAStalePath` | MISRA 生命周期规则必须参与 R201 精化（丢弃陈旧路径） | **红** | 绿 |
+| `theTaintRuleDropsAPathWithoutAReachableSource` | MISRA 未定义行为规则必须参与污点精化 | **红** | 绿 |
+| `theBuiltInLifetimeRuleDropsAStalePathToo` | 对照：内置规则本来就丢这条路径 ⇒ 上面那条不是巧合 | 绿 | 绿 |
+| `theLifetimeRuleKeepsAPathOfAnotherDetector` | 别人的路径要留着 ⇒ 精化不能变成「全丢」 | 绿 | 绿 |
+
+接缝本身另在 `MisraCpp2023FlowRulesTest` 里钉了两条
+（`aStandingRuleIsTheDetectorOfTheRuleItStandsFor`、
+`aCheckerThatIsItsOwnDetectorKeepsItsId`），那个类本就是新侧专属，不要求旧侧可编译。
+
+### 8.5 顺带修正的一处注释
+
+`UseAfterFreeNarrowChecker` 的 javadoc 写着「suppression is handled by
+`{@link #reverseValidatePath}` below」——**那个类没有这个方法**，
+它的 S1/S2/S3 抑制是在匹配处内联做的。注释已改成实情。这条陈旧的 `{@link}`
+正是上一版文档把 `UseAfterFreeNarrowChecker` 误写成「共享方」的原因。
+
+## 9. R306 收尾的测量
+
+### 9.1 口径
+
+| 项 | 值 |
+|---|---|
+| 旧侧 | `tmp/r306/cp_new` —— HEAD `ff0c8a2`（R306）的 class 快照 |
+| 新侧 | `tmp/r307/cp_final` —— 本轮工作树的 class 快照（1627 个 class） |
+| 语料探针 | `tmp/r307/ProbeR307Corpus.java` —— 与 R306 的探针**逐字相同**，只多一个 `rev` 参数把 post-pass 打开 |
+
+**关键口径**：`--reverse-validate` 默认**关**，所以标准语料探针**看不见**这次改动 ——
+两侧会「逐字节相同」，而这个相同是**空的**。本轮另做了一份打开 post-pass 的探针
+（`tmp/r307/ProbeR307Corpus.java`），并且**先证明口径是敏感的**：post-pass 必须
+在某个家族上真的动东西，否则「两侧相同」证明不了任何事。
+
+### 9.2 语料 A/B（post-pass 打开）
+
+| 家族 | off（行） | on / 旧侧 | on / 新侧 | post-pass 动了吗 | old(on) vs new(on) |
+|---|---|---|---|---|---|
+| CWE-416 Use After Free | 2474 | 2474 | 2474 | 否 | **逐字节相同** |
+| CWE-476 NULL Pointer Dereference | 1180 | 1180 | 1180 | 否 | **逐字节相同** |
+| CWE-121 Stack Buffer Overflow | 3325 | **3319** | 3319 | **是（−6 行）** | **逐字节相同** |
+| CWE-122 Heap Buffer Overflow | 3923 | 3923 | 3923 | 否 | **逐字节相同** |
+| CWE-78 OS Command Injection | 2974 | 2974 | 2974 | 否 | **逐字节相同** |
+| CWE-134 Uncontrolled Format String | 5916 | 5916 | 5916 | 否 | **逐字节相同** |
+
+⇒ **口径是敏感的**（CWE-121 上 post-pass 丢了 6 行），而在这样的口径下
+**内置规则的发现一条都没动**。这与 §8.2 的构造性结论一致：
+内置规则的 `detectorId()` 就是它们原来的规则 id，判定结果逐字不变。
+
+### 9.3 回归测试的双侧对照
+
+| 用例 | 旧引擎 | 新引擎 |
+|---|---|---|
+| `theLifetimeRuleDropsAStalePath` | **红**（expected false but was true） | 绿 |
+| `theTaintRuleDropsAPathWithoutAReachableSource` | **红**（expected false but was true） | 绿 |
+| `theBuiltInLifetimeRuleDropsAStalePathToo` | 绿 | 绿 |
+| `theLifetimeRuleKeepsAPathOfAnotherDetector` | 绿 | 绿 |
+
+旧引擎 **4 found / 2 successful / 2 failed**，红的**恰好**是那两条钉住新能力的用例；
+新引擎 **4 found / 4 successful / 0 failed**。
+
+### 9.4 其余测量
+
+| 测量 | 结果 |
+|---|---|
+| mini-case 套件 | **617 / 0**（615 例，与 R304/R305/R306 逐位相同） |
+| 模块测试 | **2039 / 0**（3 skipped，275 个测试类）—— R306 是 2033/0/274 个类；本轮 +4（`MisraReverseValidateTest`）+2（接缝断言）= 2039 |
+| 跨家族抽样（每家族 25 文件，全量 registry，post-pass 开） | 两侧各 **91830 行**，SHA-256 同为 `E5A2764A4619AE1FF031A3E3773F27DA1C57B6DAA9B9FE1CCB63D221AB9B6C1B` ⇒ **逐字节相同** |
+| 探针：污点守卫双侧 | 旧侧 MISRA 规则 `reverseValidate` = **true**（跳过），内置规则 = false；新侧两者都是 **false** |
+| 提交前检查 | 见 §9.6 |
+
+### 9.5 这次改动**没有**带来什么
+
+必须写清楚，否则会把一个空改动报成收益：
+
+- **没有新增任何发现**，**没有减少任何发现**。内置规则逐字节相同；MISRA 规则本来就不在
+  默认扫描路径上，而它们被跳过的那两道精化在今天的代码里也几乎不丢路径（§8.3）。
+- **没有 IR 改动**，**没有 IR_VERSION 提升**，**没有 runner 改动**。
+- 改的是**通道**：顶替内置规则的 MISRA 规则，从今天起和被顶替的规则走同一条判定。
+
+### 9.6 提交前检查
+
+9 个文件（8 个改动 + 1 个新增）：**bom=0 fffd=0 mixed=0 vendor=0**，
+Java 与 properties 里 **cjk=0**（markdown 正文的中文是允许的）。
+
+另有一处需要说清的测量细节：本轮第一次跑模块测试时，快照是 17:33 拍的，
+**新测试类不在里面**（跑批报 "not in the snapshot, skipped"）⇒ 那个 2033
+的数字没有覆盖本轮的新用例。重新拍快照（`tmp/r307/cp_final`，1627 个 class，
+比之前 +1）后重跑，才是 **2039 / 0 / 0 / 3 skipped、275 个测试类**。
+（同时用逐文件 SHA-256 比对确认：两个快照的**引擎类树**只差一个
+`UseAfterFreeNarrowChecker.class`，而那处改动只是 javadoc 引起的行号位移。）
+
+
+

@@ -90,6 +90,30 @@ public interface Checker {
      */
     default String findingRuleId() { return null; }
 
+    /**
+     * The id of the detector this checker implements.
+     *
+     * <p>{@link #id()} names the RULE - what the finding is called in
+     * the report. The detector is the analysis behind the rule, and
+     * the two come apart when a rule stands for a built-in rule: a
+     * MISRA section reported by the built-in use-after-free detector
+     * is a different rule, with a different id, and it is still the
+     * same detector.</p>
+     *
+     * <p>The analyses that dispatch on the detector - the
+     * reverse-validate refinement, which asks "is this path one of
+     * mine?" - have to see the rule and the built-in rule as one. A
+     * checker that recognises its own paths by the rule id alone
+     * cannot see the rule that stands for it: the path is dropped as
+     * "not mine" and the refinement never runs.</p>
+     *
+     * <p>The default is the rule id, which is right for every checker
+     * that is its own detector. A checker that inherits a detector's
+     * implementation overrides this with the detector's id, so the
+     * inherited behaviour applies to it too.</p>
+     */
+    default String detectorId() { return id(); }
+
     /** Kinds registered / produced by this checker. */
     Set<FactKind> declaredKinds();
 
