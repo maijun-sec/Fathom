@@ -1,10 +1,10 @@
 # Coverity vs Fathom C/C++ SAST 能力差距分析
 
 **分析日期**: 2026-07-27
-**更新日期**: 2026-12-16 (R307 完成后状态刷新)
-**跟踪到**: R307 (HEAD `8597666`), 已提交
+**更新日期**: 2026-12-16 (R308 完成后状态刷新)
+**跟踪到**: R308 (HEAD `10a1a01`), 已提交
 **分析对象**: Coverity 2023.6.0 C/C++ checkers + 工具链能力
-**对比对象**: Fathom C/C++ SAST (R1-R307 累计)
+**对比对象**: Fathom C/C++ SAST (R1-R308 累计)
 **数据来源**:
 - Checker ref: the vendor's published C/C++ checker reference
 - Coverage table: the vendor's published C/C++ checker coverage table
@@ -17,11 +17,11 @@
 > (the reference commercial analyzer)。原因: 规则的来源应当是本项目自己的测量, 而不是
 > 别人的目录; 而且工具名会一路进入下游的每一条报告和每一个配置文件。
 
-### 状态摘要 (2026-12-16, R307)
+### 状态摘要 (2026-12-16, R308)
 
 | 项 | 值 | 口径 / 来源 |
 |----|----|------|
-| 跟踪到 | **R307** (HEAD `8597666`) | 已提交 |
+| 跟踪到 | **R308** (HEAD `10a1a01`) | 已提交 |
 | 在飞 | — | 本次刷新时没有在飞的轮次; 下一轮目标见 §6 |
 | DFA checker 类 | **52** | 继承闭包下继承 `DfaChecker` / `TaintedChecker` / `TaintChecker` / `TaintRuleChecker` 的具体 checker: `checkers/**` 48 + `misra/**` 4 (R307 起两条 MISRA taint 规则各自成类)。另有 `analyze/**` 1 + `rule/**` 1 是适配器, 不计入 |
 | 默认注册 checker | **48** | `DefaultCheckerRegistry.all()` 的 `.addClass(...)` 计数 (MISRA 规则**不进**这个集合) |
@@ -173,6 +173,7 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | **包按能力域重整 (R305)** | ✅ `checkers` 拆 7 个能力域子包, 框架不再依赖 `checkers` | — |
 | **MISRA data-flow 规则配置化 (R306)** | ✅ 4 条规则由两份配置驱动, 段号经 `RuleIdMapper`; 探测器与规则 id 解耦 (R306 收尾) | 商业工具把 MISRA 做成现成 profile, Fathom 是可改的配置 |
 | **MISRA data-flow 规则可达 (R307)** | ✅ 每条规则一个类 + public 无参构造 ⇒ 扫描入口实例化得出来; `--standard misra-cpp-2023` / `--rule` 能选中; 默认扫描逐字节不变 | 同上 —— 但 Fathom 的 profile 是**可改的配置**, 不是现成档 |
+| **发现的归属 (R308)** | ✅ 每条发现都带规则的 UUID (语料抽样: 没有规则 id 的发现 270 → 0); 归属由**产出它的检查器**决定 (类 → 规则, 一一对应) | 参考商业工具把 ruleId 当契约用 (基线 / 抑制 / 分流); Fathom 现在也是 |
 
 ---
 
@@ -366,6 +367,9 @@ SIGMA / BUILD-CAPTURE / CONNECT-SERVER 三项按 2026-07-28 的用户反馈降�
 9. **每个新 checker 至少 5 个单测**。
 10. **不引入对语料专用的 hardcode** (R89+ 原则)。
 11. **不引入对 TAC builder 的硬依赖** (R86 / R88A / R107 的教训 —— TAC 准确性是基础)。
+12. **改的是归属 ⇒ 判据是缺陷集, 不是逐字节相同** (R308)。报告里的 `ruleId` / `ruleName` 会变;
+    不变的是缺陷 (条数 / 消息 / 位置)。R308 的语料 A/B 就是这么做的: 480 条缺陷两侧**逐条相同**
+    (sha256 相同), 而"没有规则 id 的发现"从 270 降到 0。
 
 ### 7.1 计时与噪声底
 
