@@ -181,18 +181,32 @@ class DataFlowEndToEndTest {
                 .anyMatch(ruleId::equals);
     }
 
+    /**
+     * R308: a finding names the checker that produced it, so the
+     * memory leak findings carry the leak checker's id ("MemoryLeak"
+     * for the detailed rule, "MemoryLeakNarrow" for the narrow one)
+     * instead of the engine's backstop id for a MEMORY_LEAK finding
+     * without a rule id ("fathom:CWE-401"). The intent of the gates
+     * below - "a leak is visible" / "no leak is visible" - is
+     * unchanged; only the way the finding is named moved.
+     */
+    private static boolean hasMemoryLeakFinding(List<Finding> findings) {
+        return hasRuleId(findings, "MemoryLeak")
+                || hasRuleId(findings, "MemoryLeakNarrow");
+    }
+
     // ────────── tests ──────────
 
     @Test void memLeakEmitsMemoryLeakFinding() {
         List<Finding> findings = runPipeline(MEM_LEAK);
-        assertTrue(hasRuleId(findings, "fathom:CWE-401"),
-                "expected a CWE-401 ruleId for malloc-without-free, got: "
+        assertTrue(hasMemoryLeakFinding(findings),
+                "expected a memory leak ruleId for malloc-without-free, got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void memLeakCleanHasNoMemoryLeak() {
         List<Finding> findings = runPipeline(NO_LEAK);
-        assertFalse(hasRuleId(findings, "fathom:CWE-401"),
+        assertFalse(hasMemoryLeakFinding(findings),
                 "no leak expected when free is balanced, got: "
                         + ruleIdsByCount(findings));
     }
@@ -224,8 +238,8 @@ class DataFlowEndToEndTest {
         // by ruleId. End-to-end we just want the leak to be
         // visible.
         List<Finding> findings = runPipeline(FILE_LEAK);
-        assertTrue(hasRuleId(findings, "fathom:CWE-401"),
-                "expected a CWE-401 ruleId for unclosed file, got: "
+        assertTrue(hasMemoryLeakFinding(findings),
+                "expected a memory leak ruleId for unclosed file, got: "
                         + ruleIdsByCount(findings));
     }
 

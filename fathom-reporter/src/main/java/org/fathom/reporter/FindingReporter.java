@@ -40,8 +40,60 @@ public final class FindingReporter {
     private final List<Finding> findings = new CopyOnWriteArrayList<>();
     private final List<Consumer<Finding>> listeners = new CopyOnWriteArrayList<>();
 
-    /** Record one finding. */
-    public void report(Finding f) { findings.add(f); }
+    /**
+     * R308: the id of the checker that is reporting right now, per
+     * thread.
+     *
+     * <p>A finding that carries no rule id says nothing about who
+     * produced it, and the engine's fallback then names it after the
+     * finding's <em>kind</em> - a coarser thing than the rule. The
+     * engine sets this around every checker call, so a finding
+     * without a rule id still says which checker produced it, and the
+     * scan runner can map that checker to the rule behind it.</p>
+     *
+     * <p>Thread-local on purpose: the engine may dispatch several
+     * checkers in parallel, and each of them reports into the same
+     * reporter. A field would race; a thread-local cannot, because a
+     * task runs one checker at a time.</p>
+     */
+    private static final ThreadLocal<String> PRODUCER = new ThreadLocal<>();
+
+    /**
+     * R308: run {@code body} with {@code producerId} as the id of
+     * the checker that reports into any reporter on this thread.
+     *
+     * <p>A finding that already carries a rule id keeps it: the
+     * checker that set it knew better than this context does.</p>
+     */
+    public static void withProducer(String producerId, Runnable body) {
+        String prev = PRODUCER.get();
+        PRODUCER.set(producerId);
+        try {
+            body.run();
+        } finally {
+            if (prev == null) {
+                PRODUCER.remove();
+            } else {
+                PRODUCER.set(prev);
+            }
+        }
+    }
+
+    /** R308: the id of the checker reporting on this thread, if any. */
+    public static String currentProducer() { return PRODUCER.get(); }
+
+    /**
+     * Record one finding.
+     *
+     * <p>R308: a finding without a rule id takes the id of the
+     * checker that is reporting, so it names the rule that produced
+     * it instead of falling back to the kind.</p>
+     */
+    public void report(Finding f) {
+        String producer = PRODUCER.get();
+        findings.add((producer == null || f.ruleId() != null)
+                ? f : f.withRuleId(producer));
+    }
 
     /** Stream the findings currently collected. */
     public List<Finding> findings() { return List.copyOf(findings); }

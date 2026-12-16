@@ -593,7 +593,8 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         //    deferred work because summaries were incomplete can flush here. See
         //    TaintChecker#postPass for the implementation that lifts the Juliet w32 chain.
         for (Checker c : registry.checkers()) {
-            safeCall(c.id(), "postPass", () -> c.postPass(reporter));
+            safeCall(c.id(), "postPass",
+                    () -> asProducer(c, () -> c.postPass(reporter)));
         }
 
         // 5. R75: ruleId enrichment. Some checkers (MemoryLeak,
@@ -872,7 +873,15 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         if (checker == null) return null;
         String own = checker.findingRuleId();
         if (own != null) return own;
-        return ruleIdFor(checker.id());
+        String legacy = ruleIdFor(checker.id());
+        // R308: a checker the engine's own table does not know - the
+        // narrow variants, the rule-scoped ones - used to leave the
+        // finding without a rule id, and the kind's backstop id then
+        // named it ("fathom:PATH": "some path was suspicious", not
+        // "this rule found it"). The checker's own id names the rule
+        // that produced it, and the scan runner maps that id to the
+        // rule behind the checker.
+        return legacy != null ? legacy : checker.id();
     }
 
     /** Map a checker's stable id (e.g. {@code "NullPtrDereference"})
@@ -1164,14 +1173,15 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         java.util.function.Consumer<Checker> checkFn = c -> c.checkFunction(fs, reporter);
         if (bbParallelism <= 1) {
             for (Checker c : registry.checkers()) {
-                safeCall(c.id(), "checkFunction", () -> checkFn.accept(c));
+                safeCall(c.id(), "checkFunction",
+                        () -> asProducer(c, () -> checkFn.accept(c)));
             }
         } else {
             java.util.List<java.util.concurrent.ForkJoinTask<?>> checkTasks =
                     new java.util.ArrayList<>(registry.checkers().size());
             for (Checker c : registry.checkers()) {
                 checkTasks.add(bbPool.submit(() -> safeCall(c.id(), "checkFunction",
-                        () -> checkFn.accept(c))));
+                        () -> asProducer(c, () -> checkFn.accept(c)))));
             }
             for (java.util.concurrent.ForkJoinTask<?> t : checkTasks) t.join();
         }
@@ -1181,6 +1191,28 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         for (SuspiciousPath p : fs.suspiciousPaths()) {
             pending.add(new PendingFinding(p, fs, function));
         }
+    }
+
+    /**
+     * R308: run a checker's call with the reporter knowing who is
+     * reporting.
+     *
+     * <p>A finding that carries no rule id says nothing about the
+     * rule that produced it; the engine's fallback then names it
+     * after the finding's <em>kind</em>, which is coarser than the
+     * rule - "fathom:PATH" says "some path was suspicious", not "the
+     * use-after-free rule found this". The reporter stamps the
+     * producing checker's id on such a finding, and the scan runner
+     * maps that checker to the rule behind it.</p>
+     *
+     * <p>The stamped id is the rule's own id when the checker states
+     * one ({@link Checker#findingRuleId()}), and the checker's id
+     * otherwise. A finding that already carries a rule id keeps it -
+     * the checker that set it knew better than this context does.</p>
+     */
+    private static void asProducer(Checker c, Runnable body) {
+        String ruleId = c.findingRuleId() != null ? c.findingRuleId() : c.id();
+        org.fathom.reporter.FindingReporter.withProducer(ruleId, body);
     }
 
     /**
@@ -1227,7 +1259,8 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
                         R181_BUDGET_PER_CHECKER_FN);
                 org.fathom.dfa.solver.Z3Solver.resetThreadZ3QueryCount();
                 try {
-                    safeCall(c.id(), hookName, () -> hook.accept(checkerFinal));
+                    safeCall(c.id(), hookName,
+                            () -> asProducer(checkerFinal, () -> hook.accept(checkerFinal)));
                 } finally {
                     org.fathom.dfa.solver.Z3Solver.setThreadZ3QueryBudget(prevBudget);
                     // R181 instrumentation: track peak + distribution.
@@ -1261,7 +1294,8 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
                         R181_BUDGET_PER_CHECKER_FN);
                 org.fathom.dfa.solver.Z3Solver.resetThreadZ3QueryCount();
                 try {
-                    Runnable r = () -> safeCall(c.id(), hookName, () -> hook.accept(c));
+                    Runnable r = () -> safeCall(c.id(), hookName,
+                            () -> asProducer(c, () -> hook.accept(c)));
                     if (z3Pool != null) {
                         org.fathom.dfa.solver.Z3Solver.withContext(z3Pool, () -> { r.run(); return null; });
                     } else {
@@ -1295,7 +1329,7 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         if (bbParallelism <= 1) {
             for (Checker c : registry.checkers()) {
                 safeCall(c.id(), "checkTerminator",
-                        () -> c.checkTerminator(term, fs, reporter));
+                        () -> asProducer(c, () -> c.checkTerminator(term, fs, reporter)));
             }
             return;
         }
@@ -1303,7 +1337,7 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
                 new java.util.ArrayList<>(registry.checkers().size());
         for (Checker c : registry.checkers()) {
             tasks.add(bbPool.submit(() -> safeCall(c.id(), "checkTerminator",
-                    () -> c.checkTerminator(term, fs, reporter))));
+                    () -> asProducer(c, () -> c.checkTerminator(term, fs, reporter)))));
         }
         for (java.util.concurrent.ForkJoinTask<?> t : tasks) {
             t.join();

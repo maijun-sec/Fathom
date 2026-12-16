@@ -124,9 +124,14 @@ class MixedPipelineEndToEndTest {
         List<Finding> findings = runMixed(MIXED_BUGGY);
 
         // Data-flow: malloc-without-free.
+        // R308: the finding names the checker that produced it, so the
+        // leak carries the leak rule's id instead of the engine's
+        // backstop id for a MEMORY_LEAK finding without a rule id
+        // ("fathom:CWE-401").
         assertTrue(findings.stream().anyMatch(
-                f -> "fathom:CWE-401".equals(f.ruleId())),
-                "expected a CWE-401 memory-leak finding, got: "
+                f -> "MemoryLeak".equals(f.ruleId())
+                        || "MemoryLeakNarrow".equals(f.ruleId())),
+                "expected a memory-leak finding, got: "
                         + ruleIdCounts(findings));
 
         // Style: gets() is dangerous (the dangerous-function rule).

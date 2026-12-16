@@ -49,6 +49,7 @@ import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.rule.RuleDef;
 import org.fathom.dfa.rule.RuleId;
+import org.fathom.dfa.rule.RuleRegistry;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.fathom.dfa.store.DiskBackedGlobalTACStore;
 import org.fathom.dfa.store.GlobalTACStore;
@@ -961,6 +962,36 @@ public final class ScanRunner {
         };
     }
 
+    /**
+     * R308: the rule whose Java class is {@code className}.
+     *
+     * <p>The registry holds one rule per class, so this is an exact
+     * lookup and not a guess. A user may still declare two rules over
+     * one checker; then the finding's own id picks the one, and the
+     * UUID breaks a remaining tie - so the answer does not depend on
+     * the registry's iteration order.</p>
+     */
+    private static RuleDef ruleForClass(RuleRegistry rules, String className,
+                                         String findingRuleId) {
+        RuleDef best = null;
+        for (RuleDef d : rules.rules()) {
+            if (!d.javaClass().equals(className)) continue;
+            if (best == null) {
+                best = d;
+                continue;
+            }
+            boolean named = d.id().name().equalsIgnoreCase(findingRuleId);
+            boolean bestNamed = best.id().name().equalsIgnoreCase(findingRuleId);
+            if (named && !bestNamed) {
+                best = d;
+            } else if (named == bestNamed
+                    && d.id().uuid().toString().compareTo(best.id().uuid().toString()) < 0) {
+                best = d;
+            }
+        }
+        return best;
+    }
+
     private org.fathom.reporter.format.ReportIssue buildIssue(
             org.fathom.reporter.Finding f, CheckerRegistry registry,
             GlobalTACStore store, java.util.Set<RuleId> active) {
@@ -978,6 +1009,19 @@ public final class ScanRunner {
         // match against every RuleDef whose cwe[] / tags[]
         // contains that CWE.
         RuleDef def = null;
+        // R308: a finding often carries the id of the checker that
+        // produced it ("NullPointerDereferenceNarrow"), because that
+        // is what the checker knows. The rule names are UPPER_SNAKE,
+        // so the name comparison in the loop below never matches it,
+        // and the finding reaches the report without the rule's UUID
+        // - the key a baseline file and a suppression file use. The
+        // class behind the checker identifies the rule exactly: the
+        // registry holds one rule per class.
+        String producerClass = null;
+        if (f.ruleId() != null) {
+            Checker producer = registry.byId(f.ruleId());
+            if (producer != null) producerClass = producer.getClass().getName();
+        }
         if (f.ruleId() != null) {
             // Extract CWE token if present.
             String cweToken = null;
@@ -1089,6 +1133,9 @@ public final class ScanRunner {
                         cweTokenBestScore = score;
                     }
                 }
+            }
+            if (def == null && producerClass != null) {
+                def = ruleForClass(cfg.rules(), producerClass, f.ruleId());
             }
             if (def == null && cweTokenBest != null) {
                 def = cweTokenBest;

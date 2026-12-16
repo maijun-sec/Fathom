@@ -414,23 +414,22 @@ class R124TaintedScalarCheckerTest {
                 AnalysisConfig.builder().k(0).build());
         FindingReporter reporter = engine.run();
         // The legacy taint flow finding (recv -> system)
-        // has ruleId == fathom:CWE-668 (set by the
-        // engine's post-processor for null ruleIds of
-        // TAINT_FLOW findings). The TAINTED_SCALAR
+        // has ruleId == "Taint" (R308: the producer context
+        // names the checker that reported it; before that it
+        // was "fathom:CWE-668", the engine's backstop id for a
+        // TAINT_FLOW finding without a rule id). The TAINTED_SCALAR
         // check does not add a finding for this code
         // path (system is not in taint.scalar-sinks).
-        // Note: we count TAINT_FLOW specifically, not
-        // "fathom:..."-prefixed findings, because the
-        // UnusedValueChecker (R117) also emits findings
-        // with a fathom: ruleId and they are a separate
-        // concern. The point of this test is the legacy
+        // Note: we count the legacy taint rule's findings
+        // specifically, because the UnusedValueChecker (R117) and
+        // the other taint rules also report findings and they are a
+        // separate concern. The point of this test is the legacy
         // taint flow path, not the union of all data-flow
         // findings.
         List<Finding> all = reporter.findings();
         long legacy = all.stream()
                 .filter(f -> f.kind() == Finding.Kind.TAINT_FLOW
-                        && f.ruleId() != null
-                        && f.ruleId().startsWith("fathom:"))
+                        && "Taint".equals(f.ruleId()))
                 .count();
         long ts = all.stream()
                 .filter(f -> TAINTED_SCALAR_RULE_ID.equals(f.ruleId()))

@@ -47,7 +47,10 @@ import org.junit.jupiter.api.Test;
 
 class R383AssignCallTaintTest {
 
-    private static final String RULE = "fathom:CWE-668";
+    // R308: the finding names the checker that reported it, so it
+    // carries the taint rule's id instead of the engine's backstop id
+    // for a TAINT_FLOW finding without a rule id ("fathom:CWE-668").
+    private static final String RULE = "Taint";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();

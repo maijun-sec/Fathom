@@ -217,6 +217,19 @@ public class Finding {
     /** R113: explicit source-to-sink data-flow path. */
     public List<PathLocation> pathLocations() { return pathLocations; }
 
+    /**
+     * R308: a copy of this finding that carries another rule id.
+     *
+     * <p>Everything else - the kind, the severity, the message, the
+     * location, the counter-example, the standards and the path -
+     * is kept as it was: only the rule that the finding belongs to
+     * changes.</p>
+     */
+    public Finding withRuleId(String newRuleId) {
+        return new Finding(kind, severity, message, function, atInstruction,
+                location, counterexample, newRuleId, standards, pathLocations);
+    }
+
     @Override public String toString() {
         String loc = location == null ? "<unknown>" : location.toString();
         String fnName = function == null ? "<no-function>" : function.name();

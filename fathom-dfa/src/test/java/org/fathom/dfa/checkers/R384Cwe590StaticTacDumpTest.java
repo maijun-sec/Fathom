@@ -89,7 +89,10 @@ class R384Cwe590StaticTacDumpTest {
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
         for (var f : reporter.findings()) {
-            if ("fathom:PATH".equals(f.ruleId())) n++;
+            // R308: the finding names the checker that produced it, so
+            // it can be attributed to the rule. The intent of the gate
+            // is unchanged - the cross-file static free must fire.
+            if ("FreeNonHeap".equals(f.ruleId())) n++;
         }
         assertTrue(n >= 1,
                 "R384: cross-file static + badSink must fire >=1, got " + n);

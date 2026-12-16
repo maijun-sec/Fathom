@@ -685,6 +685,37 @@ corpus, not with ad-hoc probes.
   a second run. Scan **one file per scan** when the measurement has to
   be a comparison, and prove the instrument by running one side twice
   before believing any difference.
+- **A finding belongs to a rule, and the rule's name and the checker's
+  id are two different namespaces.** The checker's id is camelCase
+  (`NullPointerDereferenceNarrow`), the rule's name is UPPER_SNAKE
+  (`NULL_POINTER_DEREFERENCE_NARROW`), so a case-insensitive string
+  comparison between them matches only when the two happen to agree -
+  7 of the 43 rules in the current registry. What identifies the rule
+  exactly is the **class** behind it: the registry holds one rule per
+  class, so a class lookup is exact and a normalized string is a
+  guess.
+- **A finding without a rule id must say who produced it, not what
+  kind it is.** The kind is a coarse namespace - many rules report
+  `SUSPICIOUS_PATH` - so the engine's kind fallback named a finding
+  `fathom:PATH`: "some path was suspicious", not "this rule found it".
+  Three out of four reported findings carried no rule id at all.
+- **The producer context is thread-local.** The engine dispatches
+  several checkers in parallel and they all report into the same
+  reporter; a field would race, a thread-local cannot (one task runs
+  one checker at a time).
+- **A checker that states its own rule id wins.** The producer
+  context only fills in a missing id - the checker that set it knew
+  better than the context does.
+- **A proxy assertion follows the change; its intent does not.** A
+  test that used `fathom:PATH` as the evidence that "a finding
+  appeared" had to change when the attribution changed. The intent -
+  the cross-file free must fire - stays; the proxy that named the
+  finding is replaced.
+- **When the change *is* the report, the criterion changes too.**
+  "The report is byte-identical" is the criterion for a change that
+  must not show up. A change that is about the report is measured on
+  the defect set (count, message, location) and reports the
+  attribution separately.
 
 ## Hard constraints
 
