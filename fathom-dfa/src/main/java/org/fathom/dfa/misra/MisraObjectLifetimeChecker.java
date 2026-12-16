@@ -45,12 +45,35 @@ import org.fathom.reporter.Finding;
  * refinement was skipped for it. The question is now asked of the
  * detector ({@link #detectorId()}), which this rule inherits from the
  * built-in one - so the refinement runs here too.</p>
+ *
+ * <p>R307: the class has a no-argument constructor, because the scan
+ * runner instantiates a rule from its class. A rule that can only be
+ * built with arguments cannot be selected from the command line, and a
+ * rule that cannot be selected cannot be measured.</p>
  */
 public final class MisraObjectLifetimeChecker extends UseAfterFreeChecker {
 
     private final String ruleId;
     private final String ruleDescription;
     private final Finding.Severity severity;
+
+    /**
+     * Build the rule from the bundled configuration.
+     */
+    public MisraObjectLifetimeChecker() {
+        this(MisraRuleIdentity.of(MisraFlowRuleConfig.KEY_LIFETIME));
+    }
+
+    /**
+     * Build the rule from an explicit identity.
+     *
+     * @param identity the rule's identity
+     */
+    public MisraObjectLifetimeChecker(MisraRuleIdentity identity) {
+        this(identity.ruleId(),
+                identity.description(),
+                identity.severity());
+    }
 
     /**
      * @param ruleId          the rule id the findings carry

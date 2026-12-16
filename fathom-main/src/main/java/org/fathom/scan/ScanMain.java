@@ -140,6 +140,17 @@ public final class ScanMain {
                     pa.pendingRuleSpecs.add(args[++i]);
                     i++; break;
                 }
+                case "--standard": {
+                    if (i + 1 >= args.length) { err.println("--standard requires a standard id"); return null; }
+                    String std = args[++i];
+                    if (!ScanRunner.supportedStandards().contains(std)) {
+                        err.println("unknown standard: " + std
+                                + " (supported: " + ScanRunner.supportedStandards() + ")");
+                        return null;
+                    }
+                    pa.config.standard(std);
+                    i++; break;
+                }
                 case "--define": {
                     if (i + 1 >= args.length) { err.println("--define requires KEY=VALUE"); return null; }
                     String dv = args[++i];
@@ -381,7 +392,16 @@ public final class ScanMain {
         out.println("  -r, --rule NAME_OR_UUID  Enable one rule (repeat for many).");
         out.println("                            Accepts the rule's UPPER_SNAKE_CASE name,");
         out.println("                            its UUID, or the 'uuid,name' combined form.");
+        out.println("                            Only the named rules run.");
         out.println("                            By default every built-in rule runs.");
+        out.println("      --standard ID       Report against a coding standard (repeat for many).");
+        out.println("                            A standard is a profile: its rules run in");
+        out.println("                            place of the built-in rules they stand for,");
+        out.println("                            so a defect is reported once, under the");
+        out.println("                            standard's section.");
+        for (String std : ScanRunner.supportedStandards()) {
+            out.println("                              " + std);
+        }
         out.println();
         out.println("Execution:");
         out.println("  -p, --parallel N     Worker pool size (default: # CPUs).");

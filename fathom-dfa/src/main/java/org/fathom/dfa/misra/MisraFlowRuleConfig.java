@@ -97,6 +97,32 @@ public final class MisraFlowRuleConfig {
      *  before it is written. */
     public static final String DETECTOR_READ_BEFORE_WRITE = "read-before-write";
 
+    // ─────────────────── the rules' keys ───────────────────
+    //
+    // A rule's key is the content-derived name of the detector that
+    // backs it. It is what the rule definition file uses, what the
+    // section mapping file uses, and what the Java class that
+    // implements the rule names - so the key, not the section, is the
+    // contract between the configuration and the code.
+    //
+    // A key that also names a built-in rule (Taint, UseAfterFree,
+    // UninitRead) means: this MISRA rule is that rule, reported under
+    // the MISRA section.
+
+    /** The precondition rule - the one rule with no built-in
+     *  counterpart. */
+    public static final String KEY_PRECONDITION = "TaintPrecondition";
+
+    /** The undefined-behaviour rule - the built-in taint rule. */
+    public static final String KEY_TAINT = "Taint";
+
+    /** The object-lifetime rule - the built-in use-after-free rule. */
+    public static final String KEY_LIFETIME = "UseAfterFree";
+
+    /** The read-before-write rule - the built-in uninitialised-read
+     *  rule. */
+    public static final String KEY_READ_BEFORE_WRITE = "UninitRead";
+
     /** One rule's implementation. */
     public static final class Definition {
 

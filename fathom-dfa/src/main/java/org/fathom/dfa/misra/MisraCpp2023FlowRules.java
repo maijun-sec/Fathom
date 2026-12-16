@@ -29,9 +29,7 @@ import java.util.Set;
 import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
-import org.fathom.dfa.rule.TaintRuleChecker;
 import org.fathom.rules.MisraCpp2023Standards;
-import org.fathom.rules.RuleType;
 import org.fathom.rules.StandardRef;
 
 /**
@@ -73,6 +71,7 @@ public final class MisraCpp2023FlowRules {
 
     private final MisraFlowRuleConfig config;
     private final List<Checker> checkers;
+    private final java.util.Map<String, Checker> byKey;
 
     /** Build the rules from the bundled configuration. */
     public MisraCpp2023FlowRules() {
@@ -86,10 +85,14 @@ public final class MisraCpp2023FlowRules {
         }
         this.config = config;
         List<Checker> built = new ArrayList<>();
+        java.util.Map<String, Checker> index = new java.util.LinkedHashMap<>();
         for (MisraFlowRuleConfig.Definition d : config.definitions()) {
-            built.add(build(d));
+            Checker c = build(d);
+            built.add(c);
+            index.put(d.key, c);
         }
         this.checkers = List.copyOf(built);
+        this.byKey = java.util.Collections.unmodifiableMap(index);
     }
 
     /** The configuration the rules were built from. */
@@ -109,11 +112,127 @@ public final class MisraCpp2023FlowRules {
     /** The rules, in registration order. */
     public List<Checker> checkers() { return checkers; }
 
+    /**
+     * The rules' keys, in registration order.
+     *
+     * <p>The key is the content-derived name of the detector that backs
+     * the rule; it is what the configuration and the rule's class
+     * agree on.</p>
+     */
+    public List<String> ruleKeys() {
+        List<String> out = new ArrayList<>(config.definitions().size());
+        for (MisraFlowRuleConfig.Definition d : config.definitions()) {
+            out.add(d.key);
+        }
+        return out;
+    }
+
+    /**
+     * The rule with this key, or {@code null} when the configuration
+     * does not carry it.
+     */
+    public Checker checkerFor(String key) {
+        if (key == null) return null;
+        return byKey.get(key);
+    }
+
+    /**
+     * The ids of the checkers a profile replaces in the given base.
+     *
+     * <p>These are the built-in rules the MISRA rules stand for: the
+     * profile puts the MISRA rule <em>in place of</em> the built-in
+     * one, so the built-in one does not run.</p>
+     *
+     * @param base the rules the profile is applied to
+     * @return the ids of the checkers that are replaced
+     */
+    public Set<String> replacedCheckerIds(CheckerRegistry base) {
+        if (base == null) return Set.of();
+        Set<String> out = new LinkedHashSet<>();
+        for (MisraFlowRuleConfig.Definition d : config.definitions()) {
+            if (base.byId(d.key) != null) out.add(d.key);
+        }
+        return out;
+    }
+
     /** The rules as a registry, ready for the analysis engine. */
     public CheckerRegistry registry() {
         CheckerRegistry.Builder b = CheckerRegistry.builder();
         for (Checker c : checkers) b.addInstance(c);
         return b.build();
+    }
+
+    /**
+     * The rules as registry entries: a stable id, the class that
+     * implements the rule, and the identity the rule carries.
+     *
+     * <p>A rule registry needs a UUID and a name for every rule, and
+     * the class the runner instantiates it from. The UUID is contract
+     * data and lives with the other rules' UUIDs; the name is the rule
+     * id in the upper-snake spelling the registry uses, so that a
+     * finding carrying the rule id resolves back to the entry.</p>
+     *
+     * <p>The entries are <em>off</em> by default: a scan that does not
+     * ask for the MISRA standard does not run them.</p>
+     *
+     * @return the rule definitions, in registration order
+     */
+    public List<org.fathom.dfa.rule.RuleDef> ruleDefs() {
+        return ruleDefsOf(config);
+    }
+
+    /**
+     * The rules of a configuration as registry entries.
+     *
+     * <p>This is the static half of {@link #ruleDefs()}: it reads the
+     * configuration and describes the rules, and it does not build a
+     * single checker. That matters, because building a taint rule
+     * registers its function-name families in the engine's global
+     * sink-family registry - a caller that only wants to know what
+     * the rules are must not change the registry.</p>
+     *
+     * @param config the configuration to read
+     * @return the rule definitions, in registration order
+     */
+    public static List<org.fathom.dfa.rule.RuleDef> ruleDefsOf(
+            MisraFlowRuleConfig config) {
+        List<org.fathom.dfa.rule.RuleDef> out = new ArrayList<>();
+        for (MisraFlowRuleConfig.Definition d : config.definitions()) {
+            MisraRuleIdentity identity = MisraRuleIdentity.of(config, d);
+            Class<? extends Checker> cls = classFor(d.key);
+            out.add(org.fathom.dfa.rule.RuleDef.builder()
+                    .id(new org.fathom.dfa.rule.RuleId(
+                            uuidFor(d.key), identity.ruleName()))
+                    .javaClass(cls.getName())
+                    .description(identity.description())
+                    .severity(identity.severity())
+                    .tags(identity.standards())
+                    .enabled(false)
+                    .build());
+        }
+        return out;
+    }
+
+    /**
+     * The UUID the rule with this key is registered under.
+     *
+     * @param key the rule's key
+     * @return the rule's UUID
+     */
+    public static java.util.UUID uuidFor(String key) {
+        switch (key) {
+            case MisraFlowRuleConfig.KEY_PRECONDITION:
+                return org.fathom.dfa.rule.RuleRegistry.Builtins.MISRA_CPP_0_3_2;
+            case MisraFlowRuleConfig.KEY_TAINT:
+                return org.fathom.dfa.rule.RuleRegistry.Builtins.MISRA_CPP_4_1_3;
+            case MisraFlowRuleConfig.KEY_LIFETIME:
+                return org.fathom.dfa.rule.RuleRegistry.Builtins.MISRA_CPP_6_8_1;
+            case MisraFlowRuleConfig.KEY_READ_BEFORE_WRITE:
+                return org.fathom.dfa.rule.RuleRegistry.Builtins.MISRA_CPP_11_6_2;
+            default:
+                throw new IllegalStateException(
+                        "no UUID for the MISRA flow rule " + key);
+        }
     }
 
     /**
@@ -133,15 +252,18 @@ public final class MisraCpp2023FlowRules {
         if (base == null) {
             throw new IllegalArgumentException("base registry is null");
         }
-        Set<String> replaced = new LinkedHashSet<>();
-        for (MisraFlowRuleConfig.Definition d : config.definitions()) {
-            if (base.byId(d.key) != null) replaced.add(d.key);
-        }
+        Set<String> replaced = replacedCheckerIds(base);
         CheckerRegistry.Builder b = CheckerRegistry.builder();
         for (Checker c : base.checkers()) {
             if (!replaced.contains(c.id())) b.addInstance(c);
         }
-        for (Checker c : checkers) b.addInstance(c);
+        for (Checker c : checkers) {
+            // R307: the profile is idempotent. A base that already
+            // carries a MISRA rule - because the scan runner built it
+            // from the rule registry - would otherwise hold the rule
+            // twice, and the registry rejects a duplicate id.
+            if (base.byId(c.id()) == null) b.addInstance(c);
+        }
         return b.build();
     }
 
@@ -182,53 +304,54 @@ public final class MisraCpp2023FlowRules {
     // ─────────────────── rule construction ───────────────────
 
     private Checker build(MisraFlowRuleConfig.Definition d) {
-        String misraId = config.misraIdFor(d.key);
-        if (misraId == null) {
+        MisraRuleIdentity identity = MisraRuleIdentity.of(config, d);
+        Class<? extends Checker> cls = classFor(d.key);
+        try {
+            // Every rule class takes its identity; the identity says
+            // which section the rule covers, how severe it is and
+            // which families it uses. The class itself says nothing
+            // but which rule it is.
+            return cls.getConstructor(MisraRuleIdentity.class)
+                    .newInstance(identity);
+        } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(
-                    "no MISRA section is mapped to the flow rule " + d.key);
+                    "cannot build the MISRA flow rule " + d.key
+                            + " from " + cls.getName(), e);
         }
-        switch (d.detector) {
-            case MisraFlowRuleConfig.DETECTOR_TAINT:
-                return new TaintRuleChecker(
-                        misraId,
-                        d.description,
-                        RuleType.GENERIC_TAINT,
-                        d.severity,
-                        cweFor(misraId),
-                        names(MisraFlowRuleConfig.sourcesOf(d)),
-                        names(MisraFlowRuleConfig.sinksOf(d)),
-                        names(MisraFlowRuleConfig.sanitizersOf(d)));
-            case MisraFlowRuleConfig.DETECTOR_LIFETIME:
-                return new MisraObjectLifetimeChecker(
-                        misraId, d.description, d.severity);
-            case MisraFlowRuleConfig.DETECTOR_READ_BEFORE_WRITE:
-                return new MisraObjectValueReadChecker(
-                        misraId, d.description, d.severity);
+    }
+
+    /**
+     * The class that implements the rule with this key.
+     *
+     * <p>The rule's <em>key</em> picks the class, not its detector: two
+     * rules share the taint detector (the undefined-behaviour rule and
+     * the precondition rule) and they must not share a class, because
+     * the scan runner instantiates a rule from its class and a rule's
+     * class is what carries its identity.</p>
+     *
+     * <p>A rule that is added to the configuration therefore needs a
+     * class of its own - which is the same bargain the built-in rules
+     * make.</p>
+     *
+     * @param key the rule's key
+     * @return the class, which has a public no-argument constructor and
+     *         a public constructor taking the rule's identity
+     */
+    public static Class<? extends Checker> classFor(String key) {
+        switch (key) {
+            case MisraFlowRuleConfig.KEY_PRECONDITION:
+                return MisraPreconditionChecker.class;
+            case MisraFlowRuleConfig.KEY_TAINT:
+                return MisraUndefinedBehaviourChecker.class;
+            case MisraFlowRuleConfig.KEY_LIFETIME:
+                return MisraObjectLifetimeChecker.class;
+            case MisraFlowRuleConfig.KEY_READ_BEFORE_WRITE:
+                return MisraObjectValueReadChecker.class;
             default:
                 throw new IllegalStateException(
-                        "unknown detector for the flow rule " + d.key
-                                + ": " + d.detector);
+                        "no checker class for the MISRA flow rule " + key
+                                + " (a rule needs a class the scan runner can "
+                                + "instantiate)");
         }
-    }
-
-    /**
-     * The CWE a section belongs to, in the form the rule definitions
-     * use ({@code "CWE-457"}), or {@code null} when the standard does
-     * not name one.
-     */
-    private static String cweFor(String misraId) {
-        for (StandardRef ref : MisraCpp2023Standards.standardsFor(misraId)) {
-            if ("cwe".equals(ref.id())) return "CWE-" + ref.section();
-        }
-        return null;
-    }
-
-    /**
-     * A configured family, or an empty set when the rule asked for the
-     * detector's default - which is how a rule definition says "use
-     * the default family".
-     */
-    private static Set<String> names(Set<String> family) {
-        return family == null ? Set.of() : family;
     }
 }

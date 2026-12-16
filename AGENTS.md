@@ -635,6 +635,56 @@ corpus, not with ad-hoc probes.
   `{@link #reverseValidatePath}`") reads as a description of a shared
   mechanism, and a reader can build a whole conclusion on it. Grep
   for the member before repeating the claim.
+- **A rule that cannot be instantiated cannot be selected, and a rule
+  that cannot be selected cannot be measured.** The scan runner
+  instantiates a rule from the class the registry names, with the
+  no-argument constructor. A rule that only a factory can build - one
+  that needs arguments - is unreachable from the scan, however
+  complete its configuration is. Every rule needs a class of its own
+  with a public no-argument constructor, and the identity (the
+  section it covers, its severity, its text) has to be read from the
+  configuration *inside* that constructor.
+- **The same rule reached through two doors has to answer the same.**
+  The profile builds a rule from the configuration; the runner builds
+  it from the class. Those are two construction paths to one rule, so
+  both have to read the same identity - otherwise the rule has two
+  identities, and which one a measurement saw depends on which door
+  the measurement came through.
+- **"Off by default" and "cannot be turned on" are different
+  statements.** A rule that is off by default is not run by a scan
+  that asks for nothing; it is still run by a scan that names it. If
+  the registry's `enabled` flag gates the *default set* only, then a
+  rule the user named explicitly has to run - otherwise the flag
+  quietly means "never".
+- **A rule the scan did not run cannot be the rule that found the
+  defect.** The legacy CWE-token attribution matches every rule that
+  claims the CWE, and several rules claim the same one. Restrict that
+  match to the rules the scan actually ran, or a finding ends up
+  attributed to a rule that was off, or that a standard replaced.
+- **The report advertises the rules that ran, not the rules the
+  registry holds.** A rule catalogue in the report is a statement
+  about this scan. A rule that is off by default, and that the scan
+  did not ask for, must not appear in it - otherwise adding a rule to
+  the registry silently changes every report.
+- **A registry name and a checker id have to meet.** The registry's
+  names are `UPPER_SNAKE_CASE` and the checker's id is whatever the
+  checker says. `equalsIgnoreCase` does not bridge `MISRA_CPP_4_1_3`
+  and `MisraCpp_4_1_3` - the underscores are in different places. The
+  registry name has to be the upper-snake form of the *checker's id*
+  (`MISRACPP_4_1_3`), not of the section's dotted spelling.
+- **A profile has to be idempotent.** Applying a profile to a base
+  that already holds the profile's rules registers them twice, and
+  the registry rejects a duplicate id. The runner builds its base from
+  the rule registry and then applies the profile over it, so the
+  profile has to cope with a base that already carries the rules.
+- **A scan of a directory is not a stable instrument.** The scan
+  lowers the translation units in parallel into one store, so the
+  order in which the functions reach the call graph - and with it the
+  order in which the cross-function analyses see them - differs from
+  run to run. The same side produces a different *set* of findings on
+  a second run. Scan **one file per scan** when the measurement has to
+  be a comparison, and prove the instrument by running one side twice
+  before believing any difference.
 
 ## Hard constraints
 

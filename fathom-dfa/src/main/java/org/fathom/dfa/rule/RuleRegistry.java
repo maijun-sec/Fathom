@@ -417,6 +417,20 @@ public final class RuleRegistry {
         // R168b: CWE-401 (memory leak) narrow-whitelist
         public static final UUID MEMORY_LEAK_NARROW        = UUID.fromString("3ae1f2a3-b4c5-6789-ef01-a12345678901");
 
+        // R307: the MISRA C++:2023 data-flow rules. Each of them is a
+        // built-in rule seen through a standard - the undefined-
+        // behaviour rule is the taint rule, the object-lifetime rule
+        // is the use-after-free rule, the read-before-write rule is
+        // the uninitialised-read rule - and the precondition rule has
+        // no built-in counterpart. They are off by default and reach
+        // the scan through the standard profile; the UUIDs are fixed
+        // here for the same reason the other rules' are: a baseline
+        // key and a suppression file depend on them.
+        public static final UUID MISRA_CPP_0_3_2            = UUID.fromString("b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e");
+        public static final UUID MISRA_CPP_4_1_3            = UUID.fromString("c8d9e0f1-a2b3-4c5d-9e6f-7a8b9c0d1e2f");
+        public static final UUID MISRA_CPP_6_8_1            = UUID.fromString("d9e0f1a2-b3c4-4d6e-af70-8b9c0d1e2f3a");
+        public static final UUID MISRA_CPP_11_6_2           = UUID.fromString("e0f1a2b3-c4d5-4e7f-b081-9c0d1e2f3a4b");
+
         public static final UUID OUT_OF_BOUNDS              = BUFFER_OVERFLOW; // alias
     }
 

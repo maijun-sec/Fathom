@@ -118,6 +118,18 @@ public final class ScanConfig {
     private final Path cacheDir;
     private final org.fathom.dfa.rule.RuleRegistry rules;
     private final List<org.fathom.dfa.rule.RuleId> enabledRuleIds;
+    /**
+     * R307: the coding standards the scan reports against.
+     *
+     * <p>A standard is a profile: the rules it covers run <em>in place
+     * of</em> the built-in rules they stand for, so a defect is
+     * reported once, under the standard's section, rather than twice.
+     * The only standard today is {@code misra-cpp-2023}.</p>
+     *
+     * <p>Empty by default: a scan that does not name a standard runs
+     * the built-in rules and reports the CWE.</p>
+     */
+    private final List<String> standards;
     private final int parallelism;
     /** R171a: DFA engine per-function worklist parallelism (1 = sequential).
      *  Distinct from {@link #parallelism} which sizes the TAC build + emit pool.
@@ -220,10 +232,12 @@ public final class ScanConfig {
         this.input = Objects.requireNonNull(b.input, "input");
         this.outputPath = b.outputPath;
         this.cacheDir = b.cacheDir;
-        this.rules = Objects.requireNonNullElse(b.rules,
-                org.fathom.dfa.rule.RuleRegistry.withBuiltinDefaults());
+        this.rules = withMisraRules(Objects.requireNonNullElse(b.rules,
+                org.fathom.dfa.rule.RuleRegistry.withBuiltinDefaults()));
         this.enabledRuleIds = b.enabledRuleIds == null
                 ? null : List.copyOf(b.enabledRuleIds);
+        this.standards = b.standards == null
+                ? List.of() : List.copyOf(b.standards);
         int p = b.parallelism <= 0
                 ? Math.max(1, Runtime.getRuntime().availableProcessors())
                 : b.parallelism;
@@ -272,6 +286,39 @@ public final class ScanConfig {
         this.baselineFile = b.baselineFile;
     }
 
+    /**
+     * R307: the MISRA C++:2023 data-flow rules are known to the rule
+     * registry, so a user can name them ({@code --rule
+     * MISRACPP_4_1_3}) and a finding that carries a MISRA section
+     * resolves back to a rule with a stable id.
+     *
+     * <p>They are known but <em>off</em>: a rule that is off by default
+     * does not run, and the report does not advertise it. A scan runs
+     * them when it names the standard ({@code --standard
+     * misra-cpp-2023}) or when it names the rule itself.</p>
+     *
+     * <p>A rule the user's own configuration already declares wins: the
+     * registry refuses a duplicate name, and a user who wrote their own
+     * entry for one of these rules meant it.</p>
+     */
+    private static org.fathom.dfa.rule.RuleRegistry withMisraRules(
+            org.fathom.dfa.rule.RuleRegistry base) {
+        org.fathom.dfa.rule.RuleRegistry.Builder b =
+                org.fathom.dfa.rule.RuleRegistry.builder();
+        b.addAll(base.rules());
+        // The static reader, not the rule set: building a taint rule
+        // registers its function-name families in the engine's global
+        // sink-family registry, and a configuration that only names
+        // the rules must not change that registry.
+        for (org.fathom.dfa.rule.RuleDef def :
+                org.fathom.dfa.misra.MisraCpp2023FlowRules.ruleDefsOf(
+                        org.fathom.dfa.misra.MisraFlowRuleConfig.load())) {
+            if (base.byName(def.id().name()).isPresent()) continue;
+            b.add(def);
+        }
+        return b.build();
+    }
+
     public Path input()                  { return input; }
     public Path outputPath()             { return outputPath; }
     public Path cacheDir()               { return cacheDir; }
@@ -279,6 +326,8 @@ public final class ScanConfig {
     public List<org.fathom.dfa.rule.RuleId> enabledRuleIds() {
         return enabledRuleIds;
     }
+    /** R307: the coding standards the scan reports against. */
+    public List<String> standards()      { return standards; }
     public int parallelism()             { return parallelism; }
     /** R171a: DFA engine per-function worklist parallelism (1 = sequential). */
     public int dfaParallelism()          { return dfaParallelism; }
@@ -480,6 +529,16 @@ public final class ScanConfig {
                 if (lp instanceof Boolean) b.logProgress((Boolean) lp);
             }
 
+            // ── R307: the coding standards the scan reports against ──
+            Object stds = map.get("standards");
+            if (stds instanceof List) {
+                for (Object o : (List<?>) stds) {
+                    if (o != null) b.standard(String.valueOf(o));
+                }
+            } else if (stds instanceof String) {
+                b.standard((String) stds);
+            }
+
             // ── macros ──
             if (map.get("macros") instanceof Map) {
                 @SuppressWarnings("unchecked")
@@ -676,6 +735,8 @@ public final class ScanConfig {
         private OutputFormat outputFormat = OutputFormat.AUTO;
         private String changedSince;
         private Path baselineFile;
+        /** R307: the coding standards the scan reports against. */
+        private List<String> standards = new java.util.ArrayList<>();
 
         public Builder input(Path p) { this.input = p; return this; }
         public Builder outputPath(Path p) { this.outputPath = p; return this; }
@@ -693,6 +754,17 @@ public final class ScanConfig {
         }
         public Builder enabledRuleIds(List<org.fathom.dfa.rule.RuleId> ids) {
             this.enabledRuleIds = ids; return this;
+        }
+        /** R307: the coding standards the scan reports against. */
+        public Builder standards(List<String> ids) {
+            this.standards = ids == null
+                    ? new java.util.ArrayList<>() : new java.util.ArrayList<>(ids);
+            return this;
+        }
+        /** R307: add one coding standard to the scan. */
+        public Builder standard(String id) {
+            if (id != null && !id.isBlank()) this.standards.add(id);
+            return this;
         }
         public Builder parallelism(int n) { this.parallelism = n; return this; }
         /** R171a: DFA engine worklist worker count (1 = sequential). */

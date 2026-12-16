@@ -122,11 +122,18 @@ public final class ScanRunner {
 
     public int run() throws java.io.IOException {
         long started = System.currentTimeMillis();
+        // R307: the rules are resolved before the log, because the log
+        // says how many rules run - and "the registry holds N rules"
+        // is not the same statement once a standard replaces some of
+        // them with others.
+        CheckerRegistry baseRegistry = buildCheckerRegistry();
+        CheckerRegistry registry = applyStandards(baseRegistry);
+        java.util.Set<RuleId> active = activeRuleIds(baseRegistry);
         if (cfg.logProgress()) {
             log.println("[fathom-scan] input  = " + cfg.input().toAbsolutePath());
             log.println("[fathom-scan] rules  = "
                     + (cfg.enabledRuleIds() == null
-                            ? cfg.rules().size() + " (all)"
+                            ? active.size() + " (all)"
                             : cfg.enabledRuleIds().size() + " (selected)"));
             log.println("[fathom-scan] cache  = "
                     + (cfg.cacheDir() == null ? "off" : cfg.cacheDir()));
@@ -169,10 +176,6 @@ public final class ScanRunner {
                 return 2;
             }
         }
-        // Resolved rules: subset of the registry that is
-        // enabled (either explicitly or by default).
-        CheckerRegistry registry = buildCheckerRegistry();
-
         // ───── 1b. Backend-specific parse + TAC sources ─────
         //
         // R608: the TAC generation backend is selectable. Both
@@ -426,7 +429,7 @@ public final class ScanRunner {
                 // it discarded the filtered summary it computed and
                 // therefore had no effect.
                 try (OutputBackend emitter = newEmitter()) {
-                    registerRulesForEmitter(emitter, registry);
+                    registerRulesForEmitter(emitter, registry, active);
                     try {
                         engine.run();
                     } catch (Throwable t) {
@@ -443,7 +446,7 @@ public final class ScanRunner {
                             suppressed++;
                             continue;
                         }
-                        var ri = buildIssue(f, registry, store);
+                        var ri = buildIssue(f, registry, store, active);
                         emitter.emit(ri);
                     }
                     if (cfg.logProgress() && cfg.baselineFile() != null) {
@@ -516,10 +519,50 @@ public final class ScanRunner {
             for (RuleId rid : enabled) {
                 RuleDef def = cfg.rules().byId(rid).orElseThrow(() ->
                         new IllegalStateException("rule not in registry: " + rid));
-                if (def.enabled()) b.addClass(resolveClass(def));
+                // R307: a rule the user named runs even when it is off
+                // by default. "Off by default" says "a scan that asks
+                // for nothing does not run it"; it does not say "the
+                // user cannot ask for it".
+                b.addClass(resolveClass(def));
             }
         }
         return b.build();
+    }
+
+    /**
+     * R307: the standards the scan reports against, applied as
+     * profiles over the rules the configuration selected.
+     *
+     * <p>A profile puts the rules it covers <em>in place of</em> the
+     * built-in rules they stand for, so a defect is reported once,
+     * under the standard's section, rather than twice - once under the
+     * CWE rule and once under the standard's rule.</p>
+     *
+     * @param base the rules the configuration selected
+     * @return the rules that actually run
+     */
+    private CheckerRegistry applyStandards(CheckerRegistry base) {
+        CheckerRegistry out = base;
+        for (String standard : cfg.standards()) {
+            switch (standard) {
+                case org.fathom.dfa.misra.MisraCpp2023FlowRules.STANDARD_ID:
+                    out = new org.fathom.dfa.misra.MisraCpp2023FlowRules()
+                            .profile(out);
+                    break;
+                default:
+                    throw new IllegalStateException(
+                            "unknown standard: " + standard
+                                    + " (supported: " + supportedStandards() + ")");
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The standards a scan can report against.
+     */
+    public static List<String> supportedStandards() {
+        return List.of(org.fathom.dfa.misra.MisraCpp2023FlowRules.STANDARD_ID);
     }
 
     private static Class<? extends Checker> resolveClass(RuleDef def) {
@@ -828,10 +871,14 @@ public final class ScanRunner {
     }
 
     private void registerRulesForEmitter(OutputBackend emitter,
-                                         CheckerRegistry registry) {
+                                         CheckerRegistry registry,
+                                         java.util.Set<RuleId> active) {
         for (RuleDef def : cfg.rules().rules()) {
-            if (cfg.enabledRuleIds() != null
-                    && !cfg.enabledRuleIds().contains(def.id())) continue;
+            // R307: the report advertises the rules that run. A rule
+            // that is off by default, and that the scan did not ask
+            // for, is not in the report - the report is a statement
+            // about this scan, not a catalogue of the engine.
+            if (!active.contains(def.id())) continue;
             // The Checker instance is a per-class object;
             // we look it up by id() in the registry.
             Checker chk = null;
@@ -853,6 +900,51 @@ public final class ScanRunner {
     }
 
     /**
+     * R307: the rules a scan runs, and therefore the rules the report
+     * advertises.
+     *
+     * <p>Without a rule selection the scan runs the rules that are on
+     * by default; with one it runs exactly the rules that were named.
+     * A standard adds its own rules and takes away the built-in rules
+     * it stands for - the profile replaces them, so they do not run and
+     * must not be advertised.</p>
+     *
+     * @param base the rules the configuration selected, before the
+     *             standards are applied
+     * @return the ids of the rules that run
+     */
+    private java.util.Set<RuleId> activeRuleIds(CheckerRegistry base) {
+        java.util.Set<RuleId> active = new java.util.LinkedHashSet<>();
+        List<RuleId> selected = cfg.enabledRuleIds();
+        if (selected != null) {
+            active.addAll(selected);
+        } else {
+            for (RuleDef def : cfg.rules().rules()) {
+                if (def.enabled()) active.add(def.id());
+            }
+        }
+        for (String standard : cfg.standards()) {
+            if (!org.fathom.dfa.misra.MisraCpp2023FlowRules.STANDARD_ID
+                    .equals(standard)) {
+                continue;
+            }
+            org.fathom.dfa.misra.MisraCpp2023FlowRules misra =
+                    new org.fathom.dfa.misra.MisraCpp2023FlowRules();
+            for (RuleDef def : misra.ruleDefs()) active.add(def.id());
+            // The built-in rules the profile replaces do not run.
+            for (String checkerId : misra.replacedCheckerIds(base)) {
+                Checker replaced = base.byId(checkerId);
+                if (replaced == null) continue;
+                String cls = replaced.getClass().getName();
+                for (RuleDef def : cfg.rules().rules()) {
+                    if (def.javaClass().equals(cls)) active.remove(def.id());
+                }
+            }
+        }
+        return active;
+    }
+
+    /**
      * R113: 5-level {@link org.fathom.reporter.Finding.Severity}
      * → 3-level {@link org.fathom.reporter.format.Severity}
      * mapping. CRITICAL and HIGH both collapse to HIGH; INFO
@@ -871,7 +963,7 @@ public final class ScanRunner {
 
     private org.fathom.reporter.format.ReportIssue buildIssue(
             org.fathom.reporter.Finding f, CheckerRegistry registry,
-            GlobalTACStore store) {
+            GlobalTACStore store, java.util.Set<RuleId> active) {
         // R113: the Finding's ruleId is set by the engine
         // in three ways:
         //  1. The legacy pipeline uses "fathom:CWE-XXX" strings
@@ -946,6 +1038,12 @@ public final class ScanRunner {
                 if (cweToken != null
                         && (d.cwe().contains(cweToken)
                                 || d.tags().contains(cweToken))) {
+                    // R307: a finding is attributed to a rule that ran.
+                    // The CWE token matches several rules, and the
+                    // scan may not have run all of them - a rule that
+                    // is off, or that a standard replaced, cannot be
+                    // the rule that found this.
+                    if (!active.contains(d.id())) continue;
                     // R229: score this RuleDef by how
                     // specifically it matches the CWE.
                     //   +10 if the rule is about this CWE

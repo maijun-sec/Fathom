@@ -36,12 +36,35 @@ import org.fathom.reporter.Finding;
  * the engine fill one in from the finding kind, which names the CWE.
  * That fallback cannot name a section, so this rule states the id its
  * findings carry.</p>
+ *
+ * <p>R307: the class has a no-argument constructor, because the scan
+ * runner instantiates a rule from its class. A rule that can only be
+ * built with arguments cannot be selected from the command line, and a
+ * rule that cannot be selected cannot be measured.</p>
  */
 public final class MisraObjectValueReadChecker extends UninitializedReadChecker {
 
     private final String ruleId;
     private final String ruleDescription;
     private final Finding.Severity severity;
+
+    /**
+     * Build the rule from the bundled configuration.
+     */
+    public MisraObjectValueReadChecker() {
+        this(MisraRuleIdentity.of(MisraFlowRuleConfig.KEY_READ_BEFORE_WRITE));
+    }
+
+    /**
+     * Build the rule from an explicit identity.
+     *
+     * @param identity the rule's identity
+     */
+    public MisraObjectValueReadChecker(MisraRuleIdentity identity) {
+        this(identity.ruleId(),
+                identity.description(),
+                identity.severity());
+    }
 
     /**
      * @param ruleId          the rule id the findings carry
