@@ -76,6 +76,20 @@ public interface Checker {
     /** Default severity for findings produced by this checker. */
     Finding.Severity defaultSeverity();
 
+    /**
+     * The rule id the findings of this checker carry in the report.
+     *
+     * <p>The engine attributes a finding to a rule on its own: it
+     * knows the built-in checkers by name, and it falls back to the
+     * finding's kind when it does not. A checker outside that table
+     * needs to state its own id, or its findings end up under the
+     * fallback - which names the weakness, not the rule.</p>
+     *
+     * <p>Returning {@code null} (the default) keeps the engine's own
+     * attribution.</p>
+     */
+    default String findingRuleId() { return null; }
+
     /** Kinds registered / produced by this checker. */
     Set<FactKind> declaredKinds();
 

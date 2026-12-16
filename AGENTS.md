@@ -582,6 +582,33 @@ corpus, not with ad-hoc probes.
   tracked files.** `git reset --hard HEAD` restores tracked files, so
   notes and documents written before the move are silently lost.
   Write them after the move, or keep them outside the tree.
+- **A finding's rule id comes from the engine, not from the checker.**
+  A checker that reports a finding without a rule id gets one from the
+  finding's KIND, and a checker that reports a suspicious path gets one
+  from a hard-coded table of the built-in checker ids. So overriding
+  `Checker#id()` is not enough for a rule outside that table - it needs
+  its own seam (`Checker#findingRuleId()`), or its findings land under
+  the kind's backstop id.
+- **A rule that stands for a built-in rule must REPLACE it, not run
+  beside it.** Two rules over the same detector report every defect
+  twice, under two names. A standards profile therefore swaps the
+  built-in rule out.
+- **The association between a rule and a standard belongs in a config
+  file, and the implementation details belong in another one.** The
+  section id is the standard's name for the rule; the detector, the
+  function-name families, the severity and the text are the rule's own.
+  Two files with one shared key keep the two truths apart; one file
+  with both makes the reader guess which column means what.
+- **A rule's own sink family is used for the direct check, but the
+  cross-function terminal sink uses the UNION of every registered
+  family.** So a rule with a private sink list is not fully isolated:
+  registering that list widens the sink set of every taint rule in the
+  process. Measure it (build the rules, then run the default registry
+  and compare) instead of assuming either way.
+- **A rule that no scan path reaches cannot be measured.** A rule set
+  that only its own unit test instantiates has never produced a
+  finding, and its correctness is a claim, not a result. Reachability
+  is part of the rule.
 
 ## Hard constraints
 

@@ -1,0 +1,207 @@
+# R306 — MISRA 数据流规则配置化
+
+> 日期：2026-12-16
+> 上一轮：R305（`628445b`，dfa 模块的包结构重整）
+> 性质：**规则来源重构** —— 把硬编码搬进配置，并把两条不可能生效的规则修好
+
+## 1. 用户诉求
+
+R304 的三条诉求里的第 3 条：
+
+> `dfa` 里有个 misra 的文件，我感觉这个啥都不是，misra 部分 AST 做到了 fathom-style 里面，数据流的做到了 dfa 里面，和 misra 映射放配置文件就行
+
+对应的任务：**移除 `MisraCpp2023FlowRuleSet`，复用 `RuleIdMapper`，以配置驱动 MISRA 数据流规则，并完成验证。**
+
+## 2. 调查：那个类为什么"啥都不是"
+
+不是"看起来没用"，是**四条规则里有两条在结构上不可能生效**，而且整个集合**生产扫描路径跑不到**。
+
+### 2.1 不可达（R270 已记，未处理）
+
+`DefaultCheckerRegistry.all()` 不包含它，`fathom-main` 里也没有任何 MISRA 入口 —— 全仓只有它自己的单元测试 `MisraCpp2023FlowRuleSetTest` 实例化它。
+
+### 2.2 两条规则带不上自己的段号
+
+规则 id 要落到 finding 上，得由引擎写进去。引擎有两条路：
+
+| 路径 | 规则 | 结果 |
+|---|---|---|
+| `SuspiciousPath` → `AnalysisEngine.ruleIdFor(checkerId)` | 6.8.1（use-after-free） | 那是一个**硬编码的 switch**，只认内置检查器的 id。`MisraCpp_6_8_1` 不在里面 ⇒ 返回 null ⇒ `enrichRuleIds` 按 finding 的 kind 回落成 **`fathom:PATH`** |
+| 检查器直接报 finding、ruleId 留空 | 11.6.2（read-before-write） | `UninitializedReadChecker` 报的 finding 没有 ruleId ⇒ 引擎按 kind 回落成 **`fathom:CWE-457`** |
+
+⇒ **这两条规则无论跑在什么集合里，产出都不可能带 `MisraCpp_6_8_1` / `MisraCpp_11_6_2`。** 它们的 `id()` 覆写只是装饰。
+
+### 2.3 直接注册会重复报告
+
+6.8.1 就是 `UseAfterFreeChecker`（同一份探测逻辑），11.6.2 就是 `UninitializedReadChecker`。把它们塞进默认规则集合 ⇒ **每个缺陷报两次**，一次 `fathom:CWE-416`、一次 `MisraCpp_6_8_1`。
+
+### 2.4 4.1.3 与内置污点规则并不等价
+
+`TaintChecker` 的默认 sanitizer 族是 `path-sanitizers`；`TaintRuleChecker` 的 `GENERIC_TAINT` 默认是 `taint.sinks`。旧的 4.1.3 走后者 ⇒ **两条"看起来一样"的污点规则，sanitizer 集合不同**。
+
+### 2.5 0.3.2 的 sink 名单与引擎的不是子集
+
+0.3.2 的 sink 是 `{memcpy, memmove, strcpy, strcat, strlen, strncat, strncpy}`，引擎的 `taint.sinks` 里**没有** memcpy / memmove / strlen / strncat / strncpy，却有一堆 0.3.2 不含的（system、execve、printf…）。⇒ 它不是"更窄的 taint"，是**另一个形状**。
+
+### 2.6 硬编码散在四处
+
+MISRA 段号、描述、严重度、CWE、函数名单，全在 Java 常量里。配置其实**早就存在**且没人读：
+
+- `fathom-rules/src/main/resources/misra-cpp-2023/misra-cpp-2023-rules.properties` 末尾有一段 `# ── families consumed by DFA flow rules ──`，声明了 `family.taint.sources` / `family.taint.sinks`；
+- `MisraCpp2023Families` 能读它，但**除自己的单测外没有任何消费者**；
+- `misra-cpp-2023-standards.properties` 里四条规则的 CWE（754 / 758 / 416 / 457）**已经在了**，而 Java 里又写了一遍。
+
+⇒ 真相源有三份，代码里的那份是没人用的那份。
+
+## 3. 方案
+
+### 3.1 两份配置，各管一件事
+
+| 文件 | 谁读 | 说什么 |
+|---|---|---|
+| `misra-cpp-2023-flow-rule-mapping.properties` | **`org.fathom.rules.RuleIdMapper`** | 哪条规则覆盖哪个 MISRA 段（`<rule-key> = MisraCpp_X_Y_Z`） |
+| `misra-cpp-2023-flow-rules.properties` | `MisraFlowRuleConfig` | 规则**怎么实现**：探测器、三个函数名族、严重度、描述 |
+
+段号**只在映射文件里出现一次**；实现细节**只在定义文件里出现一次**。两个文件以同一个 `<rule-key>` 对齐，加一条断言保证它们覆盖同一批规则。
+
+`<rule-key>` 用的是**内容派生的 id**（`Taint`、`UseAfterFree`、`UninitRead`、`TaintPrecondition`），不是 MISRA 段号 —— 段号是标准给规则的**身份**，探测器的身份由内容决定。
+
+CWE 不在配置里：它来自 `misra-cpp-2023-standards.properties`（由标准生成），和 MISRA 段的对应关系已经在那儿。
+
+### 3.2 规则集与 profile
+
+`org.fathom.dfa.misra.MisraCpp2023FlowRules`（替代被删的 `MisraCpp2023FlowRuleSet`）从配置构建 4 条规则：
+
+| 规则 | 探测器 | 说明 |
+|---|---|---|
+| `MisraCpp_0_3_2` | taint + `misra.precondition.sources/sinks` | 新增的规则，没有内置对应物 |
+| `MisraCpp_4_1_3` | taint + 引擎的 `taint.sources`/`taint.sinks`/`path-sanitizers` | **就是**内置污点规则 |
+| `MisraCpp_6_8_1` | `MisraObjectLifetimeChecker`（继承 `UseAfterFreeChecker`） | **就是**内置 UAF 规则 |
+| `MisraCpp_11_6_2` | `MisraObjectValueReadChecker`（继承 `UninitializedReadChecker`） | **就是**内置未初始化读规则 |
+
+`profile(base)` 把 base 里**被替代**的三条规则换成 MISRA 版本，再把 0.3.2 加进去：
+
+```java
+CheckerRegistry misra = new MisraCpp2023FlowRules()
+        .profile(DefaultCheckerRegistry.all());
+```
+
+⇒ 内置规则被**顶替**，不是并排再跑一遍：profile 的缺陷条数与默认扫描**相同**（引擎本来就有的 shadow / production 多份实现照旧在跑，profile 不改这一点），变的只是那一条规则的 id 与描述。profile 的规模 = base + 1（三换一增）。
+
+### 3.3 归属接口
+
+`Checker` 新增一个默认方法：
+
+```java
+default String findingRuleId() { return null; }
+```
+
+`AnalysisEngine.PendingFinding.toFinding` 优先用它，再落到引擎自己的 checker-id 表；`UninitializedReadChecker` 报 finding 时也带上它（默认 null ⇒ 行为不变）。
+
+⇒ 这就是 §2.2 两条规则缺的那一环：规则自己说自己的 id，段号才落得到 finding 上。
+
+## 4. 改动清单
+
+| 类别 | 内容 |
+|---|---|
+| 新增配置 | `misra-cpp-2023-flow-rule-mapping.properties`、`misra-cpp-2023-flow-rules.properties` |
+| 扩配置 | `misra-cpp-2023-rules.properties` 增加 `misra.precondition.sources` / `misra.precondition.sinks` 两个族（名字逐字取自旧 Java 常量） |
+| 新增类 | `MisraFlowRuleConfig`（加载器）、`MisraCpp2023FlowRules`（规则集 + profile）、`MisraObjectLifetimeChecker`、`MisraObjectValueReadChecker` |
+| 改动 | `Checker`（`findingRuleId()`）、`AnalysisEngine`（用它）、`UninitializedReadChecker`（用它） |
+| 删除 | `MisraCpp2023FlowRuleSet` 及其测试 |
+| 新增测试 | `MisraCpp2023FlowRulesTest`（15 条） |
+
+## 5. 测量
+
+### 5.1 口径
+
+| 项 | 值 |
+|---|---|
+| 旧侧 | `tmp/r305/cp_new` —— HEAD `628445b` 的 class 快照 |
+| 新侧 | `tmp/r306/cp_new` —— 工作树的 class 快照 |
+| 编译 | `mvn -o -pl fathom-dfa,fathom-main -am -DskipTests test-compile` ⇒ BUILD SUCCESS（exit 0） |
+
+本轮**没有改动默认扫描路径**：新规则不进 `DefaultCheckerRegistry.all()`，`findingRuleId()` 对所有既有检查器返回 null ⇒ 默认扫描的产出应当**逐字节相同**。
+
+### 5.2 新测试（15 条，全绿）
+
+覆盖三件事：
+
+1. **配置说了旧 Java 说过的那些话** —— 4 条规则的 id、描述、严重度、0.3.2 的函数名名单、4.1.3 用的是引擎自己的污点族；
+2. **profile 是替换而不是叠加** —— base 里的 `Taint`/`UseAfterFree`/`UninitRead` 消失，MISRA 版本在场，规模是 base + 1；
+3. **profile 报出同样的缺陷** —— 同一段代码，默认扫描与 profile 的缺陷集合（kind + 函数 + 消息）**逐项相等**，且三条被替代的规则都带上了自己的段号。
+
+### 5.3 mini-case 套件
+
+**617 tests / 0 failures / 0 skipped**（615 例：576 as-expected / 32 known-gaps / 7 known-false-positives）—— 与 R304/R305 逐位相同。
+
+### 5.4 模块测试
+
+**2033 tests / 0 failures / 0 errors / 3 skipped**（274 个测试类）。
+
+R305 的基线是 2025 / 0 / 0 / 3；本轮删掉旧规则集的 7 条、加上新规则集的 15 条 ⇒ 2025 − 7 + 15 = **2033**，与预期逐位相同。跳过的 3 条与基线相同。
+
+### 5.5 语料 A/B
+
+只跑**原理上会动的家族**：本轮改的是 `UninitializedReadChecker` 的报告路径与 `AnalysisEngine.toFinding` 的归属 ⇒ 走可疑路径报告的家族（415 / 416）与未初始化读家族（457）；污点族（78）作为对照。
+
+| 家族 | 结果 |
+|---|---|
+| CWE-415 Double Free | **2493 行 IDENTICAL** |
+| CWE-416 Use After Free | **426 行 IDENTICAL** |
+| CWE-457 Use of Uninitialized Variable | **1116 行 IDENTICAL** |
+| CWE-78 OS Command Injection | **998 行 IDENTICAL** |
+
+### 5.6 跨家族抽样
+
+每家族 25 个文件，覆盖全部家族：
+
+| | 行数 | SHA-256 |
+|---|---|---|
+| 旧侧 | 8721 | `32DC02ADEBD8B043679EB098AE23DC823D5CD4EA4D8705FCB861D1974C92A7F5` |
+| 新侧 | 8721 | `32DC02ADEBD8B043679EB098AE23DC823D5CD4EA4D8705FCB861D1974C92A7F5` |
+
+逐字节相同（哈希与 R305 的基线也相同）。
+
+### 5.7 全局副作用的实测
+
+构造 MISRA 规则会把它的两个族注册进**进程级** sink 注册表，而 `TaintChecker.sinkNames()` 取的是所有族的并集 ⇒ 原则上会加宽每个污点规则的跨函数 sink 集合。
+
+`tmp/r306/ProbeR306Pollution.java` 实测（同一段代码，三次运行）：
+
+| 运行 | 产出 |
+|---|---|
+| 默认规则集合（构造 MISRA 规则**之前**） | 10 条 |
+| 默认规则集合（构造 MISRA 规则**之后**） | 10 条，**逐条相同** |
+| MISRA profile | 10 条 |
+
+⇒ 污染没有落到报告上。（它仍然是真实的全局副作用，见 §7。）
+
+### 5.8 数字汇总
+
+| 测量 | 结果 |
+|---|---|
+| 新测试 | **15 / 0** |
+| mini-case 套件 | **617 / 0**（615 例，与 R304/R305 逐位相同） |
+| 模块测试 | **2033 / 0**（3 skipped，274 个测试类；R305 基线 2025，−7 +15） |
+| 语料 A/B | 415 / 416 / 457 / 78 全部逐字节相同 |
+| 跨家族抽样 | 8721 行逐字节相同 |
+| 全局副作用实测 | 默认集合的产出前后逐条相同 |
+| 提交前检查 | 新增 8 个文件：bom=0 fffd=0 mixed=0 cjk=0（Java）vendor=0 |
+
+## 6. 结论
+
+1. **那个类"啥都不是"是有原因的**：两条规则带不上自己的段号（引擎的 checker-id 表是硬编码 switch，未初始化读那条连 ruleId 都不报），整个集合生产路径跑不到，而直接注册会重复报告。删掉它不是丢功能，是丢一层幻觉。
+2. **MISRA 段号是身份，探测器是实现**：段号进配置（`RuleIdMapper`），实现进配置（族 + 严重度 + 描述），CWE 留在标准注册表里。三处真相源合成一处。
+3. **同一份探测器可以有多个标准身份，但不能同时跑两遍** —— 所以 MISRA 的形态是 **profile（替换）**，不是"再加四条规则"。替换而不是并排，profile 的缺陷条数才与默认扫描一样。
+4. **归属要由规则自己说**：`findingRuleId()` 这个默认方法补上了"引擎不知道这个检查器"的路。
+5. **配置驱动的代价要知道**：MISRA 规则把自己的族注册进**进程级** sink 注册表，而 `TaintChecker.sinkNames()` 取的是所有族的并集。实测（`tmp/r306/ProbeR306Pollution.java`）：**构造 MISRA 规则前后，默认规则集合的产出逐条相同**（10 条，同一份清单）—— 污染没有落到报告上，但它是真实存在的全局副作用。
+
+## 7. 遗留（本轮没做，单独记）
+
+| 项 | 为什么没做 | 代价 |
+|---|---|---|
+| MISRA profile 的 **CLI 开关** | 要让 `--rule` 能选到它们，得把规则放进 `RuleRegistry`（那里按**类名**找检查器），而它们是配置构建的实例 ⇒ 需要"每条规则一个类" ⇒ 再加上默认集合的开关 ⇒ **这是 runner 改动，必须单独一轮、单独测量** | MISRA profile 目前只能从代码调用 |
+| `--reverse-validate` 下的 R201 精化 | `UseAfterFreeChecker.reverseValidatePath` 用**字面量** `"UseAfterFree"` 认自己的路径 ⇒ MISRA 的生命周期规则会跳过这一步精化（正向判定不受影响） | 改它要动一个被 `UseAfterFreeNarrowChecker` 共享的判断 ⇒ 会改变既有规则的 `--reverse-validate` 行为 |
+| MISRA 文件里的 `family.taint.sources` / `family.taint.sinks` | 它们与引擎的 `taint.sources` / `taint.sinks` **不是同一份名单**（前者更短）。4.1.3 用的是引擎那份（与内置污点规则一致）⇒ 这两个族至今无人消费 | 改用 MISRA 那份会改变 4.1.3 报什么 ⇒ 单独一轮 |
+| `MisraCpp2023FlowRuleSet` 的旧 API（`runFunction` / `runAll` / `defaultRegistry`） | 新规则集面向 profile，`runFunction`/`runAll` 是那段死代码的配套 | 无 |

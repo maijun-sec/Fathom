@@ -857,8 +857,22 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
                     verdict.isSat() && verdict.counterExample() != null
                             ? verdict.counterExample().toString()
                             : null,
-                    ruleIdFor(path.checker().id()));
+                    ruleIdFor(path.checker()));
         }
+    }
+
+    /**
+     * The rule id a checker's findings carry.
+     *
+     * <p>A checker that states its own id wins; otherwise the engine's
+     * own table decides, and a checker outside that table leaves the
+     * finding to the engine's kind-based fallback.</p>
+     */
+    static String ruleIdFor(Checker checker) {
+        if (checker == null) return null;
+        String own = checker.findingRuleId();
+        if (own != null) return own;
+        return ruleIdFor(checker.id());
     }
 
     /** Map a checker's stable id (e.g. {@code "NullPtrDereference"})

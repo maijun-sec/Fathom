@@ -468,7 +468,8 @@ public class UninitializedReadChecker extends DfaChecker {
                 Finding.Kind.UNINITIALISED_READ,
                 defaultSeverity(),
                 descr,
-                s.functionState().function(), ins, null, null));
+                s.functionState().function(), ins, null, null,
+                findingRuleId()));
     }
 
     @Override
