@@ -34,13 +34,14 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.checkers.integer.IntegerOverflowShadowChecker;
 
 /**
  * R460-10 (2026-08-12): tests for
- * {@link R460IntegerOverflowShadowChecker}.
+ * {@link IntegerOverflowShadowChecker}.
  *
  * <p>The shadow checker reads
- * {@link R460ConstOverflowTransfer.OverflowFact}
+ * {@link ConstOverflowTransfer.OverflowFact}
  * records and reports findings. The test verifies
  * the count of overflow/underflow findings
  * reported on representative Juliet patterns.</p>
@@ -72,15 +73,15 @@ public class R460IntegerOverflowShadowCheckerTest {
                         + "    int b = a + 1;\n"        // overflow
                         + "    printIntLine(b);\n"
                         + "}\n");
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         DataFlowEngine<ConstValue> engine = new DataFlowEngine<>(
                 t, ConstValue.UNKNOWN, ConstValue.CONFLICT);
         engine.analyzeIntra(fn);
         assertTrue(t.hasOverflow());
         FindingReporter reporter = new FindingReporter();
-        R460IntegerOverflowShadowChecker shadow =
-                new R460IntegerOverflowShadowChecker(t, reporter);
+        IntegerOverflowShadowChecker shadow =
+                new IntegerOverflowShadowChecker(t, reporter);
         shadow.checkFunction(fn, null);
         assertEquals(1, shadow.getOverflowCount());
         assertEquals(1, reporter.findings().size(),
@@ -95,15 +96,15 @@ public class R460IntegerOverflowShadowCheckerTest {
                         + "    int b = a - 1;\n"        // underflow
                         + "    printIntLine(b);\n"
                         + "}\n");
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         DataFlowEngine<ConstValue> engine = new DataFlowEngine<>(
                 t, ConstValue.UNKNOWN, ConstValue.CONFLICT);
         engine.analyzeIntra(fn);
         assertTrue(t.hasUnderflow());
         FindingReporter reporter = new FindingReporter();
-        R460IntegerOverflowShadowChecker shadow =
-                new R460IntegerOverflowShadowChecker(t, reporter);
+        IntegerOverflowShadowChecker shadow =
+                new IntegerOverflowShadowChecker(t, reporter);
         shadow.checkFunction(fn, null);
         assertEquals(1, shadow.getUnderflowCount());
         assertEquals(1, reporter.findings().size());
@@ -117,14 +118,14 @@ public class R460IntegerOverflowShadowCheckerTest {
                         + "    int b = a + 1;\n"
                         + "    printIntLine(b);\n"
                         + "}\n");
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         DataFlowEngine<ConstValue> engine = new DataFlowEngine<>(
                 t, ConstValue.UNKNOWN, ConstValue.CONFLICT);
         engine.analyzeIntra(fn);
         FindingReporter reporter = new FindingReporter();
-        R460IntegerOverflowShadowChecker shadow =
-                new R460IntegerOverflowShadowChecker(t, reporter);
+        IntegerOverflowShadowChecker shadow =
+                new IntegerOverflowShadowChecker(t, reporter);
         shadow.checkFunction(fn, null);
         assertEquals(0, shadow.getOverflowCount());
         assertEquals(0, shadow.getUnderflowCount());
@@ -140,14 +141,14 @@ public class R460IntegerOverflowShadowCheckerTest {
                         + "    int b = a + 1;\n"
                         + "    printIntLine(b);\n"
                         + "}\n");
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         DataFlowEngine<ConstValue> engine = new DataFlowEngine<>(
                 t, ConstValue.UNKNOWN, ConstValue.CONFLICT);
         engine.analyzeIntra(fn);
         FindingReporter reporter = new FindingReporter();
-        R460IntegerOverflowShadowChecker shadow =
-                new R460IntegerOverflowShadowChecker(t, reporter);
+        IntegerOverflowShadowChecker shadow =
+                new IntegerOverflowShadowChecker(t, reporter);
         shadow.checkFunction(fn, null);
         assertEquals(1, reporter.findings().size());
         Finding f = reporter.findings().get(0);

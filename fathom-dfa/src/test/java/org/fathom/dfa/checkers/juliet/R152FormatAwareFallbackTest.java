@@ -75,7 +75,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>The engine-level test is necessary because the
  * {@code exposureByName} static map is cleared by
- * {@link org.fathom.dfa.analyze.TaintChecker#postPass}; the
+ * {@link org.fathom.dfa.checkers.taint.TaintChecker#postPass}; the
  * fix's only externally visible side effect is "fewer findings
  * emitted", which is what we check.</p>
  */

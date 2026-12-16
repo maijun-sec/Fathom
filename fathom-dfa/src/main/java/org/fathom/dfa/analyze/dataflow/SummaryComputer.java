@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.AddressCells;
+import org.fathom.dfa.analyze.pointer.AddressCells;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;

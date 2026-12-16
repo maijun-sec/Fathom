@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
 
 /**
  * R394: CWE-191 unsigned_int case is heavily FP (98 FP per

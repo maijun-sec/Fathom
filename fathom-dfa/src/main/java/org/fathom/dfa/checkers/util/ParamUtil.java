@@ -28,11 +28,11 @@ import org.fathom.tac.ir.TacOperand;
 /**
  * R176 follow-up (2026-08-03): shared "is parameter" /
  * "is arith on parameter" helpers used by
- * {@link org.fathom.dfa.checkers.IntegerOverflowChecker},
- * {@link org.fathom.dfa.checkers.UninitializedReadChecker},
- * {@link org.fathom.dfa.checkers.NullPointerDereferenceNarrowChecker},
+ * {@link org.fathom.dfa.checkers.integer.IntegerOverflowChecker},
+ * {@link org.fathom.dfa.checkers.quality.UninitializedReadChecker},
+ * {@link org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker},
  * and
- * {@link org.fathom.dfa.checkers.ReturnStackAddressChecker}.
+ * {@link org.fathom.dfa.checkers.memory.ReturnStackAddressChecker}.
  *
  * <p>Before R176 follow-up, each of these 4 checkers had its
  * own copy of {@code isParameter} (with subtly different

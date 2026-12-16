@@ -36,6 +36,8 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.taint.TaintProductionChecker;
+import org.fathom.dfa.checkers.taint.TaintShadowChecker;
 
 /**
  * R460-23 (2026-08-12): production migration of

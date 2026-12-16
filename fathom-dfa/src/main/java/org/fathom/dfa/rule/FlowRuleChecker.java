@@ -24,8 +24,8 @@ package org.fathom.dfa.rule;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.SinkFamilyRegistry;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.reporter.Finding;
 import org.fathom.rules.RuleType;
 

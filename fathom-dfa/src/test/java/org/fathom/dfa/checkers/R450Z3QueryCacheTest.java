@@ -26,7 +26,7 @@ import java.util.List;
 
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
-import org.fathom.dfa.checkers.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
 import org.fathom.dfa.checkers.juliet.AbstractJulietTestRunner;
 import org.fathom.dfa.checkers.juliet.JulietSupport;
 

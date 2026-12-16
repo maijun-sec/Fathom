@@ -37,6 +37,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 /**
  * R392: Diagnostic for CWE-126 char_alloca_loop_01 GOOD case over-fire.

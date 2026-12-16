@@ -43,6 +43,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.quality.BadEqChecker;
 
 /**
  * R135: unit tests for the BAD_EQ check capability

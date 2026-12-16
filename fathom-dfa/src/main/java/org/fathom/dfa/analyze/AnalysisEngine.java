@@ -47,6 +47,8 @@ import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.SourceLocation;
 import org.fathom.tac.ir.SourceMap;
+import org.fathom.dfa.analyze.pointer.HeapModel;
+import org.fathom.dfa.analyze.pointer.PointsToEngine;
 
 /**
  * Top-level analysis orchestrator: takes a {@link GlobalTACStore}

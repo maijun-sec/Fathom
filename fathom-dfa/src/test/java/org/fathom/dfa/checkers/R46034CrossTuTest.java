@@ -42,6 +42,7 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.taint.TaintProductionChecker;
 
 /**
  * R460-34 (2026-08-13): cross-TU taint detection test.

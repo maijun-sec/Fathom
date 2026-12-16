@@ -26,7 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 
 /**
  * R460 (2026-08-11): points-to lattice value.

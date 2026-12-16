@@ -24,8 +24,8 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 /**
  * R274: the layered shapes.

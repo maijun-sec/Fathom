@@ -25,9 +25,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import org.fathom.dfa.checkers.IntegerOverflowChecker;
-import org.fathom.dfa.checkers.OutOfBoundsChecker;
-import org.fathom.dfa.checkers.UncheckedReturnChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.resource.UncheckedReturnChecker;
 import org.fathom.dfa.analyze.AnalysisEngine;
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.solver.SymbolicInterpreter;

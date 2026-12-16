@@ -430,62 +430,62 @@ public final class RuleRegistry {
         return builder()
                 .add(def(Builtins.NULL_POINTER_DEREFERENCE,
                         "NULL_POINTER_DEREFERENCE",
-                        "org.fathom.dfa.checkers.NullPtrDereferenceChecker",
+                        "org.fathom.dfa.checkers.memory.NullPtrDereferenceChecker",
                         "Null pointer dereference (CWE-476).",
                         Finding.Severity.HIGH, "cwe-476"))
                 .add(def(Builtins.USE_AFTER_FREE,
                         "USE_AFTER_FREE",
-                        "org.fathom.dfa.checkers.UseAfterFreeChecker",
+                        "org.fathom.dfa.checkers.memory.UseAfterFreeChecker",
                         "Use after free (CWE-416).",
                         Finding.Severity.CRITICAL, "cwe-416"))
                 .add(def(Builtins.DOUBLE_FREE,
                         "DOUBLE_FREE",
-                        "org.fathom.dfa.checkers.DoubleFreeChecker",
+                        "org.fathom.dfa.checkers.memory.DoubleFreeChecker",
                         "Double free (CWE-415).",
                         Finding.Severity.CRITICAL, "cwe-415"))
                 .add(def(Builtins.MEMORY_LEAK,
                         "MEMORY_LEAK",
-                        "org.fathom.dfa.checkers.MemoryLeakChecker",
+                        "org.fathom.dfa.checkers.memory.MemoryLeakChecker",
                         "Memory leak (CWE-401).",
                         Finding.Severity.MEDIUM, "cwe-401"))
                 .add(def(Builtins.INTEGER_OVERFLOW,
                         "INTEGER_OVERFLOW",
-                        "org.fathom.dfa.checkers.IntegerOverflowChecker",
+                        "org.fathom.dfa.checkers.integer.IntegerOverflowChecker",
                         "Integer overflow / wraparound (CWE-190, CWE-191).",
                         Finding.Severity.MEDIUM, "cwe-190", "cwe-191"))
                 .add(def(Builtins.DIVIDE_BY_ZERO,
                         "DIVIDE_BY_ZERO",
-                        "org.fathom.dfa.checkers.DivideByZeroChecker",
+                        "org.fathom.dfa.checkers.integer.DivideByZeroChecker",
                         "Division by zero (CWE-369).",
                         Finding.Severity.MEDIUM, "cwe-369"))
                 .add(def(Builtins.BUFFER_OVERFLOW,
                         "BUFFER_OVERFLOW",
-                        "org.fathom.dfa.checkers.OutOfBoundsChecker",
+                        "org.fathom.dfa.checkers.memory.OutOfBoundsChecker",
                         "Buffer overflow (CWE-121, CWE-122, CWE-680).",
                         Finding.Severity.HIGH, "cwe-121", "cwe-122", "cwe-680"))
                 .add(def(Builtins.TAINT,
                         "TAINT",
-                        "org.fathom.dfa.analyze.TaintChecker",
+                        "org.fathom.dfa.checkers.taint.TaintChecker",
                         "Tainted data flow reaching a sensitive sink (CWE-668).",
                         Finding.Severity.HIGH, "cwe-668"))
                 .add(def(Builtins.UNCHECKED_RETURN,
                         "UNCHECKED_RETURN",
-                        "org.fathom.dfa.checkers.UncheckedReturnChecker",
+                        "org.fathom.dfa.checkers.resource.UncheckedReturnChecker",
                         "Unchecked return value (CWE-252, CWE-253).",
                         Finding.Severity.LOW, "cwe-252", "cwe-253"))
                 .add(def(Builtins.UNINITIALIZED_READ,
                         "UNINITIALIZED_READ",
-                        "org.fathom.dfa.checkers.UninitializedReadChecker",
+                        "org.fathom.dfa.checkers.quality.UninitializedReadChecker",
                         "Read of uninitialized memory (CWE-457).",
                         Finding.Severity.MEDIUM, "cwe-457"))
                 .add(def(Builtins.DANGEROUS_FUNCTION,
                         "DANGEROUS_FUNCTION",
-                        "org.fathom.dfa.checkers.DangerousFunctionChecker",
+                        "org.fathom.dfa.checkers.platform.DangerousFunctionChecker",
                         "Use of a dangerous function (CWE-676, CWE-242).",
                         Finding.Severity.HIGH, "cwe-676", "cwe-242"))
                 .add(def(Builtins.WEAK_CRYPTO,
                         "WEAK_CRYPTO",
-                        "org.fathom.dfa.checkers.WeakCryptoChecker",
+                        "org.fathom.dfa.checkers.crypto.WeakCryptoChecker",
                         "Weak cryptographic primitive (CWE-327, CWE-328, CWE-338).",
                         Finding.Severity.MEDIUM, "cwe-327", "cwe-328", "cwe-338"))
                 // R259: INFINITE_LOOP (CWE-835). The checker already
@@ -495,7 +495,7 @@ public final class RuleRegistry {
                 // CWE-835 family: TP 6 / FP 0 / FN 0 / TN 6.
                 .add(def(Builtins.INFINITE_LOOP,
                         "INFINITE_LOOP",
-                        "org.fathom.dfa.checkers.InfiniteLoopChecker",
+                        "org.fathom.dfa.checkers.quality.InfiniteLoopChecker",
                         "Infinite loop (CWE-835).",
                         Finding.Severity.MEDIUM, "cwe-835"))
                 // R259: ASSIGNING_INSTEAD_OF_COMPARING (CWE-481).
@@ -504,22 +504,22 @@ public final class RuleRegistry {
                 // on the CWE-481 family: TP 18 / FP 0 / FN 0 / TN 18.
                 .add(def(Builtins.ASSIGNING_INSTEAD_OF_COMPARING,
                         "ASSIGNING_INSTEAD_OF_COMPARING",
-                        "org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker",
+                        "org.fathom.dfa.checkers.quality.AssigningInsteadOfComparingChecker",
                         "Assignment used as if-condition (CWE-481).",
                         Finding.Severity.MEDIUM, "cwe-481"))
                 .add(def(Builtins.FREE_NON_HEAP,
                         "FREE_NON_HEAP",
-                        "org.fathom.dfa.checkers.FreeNonHeapChecker",
+                        "org.fathom.dfa.checkers.memory.FreeNonHeapChecker",
                         "Free of non-heap memory (CWE-590, CWE-761, CWE-762).",
                         Finding.Severity.HIGH, "cwe-590", "cwe-761", "cwe-762"))
                 .add(def(Builtins.HARDCODED_CREDENTIAL,
                         "HARDCODED_CREDENTIAL",
-                        "org.fathom.dfa.checkers.HardcodedCredentialChecker",
+                        "org.fathom.dfa.checkers.crypto.HardcodedCredentialChecker",
                         "Hard-coded credential (CWE-259, CWE-321, CWE-798).",
                         Finding.Severity.CRITICAL, "cwe-259", "cwe-321", "cwe-798"))
                 .add(def(Builtins.RETURN_STACK_ADDRESS,
                         "RETURN_STACK_ADDRESS",
-                        "org.fathom.dfa.checkers.ReturnStackAddressChecker",
+                        "org.fathom.dfa.checkers.memory.ReturnStackAddressChecker",
                         "Return of stack address (CWE-562).",
                         Finding.Severity.LOW, "cwe-562"))
                 // R124: TAINTED_SCALAR check capability.
@@ -534,7 +534,7 @@ public final class RuleRegistry {
                 // a tainted size).
                 .add(def(Builtins.TAINTED_SCALAR,
                         "TAINTED_SCALAR",
-                        "org.fathom.dfa.analyze.TaintedScalarChecker",
+                        "org.fathom.dfa.checkers.taint.TaintedScalarChecker",
                         "Tainted scalar used as array index / buffer size "
                                 + "(CWE-129, CWE-805, CWE-121, CWE-122).",
                         Finding.Severity.HIGH,
@@ -549,7 +549,7 @@ public final class RuleRegistry {
                 // ("MIXED_ENUMS" / cwe-704).
                 .add(def(Builtins.MIXED_ENUMS,
                         "MIXED_ENUMS",
-                        "org.fathom.dfa.analyze.MixedEnumsChecker",
+                        "org.fathom.dfa.checkers.quality.MixedEnumsChecker",
                         "Variable used as two different enum types in "
                                 + "the same function (CWE-704).",
                         Finding.Severity.MEDIUM,
@@ -566,7 +566,7 @@ public final class RuleRegistry {
                 // ("BAD_EQ" / cwe-697).
                 .add(def(Builtins.BAD_EQ,
                         "BAD_EQ",
-                        "org.fathom.dfa.analyze.BadEqChecker",
+                        "org.fathom.dfa.checkers.quality.BadEqChecker",
                         "Bitwise AND used on an enum-typed variable; "
                                 + "should be equality (==) instead "
                                 + "(CWE-697).",
@@ -590,7 +590,7 @@ public final class RuleRegistry {
                 // lock-order analysis.
                 .add(def(Builtins.LOCK_LEAK,
                         "LOCK_LEAK",
-                        "org.fathom.dfa.checkers.LockLeakChecker",
+                        "org.fathom.dfa.checkers.resource.LockLeakChecker",
                         "Lock acquire / release imbalance "
                                 + "(CWE-667 lock leak or CWE-832 "
                                 + "unlock without matching acquire).",
@@ -611,7 +611,7 @@ public final class RuleRegistry {
                 // driver.
                 .add(def(Builtins.MISSING_RESTORE,
                         "MISSING_RESTORE",
-                        "org.fathom.dfa.checkers.SignalHandlerErrnoChecker",
+                        "org.fathom.dfa.checkers.platform.SignalHandlerErrnoChecker",
                         "Signal handler that modifies errno "
                                 + "without saving it first (CWE-696).",
                         Finding.Severity.MEDIUM,
@@ -625,7 +625,7 @@ public final class RuleRegistry {
                 // Z3 path.
                 .add(def(Builtins.LOOP_BOUND,
                         "LOOP_BOUND",
-                        "org.fathom.dfa.checkers.LoopBoundArrayAccessChecker",
+                        "org.fathom.dfa.checkers.memory.LoopBoundArrayAccessChecker",
                         "Array access uses a canonical for-loop "
                                 + "induction variable as index; verify the "
                                 + "loop bound is <= the array size "
@@ -651,7 +651,7 @@ public final class RuleRegistry {
                 // ("BufferBoundsNarrow").
                 .add(specificDef(Builtins.BUFFER_BOUNDS_NARROW,
                         "BUFFER_BOUNDS_NARROW",
-                        "org.fathom.dfa.checkers.BufferBoundsNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.BufferBoundsNarrowChecker",
                         "CWE-119 buffer errors (R161 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -662,7 +662,7 @@ public final class RuleRegistry {
                 // bounds guard, and for-loop induction detection.
                 .add(specificDef(Builtins.OUT_OF_BOUNDS_READ_NARROW,
                         "OUT_OF_BOUNDS_READ_NARROW",
-                        "org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker",
                         "CWE-125 out-of-bounds read (R162 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -674,7 +674,7 @@ public final class RuleRegistry {
                 // and 1-hop caller-free via simple wrapper.
                 .add(specificDef(Builtins.USE_AFTER_FREE_NARROW,
                         "USE_AFTER_FREE_NARROW",
-                        "org.fathom.dfa.checkers.UseAfterFreeNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.UseAfterFreeNarrowChecker",
                         "CWE-416 use-after-free (R163 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -686,7 +686,7 @@ public final class RuleRegistry {
                 // null guard, immediate non-null init, cross-block unknown.
                 .add(specificDef(Builtins.NULL_POINTER_DEREFERENCE_NARROW,
                         "NULL_POINTER_DEREFERENCE_NARROW",
-                        "org.fathom.dfa.checkers.NullPointerDereferenceNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker",
                         "CWE-476 null pointer dereference (R164 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -696,7 +696,7 @@ public final class RuleRegistry {
                 // Complements R162 (read-side) with write-side detection.
                 .add(specificDef(Builtins.OUT_OF_BOUNDS_WRITE_NARROW,
                         "OUT_OF_BOUNDS_WRITE_NARROW",
-                        "org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker",
                         "CWE-787 out-of-bounds write (R165 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -708,7 +708,7 @@ public final class RuleRegistry {
                 // clamp via min/max, wider-type cast, unsigned op.
                 .add(specificDef(Builtins.INTEGER_OVERFLOW_NARROW,
                         "INTEGER_OVERFLOW_NARROW",
-                        "org.fathom.dfa.checkers.IntegerOverflowNarrowChecker",
+                        "org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker",
                         "CWE-190 / CWE-191 integer overflow / underflow "
                                 + "(R166 narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -731,7 +731,7 @@ public final class RuleRegistry {
                 // longer needed.
                 .add(specificDef(Builtins.INTEGER_UNDERFLOW_NARROW,
                         "INTEGER_UNDERFLOW_NARROW",
-                        "org.fathom.dfa.checkers.IntegerUnderflowNarrowChecker",
+                        "org.fathom.dfa.checkers.integer.IntegerUnderflowNarrowChecker",
                         "CWE-191 integer underflow (R218 sub-only "
                                 + "narrow-whitelist, focused a>=b guard).",
                         Finding.Severity.MEDIUM,
@@ -741,7 +741,7 @@ public final class RuleRegistry {
                 // S1 string-literal format, S2 cross-block = unknown.
                 .add(specificDef(Builtins.FORMAT_STRING_NARROW,
                         "FORMAT_STRING_NARROW",
-                        "org.fathom.dfa.checkers.FormatStringNarrowChecker",
+                        "org.fathom.dfa.checkers.taint.FormatStringNarrowChecker",
                         "CWE-134 use of externally-controlled format string "
                                 + "(R167a narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -752,7 +752,7 @@ public final class RuleRegistry {
                 // S1 re-allocation, S2 cross-block = unknown.
                 .add(specificDef(Builtins.DOUBLE_FREE_NARROW,
                         "DOUBLE_FREE_NARROW",
-                        "org.fathom.dfa.checkers.DoubleFreeNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.DoubleFreeNarrowChecker",
                         "CWE-415 double free "
                                 + "(R167b narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -764,7 +764,7 @@ public final class RuleRegistry {
                 // block = unknown.
                 .add(specificDef(Builtins.BUFFER_SIZE_CALCULATION_NARROW,
                         "BUFFER_SIZE_CALCULATION_NARROW",
-                        "org.fathom.dfa.checkers.BufferSizeCalculationNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.BufferSizeCalculationNarrowChecker",
                         "CWE-131 incorrect calculation of buffer size "
                                 + "(R168a narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -775,7 +775,7 @@ public final class RuleRegistry {
                 // S1 alloc-is-return-value, S2 no-early-return.
                 .add(specificDef(Builtins.MEMORY_LEAK_NARROW,
                         "MEMORY_LEAK_NARROW",
-                        "org.fathom.dfa.checkers.MemoryLeakNarrowChecker",
+                        "org.fathom.dfa.checkers.memory.MemoryLeakNarrowChecker",
                         "CWE-401 memory leak "
                                 + "(R168b narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -791,7 +791,7 @@ public final class RuleRegistry {
                 // independently of TAINT.
                 .add(def(UUID.fromString("a8b9c0d1-e2f3-4567-89ab-cdef01234567"),
                         "TAINT_PRODUCTION",
-                        "org.fathom.dfa.checkers.TaintProductionChecker",
+                        "org.fathom.dfa.checkers.taint.TaintProductionChecker",
                         "R460 framework taint (production, cross-fn, "
                                 + "R460-23 2026-08-12).",
                         Finding.Severity.HIGH,
@@ -808,7 +808,7 @@ public final class RuleRegistry {
                 // "IntegerOverflowUnderflow".
                 .add(def(UUID.fromString("b9c0d1e2-f3a4-5678-9abc-def012345678"),
                         "INTEGER_OVERFLOW_PRODUCTION",
-                        "org.fathom.dfa.checkers.IntegerOverflowProductionChecker",
+                        "org.fathom.dfa.checkers.integer.IntegerOverflowProductionChecker",
                         "R460 framework integer overflow/underflow "
                                 + "(production, Z3, R460-24 2026-08-12).",
                         Finding.Severity.MEDIUM,
@@ -825,7 +825,7 @@ public final class RuleRegistry {
                 // "OobShadow".
                 .add(def(UUID.fromString("c0d1e2f3-a4b5-6789-abcd-ef0123456789"),
                         "OOB_SHADOW",
-                        "org.fathom.dfa.checkers.OobShadowChecker",
+                        "org.fathom.dfa.checkers.memory.OobShadowChecker",
                         "R460 framework OOB shadow (conservative, "
                                 + "ArrayLoad/Store + GEP, R460-22/R460-38 "
                                 + "2026-08-13).",
@@ -846,7 +846,7 @@ public final class RuleRegistry {
                 // the legacy OutOfBoundsChecker.
                 .add(def(UUID.fromString("d1e2f3a4-b5c6-7890-9abc-def012345678"),
                         "OOB_PRODUCTION",
-                        "org.fathom.dfa.checkers.OobProductionChecker",
+                        "org.fathom.dfa.checkers.memory.OobProductionChecker",
                         "R460 framework OOB production (conservative, "
                                 + "ArrayLoad/Store + GEP, R460-39 2026-08-13).",
                         Finding.Severity.HIGH,
@@ -862,7 +862,7 @@ public final class RuleRegistry {
                 // 3 (Z3 path-feasibility).
                 .add(def(UUID.fromString("e2f3a4b5-c6d7-8901-abcd-ef0123456789"),
                         "TAINT_PATH_SENSITIVE",
-                        "org.fathom.dfa.checkers.TaintPathSensitiveChecker",
+                        "org.fathom.dfa.checkers.taint.TaintPathSensitiveChecker",
                         "R459 framework path-sensitive taint "
                                 + "(shadow, opt-in for CWE-606/400, "
                                 + "R459-2 step 2c 2026-08-14).",

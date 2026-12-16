@@ -24,14 +24,14 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.checkers.BadAllocStrlenChecker;
-import org.fathom.dfa.checkers.BufferBoundsNarrowChecker;
-import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
-import org.fathom.dfa.checkers.IntegerOverflowNarrowChecker;
-import org.fathom.dfa.checkers.IntegerUnderflowNarrowChecker;
-import org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker;
-import org.fathom.dfa.checkers.LoopBoundArrayAccessChecker;
-import org.fathom.dfa.checkers.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.memory.BadAllocStrlenChecker;
+import org.fathom.dfa.checkers.memory.BufferBoundsNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker;
+import org.fathom.dfa.checkers.integer.IntegerUnderflowNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker;
+import org.fathom.dfa.checkers.memory.LoopBoundArrayAccessChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 /**
  * The memory-safety cases: the buffer shapes and the arithmetic shapes

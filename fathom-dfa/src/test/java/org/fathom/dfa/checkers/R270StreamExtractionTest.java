@@ -38,6 +38,7 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.platform.DangerousFunctionChecker;
 
 /**
  * R270: a C++ stream extraction into a buffer has to be recognised as

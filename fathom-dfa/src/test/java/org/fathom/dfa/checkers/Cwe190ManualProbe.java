@@ -30,6 +30,7 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
+import org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker;
 
 public class Cwe190ManualProbe {
     public static void main(String[] args) throws Exception {

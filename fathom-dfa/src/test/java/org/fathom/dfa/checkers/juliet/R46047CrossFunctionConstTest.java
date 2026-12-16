@@ -180,7 +180,7 @@ public class R46047CrossFunctionConstTest {
         // goodG2BSource, goodB2GSource, plus the
         // 01 wrapper).
         Class<?> oobClass = Class.forName(
-                "org.fathom.dfa.checkers.OutOfBoundsChecker");
+                "org.fathom.dfa.checkers.memory.OutOfBoundsChecker");
         java.lang.reflect.Field mapField = oobClass
                 .getDeclaredField("calleeByName");
         mapField.setAccessible(true);

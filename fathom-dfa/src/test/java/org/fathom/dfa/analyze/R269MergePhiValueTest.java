@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.dfa.checkers.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
@@ -43,6 +43,8 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R269: the merge Phi the TAC now emits at every join has to be

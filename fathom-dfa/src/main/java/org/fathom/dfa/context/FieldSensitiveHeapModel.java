@@ -26,8 +26,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.AbstractLoc;
-import org.fathom.dfa.analyze.HeapModel;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.HeapModel;
 import org.fathom.dfa.store.GlobalTACStore;
 
 /**

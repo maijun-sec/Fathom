@@ -26,6 +26,7 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.translate.TacBuilder;
+import org.fathom.dfa.analyze.constant.ConstantFacts;
 
 class Cwe134R37LeakDebugTest {
     @Test

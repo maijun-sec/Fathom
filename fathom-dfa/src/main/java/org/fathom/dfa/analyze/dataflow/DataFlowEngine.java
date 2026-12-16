@@ -29,9 +29,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
 
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 import org.fathom.dfa.analyze.CfgLiveness;
-import org.fathom.dfa.analyze.ConstantFacts;
+import org.fathom.dfa.analyze.constant.ConstantFacts;
 import org.fathom.dfa.analyze.SparseDataFlowAnalysis;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.tac.ir.TacBasicBlock;

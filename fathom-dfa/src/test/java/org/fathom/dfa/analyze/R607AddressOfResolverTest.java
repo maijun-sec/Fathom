@@ -45,6 +45,9 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.pointer.AddressOfResolver;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintedScalarChecker;
 
 /**
  * R607 — downstream consumption of the structured address-of.
@@ -70,7 +73,7 @@ import org.junit.jupiter.api.Test;
 class R607AddressOfResolverTest {
 
     private static final String TAINTED_SCALAR_RULE_ID =
-            org.fathom.dfa.analyze.TaintedScalarChecker.RULE_ID;
+            org.fathom.dfa.checkers.taint.TaintedScalarChecker.RULE_ID;
 
     private static TacProgram build(String src) {
         return new TacBuilder().build(TacDemo.parse(src));

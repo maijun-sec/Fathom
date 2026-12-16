@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * R460-13d (2026-08-12): real-Juliet CWE-190/191
  * baseline. Runs the R460 framework's
- * {@link R460ConstOverflowTransfer} (with the
+ * {@link ConstOverflowTransfer} (with the
  * new BV-aware mkBVAddNoOverflow / mkBVMulNoOverflow
  * / mkBVSubNoUnderflow predicates) on a few
  * representative Juliet CWE-190/191 files and
@@ -118,7 +118,7 @@ public class R460Cwe190BaselineTest {
         Assumptions.assumeTrue(bad != null,
                 "no bad() function in " + file);
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(bad);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);

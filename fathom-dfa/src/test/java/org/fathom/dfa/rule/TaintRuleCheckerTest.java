@@ -31,7 +31,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import org.fathom.dfa.checkers.SinkFamilyRegistry;
+import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.reporter.Finding;
 import org.fathom.rules.RuleType;
 

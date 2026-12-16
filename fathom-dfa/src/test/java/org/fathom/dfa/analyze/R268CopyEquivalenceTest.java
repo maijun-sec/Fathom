@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
-import org.fathom.dfa.checkers.NullPtrDereferenceChecker;
+import org.fathom.dfa.checkers.memory.NullPtrDereferenceChecker;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.reporter.Finding;

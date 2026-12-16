@@ -24,7 +24,7 @@ package org.fathom.dfa.context;
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.tac.TacDemo;

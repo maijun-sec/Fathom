@@ -24,7 +24,7 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R300: the sink reads an element of an array the callee filled, and the

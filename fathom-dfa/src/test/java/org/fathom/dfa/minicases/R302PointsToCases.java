@@ -25,11 +25,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.fathom.dfa.analyze.Checker;
-import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.DoubleFreeChecker;
-import org.fathom.dfa.checkers.IntegerOverflowChecker;
-import org.fathom.dfa.checkers.NullPtrDereferenceChecker;
-import org.fathom.dfa.checkers.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.memory.NullPtrDereferenceChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 /**
  * R302: the points-to column of the capability matrix.

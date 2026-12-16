@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.checkers.memory.LoopBoundArrayAccessChecker;
 
 /**
  * R460-15 (2026-08-12): CWE-606 LOOP_BOUND finding

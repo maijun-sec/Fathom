@@ -161,7 +161,7 @@ public class R46046ZeroLengthArrayTest {
         // via reflection (BufferSizeSummary is
         // package-private).
         Class<?> bssClass = Class.forName(
-                "org.fathom.dfa.checkers.BufferSizeSummary");
+                "org.fathom.dfa.checkers.memory.BufferSizeResolver");
         Method forFunction = bssClass.getDeclaredMethod(
                 "forFunction", TacFunction.class);
         forFunction.setAccessible(true);
@@ -236,7 +236,7 @@ public class R46046ZeroLengthArrayTest {
         // Use reflection to access the
         // package-private BufferSizeSummary.
         Class<?> bssClass = Class.forName(
-                "org.fathom.dfa.checkers.BufferSizeSummary");
+                "org.fathom.dfa.checkers.memory.BufferSizeResolver");
         Method forFunction = bssClass.getDeclaredMethod(
                 "forFunction", TacFunction.class);
         forFunction.setAccessible(true);

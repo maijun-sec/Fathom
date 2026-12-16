@@ -25,7 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.tac.TacDemo;
@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * R460-21 (2026-08-12): 8 unit tests for cross-function
  * points-to propagation via
- * {@link R460PointsToCrossFunctionAnalyzer}.
+ * {@link PointsToCrossFunctionAnalyzer}.
  *
  * <p>The analyzer runs two-phase bottom-up + top-down
  * analysis: first compute a per-function points-to
@@ -103,7 +103,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction bad = findFn(prog, "bad");
         assertNotNull(bad);
         Map<TacOperand.TacVar, PointsToSet> badFacts = all.get(bad);
@@ -135,7 +135,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction callerFn = findFn(prog, "caller");
         assertNotNull(callerFn);
         Map<TacOperand.TacVar, PointsToSet> facts = all.get(callerFn);
@@ -182,7 +182,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction aFn = findFn(prog, "a");
         assertNotNull(aFn);
         Map<TacOperand.TacVar, PointsToSet> aFacts = all.get(aFn);
@@ -220,7 +220,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction use = findFn(prog, "use");
         assertNotNull(use);
         Map<TacOperand.TacVar, PointsToSet> facts = all.get(use);
@@ -259,7 +259,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction use = findFn(prog, "use");
         assertNotNull(use);
         Map<TacOperand.TacVar, PointsToSet> facts = all.get(use);
@@ -291,7 +291,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction caller = findFn(prog, "caller");
         assertNotNull(caller);
         Map<TacOperand.TacVar, PointsToSet> facts = all.get(caller);
@@ -319,7 +319,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         TacFunction caller = findFn(prog, "caller");
         assertNotNull(caller);
         Map<TacOperand.TacVar, PointsToSet> facts = all.get(caller);
@@ -355,7 +355,7 @@ public class R46021CrossFnPointsToTest {
                 + "}\n";
         TacProgram prog = build(src);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         // Both functions should be in the result.
         assertEquals(2, all.size(),
                 "analyzer should produce facts for both functions");

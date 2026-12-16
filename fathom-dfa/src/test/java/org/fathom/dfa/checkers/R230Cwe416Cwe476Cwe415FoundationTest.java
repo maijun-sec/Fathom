@@ -40,6 +40,9 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.memory.DoubleFreeNarrowChecker;
+import org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeNarrowChecker;
 
 /**
  * R230: Cwe416 (use-after-free) / Cwe476 (null-deref) /

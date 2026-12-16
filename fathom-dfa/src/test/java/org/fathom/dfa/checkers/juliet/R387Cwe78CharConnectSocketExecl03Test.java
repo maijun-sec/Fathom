@@ -40,6 +40,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import org.fathom.dfa.analyze.SinkFamilyRegistry;
 
 /**
  * R387 v2: CWE-78 char_connect_socket_execl_03 case is FN.
@@ -54,9 +55,9 @@ class R387Cwe78CharConnectSocketExecl03Test {
 
     @Test
     void checkSourcesAndSinks() {
-        var sources = org.fathom.dfa.checkers.SinkFamilyRegistry.defaults()
+        var sources = org.fathom.dfa.analyze.SinkFamilyRegistry.defaults()
                 .family("taint.sources");
-        var sinks = org.fathom.dfa.checkers.SinkFamilyRegistry.defaults()
+        var sinks = org.fathom.dfa.analyze.SinkFamilyRegistry.defaults()
                 .family("taint.sinks");
         System.out.println("==== taint sources / sinks ====");
         System.out.println("recv in taint.sources: " + sources.contains("recv"));

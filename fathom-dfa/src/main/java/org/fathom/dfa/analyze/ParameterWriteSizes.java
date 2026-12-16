@@ -30,6 +30,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.dfa.analyze.constant.ConstantFacts;
 
 /**
  * R301: how many bytes a function writes into each of its formal
@@ -88,7 +89,7 @@ public final class ParameterWriteSizes {
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (!(ins instanceof TacInstruction.Call c)) continue;
-                String name = TaintChecker.calleeOperandName(c.function());
+                String name = CalleeTargets.sinkOperandName(c.function());
                 if (name == null) continue;
                 int sizeArg = sizeArgumentOf(name);
                 if (sizeArg < 0) continue;

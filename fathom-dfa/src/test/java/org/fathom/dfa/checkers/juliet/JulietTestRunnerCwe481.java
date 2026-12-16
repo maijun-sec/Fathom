@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
-import org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker;
+import org.fathom.dfa.checkers.quality.AssigningInsteadOfComparingChecker;
 
 /**
  * Juliet CWE-481 (Assigning Instead of Comparing) regression driver.

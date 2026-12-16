@@ -48,7 +48,7 @@ public class IntMaxVerify4Test {
         String src = Files.readString(Path.of(dir + "\\" + filename));
         String withHeader = JulietSupport.withHeader(src, filename);
         TacProgram prog = new TacBuilder().build(TacDemo.parse(withHeader));
-        Class<?> checkerClass = Class.forName("org.fathom.dfa.checkers.IntegerOverflowChecker");
+        Class<?> checkerClass = Class.forName("org.fathom.dfa.checkers.integer.IntegerOverflowChecker");
         Method asConstValue = null;
         for (Method m : checkerClass.getDeclaredMethods()) {
             if (m.getName().equals("asConstValue")) { asConstValue = m; break; }

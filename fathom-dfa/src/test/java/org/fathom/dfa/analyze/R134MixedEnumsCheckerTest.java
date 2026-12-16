@@ -45,6 +45,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.quality.MixedEnumsChecker;
 
 /**
  * R134: unit tests for the MIXED_ENUMS check capability

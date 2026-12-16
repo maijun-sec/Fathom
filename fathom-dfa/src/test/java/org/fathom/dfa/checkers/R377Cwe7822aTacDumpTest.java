@@ -34,7 +34,7 @@ import java.util.List;
 
 import org.fathom.dfa.analyze.AnalysisEngine;
 import org.fathom.dfa.analyze.CheckerRegistry;
-import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.reporter.FindingReporter;
@@ -63,7 +63,7 @@ class R377Cwe7822aTacDumpTest {
 
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(org.fathom.dfa.analyze.TaintChecker.class)
+                .addClass(org.fathom.dfa.checkers.taint.TaintChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
 

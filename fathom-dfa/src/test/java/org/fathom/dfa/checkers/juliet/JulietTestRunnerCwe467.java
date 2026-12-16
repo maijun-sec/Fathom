@@ -28,8 +28,8 @@ import java.util.regex.Pattern;
 
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
-import org.fathom.dfa.checkers.BadAllocStrlenChecker;
-import org.fathom.dfa.checkers.SizeofMismatchChecker;
+import org.fathom.dfa.checkers.memory.BadAllocStrlenChecker;
+import org.fathom.dfa.checkers.memory.SizeofMismatchChecker;
 
 /**
  * Juliet CWE-467 (Use of sizeof on Pointer Type) regression driver.

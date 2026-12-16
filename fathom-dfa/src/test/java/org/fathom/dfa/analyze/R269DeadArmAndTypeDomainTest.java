@@ -30,7 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;
-import org.fathom.dfa.checkers.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
@@ -42,6 +42,7 @@ import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R269: one answer for "is this arm dead", and the arithmetic domain of a

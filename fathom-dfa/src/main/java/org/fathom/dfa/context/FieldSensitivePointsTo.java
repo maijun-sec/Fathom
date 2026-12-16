@@ -27,15 +27,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.PointsToEngine;
-import org.fathom.dfa.analyze.StorageScopes;
+import org.fathom.dfa.analyze.pointer.PointsToEngine;
+import org.fathom.dfa.analyze.pointer.StorageScopes;
 import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
 

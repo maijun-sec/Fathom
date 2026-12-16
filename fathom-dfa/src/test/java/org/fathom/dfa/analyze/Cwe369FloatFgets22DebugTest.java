@@ -39,6 +39,8 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
+import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;
 
 /**
  * R102: debug the CWE-369 float_fgets_22a goodG2B case.

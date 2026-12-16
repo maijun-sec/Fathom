@@ -24,7 +24,7 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.checkers.FreeNonHeapChecker;
+import org.fathom.dfa.checkers.memory.FreeNonHeapChecker;
 
 /**
  * R296: a file-scope variable (CWE-762 / CWE-590).

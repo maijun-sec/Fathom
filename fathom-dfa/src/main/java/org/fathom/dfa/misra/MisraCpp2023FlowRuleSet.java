@@ -25,15 +25,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
-import org.fathom.dfa.checkers.UninitializedReadChecker;
-import org.fathom.dfa.checkers.UseAfterFreeChecker;
+import org.fathom.dfa.checkers.quality.UninitializedReadChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeChecker;
 import org.fathom.dfa.rule.TaintRuleChecker;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;

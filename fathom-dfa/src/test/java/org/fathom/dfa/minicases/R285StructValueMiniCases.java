@@ -24,7 +24,7 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R285: the taint that travels through a struct passed by value.

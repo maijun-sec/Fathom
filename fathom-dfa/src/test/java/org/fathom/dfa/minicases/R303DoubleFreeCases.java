@@ -25,7 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.fathom.dfa.analyze.Checker;
-import org.fathom.dfa.checkers.DoubleFreeChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeChecker;
 
 /**
  * R303: the double free cell of the points-to column.

@@ -38,6 +38,9 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
+import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R92-1 debug: confirm that the cross-TU R91-2
@@ -52,7 +55,7 @@ class R92CrossTuDebugTest {
     @AfterEach
     void clear() {
         TaintChecker.resetStaticSummaries();
-        org.fathom.dfa.analyze.CrossFunctionConstantPropagation.resetForTest();
+        org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation.resetForTest();
     }
 
     @Test

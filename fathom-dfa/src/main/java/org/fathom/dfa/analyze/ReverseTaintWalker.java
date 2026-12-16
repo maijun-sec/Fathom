@@ -318,7 +318,7 @@ public final class ReverseTaintWalker {
      * ({@code cast_N} over {@code binop_N}) down to the variable it
      * names.</p>
      */
-    static boolean calleeWritesTaintedThrough(TacFunction calleeFn,
+    public static boolean calleeWritesTaintedThrough(TacFunction calleeFn,
                                               int paramIdx,
                                               Set<String> sourcePatterns) {
         if (calleeFn == null || paramIdx < 0) return false;
@@ -524,7 +524,7 @@ public final class ReverseTaintWalker {
     /** Find the source of an {@code Assign x = y} in {@code fn}
      * where {@code y} is the only operand and the target is
      * {@code tv}. Returns null if no such Assign exists. */
-    static TacOperand.TacVar findAssignSource(TacFunction fn,
+    public static TacOperand.TacVar findAssignSource(TacFunction fn,
                                                       TacOperand.TacVar tv) {
         for (TacCfg.CfgBlock b : TacCfgBuilder.build(fn).blocks()) {
             for (TacInstruction ins : b.instructions()) {
@@ -1088,7 +1088,7 @@ public final class ReverseTaintWalker {
         return null;
     }
 
-    static String calleeName(TacFunction fn, TacInstruction.Call c) {
+    public static String calleeName(TacFunction fn, TacInstruction.Call c) {
         TacOperand calleeOp = c.function();
         if (calleeOp instanceof TacOperand.TacConst cn
                 && cn.value() instanceof String s) {
@@ -1115,7 +1115,7 @@ public final class ReverseTaintWalker {
     }
 
     /** Backward-compat overload when caller has no fn. */
-    static String calleeName(TacInstruction.Call c) {
+    public static String calleeName(TacInstruction.Call c) {
         return calleeName(null, c);
     }
 

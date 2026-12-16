@@ -28,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.SafeVarAnalysis;
+import org.fathom.dfa.analyze.SinkFamilyRegistry;
 
 /**
  * Unit tests for the R0 shared tools. Verifies that

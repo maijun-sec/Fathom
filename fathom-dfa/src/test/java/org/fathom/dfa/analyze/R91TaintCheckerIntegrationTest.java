@@ -40,6 +40,9 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
+import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R91-3: pin the TaintChecker integration with cross-function constant

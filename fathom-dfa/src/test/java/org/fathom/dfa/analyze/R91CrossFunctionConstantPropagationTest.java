@@ -34,6 +34,8 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
+import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;
 
 /**
  * R91-2: pin the cross-function constant propagation

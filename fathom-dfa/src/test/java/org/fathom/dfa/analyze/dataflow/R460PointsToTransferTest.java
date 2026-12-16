@@ -41,10 +41,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 
 /**
  * R460-7 (2026-08-12): tests for
- * {@link R460PointsToTransfer} — the basic
+ * {@link PointsToTransfer} — the basic
  * allocation-tracking transfer function.
  *
  * <p>These tests verify the points-to domain
@@ -75,7 +76,7 @@ public class R460PointsToTransferTest {
 
     @Test
     void allocaAssignsSingleton() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         TacInstruction.Alloca a = new TacInstruction.Alloca(
                 var("p"), intType(), null, 0, false);
         PointsToSet v = t.transferWithFacts(a, PointsToSet.UNKNOWN,
@@ -89,7 +90,7 @@ public class R460PointsToTransferTest {
 
     @Test
     void assignVarInheritsPointsTo() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         // q = p
         TacInstruction.Assign as = new TacInstruction.Assign(
                 var("q"), var("p"));
@@ -108,7 +109,7 @@ public class R460PointsToTransferTest {
 
     @Test
     void assignLiteralIsBottom() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         // q = 5
         TacInstruction.Assign as = new TacInstruction.Assign(
                 var("q"), lit(5));
@@ -120,7 +121,7 @@ public class R460PointsToTransferTest {
 
     @Test
     void loadInheritsAddressPointsTo() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         // *p (Load)
         TacInstruction.Load ld = new TacInstruction.Load(
                 var("v"), var("p"));
@@ -139,7 +140,7 @@ public class R460PointsToTransferTest {
 
     @Test
     void gepInheritsBasePointsTo() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         // p = &arr + idx  (GEP)
         TacInstruction.GetElementPtr gep = new TacInstruction.GetElementPtr(
                 var("p"), var("arr"), List.<TacOperand>of(lit(0)),
@@ -165,10 +166,10 @@ public class R460PointsToTransferTest {
         // returns UNKNOWN) was unsound for
         // dataflow because it discarded useful
         // information.
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         PointsToSet u = PointsToSet.UNKNOWN;
         PointsToSet s = PointsToSet.of(java.util.Set.of(
-                org.fathom.dfa.analyze.AbstractLoc.unknown()));
+                org.fathom.dfa.analyze.pointer.AbstractLoc.unknown()));
         PointsToSet result = t.join(u, s);
         assertEquals(s, result,
                 "join with UNKNOWN yields the more specific value");
@@ -176,14 +177,14 @@ public class R460PointsToTransferTest {
 
     @Test
     void literalToValueIsBottom() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         assertEquals(PointsToSet.BOTTOM,
                 t.literalToValue(lit(42)));
     }
 
     @Test
     void resetStateClearsAllocMap() {
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         TacInstruction.Alloca a1 = new TacInstruction.Alloca(
                 var("p1"), intType(), null, 0, false);
         PointsToSet v1 = t.transferWithFacts(a1,
@@ -230,7 +231,7 @@ public class R460PointsToTransferTest {
         }
         assertNotNull(fn);
 
-        R460PointsToTransfer t = new R460PointsToTransfer();
+        PointsToTransfer t = new PointsToTransfer();
         DataFlowEngine<PointsToSet> engine = new DataFlowEngine<>(
                 t, PointsToSet.UNKNOWN, PointsToSet.BOTTOM);
         Map<TacOperand.TacVar, PointsToSet> facts =

@@ -31,6 +31,8 @@ import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.tac.TacDemo;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker;
 
 /**
  * R228: Cwe125 / Cwe787 actually emit {@link org.fathom.dfa.analyze.SuspiciousPath}

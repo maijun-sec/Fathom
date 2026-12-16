@@ -27,8 +27,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.fathom.dfa.analyze.AnalysisEngine;
-import org.fathom.dfa.analyze.ConstantPropagation;
-import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.checkers.juliet.JulietSupport;
 import org.fathom.dfa.solver.SymbolicInterpreter;

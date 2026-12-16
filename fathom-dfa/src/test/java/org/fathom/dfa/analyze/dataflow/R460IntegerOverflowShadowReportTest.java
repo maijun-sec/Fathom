@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * variants (stripped of platform-specific includes
  * so the TacDemo parser can handle them). The
  * framework runs L1 with
- * {@link R460ConstOverflowTransfer} and reports
+ * {@link ConstOverflowTransfer} and reports
  * detected overflow/underflow facts. The shadow
  * report prints the framework's verdict for each
  * pattern.</p>
@@ -110,7 +110,7 @@ public class R460IntegerOverflowShadowReportTest {
         TacProgram prog = parse(src);
         TacFunction fn = findFirstFn(prog);
         assertNotNull(fn, "function not found for " + pattern);
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         DataFlowEngine<ConstValue> engine = new DataFlowEngine<>(

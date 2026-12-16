@@ -29,7 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.tac.TacDemo;
@@ -146,7 +146,7 @@ public class R46021JulietPointsToTest {
                 "CWE122_Heap_Based_Buffer_Overflow__char_type_overrun_memcpy_01_bad");
         assertNotNull(bad);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         Map<TacOperand.TacVar, PointsToSet> badFacts = all.get(bad);
         assertNotNull(badFacts);
         // structCharVoid (or structCharVoid_0)
@@ -182,7 +182,7 @@ public class R46021JulietPointsToTest {
         }
         assertNotNull(bad, "BAD function not found in CWE131 test");
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         Map<TacOperand.TacVar, PointsToSet> badFacts = all.get(bad);
         assertNotNull(badFacts);
         // Find any var starting with "data" — it
@@ -234,7 +234,7 @@ public class R46021JulietPointsToTest {
         TacFunction bad = findFn(prog, "CWE122_cross_fn_01_bad");
         assertNotNull(bad);
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> all =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(prog));
         Map<TacOperand.TacVar, PointsToSet> badFacts = all.get(bad);
         assertNotNull(badFacts);
         TacOperand.TacVar bufVar = findVar(badFacts, "buf");

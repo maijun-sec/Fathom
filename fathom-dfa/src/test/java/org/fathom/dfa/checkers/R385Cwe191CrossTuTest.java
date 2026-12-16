@@ -38,6 +38,7 @@ import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.checkers.integer.IntegerUnderflowNarrowChecker;
 
 class R385Cwe191CrossTuTest {
 

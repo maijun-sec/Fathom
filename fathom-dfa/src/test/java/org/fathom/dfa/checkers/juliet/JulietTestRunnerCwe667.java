@@ -30,7 +30,7 @@ import org.fathom.dfa.checkers.DefaultCheckerRegistry;
 /**
  * Juliet CWE-667 (Improper Locking) regression driver.
  *
- * <p>For R136 we run the {@link org.fathom.dfa.checkers.LockLeakChecker}
+ * <p>For R136 we run the {@link org.fathom.dfa.checkers.resource.LockLeakChecker}
  * alone (so the only findings are lock-leak findings). The
  * Juliet Cwe667 family is straightforward: bad() acquires a
  * lock and never releases it; good() acquires + releases.

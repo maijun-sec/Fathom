@@ -37,6 +37,7 @@ import org.fathom.tac.ir.TacInstruction;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.analyze.constant.ConstantFacts;
 
 /**
  * Per-function state. Holds the function body, back-pointers to the global

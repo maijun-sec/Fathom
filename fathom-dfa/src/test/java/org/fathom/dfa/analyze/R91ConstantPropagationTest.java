@@ -33,6 +33,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.analyze.constant.ConstantPropagation;
 
 /**
  * R91-1: pin the intra-procedural constant propagation

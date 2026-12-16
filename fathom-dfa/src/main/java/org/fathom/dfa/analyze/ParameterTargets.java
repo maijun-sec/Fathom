@@ -56,7 +56,7 @@ import org.fathom.tac.ir.TacOperand;
  * index, so that the call site can substitute the value the caller
  * passed.</p>
  */
-final class ParameterTargets {
+public final class ParameterTargets {
 
     private ParameterTargets() { }
 
@@ -67,7 +67,7 @@ final class ParameterTargets {
      * @param path      the path inside the pointee, empty when the whole
      *                  pointee is meant
      */
-    record Target(int parameter, List<String> path) { }
+    public record Target(int parameter, List<String> path) { }
 
     /**
      * The index of the formal parameter the operand is, or -1.
@@ -76,7 +76,7 @@ final class ParameterTargets {
      * apart, but a formal parameter has exactly one version, so the
      * name is the whole identity.</p>
      */
-    static int parameterIndex(TacOperand op, List<TacOperand.TacVar> params) {
+    public static int parameterIndex(TacOperand op, List<TacOperand.TacVar> params) {
         if (!(op instanceof TacOperand.TacVar v)) return -1;
         for (int i = 0; i < params.size(); i++) {
             if (params.get(i).name().equals(v.name())) return i;
@@ -111,7 +111,7 @@ final class ParameterTargets {
      *
      * @return the target, or null when the address designates no formal
      */
-    static Target of(TacFunction fn, TacOperand addr,
+    public static Target of(TacFunction fn, TacOperand addr,
                      List<TacOperand.TacVar> params) {
         return of(fn, addr, params, 0);
     }
@@ -146,7 +146,7 @@ final class ParameterTargets {
     /**
      * The index of the formal parameter the operand is, following a cast.
      */
-    static int parameterIndexOf(TacFunction fn, TacOperand op,
+    public static int parameterIndexOf(TacFunction fn, TacOperand op,
                                 List<TacOperand.TacVar> params, int depth) {
         if (op == null || depth > 4) return -1;
         if (!(op instanceof TacOperand.TacVar v)) return -1;
@@ -166,7 +166,7 @@ final class ParameterTargets {
      * formal parameter is written as {@code "$"} and the parameter index,
      * so the call site can substitute the value the caller passed.</p>
      */
-    static String indexText(TacFunction fn, TacOperand idx,
+    public static String indexText(TacFunction fn, TacOperand idx,
                             List<TacOperand.TacVar> params) {
         if (idx instanceof TacOperand.TacConst c) {
             Object v = c.value();
@@ -189,7 +189,7 @@ final class ParameterTargets {
      * of a name apart; a name without a version match falls back to the
      * first definition of the name, which is the conservative direction.</p>
      */
-    static TacInstruction definitionOf(TacFunction fn, TacOperand.TacVar v) {
+    public static TacInstruction definitionOf(TacFunction fn, TacOperand.TacVar v) {
         TacInstruction byName = null;
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
@@ -203,7 +203,7 @@ final class ParameterTargets {
     }
 
     /** The variable an instruction defines, or null. */
-    static TacOperand.TacVar targetOf(TacInstruction ins) {
+    public static TacOperand.TacVar targetOf(TacInstruction ins) {
         if (ins instanceof TacInstruction.Assign a) {
             return a.target() instanceof TacOperand.TacVar v ? v : null;
         }

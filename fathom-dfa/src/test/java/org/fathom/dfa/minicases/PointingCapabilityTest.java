@@ -29,8 +29,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.AbstractLoc;
-import org.fathom.dfa.analyze.PointsToEngine;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.PointsToEngine;
 import org.fathom.dfa.context.AccessPath;
 import org.fathom.dfa.context.FieldSensitivityConfig;
 import org.fathom.dfa.context.FieldSensitivePointsTo;

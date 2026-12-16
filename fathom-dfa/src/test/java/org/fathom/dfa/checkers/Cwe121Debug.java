@@ -179,7 +179,7 @@ public final class Cwe121Debug {
     }
 
     private static Object newBufferSizeSummary(TacFunction function) throws Exception {
-        Class<?> summaryClass = Class.forName("org.fathom.dfa.checkers.BufferSizeSummary");
+        Class<?> summaryClass = Class.forName("org.fathom.dfa.checkers.memory.BufferSizeResolver");
         Method forFunction = summaryClass.getDeclaredMethod("forFunction", TacFunction.class);
         forFunction.setAccessible(true);
         return forFunction.invoke(null, function);

@@ -44,6 +44,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 class R375Cwe126LoopBranchDumpTest {
 

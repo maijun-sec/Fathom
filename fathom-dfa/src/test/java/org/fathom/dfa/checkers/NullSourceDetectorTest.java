@@ -35,6 +35,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.ir.TacType;
 import org.fathom.tac.translate.TacBuilder;
+import org.fathom.dfa.analyze.NullSourceDetector;
 
 /**
  * R31 unit tests for the shared {@link NullSourceDetector} helper.

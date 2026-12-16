@@ -27,7 +27,7 @@ import java.util.Objects;
  * R460 (2026-08-11): constant-propagation lattice value.
  *
  * <p>Refactors the existing
- * {@code org.fathom.dfa.analyze.ConstantPropagation.ConstantValue}
+ * {@code org.fathom.dfa.analyze.constant.ConstantPropagation.ConstantValue}
  * into a proper {@link DataFlowLattice}. The old
  * implementation is preserved (used by R33 / R91-1) for
  * backward compatibility; new code should use this one.</p>

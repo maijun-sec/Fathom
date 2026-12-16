@@ -121,7 +121,7 @@ public class R259WiredRuleTest {
         RuleDef def = ruleNamed("INFINITE_LOOP").orElse(null);
         assertNotNull(def, "INFINITE_LOOP must be a registered rule: "
                 + "without it the default scan never runs InfiniteLoopChecker");
-        assertEquals("org.fathom.dfa.checkers.InfiniteLoopChecker",
+        assertEquals("org.fathom.dfa.checkers.quality.InfiniteLoopChecker",
                 def.javaClass());
         assertTrue(def.cwe().contains("cwe-835"),
                 "INFINITE_LOOP must be tagged cwe-835, got " + def.cwe());
@@ -132,7 +132,7 @@ public class R259WiredRuleTest {
     void assigningInsteadOfComparingRuleIsRegistered() {
         RuleDef def = ruleNamed("ASSIGNING_INSTEAD_OF_COMPARING").orElse(null);
         assertNotNull(def, "ASSIGNING_INSTEAD_OF_COMPARING must be a registered rule");
-        assertEquals("org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker",
+        assertEquals("org.fathom.dfa.checkers.quality.AssigningInsteadOfComparingChecker",
                 def.javaClass());
         assertTrue(def.cwe().contains("cwe-481"),
                 "must be tagged cwe-481, got " + def.cwe());
@@ -203,14 +203,14 @@ public class R259WiredRuleTest {
         // floods it with false positives, must not be part of the
         // default scan until its capability is fixed.
         List<String> mustStayUnwired = List.of(
-                "org.fathom.dfa.checkers.DeadCodeChecker",
-                "org.fathom.dfa.checkers.UnusedValueChecker",
-                "org.fathom.dfa.checkers.UnreachableChecker",
-                "org.fathom.dfa.checkers.UselessCallChecker",
-                "org.fathom.dfa.checkers.NoEffectChecker",
-                "org.fathom.dfa.checkers.SizeofMismatchChecker",
-                "org.fathom.dfa.checkers.UnboundedRecursionChecker",
-                "org.fathom.dfa.checkers.BadAllocStrlenChecker");
+                "org.fathom.dfa.checkers.quality.DeadCodeChecker",
+                "org.fathom.dfa.checkers.quality.UnusedValueChecker",
+                "org.fathom.dfa.checkers.quality.UnreachableChecker",
+                "org.fathom.dfa.checkers.quality.UselessCallChecker",
+                "org.fathom.dfa.checkers.quality.NoEffectChecker",
+                "org.fathom.dfa.checkers.memory.SizeofMismatchChecker",
+                "org.fathom.dfa.checkers.quality.UnboundedRecursionChecker",
+                "org.fathom.dfa.checkers.memory.BadAllocStrlenChecker");
 
         List<String> registered = registry().rules().stream()
                 .map(RuleDef::javaClass)

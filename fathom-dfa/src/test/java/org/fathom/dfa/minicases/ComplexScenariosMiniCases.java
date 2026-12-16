@@ -24,12 +24,12 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
-import org.fathom.dfa.checkers.IntegerOverflowNarrowChecker;
-import org.fathom.dfa.checkers.DoubleFreeChecker;
-import org.fathom.dfa.checkers.OutOfBoundsChecker;
-import org.fathom.dfa.checkers.UseAfterFreeChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeChecker;
 
 /**
  * R273: the complex shapes.

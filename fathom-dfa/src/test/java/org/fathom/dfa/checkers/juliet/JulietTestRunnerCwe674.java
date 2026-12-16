@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
-import org.fathom.dfa.checkers.UnboundedRecursionChecker;
+import org.fathom.dfa.checkers.quality.UnboundedRecursionChecker;
 
 /**
  * Juliet CWE-674 (Uncontrolled Recursion) regression driver.

@@ -25,7 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.fathom.dfa.analyze.AnalysisEngine;
-import org.fathom.dfa.analyze.ConstantFacts;
+import org.fathom.dfa.analyze.constant.ConstantFacts;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.checkers.juliet.JulietSupport;
 import org.fathom.dfa.solver.SymbolicInterpreter;

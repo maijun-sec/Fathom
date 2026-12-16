@@ -36,6 +36,7 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.quality.UnboundedRecursionChecker;
 
 /**
  * R270: a recursive function's base case has to be recognised when the

@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.checkers.taint.TaintShadowChecker;
 
 /**
  * R460-12 (2026-08-12): baseline measurement of the

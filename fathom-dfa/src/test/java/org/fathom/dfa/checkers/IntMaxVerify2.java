@@ -36,7 +36,7 @@ public class IntMaxVerify2 {
             "D:\\work\\tools\\testcase\\Juliet_Test_Suite_v1.3_for_C_Cpp-master\\C\\testcases\\CWE190_Integer_Overflow\\s03\\CWE190_Integer_Overflow__int_max_add_01.c"));
         String withHeader = JulietSupport.withHeader(src, "test.c");
         var prog = new TacBuilder().build(TacDemo.parse(withHeader));
-        Class<?> checkerClass = Class.forName("org.fathom.dfa.checkers.IntegerOverflowChecker");
+        Class<?> checkerClass = Class.forName("org.fathom.dfa.checkers.integer.IntegerOverflowChecker");
         Method asConstValue = null;
         for (Method m : checkerClass.getDeclaredMethods()) {
             if (m.getName().equals("asConstValue")) asConstValue = m;

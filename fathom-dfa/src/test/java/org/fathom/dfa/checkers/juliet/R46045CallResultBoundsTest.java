@@ -78,6 +78,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 public class R46045CallResultBoundsTest {
 
@@ -265,7 +266,7 @@ public class R46045CallResultBoundsTest {
             invokeExtract(TacFunction fn,
                           org.fathom.tac.ir.TacOperand.TacVar iv)
             throws Exception {
-        Object oob = new org.fathom.dfa.checkers.OutOfBoundsChecker();
+        Object oob = new org.fathom.dfa.checkers.memory.OutOfBoundsChecker();
         Method m = oob.getClass().getDeclaredMethod(
                 "extractCallResultBounds",
                 TacFunction.class,

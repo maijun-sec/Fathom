@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * R460-5 (2026-08-12): tests for
- * {@link R460ConstOverflowTransfer} — the
+ * {@link ConstOverflowTransfer} — the
  * const-propagation transfer function with Z3
  * overflow detection.
  *
@@ -74,7 +74,7 @@ public class R460ConstOverflowTransferTest {
     @Test
     void maxIntPlusOneOverflows() {
         // INT_MAX + 1 = overflow (signed)
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         TacInstruction.BinaryOp b = new TacInstruction.BinaryOp(
                 var("result"),
@@ -90,7 +90,7 @@ public class R460ConstOverflowTransferTest {
     @Test
     void minIntMinusOneUnderflows() {
         // INT_MIN - 1 = underflow
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         TacInstruction.BinaryOp b = new TacInstruction.BinaryOp(
                 var("result"),
@@ -104,7 +104,7 @@ public class R460ConstOverflowTransferTest {
 
     @Test
     void normalAddDoesNotOverflow() {
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         TacInstruction.BinaryOp b = new TacInstruction.BinaryOp(
                 var("result"),
@@ -119,7 +119,7 @@ public class R460ConstOverflowTransferTest {
     @Test
     void longOverflowUsesLongRange() {
         // LONG_MAX + 1 = overflow
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Long.MIN_VALUE, Long.MAX_VALUE, 8);
         TacInstruction.BinaryOp b = new TacInstruction.BinaryOp(
                 var("result"),
@@ -145,7 +145,7 @@ public class R460ConstOverflowTransferTest {
         // operand is a var), there's no concrete
         // value to check. The transfer returns
         // UNKNOWN; we don't flag.
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         TacInstruction.BinaryOp b = new TacInstruction.BinaryOp(
                 var("result"),
@@ -161,7 +161,7 @@ public class R460ConstOverflowTransferTest {
 
     @Test
     void resetClearsOverflowState() {
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         TacInstruction.BinaryOp b = new TacInstruction.BinaryOp(
                 var("result"),
@@ -199,7 +199,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn, "bad() not found");
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -230,7 +230,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn, "bad() not found");
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -271,7 +271,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn);
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -310,7 +310,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn);
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -345,7 +345,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn);
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -386,7 +386,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn);
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -429,7 +429,7 @@ public class R460ConstOverflowTransferTest {
         }
         assertNotNull(fn);
 
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setCurrentProgram(prog);
         t.setCurrentFunction(fn);
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
@@ -451,7 +451,7 @@ public class R460ConstOverflowTransferTest {
         // setPathCondition installs a usable
         // condition that affects the suppression
         // check.
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         // Default: empty path condition, no
         // suppression.
@@ -481,7 +481,7 @@ public class R460ConstOverflowTransferTest {
         // confirms the pathConditionToZ3
         // helper builds constraints for a
         // named var.
-        R460ConstOverflowTransfer t = new R460ConstOverflowTransfer();
+        ConstOverflowTransfer t = new ConstOverflowTransfer();
         t.setTypeRange(Integer.MIN_VALUE, Integer.MAX_VALUE, 4);
         PathCondition pc = new PathCondition();
         pc.update("x", new PathCondition.Range(0, 99));

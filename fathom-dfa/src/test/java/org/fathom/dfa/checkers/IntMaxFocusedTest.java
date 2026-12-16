@@ -37,7 +37,7 @@ public class IntMaxFocusedTest {
         String src = Files.readString(p);
         String withHeader = JulietSupport.withHeader(src, "test.c");
         TacProgram prog = new TacBuilder().build(TacDemo.parse(withHeader));
-        Class<?> checkerClass = Class.forName("org.fathom.dfa.checkers.IntegerOverflowChecker");
+        Class<?> checkerClass = Class.forName("org.fathom.dfa.checkers.integer.IntegerOverflowChecker");
         Method asConstValue = null;
         for (Method m : checkerClass.getDeclaredMethods()) {
             if (m.getName().equals("asConstValue")) { asConstValue = m; break; }

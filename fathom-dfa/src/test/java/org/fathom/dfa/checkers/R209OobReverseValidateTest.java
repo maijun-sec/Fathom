@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.memory.OobReverseValidate;
 
 /**
  * R209: shared {@link OobReverseValidate#isProvablyInBounds}

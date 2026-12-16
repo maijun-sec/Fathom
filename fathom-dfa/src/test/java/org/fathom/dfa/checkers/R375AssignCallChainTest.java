@@ -44,6 +44,7 @@ import org.fathom.reporter.FindingReporter;
 import org.fathom.tac.TacDemo;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 class R375AssignCallChainTest {
 

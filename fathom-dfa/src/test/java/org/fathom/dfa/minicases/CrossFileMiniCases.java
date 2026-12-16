@@ -24,14 +24,14 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.BufferBoundsNarrowChecker;
-import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
-import org.fathom.dfa.checkers.FormatStringNarrowChecker;
-import org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker;
-import org.fathom.dfa.checkers.DoubleFreeChecker;
-import org.fathom.dfa.checkers.MemoryLeakChecker;
-import org.fathom.dfa.checkers.UseAfterFreeChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
+import org.fathom.dfa.checkers.memory.BufferBoundsNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.taint.FormatStringNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeChecker;
+import org.fathom.dfa.checkers.memory.MemoryLeakChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeChecker;
 
 /**
  * The cross-file cases: the two halves of the program live in different

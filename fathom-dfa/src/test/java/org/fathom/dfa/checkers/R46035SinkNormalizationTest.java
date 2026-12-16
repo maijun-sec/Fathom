@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import org.fathom.dfa.analyze.SinkFamilyRegistry;
+import org.fathom.dfa.checkers.taint.TaintProductionChecker;
 
 /**
  * R460-35 (2026-08-13): tests for sink family

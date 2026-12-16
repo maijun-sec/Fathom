@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.fathom.dfa.checkers.memory.LoopBoundArrayAccessChecker;
 
 /**
  * R460-15 (2026-08-12): guard-walk suppression in

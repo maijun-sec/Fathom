@@ -24,7 +24,7 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.checkers.FreeNonHeapChecker;
+import org.fathom.dfa.checkers.memory.FreeNonHeapChecker;
 
 /**
  * R293: the allocator of a pointer that travels <em>back</em> through a

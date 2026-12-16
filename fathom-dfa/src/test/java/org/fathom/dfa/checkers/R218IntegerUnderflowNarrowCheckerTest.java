@@ -34,6 +34,8 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.integer.IntegerUnderflowNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
 
 /**
  * R218: CWE-191 (Integer Underflow) narrow-whitelist checker.

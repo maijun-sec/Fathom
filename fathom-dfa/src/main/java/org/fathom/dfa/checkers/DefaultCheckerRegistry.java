@@ -21,9 +21,56 @@
  */
 package org.fathom.dfa.checkers;
 
-import org.fathom.dfa.analyze.TaintChecker;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.CheckerRegistry;
+import org.fathom.dfa.checkers.crypto.HardcodedCredentialChecker;
+import org.fathom.dfa.checkers.crypto.WeakCryptoChecker;
+import org.fathom.dfa.checkers.integer.DivideByZeroChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker;
+import org.fathom.dfa.checkers.integer.IntegerOverflowProductionChecker;
+import org.fathom.dfa.checkers.integer.IntegerUnderflowNarrowChecker;
+import org.fathom.dfa.checkers.memory.BadAllocStrlenChecker;
+import org.fathom.dfa.checkers.memory.BufferBoundsNarrowChecker;
+import org.fathom.dfa.checkers.memory.BufferSizeCalculationNarrowChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeNarrowChecker;
+import org.fathom.dfa.checkers.memory.FreeNonHeapChecker;
+import org.fathom.dfa.checkers.memory.LoopBoundArrayAccessChecker;
+import org.fathom.dfa.checkers.memory.MemoryLeakChecker;
+import org.fathom.dfa.checkers.memory.MemoryLeakNarrowChecker;
+import org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker;
+import org.fathom.dfa.checkers.memory.NullPtrDereferenceChecker;
+import org.fathom.dfa.checkers.memory.OobProductionChecker;
+import org.fathom.dfa.checkers.memory.OobShadowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker;
+import org.fathom.dfa.checkers.memory.ReturnStackAddressChecker;
+import org.fathom.dfa.checkers.memory.SizeofMismatchChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeNarrowChecker;
+import org.fathom.dfa.checkers.platform.DangerousFunctionChecker;
+import org.fathom.dfa.checkers.platform.SignalHandlerErrnoChecker;
+import org.fathom.dfa.checkers.quality.AssigningInsteadOfComparingChecker;
+import org.fathom.dfa.checkers.quality.BadEqChecker;
+import org.fathom.dfa.checkers.quality.DeadCodeChecker;
+import org.fathom.dfa.checkers.quality.InfiniteLoopChecker;
+import org.fathom.dfa.checkers.quality.MixedEnumsChecker;
+import org.fathom.dfa.checkers.quality.NoEffectChecker;
+import org.fathom.dfa.checkers.quality.UnboundedRecursionChecker;
+import org.fathom.dfa.checkers.quality.UninitializedReadChecker;
+import org.fathom.dfa.checkers.quality.UnreachableChecker;
+import org.fathom.dfa.checkers.quality.UnusedValueChecker;
+import org.fathom.dfa.checkers.quality.UselessCallChecker;
+import org.fathom.dfa.checkers.resource.LockLeakChecker;
+import org.fathom.dfa.checkers.resource.UncheckedReturnChecker;
+import org.fathom.dfa.checkers.taint.FormatStringNarrowChecker;
+import org.fathom.dfa.checkers.taint.TaintPathSensitiveChecker;
+import org.fathom.dfa.checkers.taint.TaintProductionChecker;
+import org.fathom.dfa.checkers.taint.TaintShadowChecker;
+import org.fathom.dfa.checkers.taint.TaintedScalarChecker;
 
 /**
  * Factory for the v1 default registry. Holds the built-in
@@ -120,20 +167,20 @@ public final class DefaultCheckerRegistry {
                 // CWE-122 from the tainted-scalar root
                 // cause). Extends TaintChecker and shares
                 // the taint propagation.
-                .addClass(org.fathom.dfa.analyze.TaintedScalarChecker.class)
+                .addClass(org.fathom.dfa.checkers.taint.TaintedScalarChecker.class)
                 // R134: MIXED_ENUMS check (CWE-704). Consumer of
                 // the per-TacVar enum tags populated by
                 // DeclarationTranslator; fires when a var is
                 // tagged with two different enum names in the
                 // same function. Mirrors the TaintedScalar
                 // registration pattern.
-                .addClass(org.fathom.dfa.analyze.MixedEnumsChecker.class)
+                .addClass(org.fathom.dfa.checkers.quality.MixedEnumsChecker.class)
                 // R135: BAD_EQ check (CWE-697). Consumer of
                 // the per-TacVar enum tags populated by
                 // DeclarationTranslator (R134); fires when
                 // an enum-typed var is used in a bitwise
                 // AND expression. Companion to MIXED_ENUMS.
-                .addClass(org.fathom.dfa.analyze.BadEqChecker.class)
+                .addClass(org.fathom.dfa.checkers.quality.BadEqChecker.class)
                 // R136: LOCK check (CWE-667 / CWE-832). Pure
                 // callee-name count comparison against the
                 // lock.acquire / lock.release sink families.
@@ -298,7 +345,7 @@ public final class DefaultCheckerRegistry {
      *  TaintedScalarChecker. */
     public static CheckerRegistry taintedScalarOnly() {
         return CheckerRegistry.builder()
-                .addClass(org.fathom.dfa.analyze.TaintedScalarChecker.class)
+                .addClass(org.fathom.dfa.checkers.taint.TaintedScalarChecker.class)
                 .build();
     }
 
@@ -307,7 +354,7 @@ public final class DefaultCheckerRegistry {
      *  includes the MixedEnumsChecker. */
     public static CheckerRegistry mixedEnumsOnly() {
         return CheckerRegistry.builder()
-                .addClass(org.fathom.dfa.analyze.MixedEnumsChecker.class)
+                .addClass(org.fathom.dfa.checkers.quality.MixedEnumsChecker.class)
                 .build();
     }
 
@@ -316,7 +363,7 @@ public final class DefaultCheckerRegistry {
      *  already includes the BadEqChecker. */
     public static CheckerRegistry badEqOnly() {
         return CheckerRegistry.builder()
-                .addClass(org.fathom.dfa.analyze.BadEqChecker.class)
+                .addClass(org.fathom.dfa.checkers.quality.BadEqChecker.class)
                 .build();
     }
 

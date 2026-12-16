@@ -1,0 +1,2349 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers.memory;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.tac.ir.TacAddresses;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.ir.TacType;
+
+import org.fathom.dfa.analyze.pointer.AddressCells;
+import org.fathom.dfa.analyze.ContainerElements;
+import org.fathom.dfa.analyze.FactKind;
+import org.fathom.dfa.analyze.DfaChecker;
+import org.fathom.dfa.analyze.DfaFunctionState;
+import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
+import org.fathom.dfa.analyze.MemberCalls;
+import org.fathom.dfa.analyze.ParamPath;
+import org.fathom.dfa.analyze.pointer.StorageScopes;
+import org.fathom.dfa.cg.ReceiverAllocation;
+import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.TUCatalogEntry;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
+import org.fathom.dfa.analyze.CalleeTargets;
+import org.fathom.dfa.analyze.CommonKinds;
+import org.fathom.dfa.analyze.SinkFamilyRegistry;
+import org.fathom.reporter.format.Severity;
+import org.fathom.tac.ir.BinaryOperator;
+
+/**
+ * CWE-590 / CWE-761 / CWE-762: free of non-heap memory / wrong offset
+ * / allocator mismatch.
+ *
+ * <h3>Strategy (v1 + R84)</h3>
+ *
+ * <p>Track the "allocation kind" of each pointer:</p>
+ *
+ * <ul>
+ *   <li>{@code MALLOC}: a {@code Call} into the glibc allocator
+ *       (alloc family: {@code malloc, calloc, realloc, strdup, ...}) or
+ *       C++ {@code new/new[]}.</li>
+ *   <li>{@code STACK}: a {@code Call} into the stack family
+ *       ({@code alloca}) or a C-style {@code TacInstruction.Alloca}.</li>
+ *   <li>{@code STATIC}: everything else (globals / parameters).</li>
+ *   <li>{@code NEW}: C++ {@code new T} (scalar, non-array).</li>
+ *   <li>{@code NEW_ARRAY}: C++ {@code new T[]} (array form).</li>
+ * </ul>
+ *
+ * <h4>R84: C++ delete / delete[] ambiguity</h4>
+ *
+ * <p>The C++ TAC builder lowers both {@code delete} and {@code delete[]}
+ * to {@link TacInstruction.Free} without preserving the bracket suffix.
+ * This makes the form ambiguous at the IR level. R84 takes a
+ * conservative split:</p>
+ *
+ * <ul>
+ *   <li>{@code Free} on a {@code MALLOC}/{@code calloc}/{@code realloc}
+ *       pointer is <em>always</em> a mismatch: C/C++ require
+ *       {@code free()} for those, not {@code delete}/{@code delete[]}.</li>
+ *   <li>{@code Free} on a {@code NEW} / {@code NEW_ARRAY} pointer is
+ *       ambiguous (could be the correct {@code delete}/{@code delete[]},
+ *       or the wrong one). R84 does <em>not</em> flag this case — the
+ *       source-level distinction is lost at the IR boundary, and
+ *       flagging would create false positives on the G2B Juliet
+ *       variants ({@code new[]} + {@code delete[]}, which is correct).</li>
+ *   <li>{@code Call} to {@code free} on a {@code NEW}/{@code NEW_ARRAY}
+ *       pointer is a mismatch (C++ requires {@code delete}/{@code delete[]}).</li>
+ *   <li>{@code Call} to {@code operator delete[]} on a {@code MALLOC}/
+ *       {@code NEW} (non-array) pointer is a mismatch.</li>
+ *   <li>{@code Call} to {@code operator delete} (no {@code []}) on a
+ *       {@code NEW_ARRAY} pointer is a mismatch.</li>
+ *   <li>{@code Free}/{@code Call} on a {@code STACK} / {@code STATIC}
+ *       pointer is the CWE-590 case ("free of non-heap memory").</li>
+ * </ul>
+ *
+ * <h4>R291: the delete / delete[] form is no longer lost</h4>
+ *
+ * <p>R291 keeps the bracket on {@link TacInstruction.Free}
+ * ({@code arrayForm}) and marks an array allocation in the
+ * {@link TacInstruction.Alloc} type name, so the two allocation forms
+ * and the two release forms can be compared:</p>
+ *
+ * <ul>
+ *   <li>{@code delete[]} on a scalar {@code new T} is a mismatch.</li>
+ *   <li>{@code delete} on an array {@code new T[]} is a mismatch.</li>
+ *   <li>{@code delete} on a scalar {@code new T} and {@code delete[]}
+ *       on an array {@code new T[]} are the correct pairings and stay
+ *       silent.</li>
+ * </ul>
+ *
+ * <p>R291 also propagates the allocation kind across a call boundary:
+ * a caller that hands a heap pointer to a callee tells the callee which
+ * allocator owns it, so a {@code delete} of a {@code malloc} pointer
+ * (or a {@code free} of a {@code new} pointer) is visible even when
+ * the allocation and the release sit in different functions.</p>
+ *
+ * <h4>R294: a function pointer, and a C++ reference parameter</h4>
+ *
+ * <p>Two shapes of call were still invisible to the cross-function
+ * view:</p>
+ *
+ * <ul>
+ *   <li>a call through a <b>function pointer</b> names a variable, and
+ *       the IR carries the function it points at as a string constant
+ *       ({@code funcPtr = "badSink"}).  Resolving the pointer makes
+ *       the call site reach the function it really calls - the Juliet
+ *       CWE-762 flows 44 and 65 are that shape.</li>
+ *   <li>a C++ <b>reference parameter</b> is the caller's own variable,
+ *       so an assignment to it inside the callee changes what the
+ *       caller holds.  The front end keeps the reference in the
+ *       parameter's type ({@code char *&}), so the write is visible
+ *       and the caller can learn the new pointer from it - the Juliet
+ *       CWE-762 flows 43 and 62 are that shape.</li>
+ * </ul>
+ *
+ * <h4>R295: a pointer that travels inside a container</h4>
+ *
+ * <p>Three shapes of a call were still invisible to the cross-function
+ * view, and they have one root: the caller does not hand the pointer
+ * over, it hands over something that <em>holds</em> the pointer, and
+ * the callee reads the pointer out of it.</p>
+ *
+ * <ul>
+ *   <li>the caller passes the <b>address</b> of its pointer
+ *       ({@code badSink(&data)}), and the callee dereferences it - the
+ *       Juliet CWE-762 flow 63 is that shape, and flow 64 with a
+ *       {@code void *} in between;</li>
+ *   <li>the caller puts the pointer into an <b>array element</b>
+ *       ({@code dataArray[2] = data; badSink(dataArray);}), and the
+ *       callee reads the element - the flow 66 shape;</li>
+ *   <li>the caller puts the pointer into a <b>struct member</b>
+ *       ({@code myStruct.structFirst = data; badSink(myStruct);}), and
+ *       the callee reads the member - the flow 67 shape.</li>
+ * </ul>
+ *
+ * <p>All three are one mechanism: the callee reads a value out of its
+ * parameter at a <em>path</em>, and the caller filled that same path.
+ * The path is the one the taint side already keeps
+ * ({@link ParamPath}): a dereference, an array element and a struct
+ * member are three different places, and a value in one of them says
+ * nothing about the others.</p>
+ *
+ * <p>The kind is used only when every call site that fills the
+ * parameter says the same thing.  A parameter that two callers fill
+ * with different allocators has no single kind, and a release that
+ * contradicts one of them is not a finding - that is the
+ * domain-sensitive part, and it is what keeps a shared helper from
+ * reporting on the caller that was right.</p>
+ *
+ * <p>The v1 path also ignores the wrong-offset variant (CWE-761)
+ * because that requires tracking the freed pointer's offset relative
+ * to a base pointer. R84 adds a partial CWE-761 detection by
+ * recognising {@code free(data + N)} and {@code free(&data[N])} as
+ * the canonical "free of offset pointer" pattern; the {@code data++}
+ * in a loop case is not yet handled (loop induction tracking is
+ * out of scope).</p>
+ *
+ * <h4>R296: a file-scope variable</h4>
+ *
+ * <p>Every mechanism above hands a pointer over <em>through a
+ * call</em>.  A file-scope variable does it without one: the write and
+ * the release sit in two functions and the object between them is the
+ * variable itself, so there is no call site to look at.</p>
+ *
+ * <p>The IR had no way to say that a variable is file-scope: a use of
+ * a file-scope variable and a local of the same name were the same
+ * SSA name ({@code data_0}).  R296 adds the marker
+ * ({@link TacFunction#globalRefs()}), and this checker uses it for two
+ * things:</p>
+ *
+ * <ul>
+ *   <li>a <b>write</b> to a file-scope variable establishes the
+ *       allocation kind of that object for every function that reads
+ *       it - across functions and across translation units, because a
+ *       variable with external linkage is one object for the whole
+ *       program;</li>
+ *   <li>a file-scope variable that <em>is</em> an object in static
+ *       storage (an array, a struct) has the kind STATIC by
+ *       definition - that is where it lives.</li>
+ * </ul>
+ *
+ * <p>The kind of a global is a <em>set</em>, not a single value: two
+ * functions may write two different allocators into the same
+ * variable, and the release sees whichever ran last.  A release is
+ * therefore reported only when <em>every</em> kind the variable can
+ * hold contradicts the release - a release that one of the writers
+ * would make correct stays silent.  That is the domain-sensitive part
+ * of this round, and it is what keeps a shared helper from reporting
+ * on the caller that was right.</p>
+ */
+public final class FreeNonHeapChecker extends DfaChecker {
+
+    public enum AllocKind { MALLOC, STACK, STATIC, NEW, NEW_ARRAY, UNKNOWN }
+
+    /**
+     * R291: how the memory was released.  The form is what decides
+     * which allocation form the pointer may carry: {@code delete} and
+     * {@code delete[]} are not interchangeable, and neither is
+     * interchangeable with {@code free}.
+     */
+    private enum DeallocForm {
+        /** {@code delete p} */
+        DELETE,
+        /** {@code delete[] p} */
+        DELETE_ARRAY,
+        /** {@code free(p)} */
+        FREE,
+        /** {@code operator delete(p)} */
+        OPERATOR_DELETE,
+        /** {@code operator delete[](p)} */
+        OPERATOR_DELETE_ARRAY,
+        /**
+         * A C++ delete whose form could not be read.  The release is
+         * then compatible with every allocation form: a wrong guess
+         * would report a correct program.
+         */
+        UNKNOWN;
+
+        /** The release form of an instruction, or {@code null} when the
+         *  instruction does not release anything. */
+        static DeallocForm of(TacInstruction ins) {
+            if (ins instanceof TacInstruction.Free f) {
+                if (!f.isFormKnown()) return UNKNOWN;
+                return f.isArrayForm() ? DELETE_ARRAY : DELETE;
+            }
+            if (ins instanceof TacInstruction.Call c
+                    && !c.arguments().isEmpty()) {
+                String callee = calleeName(c.function());
+                if (matchesAny(Set.of("free", "free_0", "_free"), callee)) {
+                    return FREE;
+                }
+                if (matchesAny(Set.of("operator delete[]"), callee)) {
+                    return OPERATOR_DELETE_ARRAY;
+                }
+                if (matchesAny(Set.of("operator delete"), callee)) {
+                    return OPERATOR_DELETE;
+                }
+            }
+            return null;
+        }
+
+        /** The released operand of an instruction, or {@code null}. */
+        static TacOperand operandOf(TacInstruction ins) {
+            if (ins instanceof TacInstruction.Free f) return f.operand();
+            if (ins instanceof TacInstruction.Call c
+                    && !c.arguments().isEmpty()) return c.arguments().get(0);
+            return null;
+        }
+    }
+
+    private final FactKind freeSinkKind = CommonKinds.FREE_SINK;
+
+    /** R291: how many times the cross-function resolution may run
+     *  before it is considered stable.  A pointer travels through at
+     *  most a handful of functions, so a small bound is enough - and
+     *  it keeps a pathological call graph from spinning. */
+    private static final int MAX_RESOLUTION_ROUNDS = 16;
+
+    private final Map<TacFunction, Map<String, AllocKind>> allocKindByFunction = new LinkedHashMap<>();
+
+    /** R291: every call site of every analyzed function, with the
+     *  <em>name</em> of the variable each argument reads.  The
+     *  allocation kind of the argument is deliberately not resolved
+     *  here: the argument may be a parameter whose own kind is only
+     *  known once the call graph has been walked, so the resolution
+     *  happens in {@link #postPass}. */
+    private final Map<TacFunction, List<CallArgRef>> callArgsByFunction =
+            new LinkedHashMap<>();
+
+    /** R291/R295: one argument of one call site.
+     *
+     *  <p>R295 adds how the argument carries the caller's value: by
+     *  value, or by address ({@code &x}).  The two are different
+     *  things - the address of a pointer is not the pointer - and
+     *  mixing them would put the caller's allocation kind on the
+     *  callee's pointer-to-pointer.</p> */
+    private record CallArgRef(String calleeName, int argIndex, String argVarName,
+                              ArgForm form) {}
+
+    /** R295: how a call argument carries the caller's value. */
+    private enum ArgForm {
+        /** The argument is the variable itself. */
+        BY_VALUE,
+        /** The argument is the address of the variable. */
+        BY_ADDRESS
+    }
+
+    /** R295: a value a function read out of one of its parameters. */
+    private record ParamRead(int paramIndex, ParamPath path) {}
+
+    /**
+     * R295: the parameter path each variable of a function was read
+     * from.
+     *
+     * <p>A local that was read out of a parameter carries the path that
+     * says where inside the parameter it came from: the parameter's own
+     * value, the value one dereference below it, one element of it or
+     * one member of it.  The four are different places, and the release
+     * of the local has to be judged against the kind that sits at that
+     * place.</p>
+     *
+     * <p>Keyed by the versioned variable name: two versions of one
+     * variable are two different places.</p>
+     */
+    private final Map<TacFunction, Map<String, ParamRead>> paramReadsByFunction =
+            new LinkedHashMap<>();
+
+    /**
+     * R295: the allocation kinds stored at a path inside a variable.
+     *
+     * <p>A pointer that the caller puts into an array element or into a
+     * struct member is invisible to a view that only knows whole
+     * variables: the caller hands the container over, and the callee
+     * reads the pointer out of it.  This map says which kind sits at
+     * which path inside which variable.</p>
+     */
+    private final Map<TacFunction, Map<String, Map<ParamPath, AllocKind>>>
+            containerKindsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R295: the kinds the callers handed over inside a container, per
+     * callee, per parameter and per path.
+     *
+     * <p>The value is a set: a parameter that two call sites fill with
+     * different allocators has no single kind, and the release inside
+     * the callee cannot be judged against either of them.  Only a set
+     * of one is a kind.</p>
+     */
+    private final Map<TacFunction, Map<Integer, Map<ParamPath, Set<AllocKind>>>>
+            handedKindsByFunction = new LinkedHashMap<>();
+
+    /** R293: the variable whose pointer a function hands back.
+     *
+     *  <p>A function that allocates and then returns the pointer
+     *  ({@code char * f() { char * p = new char; return p; }}) tells
+     *  its caller what the pointer is - but the caller only learns it
+     *  across the call boundary, so the kind is resolved in
+     *  {@link #postPass}.</p> */
+    private final Map<TacFunction, String> returnSourceByFunction =
+            new LinkedHashMap<>();
+
+    /** R293: every call site whose result lands in a variable. */
+    private final Map<TacFunction, List<CallResultRef>> callResultsByFunction =
+            new LinkedHashMap<>();
+
+    /** R293: one call result: the callee and the variable it lands in. */
+    private record CallResultRef(String calleeName, String resultVarName) {}
+
+    /** R294: the reference parameters of every analyzed function. */
+    private final Map<TacFunction, ReferenceParams> referenceParamsByFunction =
+            new LinkedHashMap<>();
+
+    /**
+     * R294: the reference parameters of a function, and what it writes
+     * into them.
+     *
+     * <p>A C++ reference parameter <em>is</em> the caller's variable:
+     * when the callee assigns to it, the caller's variable changes
+     * too.  The front end keeps the reference in the parameter's type
+     * ({@code char *&}), so the reference is visible in the IR even
+     * though the assignment itself is lowered as an ordinary store.</p>
+     */
+    private static final class ReferenceParams {
+        /** The base name of each reference parameter, by parameter index. */
+        final Map<Integer, String> baseByIndex = new LinkedHashMap<>();
+        /** The variable whose value is assigned to the parameter, by
+         *  parameter index. */
+        final Map<Integer, String> reboundFrom = new LinkedHashMap<>();
+    }
+
+    /** R84: set of vars per function whose value has been modified
+     *  by pointer arithmetic since allocation (e.g. via
+     *  {@code data++} in a for-loop). Freeing such a var is the
+     *  CWE-761 pattern. The CWE-761 check is heuristic — true
+     *  offset tracking would also handle cases like
+     *  {@code free(data + 5)} where the arg is computed inline at
+     *  the free site (the CWE-761 arg-side check in
+     *  {@link #isPointerArithmeticArg} handles that). */
+    private final Map<TacFunction, Set<String>> advancedVarsByFunction = new LinkedHashMap<>();
+
+    /** R296: the store the analysed functions came from.  The scope
+     *  tables below are built from it, once per analysis. */
+    private volatile GlobalTACStore globalStore;
+
+    /** R296: the file each analysed function belongs to.  A
+     *  file-scope variable with internal linkage is one object per
+     *  translation unit, so the file is part of its identity. */
+    private final Map<TacFunction, String> fileByFunction =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** R296: the scope key of every file-scope variable of every
+     *  translation unit - the same keys the taint side uses, so the two
+     *  sides of an analysis name the same object the same way. */
+    private GlobalVarScopes globalVarScopes;
+
+    /** R296: the file-scope variables of every translation unit, by
+     *  file and by name.  The table says which of them are objects in
+     *  static storage (an array, a struct, a union) - those have the
+     *  kind STATIC by definition. */
+    private final Map<String, Map<String, TacProgram.GlobalVariable>>
+            globalsByFile = new LinkedHashMap<>();
+
+    /** R296: every write to a file-scope variable the analysis saw.
+     *
+     *  <p>A write says which object was written (its scope key) and
+     *  what was written into it: a kind the writing function knew, or
+     *  the scope key of another global the value was copied from.  The
+     *  second form is what makes a chain - a global that holds
+     *  another global's pointer - resolvable.</p>
+     */
+    private final List<GlobalWrite> globalWrites =
+            java.util.Collections.synchronizedList(new ArrayList<>());
+
+    /**
+     * R296: one write to a file-scope variable.
+     *
+     * @param targetKey the scope key of the written variable
+     * @param localKind the kind the writing function knew, or null
+     * @param sourceKey the scope key of the global the value was
+     *                  copied from, or null
+     */
+    private record GlobalWrite(String targetKey, AllocKind localKind,
+                                String sourceKey) {}
+
+    /** R296: the file-scope variable each variable of a function got
+     *  its value from, by scope key.
+     *
+     *  <p>The release of a file-scope variable usually happens on a
+     *  <em>copy</em> of it: {@code char *data = global; delete[] data;}
+     *  releases the copy, and the copy is a local - so the local is
+     *  the thing the release names, and the global is the thing whose
+     *  kind decides the verdict.  This table says which global each
+     *  local carries.</p>
+     */
+    private final Map<TacFunction, Map<String, String>> globalOriginByFunction =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** R299: the names that are classes in the analysed program.
+     *
+     *  <p>A member function carries the class it lives in at the front
+     *  of its qualified name, so the prefix of that name is a class -
+     *  and a class is what a <em>constructor</em> call names.  The
+     *  table is what tells the two apart: a call to a plain function
+     *  does not build an object, a call to a class does.</p>
+     */
+    private final Set<String> classNames =
+            java.util.Collections.synchronizedSet(new HashSet<>());
+
+    public FreeNonHeapChecker() {
+        declareKinds(freeSinkKind);
+    }
+
+    @Override public String id() { return "FreeNonHeap"; }
+    @Override public String description() {
+        return "CWE-590 / CWE-761 / CWE-762: free of non-heap / wrong offset / allocator mismatch";
+    }
+    @Override public Finding.Severity defaultSeverity() { return Finding.Severity.HIGH; }
+
+    @Override public Set<FactKind> readKinds() { return Set.of(freeSinkKind); }
+
+    @Override
+    public void initFunction(DfaFunctionState fs) {
+        TacFunction fn = fs.function();
+        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        Map<String, AllocKind> map = new LinkedHashMap<>();
+        // R296: the file-scope references of this function, and the
+        // scope tables they are keyed by.
+        ensureGlobalScopeTables(fs.store());
+        Map<String, String> globalRefs = fn.globalRefs();
+        String file = fileByFunction.get(fn);
+        // R296: a file-scope variable that IS an object in static
+        // storage (an array, a struct, a union) has the kind STATIC
+        // by definition - that is where it lives.
+        for (var e : globalRefs.entrySet()) {
+            if (!isStaticStorage(file, e.getValue())) continue;
+            map.putIfAbsent(baseNameOf(e.getKey()), AllocKind.STATIC);
+        }
+        // R84: track the set of vars that have been modified by
+        // pointer arithmetic (e.g. `data = data + 1` from
+        // `data++`, or `data = data + k` from `data += k`).
+        // Freeing such a var is the CWE-761 pattern (free of
+        // pointer not at start of buffer). The TAC builder
+        // lowers the increment to an Assign whose source is
+        // a BinaryOp (PLUS / MINUS) of the same var.
+        Set<String> advancedVars = new HashSet<>();
+
+        // R291: the call sites of this function, collected below and
+        // published for the cross-function resolution in postPass.
+        List<CallArgRef> callArgs = new ArrayList<>();
+        // R293: the call sites whose result lands in a variable, and the
+        // pointer this function hands back.
+        List<CallResultRef> callResults = new ArrayList<>();
+        String returnSource = null;
+        // First pass: build producerByName (R84 self-advance
+        // detection).
+        // R84: pre-pass to build a map from TacVar name (with SSA
+        // version) → producing instruction. We need this to detect
+        // the `p = p + k` pattern: the Assign's source is a
+        // TacVar (the result of the BinaryOp), and the BinaryOp
+        // is found by following the versioned name back to the
+        // instruction that produced it.
+        Map<String, TacInstruction> producerByName = new LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.BinaryOp) {
+                    TacInstruction.BinaryOp bo = (TacInstruction.BinaryOp) ins;
+                    if (bo.target() instanceof TacOperand.TacVar) {
+                        producerByName.put(((TacOperand.TacVar) bo.target()).name(), ins);
+                    }
+                } else if (ins instanceof TacInstruction.GetElementPtr) {
+                    TacInstruction.GetElementPtr gep = (TacInstruction.GetElementPtr) ins;
+                    if (gep.target() instanceof TacOperand.TacVar) {
+                        producerByName.put(((TacOperand.TacVar) gep.target()).name(), ins);
+                    }
+                }
+            }
+        }
+        // R295: the producer of every variable, so the shape of a read
+        // out of a container can be recovered from the IR.  The map is
+        // keyed by the versioned name: two versions of one variable are
+        // two different places.
+        Map<String, TacInstruction> producerOf = new LinkedHashMap<>();
+        // R295: the kinds stored at a path inside a variable.
+        Map<String, Map<ParamPath, AllocKind>> containers =
+                new LinkedHashMap<>();
+        // R295: the cell model, which knows which object an address
+        // designates.
+        AddressCells cells = AddressCells.of(fn);
+        // R299: the class each of this function's objects was built as,
+        // so that a member call can be resolved to the override it
+        // really runs.  The walk is done once for the function: a
+        // function with many member calls would otherwise pay for one
+        // walk per call.
+        Map<String, Set<String>> receiverClasses =
+                ReceiverAllocation.allocatedClassesByVariable(fn,
+                        this::isClassName);
+        // R297: how many elements each container of this function
+        // holds, so the element an append fills can be named.  The
+        // count is per container and per function: a container that
+        // arrived as a parameter already holds elements the function
+        // cannot see, and then the names are off - which costs a
+        // finding, not a false one, because the two sides of a call
+        // have to name the same element.
+        Map<String, Integer> containerLength = new LinkedHashMap<>();
+        // R297: the kind each container's final append put in, which is
+        // the element the container's last element holds.
+        Map<String, AllocKind> lastAppend = new LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                // R295: remember what produced this variable.
+                String defined = definedName(ins);
+                if (defined != null) {
+                    producerOf.put(defined, ins);
+                }
+                // R297: a container that takes a pointer in.  The
+                // container is what travels to the callee, so the kind
+                // of the pointer has to be remembered at the element
+                // the append fills.
+                if (ins instanceof TacInstruction.Call appendCall) {
+                    recordContainerAppend(appendCall, producerOf, map,
+                            containers, containerLength, lastAppend);
+                }
+                if (ins instanceof TacInstruction.Alloca a) {
+                    // R296: a block-scope `static` has STATIC storage
+                    // duration - it lives for the whole run of the
+                    // program, not for the life of the block.  The IR
+                    // says so ({@code Alloca.staticLocal}), and the
+                    // kind follows: a release of it is a release of
+                    // static memory.
+                    map.put(a.target().name(), a.staticLocal()
+                            ? AllocKind.STATIC : AllocKind.STACK);
+                } else if (ins instanceof TacInstruction.Alloc al
+                        && al.target() instanceof TacOperand.TacVar dst) {
+                    // R13: C++ `new T` lowers to TacInstruction.Alloc
+                    // (capital A). ctorArgs carry the initializers;
+                    // the type name distinguishes array vs scalar.
+                    // Scalars are tagged NEW, the "[]" array form is
+                    // tagged NEW_ARRAY so a later delete[] mismatch
+                    // can be flagged.
+                    //
+                    // R291: the array form is spelled `char[50]` (a
+                    // constant bound) or `char[]` (a bound the
+                    // translator could not fold), so the bracket -
+                    // not the literal "[]" suffix - is what marks an
+                    // array allocation.  The old `endsWith("[]")`
+                    // test never matched the `char[50]` spelling and
+                    // every `new T[N]` was tagged as a scalar.
+                    AllocKind kind = isArrayAllocType(al.typeName())
+                            ? AllocKind.NEW_ARRAY
+                            : AllocKind.NEW;
+                    map.put(dst.name(), kind);
+                } else if (ins instanceof TacInstruction.Call c
+                        && c.target() instanceof TacOperand.TacVar dst) {
+                    String name = calleeName(c.function());
+                    if (name == null) continue;
+                    // R293: the result of the call carries the callee's
+                    // return value into this function.  The kind is
+                    // resolved in postPass - the callee may only learn
+                    // it from its own caller.
+                    //
+                    // R294: the call may go through a function pointer,
+                    // and then the callee is the function the pointer
+                    // points at.
+                    for (String resolved
+                            : CalleeTargets.resolveCalleeNames(c, fn)) {
+                        callResults.add(
+                                new CallResultRef(resolved, dst.name()));
+                    }
+                    String lower = name.toLowerCase(java.util.Locale.ROOT);
+                    while (lower.startsWith("_")) lower = lower.substring(1);
+                    if (lower.startsWith("operator new[]")) {
+                        map.put(dst.name(), AllocKind.NEW_ARRAY);
+                    } else if (lower.startsWith("operator new")) {
+                        map.put(dst.name(), AllocKind.NEW);
+                    } else if (lower.equals("alloca") || lower.startsWith("alloca_")
+                            || lower.equals("__builtin_alloca") || lower.startsWith("__builtin_alloca_")) {
+                        // R8.B3 / R13: `alloca` belongs to the alloc
+                        // family but allocates on the stack rather
+                        // than the heap. Tagged STACK so a later
+                        // free() can be marked as free-of-stack.
+                        // The C/C++ IR builder may keep the macro's
+                        // original case (`ALLOCA` / `_alloca`), so
+                        // we lowercase before matching.
+                        map.put(dst.name(), AllocKind.STACK);
+                    } else if (matchesAny(alloc, name)) {
+                        map.put(dst.name(), AllocKind.MALLOC);
+                    }
+                } else if (ins instanceof TacInstruction.Assign a
+                        && a.target() instanceof TacOperand.TacVar dst) {
+                    // p = q -> inherit q's alloc kind (by base name)
+                    if (a.source() instanceof TacOperand.TacVar sv) {
+                        AllocKind k = map.get(sv.name());
+                        if (k != null) map.put(dst.name(), k);
+                    }
+                    // R295: `char **p = &data;` - the address of the
+                    // caller's variable is stored in p, so the value that
+                    // sits at p's location is the variable's own value.
+                    if (TacAddresses.addressOf(a.source()) != null) {
+                        String root = TacAddresses.rootVariable(a.source());
+                        AllocKind k = root == null ? null : map.get(root);
+                        if (k != null) {
+                            containers.computeIfAbsent(dst.name(),
+                                    x -> new LinkedHashMap<>())
+                                    .put(ParamPath.deref(), k);
+                        }
+                    }
+                    // R84: detect self-advance pattern. The Assign's
+                    // source can be either a TacVar (the versioned
+                    // result of a BinaryOp) or directly a TacVar
+                    // (when the TAC builder elides the temp). We
+                    // check both shapes.
+                    if (a.source() instanceof TacOperand.TacVar src) {
+                        TacInstruction producer = producerByName.get(src.name());
+                        if (producer instanceof TacInstruction.BinaryOp bo
+                                && (bo.op() == org.fathom.tac.ir.BinaryOperator.PLUS
+                                    || bo.op() == org.fathom.tac.ir.BinaryOperator.MINUS)) {
+                            String baseName = stripSuffix(dst.name());
+                            // Match the same base var on either side
+                            // of the binary op.
+                            boolean leftMatch = bo.left() instanceof TacOperand.TacVar lv
+                                    && stripSuffix(lv.name()).equals(baseName);
+                            boolean rightMatch = bo.right() instanceof TacOperand.TacVar rv
+                                    && stripSuffix(rv.name()).equals(baseName);
+                            if (leftMatch || rightMatch) {
+                                advancedVars.add(baseName);
+                            }
+                        } else if (producer instanceof TacInstruction.GetElementPtr gep
+                                && gep.base() instanceof TacOperand.TacVar bv
+                                && stripSuffix(bv.name()).equals(stripSuffix(dst.name()))) {
+                            advancedVars.add(stripSuffix(dst.name()));
+                        }
+                    }
+                } else if (ins instanceof TacInstruction.Cast c
+                        && c.target() instanceof TacOperand.TacVar dst
+                        && c.source() instanceof TacOperand.TacVar sv) {
+                    AllocKind k = map.get(sv.name());
+                    if (k != null) map.put(dst.name(), k);
+                } else if (ins instanceof TacInstruction.Store st
+                        && st.address() instanceof TacOperand.TacVar av) {
+                    // R295: a pointer stored into an element of a local
+                    // array.  The element is a place of its own, so the
+                    // kind that sits there is not the kind of the array.
+                    TacInstruction p = producerOf.get(av.toString());
+                    if (p instanceof TacInstruction.GetElementPtr gep
+                            && gep.base() instanceof TacOperand.TacVar bv) {
+                        ParamPath path = elementPath(gep, producerOf);
+                        AllocKind k = kindOfOperand(st.value(), map);
+                        if (path != null && k != null) {
+                            containers.computeIfAbsent(bv.name(),
+                                    x -> new LinkedHashMap<>()).put(path, k);
+                        }
+                    }
+                } else if (ins instanceof TacInstruction.InsertValue iv) {
+                    // R295: a pointer stored into a member of a local
+                    // aggregate.
+                    AllocKind k = kindOfOperand(iv.value(), map);
+                    if (k != null && !iv.indices().isEmpty()) {
+                        containers.computeIfAbsent(iv.target().name(),
+                                x -> new LinkedHashMap<>())
+                                .put(ParamPath.member(iv.indices().get(0)), k);
+                    }
+                } else if (ins instanceof TacInstruction.Return r
+                        && r.value() instanceof TacOperand.TacVar rv) {
+                    // R293: the pointer this function hands back.  Only
+                    // the variable is recorded here; its kind is
+                    // resolved across the call boundary in postPass.
+                    if (returnSource == null) returnSource = rv.name();
+                }
+                // R291: record every call site, so the allocation
+                // kind can be resolved across the call boundary in
+                // postPass.  The kind of the argument is deliberately
+                // NOT resolved here: the argument may be a parameter
+                // whose own kind is only known after the call graph
+                // has been walked (a pointer that travels through
+                // several functions before it is released).
+                if (ins instanceof TacInstruction.Call cc) {
+                    // R294: the callee may be a function pointer, and
+                    // the IR carries the function it points at - so the
+                    // call site is recorded under the name of the
+                    // function the call really reaches.
+                    //
+                    // R299: a member call names the method and not the
+                    // class it runs on, and the bad class and the good
+                    // class of a test case share that name.  The
+                    // receiver says which class the object really is,
+                    // so the call site is recorded under the qualified
+                    // name of the override it reaches.
+                    String dynamicClass = memberCalleeClass(cc, receiverClasses);
+                    for (String calleeNameStr
+                            : CalleeTargets.resolveCalleeNames(cc, fn)) {
+                        for (int ai = 0;
+                                ai < cc.arguments().size(); ai++) {
+                            // R295: the argument may be the address of
+                            // the caller's variable rather than the
+                            // variable itself - the callee then reads
+                            // the variable through it.
+                            ArgTarget at = argTarget(cc.arguments().get(ai),
+                                    cells);
+                            if (at == null) continue;
+                            callArgs.add(new CallArgRef(
+                                    calleeKey(dynamicClass, calleeNameStr),
+                                    ai, at.varName(), at.form()));
+                        }
+                    }
+                }
+            }
+        }
+        // R297: the container's final append fills its last element, and
+        // the callee may read that one without ever seeing how many
+        // elements the container holds.  The element is named on both
+        // sides, so the two meet.
+        for (var e : lastAppend.entrySet()) {
+            containers.computeIfAbsent(e.getKey(), x -> new LinkedHashMap<>())
+                    .put(ParamPath.index(ContainerElements.LAST), e.getValue());
+        }
+        // Parameters: default UNKNOWN — we don't know the
+        // caller's allocation kind; tagging them STATIC would
+        // make every "good" function that frees a parameter
+        // report a false positive.
+        for (TacOperand.TacVar p : fn.parameters()) {
+            map.putIfAbsent(p.name(), AllocKind.UNKNOWN);
+        }
+        allocKindByFunction.put(fn, map);
+
+        // R296: which file-scope variable each variable of this
+        // function carries, and which file-scope variables this
+        // function writes.
+        Map<String, String> origins = globalOrigins(fn, globalRefs, file);
+        if (!origins.isEmpty()) {
+            synchronized (globalOriginByFunction) {
+                globalOriginByFunction.put(fn, origins);
+            }
+        }
+        if (!globalRefs.isEmpty() && file != null) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Assign a)) continue;
+                    if (!(a.target() instanceof TacOperand.TacVar dst)) continue;
+                    String globalName = globalRefs.get(dst.toString());
+                    if (globalName == null) continue;
+                    recordGlobalWrite(file, globalName, a.source(),
+                            map, globalRefs, origins);
+                }
+            }
+        }
+
+        // R294: the reference parameters of this function.  Only a
+        // reference *to a pointer* can be rebound: for `T &obj` the
+        // assignment writes the object's contents, it does not change
+        // what the caller's variable points at.
+        ReferenceParams referenceParams = new ReferenceParams();
+        List<TacOperand.TacVar> params = fn.parameters();
+        for (int i = 0; i < params.size(); i++) {
+            TacType ptype = params.get(i).type();
+            if (!(ptype instanceof TacType.Reference ref)) continue;
+            if (!(ref.referent() instanceof TacType.Pointer)) continue;
+            referenceParams.baseByIndex.put(i,
+                    stripSuffix(params.get(i).name()));
+        }
+        // R294: the assignments that rebind them.  An assignment to a
+        // reference parameter is a write through the caller's
+        // variable, so the caller has to learn the new pointer from it.
+        if (!referenceParams.baseByIndex.isEmpty()) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand dst = null;
+                    TacOperand src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        dst = a.target();
+                        src = a.source();
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        dst = c.target();
+                        src = c.source();
+                    }
+                    if (!(dst instanceof TacOperand.TacVar dv)
+                            || !(src instanceof TacOperand.TacVar sv)) {
+                        continue;
+                    }
+                    String base = stripSuffix(dv.name());
+                    for (var e : referenceParams.baseByIndex.entrySet()) {
+                        if (e.getValue().equals(base)) {
+                            referenceParams.reboundFrom.putIfAbsent(
+                                    e.getKey(), sv.name());
+                        }
+                    }
+                }
+            }
+        }
+        synchronized (referenceParamsByFunction) {
+            referenceParamsByFunction.put(fn, referenceParams);
+        }
+        advancedVarsByFunction.put(fn, advancedVars);
+        // R291: publish the call sites. Use a synchronized block
+        // because the engine may run initFunction concurrently
+        // (R171a parallel mode); the table is shared.
+        synchronized (callArgsByFunction) {
+            callArgsByFunction.put(fn, callArgs);
+        }
+        // R295: the parameter path each local was read from, and the
+        // kinds stored at a path inside a variable.
+        synchronized (paramReadsByFunction) {
+            paramReadsByFunction.put(fn, paramReads(fn, producerOf));
+        }
+        synchronized (containerKindsByFunction) {
+            containerKindsByFunction.put(fn, containers);
+        }
+        // R293: publish the returned pointer and the call results.
+        synchronized (returnSourceByFunction) {
+            if (returnSource != null) {
+                returnSourceByFunction.put(fn, returnSource);
+            }
+        }
+        synchronized (callResultsByFunction) {
+            callResultsByFunction.put(fn, callResults);
+        }
+    }
+
+    @Override
+    public void initState(DfaState s) {
+        TacInstruction ins = s.instruction();
+        if (ins instanceof TacInstruction.Free f
+                && f.operand() instanceof TacOperand.TacVar) {
+            s.annotate(freeSinkKind);
+        } else if (ins instanceof TacInstruction.Call c
+                && matchesAny(Set.of("free", "free_0", "_free",
+                        "operator delete", "operator delete[]"),
+                        calleeName(c.function()))
+                && !c.arguments().isEmpty()) {
+            s.annotate(freeSinkKind);
+        }
+    }
+
+    @Override
+    public void checkState(DfaState s, FindingReporter reporter) {
+        // Per-finding handling is centralized in checkFunction
+        // below, to keep the logic in one place.
+    }
+
+    @Override
+    public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
+        TacFunction fn = fs.function();
+        Map<String, AllocKind> map = allocKindByFunction.get(fn);
+        if (map == null) return;
+        Set<String> advanced = advancedVarsByFunction.getOrDefault(fn, Set.of());
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                DeallocForm form = DeallocForm.of(ins);
+                if (form == null) continue;
+                TacOperand target = DeallocForm.operandOf(ins);
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
+                AllocKind kind = map.get(tv.name());
+                if (kind == null) continue;
+                String msg = mismatchMessage(kind, form, tv.name());
+                if (msg == null && kind == AllocKind.MALLOC
+                        && form == DeallocForm.FREE) {
+                    // R84: CWE-761 partial - `free(data + N)` or
+                    // `free(&data[N])` where `data` is a heap (MALLOC)
+                    // pointer, and `data++` in a for-loop. The freed
+                    // pointer is offset from the start of the buffer;
+                    // `free()` requires the exact start address.
+                    // Stripping the SSA-version suffix is needed
+                    // because `advanced` may record the var under
+                    // its base name (the Assign's LHS), while the
+                    // free site sees a versioned name like
+                    // `data_2`. `stripSuffix` handles both
+                    // directions.
+                    if (isPointerArithmeticArg(target)) {
+                        msg = "free() called on offset pointer (not at start of buffer): "
+                                + tv.name();
+                    } else if (advanced.contains(tv.name())
+                            || advanced.contains(stripSuffix(tv.name()))) {
+                        msg = "free() called on advanced pointer (not at start of buffer): "
+                                + tv.name();
+                    }
+                }
+                if (msg != null) {
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            msg, fn, ins, null, null));
+                }
+            }
+        }
+    }
+
+    @Override
+    public void postPass(FindingReporter reporter) {
+        // R291: cross-function alloc-kind resolution. A callee that
+        // releases a pointer it received from a caller cannot know on
+        // its own which allocator owns that pointer - the parameter
+        // defaults to UNKNOWN. The call sites collected in
+        // initFunction say who handed over what, so the parameter
+        // kinds are resolved here and the mismatches the callee's own
+        // body could not see are reported at the release site.
+        //
+        // R293: the same view has to cover the pointer that travels
+        // the other way - the callee allocates and hands the pointer
+        // back, and the caller releases it.
+        Map<TacFunction, Map<String, AllocKind>> extraKinds = resolveKinds();
+        reportCrossFunctionMismatches(reporter, extraKinds);
+        // R295: the releases of a value the function read out of its
+        // parameter at a path.
+        reportContainerMismatches(reporter);
+        // R296: the releases of a file-scope variable - the object
+        // outlives the function that wrote it.
+        reportGlobalMismatches(reporter, resolveGlobalKinds());
+    }
+
+    // ---------------------------------------------------------- R296
+
+    /**
+     * R296: build the scope tables the file-scope references need.
+     *
+     * <p>The tables are built once per analysis: the store has already
+     * loaded every translation unit by the time a function is walked,
+     * so the walk costs one pass over the units and one over the
+     * functions.</p>
+     */
+    private void ensureGlobalScopeTables(GlobalTACStore store) {
+        if (store == null) return;
+        if (globalStore == store && globalVarScopes != null) return;
+        synchronized (this) {
+            if (globalStore == store && globalVarScopes != null) return;
+            GlobalVarScopes scopes = GlobalVarScopes.of(store);
+            Map<TacFunction, String> files = new LinkedHashMap<>();
+            // R299: the classes of the program, read off the qualified
+            // names of its functions.
+            Set<String> classes = new HashSet<>();
+            for (GlobalFunctionId id : store.allFunctionIds()) {
+                TacFunction fn = store.function(id).orElse(null);
+                if (fn == null) continue;
+                String qualified = fn.qualifiedName();
+                if (qualified != null) {
+                    int colon = qualified.lastIndexOf("::");
+                    if (colon > 0) classes.add(qualified.substring(0, colon));
+                }
+                // A method defined inside its class body carries the
+                // class in the enclosing-class field instead.
+                String enclosing = fn.enclosingClass();
+                if (enclosing != null && !enclosing.isEmpty()) {
+                    classes.add(enclosing);
+                }
+                String file = StorageScopes.fileOf(id);
+                if (file == null) continue;
+                files.putIfAbsent(fn, file);
+            }
+            Map<String, Map<String, TacProgram.GlobalVariable>> globals =
+                    new LinkedHashMap<>();
+            for (TUCatalogEntry tu : store.allTUs()) {
+                Map<String, TacProgram.GlobalVariable> vars =
+                        new LinkedHashMap<>();
+                for (TacProgram.GlobalVariable g : tu.program().globals()) {
+                    vars.put(g.name(), g);
+                }
+                globals.put(tu.sourceFile(), vars);
+            }
+            globalVarScopes = scopes;
+            fileByFunction.clear();
+            fileByFunction.putAll(files);
+            globalsByFile.clear();
+            globalsByFile.putAll(globals);
+            classNames.clear();
+            classNames.addAll(classes);
+            // The store is published last: a reader that sees it has to
+            // see the tables that belong to it.
+            globalStore = store;
+        }
+    }
+
+    /**
+     * R296: whether a file-scope variable is an object in static
+     * storage - an array, a struct or a union.
+     *
+     * <p>Such a variable <em>is</em> the memory it holds: it lives for
+     * the whole run of the program, so a release of it is a release of
+     * static memory whatever the pointer arithmetic says.</p>
+     *
+     * <p>A pointer is not one of them: a file-scope pointer holds an
+     * address, and the memory at that address may be anywhere.</p>
+     */
+    private boolean isStaticStorage(String file, String name) {
+        if (file == null || name == null) return false;
+        Map<String, TacProgram.GlobalVariable> vars = globalsByFile.get(file);
+        if (vars == null) return false;
+        TacProgram.GlobalVariable g = vars.get(name);
+        if (g == null) return false;
+        TacType t = g.type();
+        return t instanceof TacType.Array
+                || t instanceof TacType.Struct
+                || t instanceof TacType.Union;
+    }
+
+    /**
+     * R296: which file-scope variable each variable of a function got
+     * its value from.
+     *
+     * <p>A release of a file-scope variable usually happens on a
+     * <em>copy</em> of it - {@code char *data = global; delete[] data;}
+     * releases the local copy, and the copy is what the release names.
+     * The copy carries the global's value, so the copy carries the
+     * global's scope key, and the verdict is the global's to decide.</p>
+     *
+     * <p>The resolution runs to a fixed point: a copy of a copy only
+     * learns where it came from once the first copy has.</p>
+     *
+     * @param fn         the function
+     * @param globalRefs the function's file-scope references
+     * @param file       the file the function belongs to
+     * @return the scope key of the file-scope variable each variable
+     *         carries, by variable name
+     */
+    private Map<String, String> globalOrigins(TacFunction fn,
+            Map<String, String> globalRefs, String file) {
+        if (globalRefs.isEmpty() || file == null) return Map.of();
+        Map<String, String> origins = new LinkedHashMap<>();
+        boolean grew = true;
+        int rounds = 0;
+        while (grew && rounds < MAX_RESOLUTION_ROUNDS) {
+            grew = false;
+            rounds++;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand dst = null;
+                    TacOperand src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        dst = a.target();
+                        src = a.source();
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        dst = c.target();
+                        src = c.source();
+                    }
+                    if (!(dst instanceof TacOperand.TacVar dv)
+                            || !(src instanceof TacOperand.TacVar sv)) {
+                        continue;
+                    }
+                    String origin = globalRefs.get(sv.toString());
+                    if (origin == null) {
+                        origin = origins.get(sv.name());
+                    } else {
+                        origin = globalVarScopes.keyOfInFile(origin, file);
+                        if (origin == null) continue;
+                    }
+                    if (origin == null) continue;
+                    String old = origins.put(dv.name(), origin);
+                    if (!origin.equals(old)) grew = true;
+                }
+            }
+        }
+        return origins;
+    }
+
+    /**
+     * R296: record a write to a file-scope variable.
+     *
+     * <p>The write says which object was written (its scope key) and
+     * what was written into it: the kind the writing function knew, or
+     * the scope key of another global the value was copied from.  The
+     * second form is what lets a chain resolve - a global that holds
+     * another global's pointer.</p>
+     */
+    private void recordGlobalWrite(String file, String globalName,
+            TacOperand source, Map<String, AllocKind> map,
+            Map<String, String> globalRefs, Map<String, String> origins) {
+        String targetKey = globalVarScopes.keyOfInFile(globalName, file);
+        if (targetKey == null) return;
+        AllocKind localKind = null;
+        String sourceKey = null;
+        if (source instanceof TacOperand.TacVar sv) {
+            AllocKind k = map.get(sv.name());
+            if (k != null && k != AllocKind.UNKNOWN) localKind = k;
+            String srcGlobal = globalRefs.get(sv.toString());
+            if (srcGlobal != null) {
+                sourceKey = globalVarScopes.keyOfInFile(srcGlobal, file);
+            } else {
+                sourceKey = origins.get(sv.name());
+            }
+        }
+        if (localKind == null && sourceKey == null) return;
+        globalWrites.add(new GlobalWrite(targetKey, localKind, sourceKey));
+    }
+
+    /**
+     * R296: the allocation kinds each file-scope variable can hold.
+     *
+     * <p>The resolution runs to a fixed point: a global that holds
+     * another global's pointer only learns its kind once the other
+     * global's kind is known, so one round over the writes is not
+     * enough.</p>
+     */
+    private Map<String, Set<AllocKind>> resolveGlobalKinds() {
+        Map<String, Set<AllocKind>> kinds = new LinkedHashMap<>();
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            for (GlobalWrite w : globalWrites) {
+                Set<AllocKind> target = kinds.computeIfAbsent(
+                        w.targetKey(), k -> new LinkedHashSet<>());
+                int before = target.size();
+                if (w.localKind() != null) target.add(w.localKind());
+                if (w.sourceKey() != null) {
+                    Set<AllocKind> src = kinds.get(w.sourceKey());
+                    if (src != null) target.addAll(src);
+                }
+                if (target.size() != before) changed = true;
+            }
+        }
+        return kinds;
+    }
+
+    /**
+     * R296: the releases of a file-scope variable.
+     *
+     * <p>The release sits in a function that did not write the
+     * variable, so the function's own body knows nothing about the
+     * kind - the writers do.  A variable with external linkage is one
+     * object for the whole program, so a writer in another translation
+     * unit counts too.</p>
+     *
+     * <p>The kind is a set: two functions may write two different
+     * allocators into the same variable, and the release sees whichever
+     * ran last.  The release is therefore reported only when
+     * <em>every</em> kind the variable can hold contradicts it - a
+     * release one of the writers would make correct stays silent.</p>
+     */
+    private void reportGlobalMismatches(FindingReporter reporter,
+            Map<String, Set<AllocKind>> kinds) {
+        if (kinds == null || kinds.isEmpty()) return;
+        for (var entry : allocKindByFunction.entrySet()) {
+            TacFunction fn = entry.getKey();
+            Map<String, AllocKind> local = entry.getValue();
+            Map<String, String> globalRefs = fn.globalRefs();
+            if (globalRefs.isEmpty()) continue;
+            String file = fileByFunction.get(fn);
+            if (file == null) continue;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    DeallocForm form = DeallocForm.of(ins);
+                    if (form == null) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    // The release names either the file-scope variable
+                    // itself, or a local that carries its value.
+                    String key = null;
+                    String globalName = globalRefs.get(tv.toString());
+                    if (globalName != null) {
+                        key = globalVarScopes.keyOfInFile(globalName, file);
+                    } else {
+                        Map<String, String> origins =
+                                globalOriginByFunction.get(fn);
+                        if (origins != null) key = origins.get(tv.name());
+                    }
+                    if (key == null) continue;
+                    AllocKind localKind = local.get(tv.name());
+                    if (localKind != null && localKind != AllocKind.UNKNOWN) {
+                        // The body's own check already handled it.
+                        continue;
+                    }
+                    Set<AllocKind> possible = kinds.get(key);
+                    if (possible == null || possible.isEmpty()) continue;
+                    String msg = null;
+                    boolean allMismatch = true;
+                    for (AllocKind k : possible) {
+                        String m = mismatchMessage(k, form, tv.name());
+                        if (m == null) {
+                            allMismatch = false;
+                            break;
+                        }
+                        msg = m;
+                    }
+                    if (!allMismatch || msg == null) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            msg, fn, ins, null, null));
+                }
+            }
+        }
+    }
+
+    /**
+     * R291/R293: the allocation kinds that only a cross-function view
+     * can produce.
+     *
+     * <p>Three things travel across a call boundary:</p>
+     * <ul>
+     *   <li>a <b>parameter</b> - the caller hands a pointer over and the
+     *       callee releases it;</li>
+     *   <li>a <b>return value</b> - the callee allocates and hands the
+     *       pointer back, and the caller releases it;</li>
+     *   <li>a <b>call result</b> - the variable the call's return value
+     *       lands in.</li>
+     * </ul>
+     *
+     * <p>The resolution runs to a fixed point: a pointer that travels
+     * through several functions before it is released only reaches the
+     * last function after the intermediate ones have been resolved, so
+     * one round over the call sites is not enough.</p>
+     *
+     * @return the kinds each function learned from outside its own body
+     */
+    private Map<TacFunction, Map<String, AllocKind>> resolveKinds() {
+        Map<TacFunction, Map<String, AllocKind>> paramKinds =
+                new LinkedHashMap<>();
+        Map<TacFunction, Map<String, AllocKind>> callResultKinds =
+                new LinkedHashMap<>();
+        Map<TacFunction, AllocKind> returnKinds = new LinkedHashMap<>();
+        // R294: the kind a function writes into a reference parameter,
+        // and the kind that write hands back to the caller.
+        Map<TacFunction, Map<Integer, AllocKind>> referenceWrites =
+                new LinkedHashMap<>();
+        Map<TacFunction, Map<String, AllocKind>> writeBackKinds =
+                new LinkedHashMap<>();
+        Map<String, List<TacFunction>> byName = indexByName();
+        // R299: the same functions, by their qualified name - a member
+        // call whose receiver's class is known reaches one override.
+        Map<String, List<TacFunction>> byQualifiedName = indexByQualifiedName();
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                Map<String, AllocKind> local = allocKindByFunction.get(caller);
+                if (local == null) continue;
+                Map<String, AllocKind> callerParams = paramKinds.get(caller);
+                for (CallArgRef ref : entry.getValue()) {
+                    // R295: the argument is the address of the caller's
+                    // variable, so the callee's parameter is a
+                    // pointer-to-pointer - the caller's allocation kind
+                    // does not belong to it.
+                    if (ref.form() == ArgForm.BY_ADDRESS) continue;
+                    AllocKind kind = local.get(ref.argVarName());
+                    if ((kind == null || kind == AllocKind.UNKNOWN)
+                            && callerParams != null) {
+                        kind = callerParams.get(ref.argVarName());
+                    }
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
+                        List<TacOperand.TacVar> params = callee.parameters();
+                        if (ref.argIndex() >= params.size()) continue;
+                        String paramName = params.get(ref.argIndex()).name();
+                        Map<String, AllocKind> kinds = paramKinds
+                                .computeIfAbsent(callee,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = kinds.get(paramName);
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            kinds.put(paramName, kind);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            // R293: the kind a function hands back.
+            for (var entry : returnSourceByFunction.entrySet()) {
+                TacFunction fn = entry.getKey();
+                AllocKind kind = kindOf(fn, entry.getValue(),
+                        paramKinds, callResultKinds, 0);
+                if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                AllocKind current = returnKinds.get(fn);
+                if (current == null || current == AllocKind.UNKNOWN) {
+                    returnKinds.put(fn, kind);
+                    changed = true;
+                }
+            }
+            // R293: the kind a call site receives.
+            for (var entry : callResultsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallResultRef ref : entry.getValue()) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
+                        AllocKind kind = returnKinds.get(callee);
+                        if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                        Map<String, AllocKind> kinds = callResultKinds
+                                .computeIfAbsent(caller,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = kinds.get(ref.resultVarName());
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            kinds.put(ref.resultVarName(), kind);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            // R295: the pointer the caller put into a container and
+            // the callee reads out of its parameter.  The path says
+            // where inside the parameter the value sits, and the caller
+            // has to have filled that same path.
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallArgRef ref : entry.getValue()) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
+                        Map<String, ParamRead> reads =
+                                paramReadsByFunction.get(callee);
+                        if (reads == null) continue;
+                        for (var read : reads.entrySet()) {
+                            ParamRead pr = read.getValue();
+                            if (pr.paramIndex() != ref.argIndex()) continue;
+                            // The whole parameter is R291's case.
+                            if (pr.path().isWhole()) continue;
+                            AllocKind kind = callerKindAt(caller, ref,
+                                    pr.path(), paramKinds, callResultKinds);
+                            if (kind == null || kind == AllocKind.UNKNOWN) {
+                                continue;
+                            }
+                            Map<ParamPath, Set<AllocKind>> byPath =
+                                    handedKindsByFunction
+                                            .computeIfAbsent(callee,
+                                                    k -> new LinkedHashMap<>())
+                                            .computeIfAbsent(pr.paramIndex(),
+                                                    k -> new LinkedHashMap<>());
+                            Set<AllocKind> set = byPath.computeIfAbsent(
+                                    pr.path(), k -> new LinkedHashSet<>());
+                            if (set.add(kind)) changed = true;
+                        }
+                    }
+                }
+            }
+            // R294: the kind a function writes into a reference
+            // parameter.  A reference parameter is the caller's own
+            // variable, so the caller has to learn the pointer from
+            // this edge.
+            for (var entry : referenceParamsByFunction.entrySet()) {
+                TacFunction fn = entry.getKey();
+                for (var e : entry.getValue().reboundFrom.entrySet()) {
+                    AllocKind kind = kindOf(fn, e.getValue(),
+                            paramKinds, callResultKinds, 0);
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    Map<Integer, AllocKind> writes = referenceWrites
+                            .computeIfAbsent(fn, k -> new LinkedHashMap<>());
+                    AllocKind current = writes.get(e.getKey());
+                    if (current == null || current == AllocKind.UNKNOWN) {
+                        writes.put(e.getKey(), kind);
+                        changed = true;
+                    }
+                }
+            }
+            // R294: the write reaches the caller.  The argument the
+            // caller passed is the variable the callee rebound, so the
+            // caller holds that pointer after the call.
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallArgRef ref : entry.getValue()) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
+                        Map<Integer, AllocKind> writes =
+                                referenceWrites.get(callee);
+                        if (writes == null) continue;
+                        AllocKind kind = writes.get(ref.argIndex());
+                        if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                        Map<String, AllocKind> kinds = writeBackKinds
+                                .computeIfAbsent(caller,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = kinds.get(ref.argVarName());
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            kinds.put(ref.argVarName(), kind);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        Map<TacFunction, Map<String, AllocKind>> extra = new LinkedHashMap<>();
+        for (var e : paramKinds.entrySet()) {
+            extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
+                    .putAll(e.getValue());
+        }
+        for (var e : callResultKinds.entrySet()) {
+            extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
+                    .putAll(e.getValue());
+        }
+        // R294: the kinds the caller learned from a callee's write
+        // through a reference parameter.
+        for (var e : writeBackKinds.entrySet()) {
+            extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
+                    .putAll(e.getValue());
+        }
+        return extra;
+    }
+
+    /**
+     * R293: the allocation kind of a variable of a function, as far as
+     * the cross-function view knows it.
+     *
+     * <p>The body's own kinds come first, then the kinds the function
+     * received for a parameter or for a call result, and finally the
+     * variable the name was copied from - the returned pointer is often
+     * a copy of what the function received.</p>
+     */
+    private AllocKind kindOf(TacFunction fn, String varName,
+                             Map<TacFunction, Map<String, AllocKind>> paramKinds,
+                             Map<TacFunction, Map<String, AllocKind>> callResultKinds,
+                             int depth) {
+        if (depth > 4) return null;
+        Map<String, AllocKind> local = allocKindByFunction.get(fn);
+        AllocKind kind = local == null ? null : local.get(varName);
+        if (kind == null || kind == AllocKind.UNKNOWN) {
+            Map<String, AllocKind> p = paramKinds.get(fn);
+            if (p != null) kind = p.get(varName);
+        }
+        if (kind == null || kind == AllocKind.UNKNOWN) {
+            Map<String, AllocKind> c = callResultKinds.get(fn);
+            if (c != null) kind = c.get(varName);
+        }
+        if (kind == null || kind == AllocKind.UNKNOWN) {
+            String copyOf = copySource(fn, varName);
+            if (copyOf != null && !copyOf.equals(varName)) {
+                kind = kindOf(fn, copyOf, paramKinds, callResultKinds, depth + 1);
+            }
+        }
+        return kind;
+    }
+
+    /**
+     * R293: the variable a local was copied from, when the copy is the
+     * last thing that happened to it.
+     */
+    private static String copySource(TacFunction fn, String varName) {
+        String found = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand dst = null;
+                TacOperand src = null;
+                if (ins instanceof TacInstruction.Assign a) {
+                    dst = a.target();
+                    src = a.source();
+                } else if (ins instanceof TacInstruction.Cast c) {
+                    dst = c.target();
+                    src = c.source();
+                }
+                if (dst instanceof TacOperand.TacVar d
+                        && d.name().equals(varName)
+                        && src instanceof TacOperand.TacVar s) {
+                    found = s.name();
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * R291/R293: report the mismatches a function could not see on its
+     * own.
+     *
+     * <p>The finding lands on the function that holds the release: that
+     * is where the mismatch is.  A release whose kind the function's
+     * own body already knew is skipped - the body's own check reported
+     * it.</p>
+     */
+    private void reportCrossFunctionMismatches(FindingReporter reporter,
+            Map<TacFunction, Map<String, AllocKind>> extraKinds) {
+        for (var entry : extraKinds.entrySet()) {
+            TacFunction calleeFn = entry.getKey();
+            Map<String, AllocKind> resolved = entry.getValue();
+            if (resolved.isEmpty()) continue;
+            Map<String, AllocKind> local = allocKindByFunction.get(calleeFn);
+            if (local == null) continue;
+            Map<String, AllocKind> effective =
+                    effectiveKinds(calleeFn, local, resolved);
+            for (TacBasicBlock block : calleeFn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    DeallocForm form = DeallocForm.of(ins);
+                    if (form == null) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    AllocKind localKind = local.get(tv.name());
+                    if (localKind != null
+                            && localKind != AllocKind.UNKNOWN) {
+                        // The body's own check already handled it.
+                        continue;
+                    }
+                    // R295: a release of a value the function read out
+                    // of a parameter at a path is judged against the
+                    // kind that sits at that path - see
+                    // reportContainerMismatches.
+                    if (readAtPath(calleeFn, tv.toString()) != null) continue;
+                    AllocKind kind = effective.get(tv.name());
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    String msg = mismatchMessage(kind, form, tv.name());
+                    if (msg == null) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            msg, calleeFn, ins, null, null));
+                }
+            }
+        }
+    }
+
+    /**
+     * R291: the allocation kind of every variable of a function, with
+     * the resolved parameter kinds folded in and the copies of a
+     * parameter re-propagated.
+     *
+     * <p>A local copy of a parameter (`char *p = data; delete p;`)
+     * inherits the parameter's kind, so the release of the copy is
+     * seen as well.</p>
+     */
+    private static Map<String, AllocKind> effectiveKinds(TacFunction fn,
+            Map<String, AllocKind> local,
+            Map<String, AllocKind> paramKinds) {
+        Map<String, AllocKind> out = new LinkedHashMap<>(local);
+        for (var e : paramKinds.entrySet()) out.put(e.getKey(), e.getValue());
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand.TacVar dst = null;
+                    TacOperand src = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        dst = a.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        src = a.source();
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        dst = c.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        src = c.source();
+                    }
+                    if (dst == null
+                            || !(src instanceof TacOperand.TacVar sv)) {
+                        continue;
+                    }
+                    AllocKind kind = out.get(sv.name());
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    AllocKind current = out.get(dst.name());
+                    if (current == null || current == AllocKind.UNKNOWN) {
+                        out.put(dst.name(), kind);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R291: the mismatch message for an (allocation, release) pair, or
+     * {@code null} when the pair is the correct one.
+     *
+     * <p>A C heap pointer ({@code malloc} / {@code calloc} /
+     * {@code realloc}) is released with {@code free()}; a C++
+     * {@code new T} with {@code delete}; a C++ {@code new T[]} with
+     * {@code delete[]}. Every other combination is a CWE-762
+     * mismatch.</p>
+     */
+    static String mismatchMessage(AllocKind kind, DeallocForm form,
+            String varName) {
+        switch (kind) {
+            case STACK:
+            case STATIC:
+                return "free() called on " + kind + " memory: " + varName;
+            case MALLOC:
+                if (form == DeallocForm.FREE) return null;
+                return "delete/delete[] called on non-heap (malloc/calloc) pointer: "
+                        + varName;
+            case NEW:
+                switch (form) {
+                    case DELETE:
+                        return null;
+                    case DELETE_ARRAY:
+                        return "delete[] called on non-array new allocation: "
+                                + varName;
+                    case FREE:
+                        return "free() called on C++ new/new[] allocation: "
+                                + varName;
+                    case OPERATOR_DELETE:
+                        return null;
+                    case OPERATOR_DELETE_ARRAY:
+                        return "delete[] called on non-array allocation: "
+                                + varName;
+                    default:
+                        return null;
+                }
+            case NEW_ARRAY:
+                switch (form) {
+                    case DELETE_ARRAY:
+                        return null;
+                    case DELETE:
+                        return "delete (no []) called on new[] allocation: "
+                                + varName;
+                    case FREE:
+                        return "free() called on C++ new/new[] allocation: "
+                                + varName;
+                    case OPERATOR_DELETE:
+                        return "delete (no []) called on new[] allocation: "
+                                + varName;
+                    case OPERATOR_DELETE_ARRAY:
+                        return null;
+                    default:
+                        return null;
+                }
+            default:
+                // UNKNOWN: the caller's allocation is not known, so
+                // nothing can be confirmed.
+                return null;
+        }
+    }
+
+    /**
+     * R291: an array allocation spells its type with a bracket:
+     * {@code char[50]} for a constant bound, {@code char[]} for a bound
+     * the translator could not fold.
+     */
+    static boolean isArrayAllocType(String typeName) {
+        return typeName != null && typeName.indexOf('[') >= 0;
+    }
+
+    /**
+     * R384: find every {@link TacFunction} in the global store
+     * whose name (post SSA-strip) matches {@code calleeName}.
+     * The same trick as {@link ReverseTaintWalker#resolveCallee}
+     * but operates on the store directly so we don't need the
+     * CalleeResolver hook. Returns an empty list if no match.
+     */
+    /**
+     * R291: the analyzed functions by their SSA-stripped name.
+     *
+     * <p>The index is built once per resolution: scanning every
+     * analyzed function for every call site would make the
+     * resolution quadratic in the size of the program, and a
+     * codebase scan runs the checker over thousands of functions.</p>
+     */
+    private Map<String, List<TacFunction>> indexByName() {
+        Map<String, List<TacFunction>> index = new LinkedHashMap<>();
+        for (TacFunction candidate : allocKindByFunction.keySet()) {
+            if (candidate == null) continue;
+            String n = candidate.name();
+            if (n == null) continue;
+            // Strip the SSA-version suffix for comparison.
+            String stripped = stripSuffix(n);
+            if (stripped == null) continue;
+            index.computeIfAbsent(stripped, k -> new ArrayList<>())
+                    .add(candidate);
+        }
+        return index;
+    }
+
+    /**
+     * R299: the functions of the analysed program, by their qualified
+     * name.
+     *
+     * <p>A member function's qualified name carries the class it lives
+     * in, and that is what tells the bad class's method from the good
+     * class's method - they share their plain name.</p>
+     */
+    private Map<String, List<TacFunction>> indexByQualifiedName() {
+        Map<String, List<TacFunction>> index = new LinkedHashMap<>();
+        for (TacFunction candidate : allocKindByFunction.keySet()) {
+            if (candidate == null) continue;
+            String qualified = qualifiedKeyOf(candidate);
+            if (qualified == null || qualified.isEmpty()) continue;
+            index.computeIfAbsent(qualified, k -> new ArrayList<>())
+                    .add(candidate);
+        }
+        return index;
+    }
+
+    /**
+     * R299: the name a member function is known by, class and method.
+     *
+     * <p>Two shapes carry the class.  A method defined inside the class
+     * body has the class in its enclosing-class field and only the
+     * method's name as its qualified name; a method defined out of
+     * line has the class in its qualified name.  The key is the same
+     * either way, so a call site and a definition meet.</p>
+     */
+    private static String qualifiedKeyOf(TacFunction fn) {
+        String cls = fn.enclosingClass();
+        if (cls != null && !cls.isEmpty()) {
+            String name = fn.name();
+            return (name == null || name.isEmpty()) ? null : cls + "::" + name;
+        }
+        return fn.qualifiedName();
+    }
+
+    /**
+     * R299: the functions a recorded call site reaches.
+     *
+     * <p>A qualified key names one function: the override the
+     * receiver's class runs.  A plain name may name several - the bad
+     * class and the good class of a test case define the same method
+     * name, and without the receiver's class there is no way to tell
+     * them apart.</p>
+     *
+     * <p>A qualified key that names no definition falls back to the
+     * method's plain name: the class the receiver was built as may not
+     * be the class that defines the method, and the plain name is the
+     * only answer left.</p>
+     */
+    private static List<TacFunction> calleesOf(String key,
+            Map<String, List<TacFunction>> byName,
+            Map<String, List<TacFunction>> byQualifiedName) {
+        if (key != null && key.indexOf("::") >= 0) {
+            List<TacFunction> qualified = byQualifiedName.get(key);
+            if (qualified != null && !qualified.isEmpty()) return qualified;
+            String leaf = key.substring(key.lastIndexOf("::") + 2);
+            return byName.getOrDefault(leaf, List.of());
+        }
+        return byName.getOrDefault(key, List.of());
+    }
+
+    /**
+     * R299: the class of the object a member call is made on, when the
+     * program says which object it is.
+     *
+     * <p>The receiver holds the object.  The object was built by a
+     * constructor call - a temporary bound to a reference never goes
+     * through {@code new} - and a constructor is named after its
+     * class, so the class of the object is the name of that call.  The
+     * walk that finds it is the one the call graph uses
+     * ({@link ReceiverAllocation}), so both sides of a call agree on
+     * what "the class of the receiver" means.</p>
+     *
+     * <p>Nothing is returned when the class is not certain: a receiver
+     * that came from a parameter, or an object that may be of several
+     * classes, leaves the call reaching every override the static type
+     * allows.  Guessing a class would report a defect against a method
+     * the program never runs.</p>
+     */
+    private String memberCalleeClass(TacInstruction.Call call,
+                                     Map<String, Set<String>> receiverClasses) {
+        TacOperand receiver = call.receiver();
+        if (!(receiver instanceof TacOperand.TacVar rv)) return null;
+        Set<String> classes = receiverClasses.get(rv.name());
+        if (classes == null || classes.size() != 1) return null;
+        return classes.iterator().next();
+    }
+
+    /** R299: is this name a class of the analysed program? */
+    private boolean isClassName(String name) {
+        return name != null && !name.isEmpty() && classNames.contains(name);
+    }
+
+    /**
+     * R299: the key a call site is recorded under.
+     *
+     * <p>A call whose receiver's class is known reaches one override, so
+     * it is recorded under the qualified name of that override.  A call
+     * whose receiver's class is not known reaches every override the
+     * static type allows, and those share their plain name - so it is
+     * recorded under that name, as before.</p>
+     */
+    private static String calleeKey(String dynamicClass, String calleeName) {
+        if (dynamicClass == null || dynamicClass.isEmpty()) return calleeName;
+        return dynamicClass + "::" + calleeName;
+    }
+
+    /** R84: detect the CWE-761 pattern of a pointer-arithmetic
+     *  argument to free() — either {@code data + N} (a
+     *  {@link TacInstruction.BinaryOp} with op=PLUS) or
+     *  {@code &data[N]} (a {@link TacInstruction.GetElementPtr}).
+     *  These are the canonical "free-of-offset" signatures; the
+     *  simpler in-loop {@code data++} form is not handled because
+     *  loop induction tracking is out of scope.
+     *
+     *  The argument here is a {@link TacOperand}, but the
+     *  pointer-arithmetic instructions are {@link TacInstruction}s.
+     *  The TAC builder reuses the temporary name {@code binop_N}
+     *  (and {@code gep_N}) for every pointer-arithmetic result in
+     *  a function, so a name-prefix check on the {@code TacVar} is
+     *  a sufficient proxy for "this operand was produced by a
+     *  pointer-arithmetic instruction". */
+    private static boolean isPointerArithmeticArg(TacOperand arg) {
+        if (arg == null) return false;
+        if (arg instanceof TacOperand.TacVar tv) {
+            String n = tv.name();
+            return n.startsWith("binop") || n.startsWith("gep");
+        }
+        return false;
+    }
+
+
+    // ---------------------------------------------------------- R295
+
+    /**
+     * R295: the variable a call argument carries, and how.
+     *
+     * <p>An argument that is the address of a variable carries the
+     * <em>pointee</em>, not the pointer: the callee reads the caller's
+     * variable through it.  The two are told apart here, because they
+     * are different things, and mixing them would put the caller's
+     * allocation kind on the callee's pointer-to-pointer.</p>
+     */
+    private record ArgTarget(String varName, ArgForm form) {}
+
+    /**
+     * R295: the variable a call argument carries.
+     *
+     * <p>The cell model already knows which object an address
+     * designates, so the address shape is read off it rather than
+     * re-implemented here.</p>
+     */
+    private static ArgTarget argTarget(TacOperand argOp, AddressCells cells) {
+        TacOperand.AddressOf direct = TacAddresses.addressOf(argOp);
+        if (direct != null && direct.designatesNamedObject()
+                && direct.memberPath().isEmpty()) {
+            return new ArgTarget(direct.baseName(), ArgForm.BY_ADDRESS);
+        }
+        String root = cells.designatedObject(argOp);
+        if (root != null) {
+            return new ArgTarget(root, ArgForm.BY_ADDRESS);
+        }
+        if (argOp instanceof TacOperand.TacVar av) {
+            return new ArgTarget(av.name(), ArgForm.BY_VALUE);
+        }
+        return null;
+    }
+
+    /**
+     * R295: the variable an instruction defines, or {@code null}.
+     *
+     * <p>The versioned name: two versions of one variable are two
+     * different places.</p>
+     */
+    private static String definedName(TacInstruction ins) {
+        TacOperand target = null;
+        if (ins instanceof TacInstruction.Assign a) target = a.target();
+        else if (ins instanceof TacInstruction.Cast c) target = c.target();
+        else if (ins instanceof TacInstruction.Load l) target = l.target();
+        else if (ins instanceof TacInstruction.GetElementPtr g) target = g.target();
+        else if (ins instanceof TacInstruction.ExtractValue e) target = e.target();
+        else if (ins instanceof TacInstruction.InsertValue i) target = i.target();
+        else if (ins instanceof TacInstruction.Alloca a) target = a.target();
+        else if (ins instanceof TacInstruction.Alloc a) target = a.target();
+        // R297: the result of a call is a value too.  The list of
+        // instructions the path computation looks at is this one, so a
+        // call that was missing here was never looked at at all - and
+        // the element a container read through a member call came out
+        // of nowhere.
+        else if (ins instanceof TacInstruction.Call c) target = c.target();
+        if (target instanceof TacOperand.TacVar v) return v.toString();
+        return null;
+    }
+
+    /**
+     * R297: a container that takes a pointer in.
+     *
+     * <p>{@code v.insert(v.end(), 1, p)} and {@code v.push_back(p)} put
+     * the pointer into the container, and the container - not the pointer
+     * - is what the caller hands to the callee.  The kind of the pointer
+     * therefore has to be remembered at the element the append fills, so
+     * that the callee can read it back out of its own parameter.</p>
+     *
+     * <p>The element an append fills is the one after the elements the
+     * container already holds, so the appends are counted.  A container
+     * that arrived as a parameter already holds elements this function
+     * cannot see, and the names are then off - which costs a finding
+     * rather than making one, because the two sides of a call have to
+     * name the same element.</p>
+     *
+     * @param call            the call
+     * @param producerOf      what produced each variable of the function
+     * @param map             the allocation kinds this function knows
+     * @param containers      the kinds stored at a path inside a variable
+     * @param containerLength how many elements each container holds
+     */
+    private static void recordContainerAppend(TacInstruction.Call call,
+            Map<String, TacInstruction> producerOf,
+            Map<String, AllocKind> map,
+            Map<String, Map<ParamPath, AllocKind>> containers,
+            Map<String, Integer> containerLength,
+            Map<String, AllocKind> lastAppend) {
+        MemberCalls.MemberCall member = MemberCalls.of(call, producerOf);
+        if (member == null) return;
+        if (!ContainerElements.isAppender(member.memberName())) return;
+        if (!(member.aggregate() instanceof TacOperand.TacVar container)) {
+            return;
+        }
+        // An append of several elements at once takes several places,
+        // and the first of them is the one the container holds now.
+        int count = Math.max(1, ContainerElements.appendCount(
+                member.memberName(), call.arguments()));
+        int index = containerLength.merge(container.name(), count,
+                Integer::sum) - count;
+        TacOperand value = ContainerElements.appendedValue(call.arguments());
+        AllocKind kind = kindOfOperand(value, map);
+        if (kind == null || kind == AllocKind.UNKNOWN) return;
+        containers.computeIfAbsent(container.name(), x -> new LinkedHashMap<>())
+                .put(ParamPath.index(String.valueOf(index)), kind);
+        // The container's final append fills its last element, and the
+        // callee may read that one without ever seeing the count.
+        lastAppend.put(container.name(), kind);
+    }
+
+    /** R295: the allocation kind an operand carries, if it is a variable. */
+    private static AllocKind kindOfOperand(TacOperand op,
+            Map<String, AllocKind> map) {
+        if (op instanceof TacOperand.TacVar v) return map.get(v.name());
+        return null;
+    }
+
+    /**
+     * R295: the path of the element a {@code gep} points at.
+     *
+     * <p>The two sides of a call have to name the same element, so a
+     * constant index becomes the number itself.  An index that is not
+     * a constant keeps its name - the two sides then agree only when
+     * they use the same variable, which is the honest outcome.</p>
+     */
+    private static ParamPath elementPath(TacInstruction.GetElementPtr gep,
+            Map<String, TacInstruction> producerOf) {
+        if (gep.indices().size() != 1) return null;
+        TacOperand idx = gep.indices().get(0);
+        if (idx instanceof TacOperand.TacConst tc) {
+            Object v = tc.value();
+            if (v instanceof Integer i) return ParamPath.index(String.valueOf(i));
+            if (v instanceof Long l) return ParamPath.index(String.valueOf(l));
+            return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
+        }
+        if (idx instanceof TacOperand.TacVar v) {
+            // A constant that came through a temporary still names a
+            // position that both sides of the call can agree on.
+            TacInstruction p = producerOf.get(v.toString());
+            if (p instanceof TacInstruction.Cast c
+                    && c.source() instanceof TacOperand.TacConst tc
+                    && tc.value() instanceof Integer i) {
+                return ParamPath.index(String.valueOf(i));
+            }
+            return ParamPath.index(v.toString());
+        }
+        return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
+    }
+
+    /**
+     * R297: is this operand a pointer - something a step on it moves
+     * along?
+     *
+     * <p>R295's discriminator was "an array or not", which was right
+     * for the two shapes it knew - an array and a pointer.  A
+     * standard-library container is neither: the TAC gives it no usable
+     * type, and the element of it is read with a pointer arithmetic
+     * step anyway.</p>
+     *
+     * <p>So the discriminator becomes the other way round: a step on a
+     * <em>pointer</em> addresses the memory the pointer points at, one
+     * dereference below it, while a step on anything else addresses a
+     * place of its own - an array's element, an aggregate's member, an
+     * element of a container.  A reference names an object rather than
+     * an address, so it is one of those too: {@code v[0]} on a
+     * {@code vector&lt;char *&gt; &amp;} is the container's first
+     * element, not the memory below it.</p>
+     */
+    private static boolean isPointerValued(TacOperand base) {
+        if (!(base instanceof TacOperand.TacVar v)) return false;
+        return isPointerType(v.type());
+    }
+
+    /** R297: does this type name a pointer? */
+    private static boolean isPointerType(TacType t) {
+        if (t instanceof TacType.Qualified q) return isPointerType(q.inner());
+        return t instanceof TacType.Pointer;
+    }
+
+    /** R295: a path with more steps. */
+    private static ParamPath append(ParamPath base, String... steps) {
+        List<String> all = new ArrayList<>(base.steps());
+        for (String s : steps) all.add(s);
+        return ParamPath.of(all);
+    }
+
+    /** R295: a path with more steps. */
+    private static ParamPath append(ParamPath base, List<String> steps) {
+        List<String> all = new ArrayList<>(base.steps());
+        all.addAll(steps);
+        return ParamPath.of(all);
+    }
+
+    /**
+     * R295: the parameter path each variable of a function was read
+     * from.
+     *
+     * <p>A parameter is read as a whole, through a dereference, as an
+     * array element or as a struct member, and the four are different
+     * places.  A local that was read out of a parameter keeps the path
+     * it was read at, so that the release of the local can be judged
+     * against the kind that sits at that place.</p>
+     */
+    private static Map<String, ParamRead> paramReads(TacFunction fn,
+            Map<String, TacInstruction> producerOf) {
+        Map<String, ParamRead> reads = new LinkedHashMap<>();
+        List<TacOperand.TacVar> params = fn.parameters();
+        for (int i = 0; i < params.size(); i++) {
+            reads.put(params.get(i).toString(),
+                    new ParamRead(i, ParamPath.whole()));
+        }
+        boolean grew = true;
+        int rounds = 0;
+        while (grew && rounds < MAX_RESOLUTION_ROUNDS) {
+            grew = false;
+            rounds++;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    String target = definedName(ins);
+                    if (target == null) continue;
+                    ParamRead read = readOf(ins, reads, producerOf);
+                    if (read == null) continue;
+                    ParamRead old = reads.get(target);
+                    if (!read.equals(old)) {
+                        reads.put(target, read);
+                        grew = true;
+                    }
+                }
+            }
+        }
+        return reads;
+    }
+
+    /**
+     * R295: where in a parameter the value an instruction produces sits.
+     *
+     * <p>A load from a pointer reads what the pointer points at - one
+     * dereference below it.  A load from an element address reads the
+     * element itself: the element is a place of its own, and what it
+     * holds is not one step further in.</p>
+     */
+    private static ParamRead readOf(TacInstruction ins,
+            Map<String, ParamRead> reads,
+            Map<String, TacInstruction> producerOf) {
+        if (ins instanceof TacInstruction.Load load) {
+            if (!(load.address() instanceof TacOperand.TacVar av)) return null;
+            ParamRead base = reads.get(av.toString());
+            if (base == null) return null;
+            TacInstruction p = producerOf.get(av.toString());
+            if (p instanceof TacInstruction.GetElementPtr gep
+                    && !isPointerValued(gep.base())) {
+                return base;
+            }
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(), ParamPath.DEREF));
+        }
+        if (ins instanceof TacInstruction.GetElementPtr gep) {
+            if (!(gep.base() instanceof TacOperand.TacVar bv)) return null;
+            ParamRead base = reads.get(bv.toString());
+            if (base == null) return null;
+            ParamPath idx = elementPath(gep, producerOf);
+            if (idx == null) return null;
+            List<String> steps = new ArrayList<>();
+            if (isPointerValued(gep.base())) {
+                steps.add(ParamPath.DEREF);
+            }
+            steps.addAll(idx.steps());
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(), steps));
+        }
+        if (ins instanceof TacInstruction.ExtractValue ev) {
+            if (!(ev.aggregate() instanceof TacOperand.TacVar av)) return null;
+            ParamRead base = reads.get(av.toString());
+            if (base == null) return null;
+            if (ev.indices().isEmpty()) return null;
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(),
+                            ParamPath.memberStep(ev.indices().get(0))));
+        }
+        if (ins instanceof TacInstruction.Assign a) {
+            if (!(a.source() instanceof TacOperand.TacVar sv)) return null;
+            return reads.get(sv.toString());
+        }
+        if (ins instanceof TacInstruction.Cast c) {
+            if (!(c.source() instanceof TacOperand.TacVar sv)) return null;
+            return reads.get(sv.toString());
+        }
+        if (ins instanceof TacInstruction.Call call) {
+            // R297: the element a member call reads out of a container
+            // is a place inside the parameter, and the member's name
+            // says which one: `back()` reads the last element, `at(2)`
+            // reads the third.  The same vocabulary the taint side
+            // uses (ContainerElements), so the two say the same thing.
+            MemberCalls.MemberCall member = MemberCalls.of(call, producerOf);
+            if (member == null) return null;
+            if (!ContainerElements.isReader(member.memberName())) return null;
+            if (!(member.aggregate() instanceof TacOperand.TacVar av)) {
+                return null;
+            }
+            ParamRead base = reads.get(av.toString());
+            if (base == null) return null;
+            String key = ContainerElements.readerKey(
+                    member.memberName(), call.arguments());
+            if (key == null) return null;
+            return new ParamRead(base.paramIndex(),
+                    append(base.path(), ParamPath.indexStep(key)));
+        }
+        return null;
+    }
+
+    /**
+     * R295: the path at which a function read a variable out of one of
+     * its parameters, or {@code null} when it did not.
+     */
+    private ParamRead readAtPath(TacFunction fn, String varName) {
+        Map<String, ParamRead> reads = paramReadsByFunction.get(fn);
+        if (reads == null) return null;
+        ParamRead r = reads.get(varName);
+        if (r == null || r.path().isWhole()) return null;
+        return r;
+    }
+
+    /**
+     * R295: the kind the caller holds at the path the callee reads.
+     *
+     * <p>An argument that is the address of the caller's variable
+     * carries the variable's own value, and the callee reads it with a
+     * dereference.  An argument that is the variable itself carries
+     * whatever the caller put at the same path inside it.</p>
+     */
+    private AllocKind callerKindAt(TacFunction caller, CallArgRef ref,
+            ParamPath path,
+            Map<TacFunction, Map<String, AllocKind>> paramKinds,
+            Map<TacFunction, Map<String, AllocKind>> callResultKinds) {
+        if (ref.form() == ArgForm.BY_ADDRESS) {
+            if (!path.isDeref()) return null;
+            return kindOf(caller, ref.argVarName(), paramKinds,
+                    callResultKinds, 0);
+        }
+        if (path.isWhole()) {
+            return kindOf(caller, ref.argVarName(), paramKinds,
+                    callResultKinds, 0);
+        }
+        Map<String, Map<ParamPath, AllocKind>> containers =
+                containerKindsByFunction.get(caller);
+        if (containers == null) return null;
+        Map<ParamPath, AllocKind> byPath = containers.get(ref.argVarName());
+        if (byPath == null) return null;
+        // R297: the two sides have to name the same element - but a
+        // place whose position the caller could not resolve covers
+        // every element of its container, so the match is the one
+        // ParamPath.reaches decides.  A caller that filled element 2 and
+        // a callee that reads element 3 still do not match: that is
+        // what keeps the two apart.
+        for (var e : byPath.entrySet()) {
+            if (e.getKey().reaches(path)) return e.getValue();
+        }
+        return null;
+    }
+
+    /**
+     * R295: the releases of a value the function read out of one of its
+     * parameters.
+     *
+     * <p>A callee that releases a pointer it read out of a parameter
+     * cannot know on its own which allocator owns that pointer: the
+     * parameter holds a container, and the pointer sits somewhere
+     * inside it.  The callers say where they put it, and the release
+     * is judged against that.</p>
+     *
+     * <p>The kind is used only when every call site that fills the
+     * parameter says the same thing.  A parameter that two callers fill
+     * with different allocators has no single kind, and a release that
+     * contradicts one of them is not a finding - that is the
+     * domain-sensitive part, and it is what keeps a shared helper from
+     * reporting on the caller that was right.</p>
+     */
+    private void reportContainerMismatches(FindingReporter reporter) {
+        for (var entry : handedKindsByFunction.entrySet()) {
+            TacFunction calleeFn = entry.getKey();
+            Map<String, ParamRead> reads = paramReadsByFunction.get(calleeFn);
+            if (reads == null) continue;
+            Map<String, AllocKind> local = allocKindByFunction.get(calleeFn);
+            // The release sites of this function, by the variable they
+            // release.
+            Map<String, List<TacInstruction>> releases = new LinkedHashMap<>();
+            for (TacBasicBlock block : calleeFn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (DeallocForm.of(ins) == null) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    releases.computeIfAbsent(tv.toString(), x -> new ArrayList<>())
+                            .add(ins);
+                }
+            }
+            for (var byIndex : entry.getValue().entrySet()) {
+                int paramIndex = byIndex.getKey();
+                for (var byPath : byIndex.getValue().entrySet()) {
+                    ParamPath path = byPath.getKey();
+                    Set<AllocKind> kinds = byPath.getValue();
+                    for (var read : reads.entrySet()) {
+                        ParamRead pr = read.getValue();
+                        if (pr.paramIndex() != paramIndex) continue;
+                        if (!pr.path().equals(path)) continue;
+                        String varName = read.getKey();
+                        AllocKind localKind = local == null
+                                ? null : local.get(baseNameOf(varName));
+                        if (localKind != null
+                                && localKind != AllocKind.UNKNOWN) {
+                            // The body's own check already handled it.
+                            continue;
+                        }
+                        for (TacInstruction ins : releases
+                                .getOrDefault(varName, List.of())) {
+                            DeallocForm form = DeallocForm.of(ins);
+                            if (form == null) continue;
+                            // R295: the callers do not all say the same
+                            // thing, so the parameter has no single
+                            // kind - but a release that contradicts one
+                            // of them is still a finding, and the
+                            // contexts are not merged into one
+                            // answer.
+                            String msg = null;
+                            for (AllocKind k : kinds) {
+                                msg = mismatchMessage(k, form,
+                                        baseNameOf(varName));
+                                if (msg != null) break;
+                            }
+                            if (msg == null) continue;
+                            reporter.report(new Finding(
+                                    Finding.Kind.SUSPICIOUS_PATH,
+                                    defaultSeverity(),
+                                    msg, calleeFn, ins, null, null));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** R295: the base name of a versioned variable name. */
+    private static String baseNameOf(String versioned) {
+        int at = versioned.indexOf('@');
+        String s = at < 0 ? versioned : versioned.substring(0, at);
+        int idx = s.lastIndexOf('_');
+        if (idx < 0) return s;
+        String tail = s.substring(idx + 1);
+        if (tail.isEmpty()) return s;
+        for (int i = 0; i < tail.length(); i++) {
+            if (!Character.isDigit(tail.charAt(i))) return s;
+        }
+        return s.substring(0, idx);
+    }
+
+    private static boolean matchesAny(Set<String> family, String name) {
+        if (name == null) return false;
+        for (String f : family) {
+            if (name.equals(f) || name.startsWith(f + "_")) return true;
+        }
+        return false;
+    }
+
+    /** R84: strip the trailing SSA version suffix (e.g. {@code data_2}
+     *  → {@code data}). Used to canonicalise var names when the
+     *  instruction-level representation carries a version (Assign
+     *  LHS after the versioned Assign was emitted) and the
+     *  free-side representation doesn't. */
+    private static String stripSuffix(String name) {
+        if (name == null) return null;
+        int idx = name.lastIndexOf('_');
+        if (idx < 0) return name;
+        String tail = name.substring(idx + 1);
+        if (tail.isEmpty()) return name;
+        boolean allDigits = true;
+        for (int i = 0; i < tail.length(); i++) {
+            if (!Character.isDigit(tail.charAt(i))) { allDigits = false; break; }
+        }
+        return allDigits ? name.substring(0, idx) : name;
+    }
+
+    private static String calleeName(TacOperand calleeOp) {
+        if (calleeOp instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) return s;
+        if (calleeOp instanceof TacOperand.TacVar tv) {
+            int idx = tv.name().lastIndexOf('_');
+            if (idx > 0) {
+                String tail = tv.name().substring(idx + 1);
+                if (!tail.isEmpty() && tail.chars().allMatch(Character::isDigit)) {
+                    return tv.name().substring(0, idx);
+                }
+            }
+            return tv.name();
+        }
+        return null;
+    }
+}

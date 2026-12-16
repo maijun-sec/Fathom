@@ -36,6 +36,7 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.integer.IntegerOverflowProductionChecker;
 
 /**
  * R460-24 (2026-08-12): production migration of

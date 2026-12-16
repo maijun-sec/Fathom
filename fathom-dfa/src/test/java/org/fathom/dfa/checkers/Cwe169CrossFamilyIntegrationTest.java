@@ -38,6 +38,16 @@ import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker;
+import org.fathom.dfa.checkers.memory.BufferBoundsNarrowChecker;
+import org.fathom.dfa.checkers.memory.BufferSizeCalculationNarrowChecker;
+import org.fathom.dfa.checkers.memory.DoubleFreeNarrowChecker;
+import org.fathom.dfa.checkers.memory.MemoryLeakNarrowChecker;
+import org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeNarrowChecker;
+import org.fathom.dfa.checkers.taint.FormatStringNarrowChecker;
 
 /**
  * R169: Cross-family integration tests (8 CVE files that

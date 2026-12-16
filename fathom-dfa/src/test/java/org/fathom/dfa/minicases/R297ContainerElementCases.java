@@ -24,7 +24,7 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.checkers.FreeNonHeapChecker;
+import org.fathom.dfa.checkers.memory.FreeNonHeapChecker;
 
 /**
  * R297: a pointer that travels inside a standard-library container

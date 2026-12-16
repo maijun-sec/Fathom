@@ -42,6 +42,7 @@ import org.fathom.tac.translate.TacBuilder;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R151 step 3: end-to-end test for the virtual-dispatch
@@ -148,7 +149,7 @@ public class R151Cwe78ClassHierarchyTest {
             // so just report the count).
             System.out.println("---- exposureByName at test time (likely empty post-postPass) ----");
             try {
-                Field f = org.fathom.dfa.analyze.TaintChecker.class
+                Field f = org.fathom.dfa.checkers.taint.TaintChecker.class
                         .getDeclaredField("exposureByName");
                 f.setAccessible(true);
                 @SuppressWarnings("unchecked")

@@ -544,6 +544,44 @@ corpus, not with ad-hoc probes.
 - **The rule registry's name and the checker's id are two name
   spaces.** The registry's name is UPPER_SNAKE_CASE (`RuleId` rejects
   anything else at run time), the checker's `id()` is PascalCase.
+- **A framework package must not depend on a rule package.** The
+  dependency direction is the only thing that makes a package layout
+  readable. When `analyze` reached back into `checkers` for a sink
+  list, a reader had no way to tell which side was on top, and every
+  new rule kept adding a cycle. Verify the direction mechanically
+  (`analyze` and `analyze.dataflow` must not mention `checkers`).
+- **Moving a class means resolving name binding the way javac does.**
+  A reference binds to a single-type import first, then to the same
+  package, then to a wildcard import - and a single-type import
+  SHADOWS a same-package class. Renaming by simple name therefore
+  rewrites references that were bound somewhere else.
+- **Two classes with the same simple name in two packages is a trap.**
+  `checkers.BufferSizeSummary` (a flat map) and
+  `analyze.dataflow.BufferSizeSummary` (a record) shared a name, and
+  an explicit import of the second shadowed the first inside the
+  first's own package. Disambiguate the name, do not rely on the
+  import.
+- **Build the rename table per module.** Two modules can own classes
+  with the same simple name, and a table shared across modules reads
+  an ambiguity that does not exist in the module being moved - so the
+  import is left behind and the code stops compiling.
+- **Renaming a class means renaming its file.** javac does not check
+  the file name of a package-private top-level type, and the test
+  runner selects classes by file name - a rename that touched the
+  class but not the file makes the test disappear without a failure.
+- **Change visibility with the exact declaration text, not a
+  regex.** A regex over declarations also matches call sites
+  (`return of(fn, addr, params, 0);`) and stacks modifiers
+  (`public private static`). Replace the declaration text once, and
+  assert the replacement count.
+- **A test that reads package-private members must move with the
+  class.** The alternative is making the member public for a test
+  only - prefer moving the test, and promote the member only when
+  production code outside the package needs it.
+- **A move script that resets the tree wipes uncommitted edits to
+  tracked files.** `git reset --hard HEAD` restores tracked files, so
+  notes and documents written before the move are silently lost.
+  Write them after the move, or keep them outside the tree.
 
 ## Hard constraints
 

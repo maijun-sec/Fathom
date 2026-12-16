@@ -31,6 +31,8 @@ import org.fathom.tac.ir.TacOperand;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker;
+import org.fathom.dfa.checkers.memory.UseAfterFreeChecker;
 
 /**
  * R201: regression test for the UseAfterFree checker's

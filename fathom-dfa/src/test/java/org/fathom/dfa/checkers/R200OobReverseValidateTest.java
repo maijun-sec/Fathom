@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.regex.Pattern;
+import org.fathom.dfa.checkers.memory.NullPointerDereferenceNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 /**
  * R200: regression test for the OutOfBounds checker's

@@ -28,6 +28,10 @@ import org.fathom.dfa.analyze.Checker;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.memory.BufferSizeCalculationNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsWriteNarrowChecker;
 
 /**
  * R225: verify the Cwe125 / Cwe787 / OutOfBounds

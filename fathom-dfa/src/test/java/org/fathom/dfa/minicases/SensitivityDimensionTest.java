@@ -31,17 +31,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.fathom.dfa.analyze.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
 import org.fathom.dfa.analyze.AnalysisEngine;
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.GuardCollector;
-import org.fathom.dfa.analyze.PointsToEngine;
+import org.fathom.dfa.analyze.pointer.PointsToEngine;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.dataflow.ConstTransfer;
 import org.fathom.dfa.analyze.dataflow.DataFlowEngine;
 import org.fathom.dfa.analyze.dataflow.PointsToSet;
-import org.fathom.dfa.analyze.dataflow.R460PointsToCrossFunctionAnalyzer;
+import org.fathom.dfa.analyze.dataflow.PointsToCrossFunctionAnalyzer;
 import org.fathom.dfa.checkers.DefaultCheckerRegistry;
 import org.fathom.dfa.context.AccessPath;
 import org.fathom.dfa.context.AnalysisConfig;
@@ -61,6 +61,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 import org.junit.jupiter.api.Test;
+import org.fathom.dfa.checkers.taint.TaintChecker;
 
 /**
  * R270: the precision dimensions, one small case each.
@@ -200,7 +201,7 @@ class SensitivityDimensionTest {
                 + "int main() { char buf[64]; read(0, buf, 64); return system(buf); }\n";
         List<Finding> direct = MiniCases.run(MiniCase.one(
                 "d1-one-frame", "CWE-78",
-                org.fathom.dfa.analyze.TaintChecker.class,
+                org.fathom.dfa.checkers.taint.TaintChecker.class,
                 oneSrc, "Tainted value flows into system"));
         assertEquals(1, direct.size(),
                 "the source and the sink are one frame apart: " + direct);
@@ -598,7 +599,7 @@ class SensitivityDimensionTest {
                 + "void f() { int *p = make(); }\n"
                 + "int main() { f(); return 0; }\n");
         Map<TacFunction, Map<TacOperand.TacVar, PointsToSet>> out =
-                R460PointsToCrossFunctionAnalyzer.analyze(List.of(p));
+                PointsToCrossFunctionAnalyzer.analyze(List.of(p));
         assertEquals(3, out.size());
         TacFunction f = fn(p, "f");
         Map<TacOperand.TacVar, PointsToSet> facts = out.get(f);

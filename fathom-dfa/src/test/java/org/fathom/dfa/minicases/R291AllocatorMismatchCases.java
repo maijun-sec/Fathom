@@ -24,7 +24,7 @@ package org.fathom.dfa.minicases;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.checkers.FreeNonHeapChecker;
+import org.fathom.dfa.checkers.memory.FreeNonHeapChecker;
 
 /**
  * R291: the allocator of a pointer and the routine that releases it have to

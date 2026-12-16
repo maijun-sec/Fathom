@@ -30,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.fathom.dfa.analyze.AbstractLoc;
-import org.fathom.dfa.analyze.PointsToEngine;
+import org.fathom.dfa.analyze.pointer.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.PointsToEngine;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.tac.TacDemo;
 import org.fathom.tac.ir.TacBasicBlock;

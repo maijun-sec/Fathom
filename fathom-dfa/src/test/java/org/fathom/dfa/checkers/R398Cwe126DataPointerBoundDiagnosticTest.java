@@ -36,6 +36,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 /**
  * R398: Diagnostic for the CWE-126 char_alloca_loop_01 GOOD case
