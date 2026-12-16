@@ -53,9 +53,9 @@ import org.junit.jupiter.api.Test;
  * <p>Each test exercises a single CVE-grounded pattern in isolation,
  * plus a regression-guard test for a properly-bounded memcpy.</p>
  */
-class Cwe119BufferErrorCheckerTest {
+class BufferBoundsNarrowCheckerTest {
 
-    private static final String RULE = "CWE_119_BUFFER_ERROR";
+    private static final String RULE = "BufferBoundsNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -67,7 +67,7 @@ class Cwe119BufferErrorCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe119BufferErrorChecker.class)
+                .addClass(BufferBoundsNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -80,11 +80,11 @@ class Cwe119BufferErrorCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe119BufferErrorChecker.class)
+                .addClass(BufferBoundsNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_119_BUFFER_ERROR", c.id());
+        assertEquals("BufferBoundsNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 
@@ -102,7 +102,7 @@ class Cwe119BufferErrorCheckerTest {
                    + "}\n";
         int n = runAndCount(src);
         assertTrue(n >= 1,
-                "expected at least one CWE_119_BUFFER_ERROR finding for strcpy "
+                "expected at least one BUFFER_BOUNDS_NARROW finding for strcpy "
                 + "into local array, got " + n);
     }
 
@@ -121,7 +121,7 @@ class Cwe119BufferErrorCheckerTest {
                    + "}\n";
         int n = runAndCount(src);
         assertEquals(0, n,
-                "expected no CWE_119_BUFFER_ERROR finding for strcpy with "
+                "expected no BUFFER_BOUNDS_NARROW finding for strcpy with "
                 + "compile-time literal source, got " + n);
     }
 
@@ -139,7 +139,7 @@ class Cwe119BufferErrorCheckerTest {
                    + "}\n";
         int n = runAndCount(src);
         assertTrue(n >= 1,
-                "expected at least one CWE_119_BUFFER_ERROR finding for "
+                "expected at least one BUFFER_BOUNDS_NARROW finding for "
                 + "memcpy with variable size, got " + n);
     }
 
@@ -154,7 +154,7 @@ class Cwe119BufferErrorCheckerTest {
                    + "}\n";
         int n = runAndCount(src);
         assertTrue(n >= 1,
-                "expected at least one CWE_119_BUFFER_ERROR finding for "
+                "expected at least one BUFFER_BOUNDS_NARROW finding for "
                 + "ArrayLoad with variable index, got " + n);
     }
 
@@ -171,7 +171,7 @@ class Cwe119BufferErrorCheckerTest {
                    + "}\n";
         int n = runAndCount(src);
         assertTrue(n >= 1,
-                "expected at least one CWE_119_BUFFER_ERROR finding for "
+                "expected at least one BUFFER_BOUNDS_NARROW finding for "
                 + "ArrayStore with variable index, got " + n);
     }
 
@@ -186,7 +186,7 @@ class Cwe119BufferErrorCheckerTest {
                    + "}\n";
         int n = runAndCount(src);
         assertEquals(0, n,
-                "expected no CWE_119_BUFFER_ERROR finding for trivial "
+                "expected no BUFFER_BOUNDS_NARROW finding for trivial "
                 + "arithmetic function, got " + n);
     }
 

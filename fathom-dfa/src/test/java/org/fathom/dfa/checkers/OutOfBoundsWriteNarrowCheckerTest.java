@@ -42,9 +42,9 @@ import org.junit.jupiter.api.Test;
  * <p>One pattern (ArrayStore with non-const TacVar index) + the
  * 4-rule FP suppression pipeline shared with R162 / R164.</p>
  */
-class Cwe787OutOfBoundsWriteCheckerTest {
+class OutOfBoundsWriteNarrowCheckerTest {
 
-    private static final String RULE = "CWE_787_OUT_OF_BOUNDS_WRITE";
+    private static final String RULE = "OutOfBoundsWriteNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -56,7 +56,7 @@ class Cwe787OutOfBoundsWriteCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe787OutOfBoundsWriteChecker.class)
+                .addClass(OutOfBoundsWriteNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -69,11 +69,11 @@ class Cwe787OutOfBoundsWriteCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe787OutOfBoundsWriteChecker.class)
+                .addClass(OutOfBoundsWriteNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_787_OUT_OF_BOUNDS_WRITE", c.id());
+        assertEquals("OutOfBoundsWriteNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 

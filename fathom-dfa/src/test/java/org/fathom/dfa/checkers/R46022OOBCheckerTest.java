@@ -37,7 +37,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * R460-22 (2026-08-12): tests for
- * {@link R460OOBShadowChecker}. The shadow
+ * {@link OobShadowChecker}. The shadow
  * checker uses the R460 framework
  * (BufferSizeComputer + cross-fn PointsTo) to
  * detect out-of-bounds accesses.
@@ -58,16 +58,16 @@ public class R46022OOBCheckerTest {
 
     @Test
     void checkerIsRegistered() {
-        R460OOBShadowChecker c = new R460OOBShadowChecker();
+        OobShadowChecker c = new OobShadowChecker();
         assertNotNull(c);
         // R460-39 stage 3 (2026-08-13): shadow
-        // id changed from "R460OOB" to
-        // "R460OOB-Shadow" so the production
-        // twin can claim the stable "R460OOB"
+        // id changed from "OobProduction" to
+        // "OobShadow" so the production
+        // twin can claim the stable "OobProduction"
         // id. The shadow is still registered in
         // DefaultCheckerRegistry.all() alongside
         // the production for 0-FP validation.
-        assertTrue(c.id().equals("R460OOB-Shadow"),
+        assertTrue(c.id().equals("OobShadow"),
                 "shadow checker id() should be R460OOB-Shadow; got " + c.id());
     }
 
@@ -100,7 +100,7 @@ public class R46022OOBCheckerTest {
                 + "    buf[5] = 0;\n"
                 + "}\n";
         TacProgram prog = build(src);
-        R460OOBShadowChecker c = new R460OOBShadowChecker();
+        OobShadowChecker c = new OobShadowChecker();
         // The checker's checkFunction is invoked
         // by the AnalysisEngine. We just verify
         // the checker instance works (no crash
@@ -124,7 +124,7 @@ public class R46022OOBCheckerTest {
                 + "}\n";
         TacProgram prog = build(src);
         FindingReporter reporter = new FindingReporter();
-        R460OOBShadowChecker c = new R460OOBShadowChecker();
+        OobShadowChecker c = new OobShadowChecker();
         assertNotNull(c);
         assertNotNull(reporter);
     }
@@ -190,7 +190,7 @@ public class R46022OOBCheckerTest {
         // dataArray is recorded with known=true,
         // bytes=0 (the Pointer element type isn't
         // sized by BufferSizeComputer).
-        // R460OOBShadowChecker should skip the
+        // OobShadowChecker should skip the
         // check rather than over-fire.
         boolean any = false;
         for (String c : new String[] { "dataArray", "dataArray_0",
@@ -201,7 +201,7 @@ public class R46022OOBCheckerTest {
         // We don't run the shadow here (would need
         // a full AnalysisEngine pass) — the unit
         // test for the conservative skip is in
-        // R460OOBShadowCheckerTest, planned for
+        // OobShadowCheckerTest, planned for
         // R460-39. The pre-condition (known=true,
         // bytes=0) is what we verify here.
     }

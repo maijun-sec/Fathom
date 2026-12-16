@@ -72,7 +72,7 @@ class R201UafReverseValidateTest {
     void r201_keepsPathFromOtherChecker() {
         // Path emitted by a different checker: keep.
         SuspiciousPath p = new SuspiciousPath(
-                new Cwe476NullPointerDereferenceChecker(),
+                new NullPointerDereferenceNarrowChecker(),
                 SINK,
                 SOURCE,
                 "use-after-free",

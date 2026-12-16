@@ -76,7 +76,7 @@ import org.fathom.reporter.FindingReporter;
  * analysis; R168b is a complementary narrow pattern that
  * maps cleanly to the 3 R160 catalog CWE-401 CVEs.</p>
  */
-public final class Cwe401MemoryLeakNarrowChecker extends DfaChecker {
+public final class MemoryLeakNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr168.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -97,11 +97,11 @@ public final class Cwe401MemoryLeakNarrowChecker extends DfaChecker {
     private final Map<TacFunction, Map<String, TacInstruction>>
             leakByFunction = new LinkedHashMap<>();
 
-    public Cwe401MemoryLeakNarrowChecker() {
+    public MemoryLeakNarrowChecker() {
         // No fact kinds; pure pattern walk.
     }
 
-    @Override public String id() { return "CWE_401_MEMORY_LEAK"; }
+    @Override public String id() { return "MemoryLeakNarrow"; }
 
     @Override public String description() {
         return "CWE-401: memory leak (R168b narrow-whitelist, "
@@ -300,7 +300,7 @@ public final class Cwe401MemoryLeakNarrowChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_401_MEMORY_LEAK",
+                    "MemoryLeakNarrow",
                     standards,
                     List.of()
             );

@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * R459 phase 2 step 2c (2026-08-14): tests for
- * {@link R459TaintProductionChecker}. The
+ * {@link TaintPathSensitiveChecker}. The
  * production twin of the path-sensitive taint
  * checker, layered on top of the
  * R460-23 cross-fn path-insensitive analysis.
@@ -40,14 +40,14 @@ import org.junit.jupiter.api.Test;
  * registration); the actual path-sensitive
  * findings emission is R459 phase 3.</p>
  */
-public class R459TaintProductionCheckerTest {
+public class TaintPathSensitiveCheckerTest {
 
     @Test
     void checkerIsRegistered() {
-        R459TaintProductionChecker c =
-                new R459TaintProductionChecker();
+        TaintPathSensitiveChecker c =
+                new TaintPathSensitiveChecker();
         assertNotNull(c);
-        assertEquals("R459TaintPathSensitive", c.id());
+        assertEquals("TaintPathSensitive", c.id());
     }
 
     @Test
@@ -62,19 +62,19 @@ public class R459TaintProductionCheckerTest {
         boolean hasR459 = false;
         boolean hasR460 = false;
         for (var c : r.checkers()) {
-            if (c instanceof R459TaintProductionChecker) {
+            if (c instanceof TaintPathSensitiveChecker) {
                 hasR459 = true;
             }
-            if (c instanceof R460TaintProductionChecker) {
+            if (c instanceof TaintProductionChecker) {
                 hasR460 = true;
             }
         }
         assertTrue(hasR459,
                 "DefaultCheckerRegistry.all() should include "
-                        + "R459TaintProductionChecker (R459 phase 2 step 2c)");
+                        + "TaintPathSensitiveChecker (R459 phase 2 step 2c)");
         assertTrue(hasR460,
                 "DefaultCheckerRegistry.all() should still include "
-                        + "R460TaintProductionChecker for cross-fn baseline");
+                        + "TaintProductionChecker for cross-fn baseline");
     }
 
     @Test
@@ -84,9 +84,9 @@ public class R459TaintProductionCheckerTest {
         // input for loop condition) and
         // CWE-400 (uncontrolled resource
         // consumption).
-        assertTrue(R459TaintProductionChecker
+        assertTrue(TaintPathSensitiveChecker
                 .PATH_SENSITIVE_FAMILIES.contains("cwe-606"));
-        assertTrue(R459TaintProductionChecker
+        assertTrue(TaintPathSensitiveChecker
                 .PATH_SENSITIVE_FAMILIES.contains("cwe-400"));
     }
 

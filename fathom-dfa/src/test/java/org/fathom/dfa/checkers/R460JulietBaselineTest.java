@@ -50,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Each Juliet file contains both the {@code bad}
  * and {@code goodG2B} functions. We run the legacy
- * TaintChecker and the new R460TaintChecker on the
+ * TaintChecker and the new TaintShadowChecker on the
  * same file, then count findings by function:
  * <ul>
  *   <li>TP: legacy finds the BAD function, R460
@@ -136,7 +136,7 @@ public class R460JulietBaselineTest {
 
     private static Result runR460(Path file) throws IOException {
         return runAnalysis(file, CheckerRegistry.builder()
-                .addClass(R460TaintChecker.class)
+                .addClass(TaintShadowChecker.class)
                 .build());
     }
 

@@ -53,7 +53,7 @@ import org.fathom.tac.ir.TacProgram;
  * R460-23 (2026-08-12): production migration of the
  * R460 framework taint checker.
  *
- * <p>Unlike {@link R460TaintChecker} (which is a
+ * <p>Unlike {@link TaintShadowChecker} (which is a
  * <em>shadow</em> checker running intra-fn analysis
  * and emitting a {@code bu-0900-cwe78-shadow} rule),
  * this checker runs the full Cooddy-style
@@ -64,7 +64,7 @@ import org.fathom.tac.ir.TacProgram;
  * consumers can route independently of the legacy
  * {@code TaintChecker}.</p>
  *
- * <h3>How it differs from {@link R460TaintChecker}</h3>
+ * <h3>How it differs from {@link TaintShadowChecker}</h3>
  * <ul>
  *   <li>Cross-function: uses
  *       {@link TaintCrossFunctionAnalyzer} which
@@ -106,16 +106,16 @@ import org.fathom.tac.ir.TacProgram;
  * TaintChecker continues to run in parallel; users
  * can choose to filter either rule id independently.</p>
  */
-public class R460TaintProductionChecker extends DfaChecker {
+public class TaintProductionChecker extends DfaChecker {
 
     /**
      * Production rule id. Distinct from the legacy
      * TaintChecker's null rule id AND from the
-     * shadow R460TaintChecker's
+     * shadow TaintShadowChecker's
      * {@code bu-0900-cwe78-shadow}. Downstream
      * consumers can filter this rule independently.
      */
-    public static final String RULE_ID = "bu-0902-cwe78-r460";
+    public static final String RULE_ID = "TaintProduction";
 
     private Set<String> sourceFamily;
     private Set<String> sinkFamily;
@@ -125,7 +125,7 @@ public class R460TaintProductionChecker extends DfaChecker {
      * R459 (2026-08-15): when set, the parent
      * {@link #checkFunction} skips the emit
      * walk and only runs the analysis. Used
-     * by {@link R459TaintProductionChecker} to
+     * by {@link TaintPathSensitiveChecker} to
      * inherit the cross-fn analysis without
      * firing findings with the R460 rule id.
      * Set via {@link #setShadowMode(boolean)}
@@ -157,13 +157,13 @@ public class R460TaintProductionChecker extends DfaChecker {
     private Map<TacFunction, Map<TacOperand.TacVar, TaintValue>> cachedFacts;
     private boolean analysisRan;
 
-    public R460TaintProductionChecker() {
+    public TaintProductionChecker() {
         taintTransfer = new TaintFlowTransfer();
     }
 
     @Override
     public String id() {
-        return "R460TaintProduction";
+        return "TaintProduction";
     }
 
     @Override
@@ -231,7 +231,7 @@ public class R460TaintProductionChecker extends DfaChecker {
         // analysis (above) still runs and
         // populates cachedFacts, but no
         // findings are reported. The subclass
-        // (e.g. R459TaintProductionChecker)
+        // (e.g. TaintPathSensitiveChecker)
         // does its own emit with its own
         // rule id.
         if (shadowMode) return;

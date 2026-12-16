@@ -25,8 +25,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker;
-import org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker;
+import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.IntegerOverflowNarrowChecker;
 import org.fathom.dfa.checkers.DoubleFreeChecker;
 import org.fathom.dfa.checkers.OutOfBoundsChecker;
 import org.fathom.dfa.checkers.UseAfterFreeChecker;
@@ -261,7 +261,7 @@ public final class ComplexScenariosMiniCases {
 
         // ── CWE-125: an unknown index into a struct member array ────
         out.add(MiniCase.builder("c125-complex-struct-member-report", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds read")
                 .source("struct holder { char text[8]; int id; };\n"
@@ -272,7 +272,7 @@ public final class ComplexScenariosMiniCases {
 
         // ── CWE-190: a product and a sum of unknown values ──────────
         out.add(MiniCase.builder("c190-complex-product-sum-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(2)
                 .message("Integer overflow")
                 .source("extern int getInt(void);\n"
@@ -282,7 +282,7 @@ public final class ComplexScenariosMiniCases {
 
         // ── CWE-190: the allocation size is a product plus a constant ─
         out.add(MiniCase.builder("c190-complex-alloc-size-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(2)
                 .message("Integer overflow")
                 .source("extern void *malloc(unsigned long n);\n"
@@ -293,7 +293,7 @@ public final class ComplexScenariosMiniCases {
 
         // ── CWE-190: a narrowed value used as an index ──────────────
         out.add(MiniCase.builder("c190-complex-narrow-index-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("narrowing conversion")
                 .source("extern long getLong(void);\n"
@@ -303,7 +303,7 @@ public final class ComplexScenariosMiniCases {
 
         // ── CWE-190: a shift by a count nobody can bound ────────────
         out.add(MiniCase.builder("c190-complex-shift-count-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("shift count")
                 .source("extern int getInt(void);\n"
@@ -313,7 +313,7 @@ public final class ComplexScenariosMiniCases {
 
         // ── CWE-190: a narrow value stored into an int ──────────────
         out.add(MiniCase.builder("c190-complex-narrow-value-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("narrowing conversion")
                 .source("extern long getLong(void);\n"

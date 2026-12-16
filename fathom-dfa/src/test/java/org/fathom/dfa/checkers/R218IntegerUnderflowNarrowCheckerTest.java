@@ -38,14 +38,14 @@ import org.junit.jupiter.api.Test;
 /**
  * R218: CWE-191 (Integer Underflow) narrow-whitelist checker.
  *
- * <p>Focused, sub-only variant of {@link Cwe190IntegerOverflowChecker}
+ * <p>Focused, sub-only variant of {@link IntegerOverflowNarrowChecker}
  * with tighter FP suppression (the {@code a >= b} predecessor
  * guard, which Cwe190's generic {@code a < N} guard does not
  * match).</p>
  */
-class R218Cwe191IntegerUnderflowCheckerTest {
+class R218IntegerUnderflowNarrowCheckerTest {
 
-    private static final String RULE = "CWE_191_INTEGER_UNDERFLOW";
+    private static final String RULE = "IntegerUnderflowNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -57,7 +57,7 @@ class R218Cwe191IntegerUnderflowCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe191IntegerUnderflowChecker.class)
+                .addClass(IntegerUnderflowNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -70,10 +70,10 @@ class R218Cwe191IntegerUnderflowCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe191IntegerUnderflowChecker.class)
+                .addClass(IntegerUnderflowNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
-        assertEquals("CWE_191_INTEGER_UNDERFLOW", r.checkers().get(0).id());
+        assertEquals("IntegerUnderflowNarrow", r.checkers().get(0).id());
     }
 
     /**
@@ -171,8 +171,8 @@ class R218Cwe191IntegerUnderflowCheckerTest {
      */
     @Test
     void reverseValidatePathReturnsTrueForBothCases() {
-        Cwe191IntegerUnderflowChecker checker = new Cwe191IntegerUnderflowChecker();
-        org.fathom.dfa.analyze.Checker cwe125 = new Cwe125OutOfBoundsReadChecker();
+        IntegerUnderflowNarrowChecker checker = new IntegerUnderflowNarrowChecker();
+        org.fathom.dfa.analyze.Checker cwe125 = new OutOfBoundsReadNarrowChecker();
         org.fathom.dfa.analyze.FactKind kind =
                 org.fathom.dfa.analyze.FactKind.builder("R218_TEST").build();
         // non-Cwe191 path

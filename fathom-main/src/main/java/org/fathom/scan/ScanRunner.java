@@ -908,11 +908,11 @@ public final class ScanRunner {
             // re-orderings.
             //
             // Specificity: the preferred match is the RuleDef
-            // whose id().name() contains the CWE number
-            // (e.g. name="CWE_190_INTEGER_OVERFLOW" matches
-            // cweToken="cwe-190"). The legacy checker name
-            // "INTEGER_OVERFLOW" doesn't contain the CWE
-            // number, so it's a fallback (lower specificity).
+            // that is about this CWE - the narrow-whitelist rule
+            // for CWE-190 says so in its definition
+            // (RuleDef.primaryCwe). A rule that covers a family
+            // (the detailed "INTEGER_OVERFLOW") is a fallback
+            // (lower specificity).
             RuleDef cweTokenBest = null;
             int cweTokenBestScore = -1;
             for (RuleDef d : cfg.rules().rules()) {
@@ -948,18 +948,22 @@ public final class ScanRunner {
                                 || d.tags().contains(cweToken))) {
                     // R229: score this RuleDef by how
                     // specifically it matches the CWE.
-                    //   +10 if id().name() contains the CWE
-                    //       number (e.g. "CWE_190_..." for
-                    //       cwe-190) — most specific
-                    //   +0  otherwise (legacy checker)
+                    //   +10 if the rule is about this CWE
+                    //       (it says so in its definition)
+                    //   +0  otherwise (a rule that covers a family)
                     // First RuleDef with the highest score
                     // wins; ties broken by registration order.
+                    //
+                    // R304: the score used to be read out of the
+                    // rule's NAME - "CWE_190_INTEGER_OVERFLOW"
+                    // contains "190", so the narrow-whitelist rule
+                    // won over the detailed one.  The rules are named
+                    // after what they check now, so the number is not
+                    // in the name any more; the fact it stood for
+                    // lives in the rule definition instead
+                    // (RuleDef.primaryCwe).
                     int score = 0;
-                    String n = d.id().name();
-                    if (n != null && n.toLowerCase()
-                            .contains(cweToken.substring(4))) {
-                        // e.g. "cwe-190" → strip "cwe-" → "190"
-                        // and check the name contains "190".
+                    if (d.primaryCwe().map(cweToken::equals).orElse(false)) {
                         score = 10;
                     }
                     // R614: break the tie deterministically. The old
@@ -967,14 +971,22 @@ public final class ScanRunner {
                     // iteration order, which the JDK randomises per
                     // JVM run, so the same finding was attributed to
                     // a different rule on every scan. Prefer the
-                    // higher score; on a tie prefer the
-                    // lexicographically smaller rule name.
+                    // higher score; on a tie prefer the smaller
+                    // UUID.
+                    //
+                    // R304: the tie was broken on the rule's NAME,
+                    // and a name is not a stable key - renaming the
+                    // rules moves them against each other. The UUID
+                    // is the contract (RuleId: "the UUID is the
+                    // contract; the name is the alias"), so it is
+                    // what the tie is broken on now.
+                    String uuid = d.id().uuid().toString();
+                    String bestUuid = (cweTokenBest == null) ? null
+                            : cweTokenBest.id().uuid().toString();
                     if (score > cweTokenBestScore
                             || (score == cweTokenBestScore
-                                && cweTokenBest != null
-                                && n != null
-                                && cweTokenBest.id().name() != null
-                                && n.compareTo(cweTokenBest.id().name()) < 0)) {
+                                && bestUuid != null
+                                && uuid.compareTo(bestUuid) < 0)) {
                         cweTokenBest = d;
                         cweTokenBestScore = score;
                     }

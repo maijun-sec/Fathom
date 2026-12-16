@@ -25,11 +25,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.fathom.dfa.checkers.BadAllocStrlenChecker;
-import org.fathom.dfa.checkers.Cwe119BufferErrorChecker;
-import org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker;
-import org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker;
-import org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker;
-import org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker;
+import org.fathom.dfa.checkers.BufferBoundsNarrowChecker;
+import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.IntegerOverflowNarrowChecker;
+import org.fathom.dfa.checkers.IntegerUnderflowNarrowChecker;
+import org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker;
 import org.fathom.dfa.checkers.LoopBoundArrayAccessChecker;
 import org.fathom.dfa.checkers.OutOfBoundsChecker;
 
@@ -64,7 +64,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-125: the read is out of bounds on a heap buffer ─────
         out.add(MiniCase.builder("c125-heap-read-report", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds read")
                 .source("extern void *malloc(unsigned long n);\n"
@@ -75,7 +75,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-787: the write is out of bounds on a heap buffer ────
         out.add(MiniCase.builder("c787-heap-write-report", "CWE-787",
-                        Cwe787OutOfBoundsWriteChecker.class)
+                        OutOfBoundsWriteNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds write")
                 .source("extern void *malloc(unsigned long n);\n"
@@ -86,7 +86,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-125: the read is out of bounds inside a struct ──────
         out.add(MiniCase.builder("c125-struct-member-report", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds read")
                 .source("struct holder { char text[8]; int id; };\n"
@@ -116,21 +116,21 @@ public final class MemorySafetyMiniCases {
         // is the rule's intent and not a gap.  The case is here to
         // keep the two scopes apart.
         out.add(MiniCase.builder("c787-constant-index-out-of-scope", "CWE-787",
-                        Cwe787OutOfBoundsWriteChecker.class)
+                        OutOfBoundsWriteNarrowChecker.class)
                 .expect(0)
                 .source("void f(void) { int arr[10]; arr[10] = 1; }\n")
                 .build());
 
         // ── CWE-125: a constant index, read, on the narrow checker ──
         out.add(MiniCase.builder("c125-constant-index-out-of-scope", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(0)
                 .source("void f(void) { int arr[10]; int x = arr[10]; }\n")
                 .build());
 
         // ── CWE-125: the read is out of bounds in a nested array ────
         out.add(MiniCase.builder("c125-nested-array-report", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds read")
                 .source("extern int getIndex(void);\n"
@@ -158,7 +158,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-119: the buffer is filled by an append ──────────────
         out.add(MiniCase.builder("c119-strcat-report", "CWE-119",
-                        Cwe119BufferErrorChecker.class)
+                        BufferBoundsNarrowChecker.class)
                 .expect(1)
                 .message("Buffer error")
                 .source("extern char *strcat(char *d, const char *s);\n"
@@ -168,7 +168,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-119: the buffer is filled by a copy of unknown size ──
         out.add(MiniCase.builder("c119-memcpy-report", "CWE-119",
-                        Cwe119BufferErrorChecker.class)
+                        BufferBoundsNarrowChecker.class)
                 .expect(1)
                 .message("Buffer error")
                 .source("extern void *memcpy(void *d, const void *s, unsigned long n);\n"
@@ -179,7 +179,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-190: the product of two unknown values ──────────────
         out.add(MiniCase.builder("c190-mul-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("Integer overflow")
                 .source("extern int getInt(void);\n"
@@ -189,7 +189,7 @@ public final class MemorySafetyMiniCases {
 
         // ── CWE-190: the size of an allocation is computed ──────────
         out.add(MiniCase.builder("c190-alloc-size-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("Integer overflow")
                 .source("extern void *malloc(unsigned long n);\n"
@@ -205,7 +205,7 @@ public final class MemorySafetyMiniCases {
         // <em>count</em> being wrong.  What R273 added is the count
         // question - see the two cases below.
         out.add(MiniCase.builder("c190-shift-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(0)
                 .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("extern int getInt(void);\n"
@@ -216,7 +216,7 @@ public final class MemorySafetyMiniCases {
         // The count may be negative or at/over the width of the
         // shifted type, and then the shift is undefined.
         out.add(MiniCase.builder("c190-shift-unknown-count-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("shift count")
                 .source("extern int getInt(void);\n"
@@ -228,7 +228,7 @@ public final class MemorySafetyMiniCases {
         // A count of 32 on an int is out of range whatever the value
         // being shifted is.
         out.add(MiniCase.builder("c190-shift-count-over-width-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("shift count")
                 .source("extern int getInt(void);\n"
@@ -239,7 +239,7 @@ public final class MemorySafetyMiniCases {
         // `x << (n & 31)` is the bounded form, and the engine keeps
         // quiet on it.
         out.add(MiniCase.builder("c190-shift-masked-count-quiet", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(0)
                 .source("extern int getInt(void);\n"
                         + "void f(void) { int a = getInt(); int n = getInt(); "
@@ -250,7 +250,7 @@ public final class MemorySafetyMiniCases {
         // R273: the conversion into a type that cannot hold the value
         // is now part of the arithmetic the overflow checker looks at.
         out.add(MiniCase.builder("c190-conversion-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("narrowing conversion")
                 .source("extern long getLong(void);\n"
@@ -261,7 +261,7 @@ public final class MemorySafetyMiniCases {
         // The implicit form is the same question, and the IR spells it
         // as an assignment whose target is the narrow type.
         out.add(MiniCase.builder("c190-conversion-implicit-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(1)
                 .message("narrowing conversion")
                 .source("extern long getLong(void);\n"
@@ -274,7 +274,7 @@ public final class MemorySafetyMiniCases {
         // common to report.  The target has to be narrower than an int
         // for the rule to fire.
         out.add(MiniCase.builder("c190-conversion-into-int-quiet", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(0)
                 .source("extern long getLong(void);\n"
                         + "void f(void) { long l = getLong(); int i = (int)l; }\n")
@@ -285,7 +285,7 @@ public final class MemorySafetyMiniCases {
         // unsigned type modulo the target's range, so nothing is
         // lost.
         out.add(MiniCase.builder("c190-conversion-unsigned-quiet", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(0)
                 .source("extern unsigned int getUInt(void);\n"
                         + "void f(void) { unsigned int u = getUInt(); "
@@ -297,7 +297,7 @@ public final class MemorySafetyMiniCases {
         // the per-rule file already pins: an unsigned subtraction of
         // an unknown value is not modelled as an underflow.
         out.add(MiniCase.builder("c191-underflow-report", "CWE-191",
-                        Cwe191IntegerUnderflowChecker.class)
+                        IntegerUnderflowNarrowChecker.class)
                 .expect(0)
                 .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("extern unsigned int getLen(void);\n"

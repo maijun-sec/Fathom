@@ -57,16 +57,16 @@ import org.junit.jupiter.api.Test;
 class Cwe169CrossFamilyIntegrationTest {
 
     private static final Set<String> R161_R168_RULES = Set.of(
-            "CWE_119_BUFFER_ERROR",
-            "CWE_125_OUT_OF_BOUNDS_READ",
-            "CWE_416_USE_AFTER_FREE",
-            "CWE_476_NULL_POINTER_DEREFERENCE",
-            "CWE_787_OUT_OF_BOUNDS_WRITE",
-            "CWE_190_INTEGER_OVERFLOW",
-            "CWE_134_FORMAT_STRING",
-            "CWE_415_DOUBLE_FREE",
-            "CWE_131_INCORRECT_CALCULATION",
-            "CWE_401_MEMORY_LEAK"
+            "BufferBoundsNarrow",
+            "OutOfBoundsReadNarrow",
+            "UseAfterFreeNarrow",
+            "NullPointerDereferenceNarrow",
+            "OutOfBoundsWriteNarrow",
+            "IntegerOverflowNarrow",
+            "FormatStringNarrow",
+            "DoubleFreeNarrow",
+            "BufferSizeCalculationNarrow",
+            "MemoryLeakNarrow"
     );
 
     private static Map<String, Integer> runAndCount(String src) {
@@ -74,16 +74,16 @@ class Cwe169CrossFamilyIntegrationTest {
         s.register(new TacBuilder().build(TacDemo.parse(src)), "test.c");
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe119BufferErrorChecker.class)
-                .addClass(Cwe125OutOfBoundsReadChecker.class)
-                .addClass(Cwe416UseAfterFreeChecker.class)
-                .addClass(Cwe476NullPointerDereferenceChecker.class)
-                .addClass(Cwe787OutOfBoundsWriteChecker.class)
-                .addClass(Cwe190IntegerOverflowChecker.class)
-                .addClass(Cwe134FormatStringChecker.class)
-                .addClass(Cwe415DoubleFreeChecker.class)
-                .addClass(Cwe131IncorrectCalculationChecker.class)
-                .addClass(Cwe401MemoryLeakNarrowChecker.class)
+                .addClass(BufferBoundsNarrowChecker.class)
+                .addClass(OutOfBoundsReadNarrowChecker.class)
+                .addClass(UseAfterFreeNarrowChecker.class)
+                .addClass(NullPointerDereferenceNarrowChecker.class)
+                .addClass(OutOfBoundsWriteNarrowChecker.class)
+                .addClass(IntegerOverflowNarrowChecker.class)
+                .addClass(FormatStringNarrowChecker.class)
+                .addClass(DoubleFreeNarrowChecker.class)
+                .addClass(BufferSizeCalculationNarrowChecker.class)
+                .addClass(MemoryLeakNarrowChecker.class)
                 .build();
         new AnalysisEngine(s, reg, reporter).run();
         Map<String, Integer> out = new HashMap<>();
@@ -127,8 +127,8 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    (void)total;\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_190_INTEGER_OVERFLOW", 1);
-        assertFires(c, "CWE_119_BUFFER_ERROR", 1);
+        assertFires(c, "IntegerOverflowNarrow", 1);
+        assertFires(c, "BufferBoundsNarrow", 1);
     }
 
     /** Integration #2: CWE-416 (UAF) + CWE-415 (double free). */
@@ -146,7 +146,7 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    free(p);\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_415_DOUBLE_FREE", 1);
+        assertFires(c, "DoubleFreeNarrow", 1);
         // CWE-416 narrow only fires on return-after-free; this
         // pattern is use-after-free in conditional. The
         // detailed UAF checker may fire, but R163 (narrow
@@ -163,8 +163,8 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    (void)c;\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_125_OUT_OF_BOUNDS_READ", 1);
-        assertFires(c, "CWE_787_OUT_OF_BOUNDS_WRITE", 1);
+        assertFires(c, "OutOfBoundsReadNarrow", 1);
+        assertFires(c, "OutOfBoundsWriteNarrow", 1);
     }
 
     /** Integration #4: CWE-476 (NULL deref) + CWE-401 (mem leak). */
@@ -180,7 +180,7 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
         // R168b narrow fires on early return without free.
-        assertFires(c, "CWE_401_MEMORY_LEAK", 1);
+        assertFires(c, "MemoryLeakNarrow", 1);
     }
 
     /** Integration #5: CWE-134 (format string) + CWE-190 (size overflow). */
@@ -193,8 +193,8 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    snprintf(buf, total, user_input);\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_190_INTEGER_OVERFLOW", 1);
-        assertFires(c, "CWE_134_FORMAT_STRING", 1);
+        assertFires(c, "IntegerOverflowNarrow", 1);
+        assertFires(c, "FormatStringNarrow", 1);
     }
 
     /** Integration #6: CWE-119 (strcpy) + CWE-131 (off-by-one). */
@@ -206,7 +206,7 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    strncpy(dst, src, n);\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_131_INCORRECT_CALCULATION", 1);
+        assertFires(c, "BufferSizeCalculationNarrow", 1);
     }
 
     /** Integration #7: CWE-416 (UAF) + CWE-787 (OOB write). */
@@ -218,7 +218,7 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    p[index] = 'x';\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_787_OUT_OF_BOUNDS_WRITE", 1);
+        assertFires(c, "OutOfBoundsWriteNarrow", 1);
     }
 
     /** Integration #8: CWE-125 + CWE-787 + CWE-190 (full chaos). */
@@ -232,9 +232,9 @@ class Cwe169CrossFamilyIntegrationTest {
                    + "    (void)c;\n"
                    + "}\n";
         Map<String, Integer> c = runAndCount(src);
-        assertFires(c, "CWE_190_INTEGER_OVERFLOW", 1);
-        assertFires(c, "CWE_125_OUT_OF_BOUNDS_READ", 1);
-        assertFires(c, "CWE_787_OUT_OF_BOUNDS_WRITE", 1);
+        assertFires(c, "IntegerOverflowNarrow", 1);
+        assertFires(c, "OutOfBoundsReadNarrow", 1);
+        assertFires(c, "OutOfBoundsWriteNarrow", 1);
     }
 
     // ───────────────────────────── 4 cross-family FP files ─────────────────────────

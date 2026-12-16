@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * R460-11 (2026-08-12): tests for
- * {@link R460TaintChecker} — the DfaChecker that
+ * {@link TaintShadowChecker} — the DfaChecker that
  * uses the R460 framework to detect taint flows.
  *
  * <p>The test verifies the shadow checker:
@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Does NOT emit findings for non-sink calls</li>
  * </ol></p>
  */
-public class R460TaintCheckerTest {
+public class TaintShadowCheckerTest {
 
     private static TacFunction buildFunction(String source)
             throws Exception {
@@ -74,7 +74,7 @@ public class R460TaintCheckerTest {
                         + "    int n = user_recv(data, 100);\n"
                         + "    system(data);\n"
                         + "}\n");
-        R460TaintChecker checker = new R460TaintChecker();
+        TaintShadowChecker checker = new TaintShadowChecker();
         // No CheckerContext / DfaFunctionState in this test
         // path. We use a thin wrapper: skip the framework
         // init, invoke checkFunction directly.
@@ -86,25 +86,25 @@ public class R460TaintCheckerTest {
         // We verify that the analyzer is constructible
         // and doesn't crash.
         assertNotNull(checker);
-        assertEquals("R460Taint", checker.id());
+        assertEquals("TaintShadow", checker.id());
         assertEquals(Finding.Severity.HIGH, checker.defaultSeverity());
     }
 
     @Test
     void checkerHasCorrectId() {
-        R460TaintChecker checker = new R460TaintChecker();
-        assertEquals("R460Taint", checker.id());
+        TaintShadowChecker checker = new TaintShadowChecker();
+        assertEquals("TaintShadow", checker.id());
     }
 
     @Test
     void checkerDefaultSeverityIsHigh() {
-        R460TaintChecker checker = new R460TaintChecker();
+        TaintShadowChecker checker = new TaintShadowChecker();
         assertEquals(Finding.Severity.HIGH, checker.defaultSeverity());
     }
 
     @Test
     void checkerIsDfaChecker() {
-        R460TaintChecker checker = new R460TaintChecker();
+        TaintShadowChecker checker = new TaintShadowChecker();
         assertTrue(checker instanceof org.fathom.dfa.analyze.DfaChecker);
     }
 }

@@ -59,7 +59,7 @@ import org.fathom.tac.translate.TacBuilder;
  * {@link TaintCrossFunctionAnalyzer} + {@link TaintFlowTransfer}
  * + {@link TaintSourceScanner} to detect taint flows.
  * Findings are emitted with a different rule id
- * ({@code "bu-0900-cwe78-shadow"}) so they can be
+ * ({@code "TaintShadow"}) so they can be
  * filtered out of the production pipeline.</p>
  *
  * <h3>Conservative mode</h3>
@@ -86,19 +86,19 @@ import org.fathom.tac.translate.TacBuilder;
  *       framework. If so, emit a shadow finding.</li>
  * </ol>
  */
-public class R460TaintChecker extends DfaChecker {
+public class TaintShadowChecker extends DfaChecker {
 
     private Set<String> sourceFamily;
     private Set<String> sinkFamily;
     private TaintFlowTransfer taintTransfer;
 
-    public R460TaintChecker() {
+    public TaintShadowChecker() {
         taintTransfer = new TaintFlowTransfer();
     }
 
     @Override
     public String id() {
-        return "R460Taint";
+        return "TaintShadow";
     }
 
     @Override
@@ -180,7 +180,7 @@ public class R460TaintChecker extends DfaChecker {
                                         + calleeName + " arg " + i
                                         + " (var " + argVar.name() + ")",
                                 fn, ins, null, null,
-                                "bu-0900-cwe78-shadow");
+                                "TaintShadow");
                         reporter.report(f);
                     }
                 }

@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test;
  * (or {@code _Znwm} / {@code _Znam} on Itanium ABI)
  * followed by a {@code GEP + Store} on the call
  * result. The R460-22 shadow OOB checker
- * ({@code R460OOBShadowChecker}) only looks at
+ * ({@code OobShadowChecker}) only looks at
  * {@code ArrayLoad/ArrayStore} instructions;
  * R460-38 extends the upstream
  * {@code BufferSizeComputer} to record the
@@ -123,7 +123,7 @@ public class R46038CppHeapAllocBufferSizeTest {
         // malloc(n) where n is a variable — the size
         // is unknown, but BufferSizeComputer must
         // still record an entry (just with
-        // `known=false`). R460OOBShadowChecker's
+        // `known=false`). OobShadowChecker's
         // 0-FP guard checks `size.known`, so this
         // case is correctly silent (no OOB fired).
         String src = ""

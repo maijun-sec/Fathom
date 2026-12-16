@@ -52,7 +52,7 @@ public class Cwe190ManualProbe {
         store.register(prog, "test.c");
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe190IntegerOverflowChecker.class)
+                .addClass(IntegerOverflowNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         for (Finding f : reporter.findings()) {

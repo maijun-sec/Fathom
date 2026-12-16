@@ -93,17 +93,17 @@ import org.fathom.tac.ir.TacOperand;
  * fire on the GEP just like on an ArrayLoad.</p>
  *
  * <p>Findings are emitted with a different rule
- * id ({@code "bu-0901-cwe122-shadow"}) so they
+ * id ({@code "OobShadow"}) so they
  * can be filtered out of the production
  * pipeline.</p>
  */
-public class R460OOBShadowChecker extends DfaChecker {
+public class OobShadowChecker extends DfaChecker {
 
-    public R460OOBShadowChecker() {}
+    public OobShadowChecker() {}
 
     @Override
     public String id() {
-        return "R460OOB-Shadow";
+        return "OobShadow";
     }
 
     @Override
@@ -244,7 +244,7 @@ public class R460OOBShadowChecker extends DfaChecker {
                                 : base)
                         + " (buf bytes=" + bufBytes + ")",
                 fn, ins, null, null,
-                "bu-0901-cwe122-shadow");
+                "OobShadow");
         reporter.report(f);
     }
 }

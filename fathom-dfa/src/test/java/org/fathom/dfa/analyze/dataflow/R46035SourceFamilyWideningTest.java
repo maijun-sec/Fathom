@@ -333,7 +333,7 @@ public class R46035SourceFamilyWideningTest {
         // the literal name "fscanf_2", but
         // bareCalleeName() strips trailing digits,
         // so lookup uses "fscanf". Production use
-        // (R460TaintProductionChecker) always passes
+        // (TaintProductionChecker) always passes
         // the full taint.sources family, which
         // contains both "fscanf" and "fscanf_2".
         // We use a full-family-set test to mirror that.

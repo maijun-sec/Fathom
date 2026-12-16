@@ -55,9 +55,9 @@ import org.junit.jupiter.api.Test;
  * patterns) rather than trivial synthetic snippets, per the user's
  * "complete and realistic code" requirement.</p>
  */
-class Cwe190IntegerOverflowCheckerTest {
+class IntegerOverflowNarrowCheckerTest {
 
-    private static final String RULE = "CWE_190_INTEGER_OVERFLOW";
+    private static final String RULE = "IntegerOverflowNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -69,7 +69,7 @@ class Cwe190IntegerOverflowCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe190IntegerOverflowChecker.class)
+                .addClass(IntegerOverflowNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -82,11 +82,11 @@ class Cwe190IntegerOverflowCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe190IntegerOverflowChecker.class)
+                .addClass(IntegerOverflowNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_190_INTEGER_OVERFLOW", c.id());
+        assertEquals("IntegerOverflowNarrow", c.id());
         assertEquals(Finding.Severity.MEDIUM, c.defaultSeverity());
     }
 

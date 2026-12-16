@@ -76,7 +76,7 @@ import org.fathom.reporter.FindingReporter;
  * analysis; R167a is a complementary narrow pattern that maps
  * cleanly to the 2 R160 catalog CWE-134 CVEs.</p>
  */
-public final class Cwe134FormatStringChecker extends DfaChecker {
+public final class FormatStringNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr167.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -115,11 +115,11 @@ public final class Cwe134FormatStringChecker extends DfaChecker {
 
     private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
 
-    public Cwe134FormatStringChecker() {
+    public FormatStringNarrowChecker() {
         // No fact kinds; pure pattern walk.
     }
 
-    @Override public String id() { return "CWE_134_FORMAT_STRING"; }
+    @Override public String id() { return "FormatStringNarrow"; }
 
     @Override public String description() {
         return "CWE-134: format string (R167a narrow-whitelist, "
@@ -236,7 +236,7 @@ public final class Cwe134FormatStringChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_134_FORMAT_STRING",
+                    "FormatStringNarrow",
                     standards,
                     List.of()
             );

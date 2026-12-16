@@ -525,6 +525,25 @@ corpus, not with ad-hoc probes.
   outside the loop reports the first file's objects for every later
   file. The symptom is "the new side finds LESS", which reads like an
   improvement of the opposite kind.
+- **A rule name is not a place for a mapping.** The CWE a rule covers
+  lives in the rule definition (`RuleDef.cwe`, and `primaryCwe` for
+  the rule that is about exactly one CWE). When the CWE number was
+  also in the name, the mapping had two sources that could disagree.
+- **A tie-break on a rule NAME makes the attribution depend on the
+  rename.** The scan runner broke a tie between two rules covering the
+  same CWE by the rule name's dictionary order, so renaming the rules
+  moved them against each other and the same finding landed on a
+  different rule. Break ties on the UUID - the contract - and put
+  "which CWE is this rule about" in the definition.
+- **A test whose class name does not match its file name is silently
+  not run.** javac does not check the file name of a package-private
+  type, and the test runner selects classes by file name - so a rename
+  that touched the class but not the file made the test disappear
+  without a failure. Check that every `.java`'s top-level type name
+  matches its file name.
+- **The rule registry's name and the checker's id are two name
+  spaces.** The registry's name is UPPER_SNAKE_CASE (`RuleId` rejects
+  anything else at run time), the checker's `id()` is PascalCase.
 
 ## Hard constraints
 

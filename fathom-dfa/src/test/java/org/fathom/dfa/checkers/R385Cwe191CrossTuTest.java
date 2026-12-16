@@ -41,14 +41,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class R385Cwe191CrossTuTest {
 
-    private static final String RULE = "CWE_191_INTEGER_UNDERFLOW";
+    private static final String RULE = "IntegerUnderflowNarrow";
 
     private static int runAndCount(String src, String ruleId) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
         s.register(new TacBuilder().build(TacDemo.parse(src)), "test.c");
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe191IntegerUnderflowChecker.class)
+                .addClass(IntegerUnderflowNarrowChecker.class)
                 .build();
         new AnalysisEngine(s, reg, reporter).run();
         int n = 0;
@@ -89,7 +89,7 @@ class R385Cwe191CrossTuTest {
         }
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe191IntegerUnderflowChecker.class)
+                .addClass(IntegerUnderflowNarrowChecker.class)
                 .build();
         new AnalysisEngine(s, reg, reporter).run();
         int n = 0;

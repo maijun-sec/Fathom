@@ -42,7 +42,7 @@ import org.junit.jupiter.api.Test;
  * the R460 taint checker.
  *
  * <p>This test runs the full AnalysisEngine with
- * {@link R460TaintProductionChecker} on
+ * {@link TaintProductionChecker} on
  * representative Juliet CWE-78 patterns and verifies
  * the production rule id
  * ({@code bu-0902-cwe78-r460}) is emitted, the
@@ -80,8 +80,8 @@ public class R46023TaintProductionTest {
 
     @Test
     void checkerHasCorrectId() {
-        R460TaintProductionChecker c = new R460TaintProductionChecker();
-        assertEquals("R460TaintProduction", c.id());
+        TaintProductionChecker c = new TaintProductionChecker();
+        assertEquals("TaintProduction", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 
@@ -89,9 +89,9 @@ public class R46023TaintProductionTest {
     void ruleIdIsProduction() {
         // The rule id must be the production one,
         // NOT the shadow id and NOT null.
-        assertEquals("bu-0902-cwe78-r460",
-                R460TaintProductionChecker.RULE_ID);
-        assertNotNull(R460TaintProductionChecker.RULE_ID);
+        assertEquals("TaintProduction",
+                TaintProductionChecker.RULE_ID);
+        assertNotNull(TaintProductionChecker.RULE_ID);
     }
 
     @Test
@@ -110,14 +110,14 @@ public class R46023TaintProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460TaintProductionChecker.class).build();
+                .addClass(TaintProductionChecker.class).build();
         new AnalysisEngine(store, r, reporter).run();
         // The production checker should have fired
         // at the execlp call in bad(). At least one
         // finding with the production rule id.
         int count = 0;
         for (Finding f : reporter.findings()) {
-            if (R460TaintProductionChecker.RULE_ID.equals(f.ruleId())) {
+            if (TaintProductionChecker.RULE_ID.equals(f.ruleId())) {
                 count++;
             }
         }
@@ -138,11 +138,11 @@ public class R46023TaintProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460TaintProductionChecker.class).build();
+                .addClass(TaintProductionChecker.class).build();
         new AnalysisEngine(store, r, reporter).run();
         int count = 0;
         for (Finding f : reporter.findings()) {
-            if (R460TaintProductionChecker.RULE_ID.equals(f.ruleId())) {
+            if (TaintProductionChecker.RULE_ID.equals(f.ruleId())) {
                 count++;
             }
         }
@@ -163,11 +163,11 @@ public class R46023TaintProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460TaintProductionChecker.class).build();
+                .addClass(TaintProductionChecker.class).build();
         new AnalysisEngine(store, r, reporter).run();
         int count = 0;
         for (Finding f : reporter.findings()) {
-            if (R460TaintProductionChecker.RULE_ID.equals(f.ruleId())) {
+            if (TaintProductionChecker.RULE_ID.equals(f.ruleId())) {
                 count++;
             }
         }
@@ -190,14 +190,14 @@ public class R46023TaintProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460TaintChecker.class)
-                .addClass(R460TaintProductionChecker.class).build();
+                .addClass(TaintShadowChecker.class)
+                .addClass(TaintProductionChecker.class).build();
         new AnalysisEngine(store, r, reporter).run();
         int shadow = 0, prod = 0;
         for (Finding f : reporter.findings()) {
             String rid = f.ruleId();
-            if ("bu-0900-cwe78-shadow".equals(rid)) shadow++;
-            else if (R460TaintProductionChecker.RULE_ID.equals(rid)) {
+            if ("TaintShadow".equals(rid)) shadow++;
+            else if (TaintProductionChecker.RULE_ID.equals(rid)) {
                 prod++;
             }
         }

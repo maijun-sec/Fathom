@@ -88,7 +88,7 @@ public final class RuleRegistry {
      * resolves a legacy {@code fathom:CWE-XXX} rule id by matching it
      * against every rule whose {@code cwe[]} / {@code tags[]} contains
      * that CWE, and several rules share a CWE (CWE-121 is claimed by
-     * BUFFER_OVERFLOW, CWE_119_BUFFER_ERROR,
+     * BUFFER_OVERFLOW, BUFFER_BOUNDS_NARROW,
      * CWE_121_STACK_BUFFER_OVERFLOW and TAINTED_SCALAR alike). The
      * winner was decided by iteration order, so the very same finding
      * was reported under a different rule id on every scan &mdash;
@@ -380,42 +380,42 @@ public final class RuleRegistry {
         // so consumers route by ruleId
         // ("Cwe119BufferError" / cwe-119) plus the
         // r160-catalog:cve-2024-* standard for traceability.
-        public static final UUID CWE_119_BUFFER_ERROR     = UUID.fromString("a1b2c3d4-e5f6-7890-abcd-ef1234567890");
+        public static final UUID BUFFER_BOUNDS_NARROW     = UUID.fromString("a1b2c3d4-e5f6-7890-abcd-ef1234567890");
 
         // R162: CWE-125 (out-of-bounds read) narrow-whitelist
-        public static final UUID CWE_125_OUT_OF_BOUNDS_READ = UUID.fromString("b2c3d4e5-f6a7-8901-bcde-f23456789012");
+        public static final UUID OUT_OF_BOUNDS_READ_NARROW = UUID.fromString("b2c3d4e5-f6a7-8901-bcde-f23456789012");
 
         // R163: CWE-416 (use-after-free) narrow-whitelist
-        public static final UUID CWE_416_USE_AFTER_FREE    = UUID.fromString("c3d4e5f6-a7b8-9012-cdef-f34567890123");
+        public static final UUID USE_AFTER_FREE_NARROW    = UUID.fromString("c3d4e5f6-a7b8-9012-cdef-f34567890123");
 
         // R164: CWE-476 (NULL pointer dereference) narrow-whitelist
-        public static final UUID CWE_476_NULL_POINTER_DEREFERENCE = UUID.fromString("d4e5f6a7-b8c9-0123-defa-456789012345");
+        public static final UUID NULL_POINTER_DEREFERENCE_NARROW = UUID.fromString("d4e5f6a7-b8c9-0123-defa-456789012345");
 
         // R165: CWE-787 (out-of-bounds write) narrow-whitelist
-        public static final UUID CWE_787_OUT_OF_BOUNDS_WRITE = UUID.fromString("e5f6a7b8-c9d0-1234-efab-567890123456");
+        public static final UUID OUT_OF_BOUNDS_WRITE_NARROW = UUID.fromString("e5f6a7b8-c9d0-1234-efab-567890123456");
 
         // R166: CWE-190 / CWE-191 (integer overflow / underflow) narrow-whitelist
-        public static final UUID CWE_190_INTEGER_OVERFLOW  = UUID.fromString("f6a7b8c9-d0e1-2345-fabc-678901234567");
+        public static final UUID INTEGER_OVERFLOW_NARROW  = UUID.fromString("f6a7b8c9-d0e1-2345-fabc-678901234567");
 
         // R218: CWE-191 (integer underflow) focused sub-only narrow-whitelist.
         // Distinct UUID from CWE_190 so dashboards can route
         // underflow separately from overflow. The original
         // CWE_190 UUID is shared with the detailed Z3-based
         // IntegerOverflowChecker; this new UUID is owned by
-        // Cwe191IntegerUnderflowChecker only.
-        public static final UUID CWE_191_INTEGER_UNDERFLOW = UUID.fromString("71c2d3e4-f5a6-7890-bcde-1234567890ab");
+        // IntegerUnderflowNarrowChecker only.
+        public static final UUID INTEGER_UNDERFLOW_NARROW = UUID.fromString("71c2d3e4-f5a6-7890-bcde-1234567890ab");
 
         // R167a: CWE-134 (format string) narrow-whitelist
-        public static final UUID CWE_134_FORMAT_STRING     = UUID.fromString("07b8c9d0-e1f2-3456-bcde-f78901234567");
+        public static final UUID FORMAT_STRING_NARROW     = UUID.fromString("07b8c9d0-e1f2-3456-bcde-f78901234567");
 
         // R167b: CWE-415 (double free) narrow-whitelist
-        public static final UUID CWE_415_DOUBLE_FREE       = UUID.fromString("18c9d0e1-f2a3-4567-cdef-890123456789");
+        public static final UUID DOUBLE_FREE_NARROW       = UUID.fromString("18c9d0e1-f2a3-4567-cdef-890123456789");
 
         // R168a: CWE-131 (incorrect calculation of buffer size) narrow-whitelist
-        public static final UUID CWE_131_INCORRECT_CALCULATION = UUID.fromString("29d0e1f2-a3b4-5678-def0-901234567890");
+        public static final UUID BUFFER_SIZE_CALCULATION_NARROW = UUID.fromString("29d0e1f2-a3b4-5678-def0-901234567890");
 
         // R168b: CWE-401 (memory leak) narrow-whitelist
-        public static final UUID CWE_401_MEMORY_LEAK        = UUID.fromString("3ae1f2a3-b4c5-6789-ef01-a12345678901");
+        public static final UUID MEMORY_LEAK_NARROW        = UUID.fromString("3ae1f2a3-b4c5-6789-ef01-a12345678901");
 
         public static final UUID OUT_OF_BOUNDS              = BUFFER_OVERFLOW; // alias
     }
@@ -648,10 +648,10 @@ public final class RuleRegistry {
                 // CWE-119/121/122 see these findings) but
                 // emits its own UUID + standards so the SARIF
                 // exporter can route by ruleId
-                // ("CWE_119_BUFFER_ERROR").
-                .add(def(Builtins.CWE_119_BUFFER_ERROR,
-                        "CWE_119_BUFFER_ERROR",
-                        "org.fathom.dfa.checkers.Cwe119BufferErrorChecker",
+                // ("BufferBoundsNarrow").
+                .add(specificDef(Builtins.BUFFER_BOUNDS_NARROW,
+                        "BUFFER_BOUNDS_NARROW",
+                        "org.fathom.dfa.checkers.BufferBoundsNarrowChecker",
                         "CWE-119 buffer errors (R161 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -660,9 +660,9 @@ public final class RuleRegistry {
                 // (7 CVEs from R160 catalog: linux kernel + chromium v8).
                 // FP-suppressed by same-block constant-fold, same-block
                 // bounds guard, and for-loop induction detection.
-                .add(def(Builtins.CWE_125_OUT_OF_BOUNDS_READ,
-                        "CWE_125_OUT_OF_BOUNDS_READ",
-                        "org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker",
+                .add(specificDef(Builtins.OUT_OF_BOUNDS_READ_NARROW,
+                        "OUT_OF_BOUNDS_READ_NARROW",
+                        "org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker",
                         "CWE-125 out-of-bounds read (R162 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -672,9 +672,9 @@ public final class RuleRegistry {
                 // Complements R83 UseAfterFreeChecker with two
                 // narrow patterns: return-after-free in same function
                 // and 1-hop caller-free via simple wrapper.
-                .add(def(Builtins.CWE_416_USE_AFTER_FREE,
-                        "CWE_416_USE_AFTER_FREE",
-                        "org.fathom.dfa.checkers.Cwe416UseAfterFreeChecker",
+                .add(specificDef(Builtins.USE_AFTER_FREE_NARROW,
+                        "USE_AFTER_FREE_NARROW",
+                        "org.fathom.dfa.checkers.UseAfterFreeNarrowChecker",
                         "CWE-416 use-after-free (R163 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -684,9 +684,9 @@ public final class RuleRegistry {
                 // detailed NullPtrDereferenceChecker with 4-rule FP
                 // suppression: same-block null guard, predecessor-Branch
                 // null guard, immediate non-null init, cross-block unknown.
-                .add(def(Builtins.CWE_476_NULL_POINTER_DEREFERENCE,
-                        "CWE_476_NULL_POINTER_DEREFERENCE",
-                        "org.fathom.dfa.checkers.Cwe476NullPointerDereferenceChecker",
+                .add(specificDef(Builtins.NULL_POINTER_DEREFERENCE_NARROW,
+                        "NULL_POINTER_DEREFERENCE_NARROW",
+                        "org.fathom.dfa.checkers.NullPointerDereferenceNarrowChecker",
                         "CWE-476 null pointer dereference (R164 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -694,9 +694,9 @@ public final class RuleRegistry {
                 // R165: CWE-787 (out-of-bounds write) narrow-whitelist
                 // (8 CVEs from R160 catalog: llama.cpp, git, libcoap, android).
                 // Complements R162 (read-side) with write-side detection.
-                .add(def(Builtins.CWE_787_OUT_OF_BOUNDS_WRITE,
-                        "CWE_787_OUT_OF_BOUNDS_WRITE",
-                        "org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker",
+                .add(specificDef(Builtins.OUT_OF_BOUNDS_WRITE_NARROW,
+                        "OUT_OF_BOUNDS_WRITE_NARROW",
+                        "org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker",
                         "CWE-787 out-of-bounds write (R165 narrow-whitelist "
                                 + "from R160 NVD catalog 2024-2025 C/C++ CVEs).",
                         Finding.Severity.HIGH,
@@ -706,9 +706,9 @@ public final class RuleRegistry {
                 // sqlite, kernel, gstreamer, android, fedora). 5-rule
                 // FP suppression: const-fold, overflow guard, post-
                 // clamp via min/max, wider-type cast, unsigned op.
-                .add(def(Builtins.CWE_190_INTEGER_OVERFLOW,
-                        "CWE_190_INTEGER_OVERFLOW",
-                        "org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker",
+                .add(specificDef(Builtins.INTEGER_OVERFLOW_NARROW,
+                        "INTEGER_OVERFLOW_NARROW",
+                        "org.fathom.dfa.checkers.IntegerOverflowNarrowChecker",
                         "CWE-190 / CWE-191 integer overflow / underflow "
                                 + "(R166 narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -724,14 +724,14 @@ public final class RuleRegistry {
                 // "cwe-191-r218" in R221). R229 made ScanRunner's
                 // cweToken resolution specificity-based (R229 picks
                 // the RuleDef whose name contains the CWE number;
-                // CWE_191_INTEGER_UNDERFLOW wins over the legacy
+                // INTEGER_UNDERFLOW_NARROW wins over the legacy
                 // IntegerOverflowChecker for CWE-191 findings). The
                 // -r218 suffix was a defensive workaround for the
                 // pre-R229 first-match-wins order-dependence; no
                 // longer needed.
-                .add(def(Builtins.CWE_191_INTEGER_UNDERFLOW,
-                        "CWE_191_INTEGER_UNDERFLOW",
-                        "org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker",
+                .add(specificDef(Builtins.INTEGER_UNDERFLOW_NARROW,
+                        "INTEGER_UNDERFLOW_NARROW",
+                        "org.fathom.dfa.checkers.IntegerUnderflowNarrowChecker",
                         "CWE-191 integer underflow (R218 sub-only "
                                 + "narrow-whitelist, focused a>=b guard).",
                         Finding.Severity.MEDIUM,
@@ -739,9 +739,9 @@ public final class RuleRegistry {
                 // R167a: CWE-134 (format string) narrow-whitelist
                 // (2 CVEs from R160 catalog). 2-rule FP suppression:
                 // S1 string-literal format, S2 cross-block = unknown.
-                .add(def(Builtins.CWE_134_FORMAT_STRING,
-                        "CWE_134_FORMAT_STRING",
-                        "org.fathom.dfa.checkers.Cwe134FormatStringChecker",
+                .add(specificDef(Builtins.FORMAT_STRING_NARROW,
+                        "FORMAT_STRING_NARROW",
+                        "org.fathom.dfa.checkers.FormatStringNarrowChecker",
                         "CWE-134 use of externally-controlled format string "
                                 + "(R167a narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -750,9 +750,9 @@ public final class RuleRegistry {
                 // R167b: CWE-415 (double free) narrow-whitelist
                 // (3 CVEs from R160 catalog). 2-rule FP suppression:
                 // S1 re-allocation, S2 cross-block = unknown.
-                .add(def(Builtins.CWE_415_DOUBLE_FREE,
-                        "CWE_415_DOUBLE_FREE",
-                        "org.fathom.dfa.checkers.Cwe415DoubleFreeChecker",
+                .add(specificDef(Builtins.DOUBLE_FREE_NARROW,
+                        "DOUBLE_FREE_NARROW",
+                        "org.fathom.dfa.checkers.DoubleFreeNarrowChecker",
                         "CWE-415 double free "
                                 + "(R167b narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -762,9 +762,9 @@ public final class RuleRegistry {
                 // size) narrow-whitelist (2 CVEs from R160 catalog).
                 // 2-rule FP suppression: S1 explicit +1, S2 cross-
                 // block = unknown.
-                .add(def(Builtins.CWE_131_INCORRECT_CALCULATION,
-                        "CWE_131_INCORRECT_CALCULATION",
-                        "org.fathom.dfa.checkers.Cwe131IncorrectCalculationChecker",
+                .add(specificDef(Builtins.BUFFER_SIZE_CALCULATION_NARROW,
+                        "BUFFER_SIZE_CALCULATION_NARROW",
+                        "org.fathom.dfa.checkers.BufferSizeCalculationNarrowChecker",
                         "CWE-131 incorrect calculation of buffer size "
                                 + "(R168a narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -773,9 +773,9 @@ public final class RuleRegistry {
                 // R168b: CWE-401 (memory leak) narrow-whitelist
                 // (3 CVEs from R160 catalog). 2-rule FP suppression:
                 // S1 alloc-is-return-value, S2 no-early-return.
-                .add(def(Builtins.CWE_401_MEMORY_LEAK,
-                        "CWE_401_MEMORY_LEAK",
-                        "org.fathom.dfa.checkers.Cwe401MemoryLeakNarrowChecker",
+                .add(specificDef(Builtins.MEMORY_LEAK_NARROW,
+                        "MEMORY_LEAK_NARROW",
+                        "org.fathom.dfa.checkers.MemoryLeakNarrowChecker",
                         "CWE-401 memory leak "
                                 + "(R168b narrow-whitelist from R160 NVD catalog "
                                 + "2024-2025 C/C++ CVEs).",
@@ -787,11 +787,11 @@ public final class RuleRegistry {
                 // cross-function taint analysis
                 // (TaintCrossFunctionAnalyzer) and emits
                 // findings with rule id
-                // "bu-0902-cwe78-r460". Can be filtered
+                // "TaintProduction". Can be filtered
                 // independently of TAINT.
                 .add(def(UUID.fromString("a8b9c0d1-e2f3-4567-89ab-cdef01234567"),
-                        "R460_TAINT",
-                        "org.fathom.dfa.checkers.R460TaintProductionChecker",
+                        "TAINT_PRODUCTION",
+                        "org.fathom.dfa.checkers.TaintProductionChecker",
                         "R460 framework taint (production, cross-fn, "
                                 + "R460-23 2026-08-12).",
                         Finding.Severity.HIGH,
@@ -804,16 +804,16 @@ public final class RuleRegistry {
                 // mkBVSubNoUnderflow /
                 // mkBVMulNoOverflow) + path-condition
                 // suppression. Emits findings with rule
-                // ids "bu-0100-cwe190-r460" /
-                // "bu-0101-cwe191-r460".
+                // ids "IntegerOverflowOverflow" /
+                // "IntegerOverflowUnderflow".
                 .add(def(UUID.fromString("b9c0d1e2-f3a4-5678-9abc-def012345678"),
-                        "R460_INTEGER_OVERFLOW",
-                        "org.fathom.dfa.checkers.R460IntegerOverflowProductionChecker",
+                        "INTEGER_OVERFLOW_PRODUCTION",
+                        "org.fathom.dfa.checkers.IntegerOverflowProductionChecker",
                         "R460 framework integer overflow/underflow "
                                 + "(production, Z3, R460-24 2026-08-12).",
                         Finding.Severity.MEDIUM,
                         "cwe-190", "cwe-191"))
-                // R460-38 (2026-08-13): R460OOBShadowChecker.
+                // R460-38 (2026-08-13): OobShadowChecker.
                 // Conservative 0-FP OOB detector using the
                 // R460 framework (BufferSizeComputer +
                 // cross-fn PointsTo). Walks both
@@ -822,10 +822,10 @@ public final class RuleRegistry {
                 // (CWE-122 cpp_dest) is detected in addition
                 // to the C-stack-array cases. Emits
                 // findings with rule id
-                // "bu-0901-cwe122-shadow".
+                // "OobShadow".
                 .add(def(UUID.fromString("c0d1e2f3-a4b5-6789-abcd-ef0123456789"),
-                        "R460_OOB_SHADOW",
-                        "org.fathom.dfa.checkers.R460OOBShadowChecker",
+                        "OOB_SHADOW",
+                        "org.fathom.dfa.checkers.OobShadowChecker",
                         "R460 framework OOB shadow (conservative, "
                                 + "ArrayLoad/Store + GEP, R460-22/R460-38 "
                                 + "2026-08-13).",
@@ -835,7 +835,7 @@ public final class RuleRegistry {
                 // checker. Production twin of the
                 // R460-22/R460-38 shadow. Same logic,
                 // different rule id
-                // ("bu-0901-cwe122" without the
+                // ("OobProduction" without the
                 // "-shadow" suffix). Default-ON in
                 // DefaultCheckerRegistry.all() so the
                 // production code path is exercised
@@ -845,8 +845,8 @@ public final class RuleRegistry {
                 // outputs and, on 0-FP match, retire
                 // the legacy OutOfBoundsChecker.
                 .add(def(UUID.fromString("d1e2f3a4-b5c6-7890-9abc-def012345678"),
-                        "R460_OOB_PRODUCTION",
-                        "org.fathom.dfa.checkers.R460OOBProductionChecker",
+                        "OOB_PRODUCTION",
+                        "org.fathom.dfa.checkers.OobProductionChecker",
                         "R460 framework OOB production (conservative, "
                                 + "ArrayLoad/Store + GEP, R460-39 2026-08-13).",
                         Finding.Severity.HIGH,
@@ -854,20 +854,52 @@ public final class RuleRegistry {
                 // R459 phase 2 step 2c: shadow
                 // path-sensitive taint production
                 // twin. Inherits cross-fn analysis
-                // from R460TaintProductionChecker
+                // from TaintProductionChecker
                 // and layers
                 // PathConditionTaintTransfer on
                 // top. The actual path-sensitive
                 // findings emission is R459 phase
                 // 3 (Z3 path-feasibility).
                 .add(def(UUID.fromString("e2f3a4b5-c6d7-8901-abcd-ef0123456789"),
-                        "R459_TAINT_PATHSENSITIVE",
-                        "org.fathom.dfa.checkers.R459TaintProductionChecker",
+                        "TAINT_PATH_SENSITIVE",
+                        "org.fathom.dfa.checkers.TaintPathSensitiveChecker",
                         "R459 framework path-sensitive taint "
                                 + "(shadow, opt-in for CWE-606/400, "
                                 + "R459-2 step 2c 2026-08-14).",
                         Finding.Severity.MEDIUM,
                         "cwe-606", "cwe-400"))
+                .build();
+    }
+
+    /**
+     * R304: a rule that is about exactly one CWE.
+     *
+     * <p>Two rules can cover the same CWE - the detailed
+     * {@code IntegerOverflowChecker} covers CWE-190 and CWE-191, and
+     * the narrow-whitelist rule covers the same two.  When a finding
+     * arrives with the legacy {@code fathom:CWE-XXX} id, one of them
+     * has to be chosen, and the choice used to be made by looking for
+     * the CWE number inside the rule's name.  A name is not a place
+     * for a mapping, so the fact is stated here instead.</p>
+     *
+     * <p>The primary CWE is the first entry of the rule's own cwe
+     * list: for every one of these rules that entry is the CWE the
+     * rule is named after, and taking it from the list keeps the two
+     * from drifting apart.</p>
+     */
+    private static RuleDef specificDef(UUID uuid, String name, String fqcn,
+                                        String description,
+                                        Finding.Severity sev,
+                                        String... cwe) {
+        String primary = (cwe.length > 0) ? cwe[0] : null;
+        return RuleDef.builder()
+                .id(new RuleId(uuid, name))
+                .javaClass(fqcn)
+                .description(description)
+                .severity(sev)
+                .type(IssueType.VULNERABILITY)
+                .cwe(cwe)
+                .primaryCwe(primary)
                 .build();
     }
 

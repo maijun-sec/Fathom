@@ -25,9 +25,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker;
-import org.fathom.dfa.checkers.Cwe190IntegerOverflowChecker;
-import org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker;
+import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.IntegerOverflowNarrowChecker;
+import org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker;
 import org.fathom.dfa.checkers.DoubleFreeChecker;
 import org.fathom.dfa.checkers.MemoryLeakChecker;
 import org.fathom.dfa.checkers.ReturnStackAddressChecker;
@@ -331,7 +331,7 @@ public final class CrossProcMiniCases {
         // parameter, and the size of the array the caller owns does not
         // travel with it.
         out.add(MiniCase.builder("c125-xproc-report", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(0)
                 .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("extern int getIndex(void);\n"
@@ -342,7 +342,7 @@ public final class CrossProcMiniCases {
         // ── CWE-787: the index comes from a callee ────────────────────
         // The engine stays silent, for the same reason as the read.
         out.add(MiniCase.builder("c787-xproc-report", "CWE-787",
-                        Cwe787OutOfBoundsWriteChecker.class)
+                        OutOfBoundsWriteNarrowChecker.class)
                 .expect(0)
                 .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("extern int getIndex(void);\n"
@@ -355,7 +355,7 @@ public final class CrossProcMiniCases {
         // inside the callee, where the operand is a parameter of unknown
         // value.
         out.add(MiniCase.builder("c190-xproc-report", "CWE-190",
-                        Cwe190IntegerOverflowChecker.class)
+                        IntegerOverflowNarrowChecker.class)
                 .expect(0)
                 .verdict(MiniCase.Verdict.KNOWN_GAP)
                 .source("extern int getInt(void);\n"

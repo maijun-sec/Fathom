@@ -136,7 +136,7 @@ class R200OobReverseValidateTest {
     void r200_keepsPathFromOtherChecker() {
         // The path's checker is not OutOfBounds; keep (not ours).
         SuspiciousPath p = new SuspiciousPath(
-                new Cwe476NullPointerDereferenceChecker(),
+                new NullPointerDereferenceNarrowChecker(),
                 SINK,
                 SOURCE,
                 "pointer-arith-const=10 base-size=100",

@@ -50,14 +50,14 @@ import org.fathom.tac.ir.TacProgram;
  * migration of the path-sensitive taint checker
  * (shadow mode).
  *
- * <p>Extends {@link R460TaintProductionChecker} and
+ * <p>Extends {@link TaintProductionChecker} and
  * adds an opt-in <em>path-sensitive</em> mode that
  * uses {@link PathConditionTaintTransfer} for
  * per-function analysis. The shadow mode emits
  * findings with rule id
- * {@code "bu-0903-cwe606-cwe400-r459"} so they
+ * {@code "TaintPathSensitive"} so they
  * can be filtered independently of
- * {@code "bu-0902-cwe78-r460"} (the R460-23
+ * {@code "TaintProduction"} (the R460-23
  * production rule id).</p>
  *
  * <h3>What this checker does</h3>
@@ -94,7 +94,7 @@ import org.fathom.tac.ir.TacProgram;
  * path-insensitive analysis over-fires on the
  * goodG2B variant.</p>
  */
-public class R459TaintProductionChecker extends R460TaintProductionChecker {
+public class TaintPathSensitiveChecker extends TaintProductionChecker {
 
     /** CWE families for which the path-sensitive
      *  check is opt-in. These are the families
@@ -104,13 +104,13 @@ public class R459TaintProductionChecker extends R460TaintProductionChecker {
     public static final Set<String> PATH_SENSITIVE_FAMILIES =
             Set.of("cwe-606", "cwe-400");
 
-    public R459TaintProductionChecker() {
+    public TaintPathSensitiveChecker() {
         super();
     }
 
     @Override
     public String id() {
-        return "R459TaintPathSensitive";
+        return "TaintPathSensitive";
     }
 
     @Override
@@ -143,7 +143,7 @@ public class R459TaintProductionChecker extends R460TaintProductionChecker {
      * also run a path-sensitive taint analysis
      * for the CWE-606/400 family. The cross-fn
      * analysis is unchanged (inherited from
-     * {@link R460TaintProductionChecker}).
+     * {@link TaintProductionChecker}).
      *
      * <p>R459-3 (2026-08-14): emit a finding per
      * sink call when the path-sensitive
@@ -155,9 +155,9 @@ public class R459TaintProductionChecker extends R460TaintProductionChecker {
      * path-insensitive union).</p>
      *
      * <p>Findings are emitted with rule id
-     * {@code "bu-0903-cwe606-cwe400-r459"} so
+     * {@code "TaintPathSensitive"} so
      * they can be filtered independently of
-     * {@code "bu-0902-cwe78-r460"} (the R460-23
+     * {@code "TaintProduction"} (the R460-23
      * production rule id).</p>
      */
     @Override
@@ -165,7 +165,7 @@ public class R459TaintProductionChecker extends R460TaintProductionChecker {
                               FindingReporter reporter) {
         // Run the parent's check first
         // (cross-fn path-insensitive analysis
-        // via R460TaintProductionChecker).
+        // via TaintProductionChecker).
         super.checkFunction(fs, reporter);
         if (fs == null || reporter == null) return;
         TacFunction fn = (TacFunction) fs.function();
@@ -257,7 +257,7 @@ public class R459TaintProductionChecker extends R460TaintProductionChecker {
                                     + "on at least one path (arg "
                                     + argTv.name() + ")",
                             fn, ins, null, null,
-                            "bu-0903-cwe606-cwe400-r459");
+                            "TaintPathSensitive");
                     reporter.report(f);
                 }
             }

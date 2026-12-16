@@ -75,6 +75,26 @@ public final class RuleDef {
      *  (when multiple rules share one Java class, each can
      *  report findings under its own name). */
     private final String checkerIdOverride;
+    /**
+     * R304: the CWE this rule is <em>about</em>, when it is about
+     * exactly one.
+     *
+     * <p>Two rules can cover the same CWE - the detailed
+     * {@code IntegerOverflowChecker} covers CWE-190 and CWE-191, and
+     * the narrow-whitelist rule covers the same two.  When a finding
+     * arrives with the legacy {@code fathom:CWE-XXX} id, one of them
+     * has to be chosen, and the choice used to be made by looking for
+     * the CWE number inside the rule's <em>name</em>
+     * ({@code "CWE_190_INTEGER_OVERFLOW"} contains "190", so it won).
+     * A name is not a place for a mapping: the rules are named after
+     * what they check now, so the mapping has to be stated where the
+     * rule is stated.</p>
+     *
+     * <p>Empty when the rule is not about one CWE in particular - the
+     * detailed checkers cover a family, and the rule that is about a
+     * single CWE is the one that says so.</p>
+     */
+    private final String primaryCwe;
 
     private RuleDef(Builder b) {
         this.id = Objects.requireNonNull(b.id, "id");
@@ -88,6 +108,7 @@ public final class RuleDef {
         this.tags = b.tags == null ? List.of() : List.copyOf(b.tags);
         this.enabled = b.enabled;
         this.checkerIdOverride = b.checkerIdOverride;
+        this.primaryCwe = b.primaryCwe;
     }
 
     public RuleId id()                 { return id; }
@@ -98,6 +119,14 @@ public final class RuleDef {
     public List<String> cwe()           { return cwe; }
     public List<String> tags()          { return tags; }
     public boolean enabled()            { return enabled; }
+
+    /**
+     * R304: the CWE this rule is about, when it is about exactly one.
+     * Empty when it covers a family.
+     */
+    public Optional<String> primaryCwe() {
+        return Optional.ofNullable(primaryCwe);
+    }
 
     /** If non-null, override the checker's
      *  {@link Checker#id()} with this string. Useful when
@@ -121,6 +150,7 @@ public final class RuleDef {
         private List<String> tags;
         private boolean enabled = true;
         private String checkerIdOverride;
+        private String primaryCwe;
 
         public Builder id(RuleId id)                         { this.id = id; return this; }
         public Builder javaClass(String fqcn)                { this.javaClass = fqcn; return this; }
@@ -133,6 +163,8 @@ public final class RuleDef {
         public Builder tags(String... t)                     { this.tags = List.of(t); return this; }
         public Builder enabled(boolean e)                    { this.enabled = e; return this; }
         public Builder checkerIdOverride(String s)          { this.checkerIdOverride = s; return this; }
+        /** The CWE this rule is about, when it is about one. */
+        public Builder primaryCwe(String c)                 { this.primaryCwe = c; return this; }
 
         public RuleDef build() { return new RuleDef(this); }
     }

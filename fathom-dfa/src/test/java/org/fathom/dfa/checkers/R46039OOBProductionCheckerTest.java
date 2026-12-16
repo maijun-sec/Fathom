@@ -34,8 +34,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * R460-39 (2026-08-13): tests for
- * {@link R460OOBProductionChecker}. The production
- * twin of {@link R460OOBShadowChecker}.
+ * {@link OobProductionChecker}. The production
+ * twin of {@link OobShadowChecker}.
  *
  * <p>The production checker shares the shadow's
  * conservative 0-FP logic (constant index against
@@ -65,16 +65,16 @@ public class R46039OOBProductionCheckerTest {
 
     @Test
     void checkerIsRegistered() {
-        R460OOBProductionChecker c = new R460OOBProductionChecker();
+        OobProductionChecker c = new OobProductionChecker();
         assertNotNull(c);
         // R460-39 stage 3 (2026-08-13): renamed
-        // from "R460OOB-Production" to "R460OOB" for
+        // from "R460OOB-Production" to "OobProduction" for
         // downstream stability. The shadow twin
-        // (R460OOBShadowChecker) retains its
+        // (OobShadowChecker) retains its
         // shadow-only id so the two checkers can
         // coexist in the default registry for
         // 0-FP validation.
-        assertTrue(c.id().equals("R460OOB"),
+        assertTrue(c.id().equals("OobProduction"),
                 "production checker id() should be R460OOB "
                         + "(stable, post-R460-39-stage-3); got " + c.id());
     }
@@ -89,13 +89,13 @@ public class R46039OOBProductionCheckerTest {
         boolean hasShadow = false;
         boolean hasProduction = false;
         for (var c : r.checkers()) {
-            if (c instanceof R460OOBShadowChecker) hasShadow = true;
-            if (c instanceof R460OOBProductionChecker) hasProduction = true;
+            if (c instanceof OobShadowChecker) hasShadow = true;
+            if (c instanceof OobProductionChecker) hasProduction = true;
         }
         assertTrue(hasShadow,
-                "DefaultCheckerRegistry.all() should include R460OOBShadowChecker");
+                "DefaultCheckerRegistry.all() should include OobShadowChecker");
         assertTrue(hasProduction,
-                "DefaultCheckerRegistry.all() should include R460OOBProductionChecker (R460-39)");
+                "DefaultCheckerRegistry.all() should include OobProductionChecker (R460-39)");
     }
 
     @Test
@@ -109,7 +109,7 @@ public class R46039OOBProductionCheckerTest {
                 + "    buf[5] = 0;\n"
                 + "}\n";
         build(src);
-        R460OOBProductionChecker c = new R460OOBProductionChecker();
+        OobProductionChecker c = new OobProductionChecker();
         assertNotNull(c);
     }
 }

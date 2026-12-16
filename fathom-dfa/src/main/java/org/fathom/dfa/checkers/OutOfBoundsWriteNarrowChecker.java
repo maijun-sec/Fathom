@@ -87,8 +87,8 @@ import org.fathom.reporter.FindingReporter;
  *
  * <p>R165 shares the IR detection surface with R162 (ArrayStore,
  * ArrayLoad, GEP), but emits a different ruleId
- * ({@code "CWE_787_OUT_OF_BOUNDS_WRITE"} vs.
- * {@code "CWE_125_OUT_OF_BOUNDS_READ"}). Users running a dedicated
+ * ({@code "OutOfBoundsWriteNarrow"} vs.
+ * {@code "OutOfBoundsReadNarrow"}). Users running a dedicated
  * CWE-787 dashboard can route by ruleId. R165 is the write-side
  * mirror of R162's read-side pattern; together they cover the
  * full CWE-119/125/787 family with narrow-whitelist discipline.</p>
@@ -100,7 +100,7 @@ import org.fathom.reporter.FindingReporter;
  * {@code Branch} / {@code BinaryOp} / {@code Assign} / {@code Cast}
  * fields.</p>
  */
-public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
+public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr165.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -127,13 +127,13 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
     /** Per function: pattern+base -> first offending instruction. */
     private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
 
-    public Cwe787OutOfBoundsWriteChecker() {
+    public OutOfBoundsWriteNarrowChecker() {
         // R228: declare the fact kinds so the analysis engine
         // accepts the SuspiciousPath objects emitted below.
         declareKinds(arrayAccessKind, indexKind);
     }
 
-    @Override public String id() { return "CWE_787_OUT_OF_BOUNDS_WRITE"; }
+    @Override public String id() { return "OutOfBoundsWriteNarrow"; }
 
     @Override public String description() {
         return "CWE-787: out-of-bounds write (R165 narrow-whitelist, R160 catalog)";
@@ -185,7 +185,7 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
 
     /**
      * R228: register an OOB write {@link SuspiciousPath} on the
-     * analysis engine. See {@code Cwe125OutOfBoundsReadChecker
+     * analysis engine. See {@code OutOfBoundsReadNarrowChecker
      * #emitOobSuspiciousPath} for the full design rationale;
      * Cwe787 mirrors the same sourceName format and reverse-
      * validate path.
@@ -222,7 +222,7 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
                 long n = constAsLong(idxConst);
                 // R228: reuse Cwe125's package-private helper for
                 // Alloca array-size lookup (same IR walk logic).
-                Long size = Cwe125OutOfBoundsReadChecker.lookupAllocaArraySize(base, fn);
+                Long size = OutOfBoundsReadNarrowChecker.lookupAllocaArraySize(base, fn);
                 if (size != null) {
                     return "constant-index=" + n + " base-size=" + size;
                 }
@@ -254,7 +254,7 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
         boolean s15Considered = false;
         TacOperand.TacConst s15Const = resolveConstSameBlock(idxVar, block, fn);
         if (s15Const != null) {
-            Long s15Size = Cwe125OutOfBoundsReadChecker.lookupAllocaArraySize(base, fn);
+            Long s15Size = OutOfBoundsReadNarrowChecker.lookupAllocaArraySize(base, fn);
             if (s15Size != null) {
                 long n = constAsLong(s15Const);
                 if (n >= 0 && n < s15Size) {
@@ -535,7 +535,7 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_787_OUT_OF_BOUNDS_WRITE",
+                    "OutOfBoundsWriteNarrow",
                     standards,
                     List.of()
             );
@@ -554,7 +554,7 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
     @Override
     public boolean reverseValidatePath(org.fathom.dfa.analyze.SuspiciousPath path,
                                        org.fathom.tac.ir.TacFunction function) {
-        if (!"CWE_787_OUT_OF_BOUNDS_WRITE".equals(path.checker().id())) {
+        if (!"OutOfBoundsWriteNarrow".equals(path.checker().id())) {
             return true;
         }
         // R210: wire sourceName into Cwe787 findings. When that
@@ -565,7 +565,7 @@ public final class Cwe787OutOfBoundsWriteChecker extends DfaChecker {
 
     /** R210: convert a {@link TacOperand.TacConst} to a long
      * for size comparison. Mirrors the helper in
-     * {@link Cwe125OutOfBoundsReadChecker} (kept private to
+     * {@link OutOfBoundsReadNarrowChecker} (kept private to
      * avoid cross-class coupling). Returns 0 for null /
      * non-numeric constants. */
     private static long constAsLong(TacOperand.TacConst c) {

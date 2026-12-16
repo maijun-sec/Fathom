@@ -66,8 +66,8 @@ public class R460IntegerOverflowShadowChecker {
 
     private final R460ConstOverflowTransfer transfer;
     private final FindingReporter reporter;
-    private final String ruleIdOverflow = "bu-0100-cwe190-shadow";
-    private final String ruleIdUnderflow = "bu-0101-cwe191-shadow";
+    private final String ruleIdOverflow = "IntegerOverflowOverflowShadow";
+    private final String ruleIdUnderflow = "IntegerOverflowUnderflowShadow";
 
     public R460IntegerOverflowShadowChecker(
             R460ConstOverflowTransfer transfer,

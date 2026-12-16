@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * R460-35 (2026-08-13): tests for sink family
- * normalization in {@link R460TaintProductionChecker}.
+ * normalization in {@link TaintProductionChecker}.
  *
  * <p>The TAC builder does not expand C preprocessor
  * macros, so Juliet's macro wrappers (e.g.
@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * were never recognized as sinks.</p>
  *
  * <p>Per the R460-35 plan, the checker now tries
- * (via {@link R460TaintProductionChecker#normalizeSinkName}):</p>
+ * (via {@link TaintProductionChecker#normalizeSinkName}):</p>
  * <ol>
  *   <li>bare name (after stripping trailing digits
  *       via {@code bareCalleeName})</li>
@@ -61,7 +61,7 @@ public class R46035SinkNormalizationTest {
     @Test
     void execlpLowercaseMatchesDirectly() {
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "execlp", family);
         assertEquals("execlp", normalized);
     }
@@ -69,7 +69,7 @@ public class R46035SinkNormalizationTest {
     @Test
     void systemLowercaseMatchesDirectly() {
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "system", family);
         assertEquals("system", normalized);
     }
@@ -82,7 +82,7 @@ public class R46035SinkNormalizationTest {
         // _wexeclp. Must be recognized as a sink
         // (lowercase variant in the family).
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "EXECLP", family);
         assertEquals("execlp", normalized,
                 "EXECLP should be normalized to 'execlp'");
@@ -106,7 +106,7 @@ public class R46035SinkNormalizationTest {
         //
         // Better example: MACRO "EXECV" (uppercase
         // of "execv"):
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "EXECV", family);
         assertEquals("execv", normalized,
                 "EXECV should be normalized to 'execv'");
@@ -121,7 +121,7 @@ public class R46035SinkNormalizationTest {
         // contains the leading-underscore form
         // directly). No normalization needed.
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "_wexeclp", family);
         assertEquals("_wexeclp", normalized,
                 "_wexeclp is in taint.sinks directly");
@@ -130,7 +130,7 @@ public class R46035SinkNormalizationTest {
     @Test
     void wexecvpWithLeadingUnderscoreRecognized() {
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "_wexecvp", family);
         assertEquals("_wexecvp", normalized,
                 "_wexecvp is in taint.sinks directly");
@@ -141,7 +141,7 @@ public class R46035SinkNormalizationTest {
     @Test
     void strlenNotASink() {
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "strlen", family);
         assertNull(normalized,
                 "strlen is not a sink and should not normalize");
@@ -155,7 +155,7 @@ public class R46035SinkNormalizationTest {
         // printf IS in taint.sinks (printf can be a
         // format-string vuln CWE-134). So bare
         // 'printf' should match.
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "printf", family);
         assertNotNull(normalized);
         assertEquals("printf", normalized);
@@ -168,13 +168,13 @@ public class R46035SinkNormalizationTest {
         // bareCalleeNamePublic strips trailing digits
         // (the SSA version), leaving the bare name.
         assertEquals("execlp",
-                R460TaintProductionChecker.bareCalleeNamePublic(
+                TaintProductionChecker.bareCalleeNamePublic(
                         "execlp_0"));
         assertEquals("fgetws",
-                R460TaintProductionChecker.bareCalleeNamePublic(
+                TaintProductionChecker.bareCalleeNamePublic(
                         "fgetws_2"));
         assertEquals("EXECLP",
-                R460TaintProductionChecker.bareCalleeNamePublic(
+                TaintProductionChecker.bareCalleeNamePublic(
                         "EXECLP"));
     }
 
@@ -186,11 +186,11 @@ public class R46035SinkNormalizationTest {
         // returns "EXECLP". normalizeSinkName maps
         // to "execlp".
         Set<String> family = defaultSinkFamily();
-        String bareName = R460TaintProductionChecker.bareCalleeNamePublic(
+        String bareName = TaintProductionChecker.bareCalleeNamePublic(
                 "EXECLP");
         assertEquals("EXECLP", bareName);
         String normalized =
-                R460TaintProductionChecker.normalizeSinkName(
+                TaintProductionChecker.normalizeSinkName(
                         bareName, family);
         assertEquals("execlp", normalized);
     }
@@ -200,11 +200,11 @@ public class R46035SinkNormalizationTest {
         // _wexeclp Windows variant is in family
         // directly (with underscore).
         Set<String> family = defaultSinkFamily();
-        String bareName = R460TaintProductionChecker.bareCalleeNamePublic(
+        String bareName = TaintProductionChecker.bareCalleeNamePublic(
                 "_wexeclp");
         assertEquals("_wexeclp", bareName);
         String normalized =
-                R460TaintProductionChecker.normalizeSinkName(
+                TaintProductionChecker.normalizeSinkName(
                         bareName, family);
         assertEquals("_wexeclp", normalized,
                 "_wexeclp is in taint.sinks directly");
@@ -219,7 +219,7 @@ public class R46035SinkNormalizationTest {
         // 'wexecv' = 'wexecv' (no underscore, so
         // no strip). So this should NOT normalize.
         Set<String> family = defaultSinkFamily();
-        String normalized = R460TaintProductionChecker.normalizeSinkName(
+        String normalized = TaintProductionChecker.normalizeSinkName(
                 "WEXEV", family);
         assertNull(normalized,
                 "WEXEV (uppercase of wexecv, no leading"

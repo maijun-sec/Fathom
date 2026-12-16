@@ -106,7 +106,7 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
      */
     @Test
     void cwe416FactKindsAreDeclared() {
-        Cwe416UseAfterFreeChecker c = new Cwe416UseAfterFreeChecker();
+        UseAfterFreeNarrowChecker c = new UseAfterFreeNarrowChecker();
         Set<String> names = c.declaredKinds().stream()
                 .map(FactKind::name)
                 .collect(Collectors.toSet());
@@ -123,8 +123,8 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
      */
     @Test
     void cwe476FactKindsAreDeclared() {
-        Cwe476NullPointerDereferenceChecker c =
-                new Cwe476NullPointerDereferenceChecker();
+        NullPointerDereferenceNarrowChecker c =
+                new NullPointerDereferenceNarrowChecker();
         Set<String> names = c.declaredKinds().stream()
                 .map(FactKind::name)
                 .collect(Collectors.toSet());
@@ -141,7 +141,7 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
      */
     @Test
     void cwe415FactKindsAreDeclared() {
-        Cwe415DoubleFreeChecker c = new Cwe415DoubleFreeChecker();
+        DoubleFreeNarrowChecker c = new DoubleFreeNarrowChecker();
         Set<String> names = c.declaredKinds().stream()
                 .map(FactKind::name)
                 .collect(Collectors.toSet());
@@ -159,9 +159,9 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
     @Test
     void allThreeCheckersRegisterWithoutConflict() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe416UseAfterFreeChecker.class)
-                .addClass(Cwe476NullPointerDereferenceChecker.class)
-                .addClass(Cwe415DoubleFreeChecker.class)
+                .addClass(UseAfterFreeNarrowChecker.class)
+                .addClass(NullPointerDereferenceNarrowChecker.class)
+                .addClass(DoubleFreeNarrowChecker.class)
                 .build();
         assertEquals(3, r.size());
         for (Checker c : r.checkers()) {
@@ -171,9 +171,9 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
 
     // ──────────── End-to-end behavior (regression) ────────────
 
-    private static final String CWE416_RULE = "CWE_416_USE_AFTER_FREE";
-    private static final String CWE476_RULE = "CWE_476_NULL_POINTER_DEREFERENCE";
-    private static final String CWE415_RULE = "CWE_415_DOUBLE_FREE";
+    private static final String CWE416_RULE = "UseAfterFreeNarrow";
+    private static final String CWE476_RULE = "NullPointerDereferenceNarrow";
+    private static final String CWE415_RULE = "DoubleFreeNarrow";
 
     private static int runAndCount(
             String src, Class<? extends Checker> checker, String ruleId) {
@@ -203,7 +203,7 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
                    + "    free(p);\n"
                    + "    return p;\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe416UseAfterFreeChecker.class, CWE416_RULE);
+        int n = runAndCount(src, UseAfterFreeNarrowChecker.class, CWE416_RULE);
         assertEquals(1, n,
                 "expected 1 CWE_416 finding for return-after-free, got " + n);
     }
@@ -218,7 +218,7 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
         String src = "int bad(int *p, int offset) {\n"
                    + "    return *(p + offset);\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe476NullPointerDereferenceChecker.class, CWE476_RULE);
+        int n = runAndCount(src, NullPointerDereferenceNarrowChecker.class, CWE476_RULE);
         assertTrue(n >= 1,
                 "expected at least one CWE_476 finding for null-deref, got " + n);
     }
@@ -233,7 +233,7 @@ class R230Cwe416Cwe476Cwe415FoundationTest {
                    + "    free(p);\n"
                    + "    free(p);\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe415DoubleFreeChecker.class, CWE415_RULE);
+        int n = runAndCount(src, DoubleFreeNarrowChecker.class, CWE415_RULE);
         assertEquals(1, n,
                 "expected 1 CWE_415 finding for double-free, got " + n);
     }

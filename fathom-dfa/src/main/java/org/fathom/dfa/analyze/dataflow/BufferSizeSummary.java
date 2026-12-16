@@ -105,7 +105,7 @@ public class BufferSizeSummary {
      * it's {@code [10]}. Empty list means the var
      * is not a known-shape array (e.g. Pointer
      * element type). Used by the multi-dim GEP
-     * walker in {@code R460OOBProductionChecker} to
+     * walker in {@code OobProductionChecker} to
      * bound each GEP index against its corresponding
      * dim size.
      */

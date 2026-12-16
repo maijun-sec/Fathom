@@ -65,7 +65,7 @@ class R225ReverseValidateWiringTest {
 
     @Test
     void cwe125InBoundsConstantAccessIsSuppressed() {
-        Cwe125OutOfBoundsReadChecker c = new Cwe125OutOfBoundsReadChecker();
+        OutOfBoundsReadNarrowChecker c = new OutOfBoundsReadNarrowChecker();
         SuspiciousPath p = pathWith(c, "constant-index=5 base-size=10");
         assertFalse(c.reverseValidatePath(p, null),
                 "5 < 10: in-bounds constant access must be suppressed");
@@ -73,7 +73,7 @@ class R225ReverseValidateWiringTest {
 
     @Test
     void cwe125OutOfBoundsConstantAccessIsKept() {
-        Cwe125OutOfBoundsReadChecker c = new Cwe125OutOfBoundsReadChecker();
+        OutOfBoundsReadNarrowChecker c = new OutOfBoundsReadNarrowChecker();
         SuspiciousPath p = pathWith(c, "constant-index=20 base-size=10");
         assertTrue(c.reverseValidatePath(p, null),
                 "20 >= 10: out-of-bounds constant access must be kept");
@@ -82,7 +82,7 @@ class R225ReverseValidateWiringTest {
     @Test
     void cwe125BoundaryAtBaseIsKept() {
         // N == M is OOB per CWE-119 (R200 boundary policy).
-        Cwe125OutOfBoundsReadChecker c = new Cwe125OutOfBoundsReadChecker();
+        OutOfBoundsReadNarrowChecker c = new OutOfBoundsReadNarrowChecker();
         SuspiciousPath p = pathWith(c, "constant-index=10 base-size=10");
         assertTrue(c.reverseValidatePath(p, null),
                 "N == M: boundary case must NOT be suppressed (OOB)");
@@ -92,7 +92,7 @@ class R225ReverseValidateWiringTest {
 
     @Test
     void cwe787InBoundsConstantAccessIsSuppressed() {
-        Cwe787OutOfBoundsWriteChecker c = new Cwe787OutOfBoundsWriteChecker();
+        OutOfBoundsWriteNarrowChecker c = new OutOfBoundsWriteNarrowChecker();
         SuspiciousPath p = pathWith(c, "constant-index=5 base-size=10");
         assertFalse(c.reverseValidatePath(p, null),
                 "5 < 10: in-bounds constant access must be suppressed");
@@ -100,7 +100,7 @@ class R225ReverseValidateWiringTest {
 
     @Test
     void cwe787OutOfBoundsConstantAccessIsKept() {
-        Cwe787OutOfBoundsWriteChecker c = new Cwe787OutOfBoundsWriteChecker();
+        OutOfBoundsWriteNarrowChecker c = new OutOfBoundsWriteNarrowChecker();
         SuspiciousPath p = pathWith(c, "constant-index=20 base-size=10");
         assertTrue(c.reverseValidatePath(p, null),
                 "20 >= 10: out-of-bounds constant access must be kept");
@@ -131,9 +131,9 @@ class R225ReverseValidateWiringTest {
     void cwe125IgnoresOtherCheckerPaths() {
         // A SuspiciousPath from a different checker must not be
         // suppressed by Cwe125 (Cwe125's check is gated on
-        // path.checker().id() == "CWE_125_OUT_OF_BOUNDS_READ").
-        Cwe125OutOfBoundsReadChecker c = new Cwe125OutOfBoundsReadChecker();
-        Checker other = new Cwe131IncorrectCalculationChecker();
+        // path.checker().id() == "OutOfBoundsReadNarrow").
+        OutOfBoundsReadNarrowChecker c = new OutOfBoundsReadNarrowChecker();
+        Checker other = new BufferSizeCalculationNarrowChecker();
         SuspiciousPath p = pathWith(other, "constant-index=5 base-size=10");
         assertTrue(c.reverseValidatePath(p, null),
                 "Cwe125 must not suppress paths from other checkers");
@@ -141,8 +141,8 @@ class R225ReverseValidateWiringTest {
 
     @Test
     void cwe787IgnoresOtherCheckerPaths() {
-        Cwe787OutOfBoundsWriteChecker c = new Cwe787OutOfBoundsWriteChecker();
-        Checker other = new Cwe131IncorrectCalculationChecker();
+        OutOfBoundsWriteNarrowChecker c = new OutOfBoundsWriteNarrowChecker();
+        Checker other = new BufferSizeCalculationNarrowChecker();
         SuspiciousPath p = pathWith(other, "constant-index=5 base-size=10");
         assertTrue(c.reverseValidatePath(p, null),
                 "Cwe787 must not suppress paths from other checkers");
@@ -157,7 +157,7 @@ class R225ReverseValidateWiringTest {
         // record), the reverseValidatePath should return true
         // (keep). The OobReverseValidate.isProvablyInBounds
         // helper already handles this conservatively.
-        Cwe125OutOfBoundsReadChecker c = new Cwe125OutOfBoundsReadChecker();
+        OutOfBoundsReadNarrowChecker c = new OutOfBoundsReadNarrowChecker();
         SuspiciousPath p = pathWith(c, null);
         assertTrue(c.reverseValidatePath(p, null),
                 "null sourceName must not trigger suppression");
@@ -165,7 +165,7 @@ class R225ReverseValidateWiringTest {
 
     @Test
     void cwe787NullSourceNameIsKept() {
-        Cwe787OutOfBoundsWriteChecker c = new Cwe787OutOfBoundsWriteChecker();
+        OutOfBoundsWriteNarrowChecker c = new OutOfBoundsWriteNarrowChecker();
         SuspiciousPath p = pathWith(c, null);
         assertTrue(c.reverseValidatePath(p, null),
                 "null sourceName must not trigger suppression");

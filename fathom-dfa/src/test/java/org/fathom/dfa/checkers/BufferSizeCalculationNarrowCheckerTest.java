@@ -49,9 +49,9 @@ import org.junit.jupiter.api.Test;
  * <p>Tests use real-world code shapes (kernel drm / Android
  * parcel patterns) per the user's "complete and realistic code" requirement.</p>
  */
-class Cwe131IncorrectCalculationCheckerTest {
+class BufferSizeCalculationNarrowCheckerTest {
 
-    private static final String RULE = "CWE_131_INCORRECT_CALCULATION";
+    private static final String RULE = "BufferSizeCalculationNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -63,7 +63,7 @@ class Cwe131IncorrectCalculationCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe131IncorrectCalculationChecker.class)
+                .addClass(BufferSizeCalculationNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -76,11 +76,11 @@ class Cwe131IncorrectCalculationCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe131IncorrectCalculationChecker.class)
+                .addClass(BufferSizeCalculationNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_131_INCORRECT_CALCULATION", c.id());
+        assertEquals("BufferSizeCalculationNarrow", c.id());
         assertEquals(Finding.Severity.MEDIUM, c.defaultSeverity());
     }
 
@@ -239,8 +239,8 @@ class Cwe131IncorrectCalculationCheckerTest {
     @Test
     void r215_reverseValidatePathReturnsTrueForNonCwe131() {
         org.fathom.dfa.analyze.SuspiciousPath p = makeSuspiciousPath(
-                new Cwe125OutOfBoundsReadChecker(), "some-source");
-        Cwe131IncorrectCalculationChecker checker = new Cwe131IncorrectCalculationChecker();
+                new OutOfBoundsReadNarrowChecker(), "some-source");
+        BufferSizeCalculationNarrowChecker checker = new BufferSizeCalculationNarrowChecker();
         assertTrue(checker.reverseValidatePath(p, null),
                 "non-Cwe131 path should be kept (return true)");
     }
@@ -255,8 +255,8 @@ class Cwe131IncorrectCalculationCheckerTest {
     @Test
     void r215_reverseValidatePathReturnsTrueForCwe131Path() {
         org.fathom.dfa.analyze.SuspiciousPath p = makeSuspiciousPath(
-                new Cwe131IncorrectCalculationChecker(), "memcpy-with-strlen");
-        Cwe131IncorrectCalculationChecker checker = new Cwe131IncorrectCalculationChecker();
+                new BufferSizeCalculationNarrowChecker(), "memcpy-with-strlen");
+        BufferSizeCalculationNarrowChecker checker = new BufferSizeCalculationNarrowChecker();
         assertTrue(checker.reverseValidatePath(p, null),
                 "Cwe131 path kept today (no sourceName logic yet)");
     }

@@ -98,7 +98,7 @@ import org.fathom.reporter.FindingReporter;
  * {@code Assign} / {@code Cast} / {@code Branch} / {@code BinaryOp}
  * fields.</p>
  */
-public final class Cwe476NullPointerDereferenceChecker extends DfaChecker {
+public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr164.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -142,7 +142,7 @@ public final class Cwe476NullPointerDereferenceChecker extends DfaChecker {
                     .with(FactKind.Trait.UNTRUSTED_SOURCE)
                     .build();
 
-    public Cwe476NullPointerDereferenceChecker() {
+    public NullPointerDereferenceNarrowChecker() {
         // R230: declare the fact kinds so the analysis engine
         // accepts the SuspiciousPath objects emitted below.
         declareKinds(derefSinkKind, nullSourceKind);
@@ -158,7 +158,7 @@ public final class Cwe476NullPointerDereferenceChecker extends DfaChecker {
         this.callGraph = ctx.callGraph();
     }
 
-    @Override public String id() { return "CWE_476_NULL_POINTER_DEREFERENCE"; }
+    @Override public String id() { return "NullPointerDereferenceNarrow"; }
 
     @Override public String description() {
         return "CWE-476: NULL pointer dereference (R164 narrow-whitelist, R160 catalog)";
@@ -634,7 +634,7 @@ public final class Cwe476NullPointerDereferenceChecker extends DfaChecker {
                     ins,
                     null,           // location derived from atInstruction
                     null,           // counterexample
-                    "CWE_476_NULL_POINTER_DEREFERENCE",
+                    "NullPointerDereferenceNarrow",
                     standards,
                     List.of()
             );

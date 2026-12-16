@@ -57,9 +57,9 @@ import org.junit.jupiter.api.Test;
  *       covered by R83).</li>
  * </ul>
  */
-class Cwe416UseAfterFreeCheckerTest {
+class UseAfterFreeNarrowCheckerTest {
 
-    private static final String RULE = "CWE_416_USE_AFTER_FREE";
+    private static final String RULE = "UseAfterFreeNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -71,7 +71,7 @@ class Cwe416UseAfterFreeCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe416UseAfterFreeChecker.class)
+                .addClass(UseAfterFreeNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -84,11 +84,11 @@ class Cwe416UseAfterFreeCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe416UseAfterFreeChecker.class)
+                .addClass(UseAfterFreeNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_416_USE_AFTER_FREE", c.id());
+        assertEquals("UseAfterFreeNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 

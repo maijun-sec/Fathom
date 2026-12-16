@@ -78,7 +78,7 @@ import org.fathom.reporter.FindingReporter;
  * complementary narrow pattern that maps cleanly to the 2
  * R160 catalog CWE-131 CVEs.</p>
  */
-public final class Cwe131IncorrectCalculationChecker extends DfaChecker {
+public final class BufferSizeCalculationNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr168.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -100,11 +100,11 @@ public final class Cwe131IncorrectCalculationChecker extends DfaChecker {
     private final Map<TacFunction, Map<String, TacInstruction>>
             firstByFunction = new LinkedHashMap<>();
 
-    public Cwe131IncorrectCalculationChecker() {
+    public BufferSizeCalculationNarrowChecker() {
         // No fact kinds; pure pattern walk.
     }
 
-    @Override public String id() { return "CWE_131_INCORRECT_CALCULATION"; }
+    @Override public String id() { return "BufferSizeCalculationNarrow"; }
 
     @Override public String description() {
         return "CWE-131: incorrect calculation of buffer size "
@@ -336,7 +336,7 @@ public final class Cwe131IncorrectCalculationChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_131_INCORRECT_CALCULATION",
+                    "BufferSizeCalculationNarrow",
                     standards,
                     List.of()
             );
@@ -348,16 +348,16 @@ public final class Cwe131IncorrectCalculationChecker extends DfaChecker {
      * R215: stub. Cwe131 findings don't carry a
      * {@code sourceName}, so the R188a post-pass never invokes
      * this method on us. The override is here for API parity
-     * with {@link OutOfBoundsChecker}, {@link Cwe125OutOfBoundsReadChecker},
-     * {@link Cwe787OutOfBoundsWriteChecker}, and
-     * {@link Cwe415DoubleFreeChecker} and to surface the
+     * with {@link OutOfBoundsChecker}, {@link OutOfBoundsReadNarrowChecker},
+     * {@link OutOfBoundsWriteNarrowChecker}, and
+     * {@link DoubleFreeNarrowChecker} and to surface the
      * future-extension point. The method returns {@code true}
      * (keep) unconditionally today.
      */
     @Override
     public boolean reverseValidatePath(org.fathom.dfa.analyze.SuspiciousPath path,
                                        org.fathom.tac.ir.TacFunction function) {
-        if (!"CWE_131_INCORRECT_CALCULATION".equals(path.checker().id())) {
+        if (!"BufferSizeCalculationNarrow".equals(path.checker().id())) {
             return true;
         }
         // R215: future-extension point. When Cwe131 findings

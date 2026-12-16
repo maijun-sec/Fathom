@@ -46,7 +46,7 @@ import org.junit.jupiter.api.Test;
 /**
  * R460-34 (2026-08-13): cross-TU taint detection test.
  *
- * <p>Runs the R460TaintProductionChecker on a Juliet
+ * <p>Runs the TaintProductionChecker on a Juliet
  * CWE-78 _22 pair (22a.caller + 22b.helper, split
  * across two translation units) to verify the
  * cross-TU call graph resolution wires the
@@ -82,11 +82,11 @@ public class R46034CrossTuTest {
         new GlobalCallGraphBuilder(store).build();
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460TaintProductionChecker.class).build();
+                .addClass(TaintProductionChecker.class).build();
         new AnalysisEngine(store, r, reporter).run();
         int r460 = 0;
         for (Finding fnd : reporter.findings()) {
-            if (R460TaintProductionChecker.RULE_ID
+            if (TaintProductionChecker.RULE_ID
                     .equals(fnd.ruleId())) {
                 r460++;
             }

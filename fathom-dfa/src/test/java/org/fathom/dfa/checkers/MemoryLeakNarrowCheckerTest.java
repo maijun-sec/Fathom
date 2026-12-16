@@ -50,9 +50,9 @@ import org.junit.jupiter.api.Test;
  * <p>Tests use real-world code shapes (kernel / error recovery
  * patterns) per the user's "complete and realistic code" requirement.</p>
  */
-class Cwe401MemoryLeakNarrowCheckerTest {
+class MemoryLeakNarrowCheckerTest {
 
-    private static final String RULE = "CWE_401_MEMORY_LEAK";
+    private static final String RULE = "MemoryLeakNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -64,7 +64,7 @@ class Cwe401MemoryLeakNarrowCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe401MemoryLeakNarrowChecker.class)
+                .addClass(MemoryLeakNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -77,11 +77,11 @@ class Cwe401MemoryLeakNarrowCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe401MemoryLeakNarrowChecker.class)
+                .addClass(MemoryLeakNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_401_MEMORY_LEAK", c.id());
+        assertEquals("MemoryLeakNarrow", c.id());
         assertEquals(Finding.Severity.MEDIUM, c.defaultSeverity());
     }
 

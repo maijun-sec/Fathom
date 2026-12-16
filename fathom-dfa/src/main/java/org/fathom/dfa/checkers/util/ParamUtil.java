@@ -30,7 +30,7 @@ import org.fathom.tac.ir.TacOperand;
  * "is arith on parameter" helpers used by
  * {@link org.fathom.dfa.checkers.IntegerOverflowChecker},
  * {@link org.fathom.dfa.checkers.UninitializedReadChecker},
- * {@link org.fathom.dfa.checkers.Cwe476NullPointerDereferenceChecker},
+ * {@link org.fathom.dfa.checkers.NullPointerDereferenceNarrowChecker},
  * and
  * {@link org.fathom.dfa.checkers.ReturnStackAddressChecker}.
  *
@@ -77,7 +77,7 @@ public final class ParamUtil {
      * <p>Mirrors the {@code IntegerOverflowChecker.isParameter}
      * implementation from R176. Same logic also matches
      * {@code UninitializedReadChecker.isParameter} and
-     * {@code Cwe476NullPointerDereferenceChecker.isParameter}
+     * {@code NullPointerDereferenceNarrowChecker.isParameter}
      * (R175b).</p>
      */
     public static boolean isParameter(TacFunction fn, TacOperand.TacVar v) {

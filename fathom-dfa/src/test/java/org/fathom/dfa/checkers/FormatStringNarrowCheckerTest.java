@@ -49,9 +49,9 @@ import org.junit.jupiter.api.Test;
  * / error reporting patterns) per the user's "complete and realistic code"
  * requirement.</p>
  */
-class Cwe134FormatStringCheckerTest {
+class FormatStringNarrowCheckerTest {
 
-    private static final String RULE = "CWE_134_FORMAT_STRING";
+    private static final String RULE = "FormatStringNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -63,7 +63,7 @@ class Cwe134FormatStringCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe134FormatStringChecker.class)
+                .addClass(FormatStringNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -76,11 +76,11 @@ class Cwe134FormatStringCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe134FormatStringChecker.class)
+                .addClass(FormatStringNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_134_FORMAT_STRING", c.id());
+        assertEquals("FormatStringNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 

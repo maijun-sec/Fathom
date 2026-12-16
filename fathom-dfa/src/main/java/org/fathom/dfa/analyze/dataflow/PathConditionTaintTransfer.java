@@ -1170,7 +1170,7 @@ public class PathConditionTaintTransfer extends TaintFlowTransfer {
      * there. Returns the union of facts found on
      * the var and any base vars.
      *
-     * <p>Public so {@link R459TaintProductionChecker}
+     * <p>Public so {@link TaintPathSensitiveChecker}
      * can use it for the emit-time sink check.</p>
      */
     public Set<PathFact> lookupPathFactsWithBase(

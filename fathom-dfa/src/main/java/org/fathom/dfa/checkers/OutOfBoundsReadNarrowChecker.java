@@ -111,7 +111,7 @@ import org.fathom.reporter.FindingReporter;
  * {@code Store} / {@code Branch} / {@code BinaryOp} / {@code Assign}
  * fields. No new IR, no new {@code TacInstruction}, no new side-table.</p>
  */
-public final class Cwe125OutOfBoundsReadChecker extends DfaChecker {
+public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr162.debug=1 (system property
      *  rather than env var — env vars are read at class-load time
@@ -141,13 +141,13 @@ public final class Cwe125OutOfBoundsReadChecker extends DfaChecker {
     /** Per function: pattern+base -> first offending instruction. */
     private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
 
-    public Cwe125OutOfBoundsReadChecker() {
+    public OutOfBoundsReadNarrowChecker() {
         // R228: declare the fact kinds so the analysis engine
         // accepts the SuspiciousPath objects emitted below.
         declareKinds(arrayAccessKind, indexKind);
     }
 
-    @Override public String id() { return "CWE_125_OUT_OF_BOUNDS_READ"; }
+    @Override public String id() { return "OutOfBoundsReadNarrow"; }
 
     @Override public String description() {
         return "CWE-125: out-of-bounds read (R162 narrow-whitelist, R160 catalog)";
@@ -741,7 +741,7 @@ public final class Cwe125OutOfBoundsReadChecker extends DfaChecker {
                     ins,
                     null,           // location derived from atInstruction
                     null,           // counterexample
-                    "CWE_125_OUT_OF_BOUNDS_READ",   // ruleId
+                    "OutOfBoundsReadNarrow",   // ruleId
                     standards,
                     List.of()       // pathLocations
             );
@@ -760,7 +760,7 @@ public final class Cwe125OutOfBoundsReadChecker extends DfaChecker {
     @Override
     public boolean reverseValidatePath(org.fathom.dfa.analyze.SuspiciousPath path,
                                        org.fathom.tac.ir.TacFunction function) {
-        if (!"CWE_125_OUT_OF_BOUNDS_READ".equals(path.checker().id())) {
+        if (!"OutOfBoundsReadNarrow".equals(path.checker().id())) {
             return true;
         }
         // R210: wire sourceName into Cwe125 findings. When that

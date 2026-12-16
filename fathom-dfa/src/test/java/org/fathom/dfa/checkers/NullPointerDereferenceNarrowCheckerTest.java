@@ -42,9 +42,9 @@ import org.junit.jupiter.api.Test;
  * <p>One pattern (deref of function-parameter pointer that is
  * not NULL-checked) + 4-rule FP suppression.</p>
  */
-class Cwe476NullPointerDereferenceCheckerTest {
+class NullPointerDereferenceNarrowCheckerTest {
 
-    private static final String RULE = "CWE_476_NULL_POINTER_DEREFERENCE";
+    private static final String RULE = "NullPointerDereferenceNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -56,7 +56,7 @@ class Cwe476NullPointerDereferenceCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe476NullPointerDereferenceChecker.class)
+                .addClass(NullPointerDereferenceNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -69,11 +69,11 @@ class Cwe476NullPointerDereferenceCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe476NullPointerDereferenceChecker.class)
+                .addClass(NullPointerDereferenceNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_476_NULL_POINTER_DEREFERENCE", c.id());
+        assertEquals("NullPointerDereferenceNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 
@@ -83,7 +83,7 @@ class Cwe476NullPointerDereferenceCheckerTest {
      * Pattern A: deref of a function parameter without a null check.
      * Uses a multi-param shape (p + size) to represent the
      * "internal helper" CVE pattern; the public-API single-param
-     * shape is suppressed by R175 S5 (see Cwe476NullPointerDereferenceChecker).
+     * shape is suppressed by R175 S5 (see NullPointerDereferenceNarrowChecker).
      */
     @Test
     void patternAFiresOnUncheckedDeref() {

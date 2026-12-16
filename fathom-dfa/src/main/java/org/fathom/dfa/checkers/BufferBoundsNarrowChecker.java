@@ -85,7 +85,7 @@ import org.fathom.reporter.FindingReporter;
  * and {@code TacOperand.TacConst} / {@code TacOperand.TacVar} fields.
  * No new IR, no new {@code TacInstruction}, no new side-table.</p>
  */
-public final class Cwe119BufferErrorChecker extends DfaChecker {
+public final class BufferBoundsNarrowChecker extends DfaChecker {
 
     /** Pattern A: strcpy/strcat family into fixed-size local array. */
     private static final Set<String> STRCPY_FAMILY = Set.of(
@@ -103,11 +103,11 @@ public final class Cwe119BufferErrorChecker extends DfaChecker {
     /** Enable debug prints when env var R161_DEBUG=1. */
     private static final boolean DEBUG = "1".equals(System.getenv("R161_DEBUG"));
 
-    public Cwe119BufferErrorChecker() {
+    public BufferBoundsNarrowChecker() {
         // No fact kinds; pure pattern walk.
     }
 
-    @Override public String id() { return "CWE_119_BUFFER_ERROR"; }
+    @Override public String id() { return "BufferBoundsNarrow"; }
 
     @Override public String description() {
         return "CWE-119 / CWE-121 / CWE-122: buffer errors (R161 narrow-whitelist, R160 catalog)";
@@ -326,7 +326,7 @@ public final class Cwe119BufferErrorChecker extends DfaChecker {
                     ins,
                     null,           // location derived from atInstruction
                     null,           // counterexample
-                    "CWE_119_BUFFER_ERROR",   // ruleId (uppercase, matches registry)
+                    "BufferBoundsNarrow",   // ruleId (uppercase, matches registry)
                     standards,
                     List.of()       // pathLocations
             );

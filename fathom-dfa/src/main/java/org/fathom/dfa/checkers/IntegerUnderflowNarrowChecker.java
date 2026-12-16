@@ -41,7 +41,7 @@ import org.fathom.reporter.FindingReporter;
 /**
  * R218: CWE-191 (Integer Underflow) narrow-whitelist checker.
  *
- * <p>Focused, sub-only variant of {@link Cwe190IntegerOverflowChecker}
+ * <p>Focused, sub-only variant of {@link IntegerOverflowNarrowChecker}
  * (which fires on ADD / SUB / MUL together). Cwe191 has tighter
  * FP suppression tailored to the underflow case: an explicit
  * {@code a >= b} guard before the subtraction, which Cwe190's
@@ -114,7 +114,7 @@ import org.fathom.reporter.FindingReporter;
  * fields. No new IR, no new {@code TacInstruction}, no new
  * side-table.</p>
  */
-public final class Cwe191IntegerUnderflowChecker extends DfaChecker {
+public final class IntegerUnderflowNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr218.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -124,11 +124,11 @@ public final class Cwe191IntegerUnderflowChecker extends DfaChecker {
     private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction =
             new LinkedHashMap<>();
 
-    public Cwe191IntegerUnderflowChecker() {
+    public IntegerUnderflowNarrowChecker() {
         // No fact kinds; pure pattern walk.
     }
 
-    @Override public String id() { return "CWE_191_INTEGER_UNDERFLOW"; }
+    @Override public String id() { return "IntegerUnderflowNarrow"; }
 
     @Override public String description() {
         return "CWE-191: integer underflow "
@@ -553,7 +553,7 @@ public final class Cwe191IntegerUnderflowChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_191_INTEGER_UNDERFLOW",
+                    "IntegerUnderflowNarrow",
                     standards,
                     List.of()
             );
@@ -570,7 +570,7 @@ public final class Cwe191IntegerUnderflowChecker extends DfaChecker {
     @Override
     public boolean reverseValidatePath(org.fathom.dfa.analyze.SuspiciousPath path,
                                        org.fathom.tac.ir.TacFunction function) {
-        if (!"CWE_191_INTEGER_UNDERFLOW".equals(path.checker().id())) {
+        if (!"IntegerUnderflowNarrow".equals(path.checker().id())) {
             return true;
         }
         // R219: future-extension point. When Cwe191 findings

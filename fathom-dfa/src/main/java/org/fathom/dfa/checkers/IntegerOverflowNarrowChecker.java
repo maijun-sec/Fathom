@@ -99,7 +99,7 @@ import org.fathom.reporter.FindingReporter;
  * analysis; R166 is a complementary narrow pattern that maps
  * cleanly to the 6 R160 catalog CVEs.</p>
  */
-public final class Cwe190IntegerOverflowChecker extends DfaChecker {
+public final class IntegerOverflowNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr166.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -108,11 +108,11 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
     /** Per function: pattern+op -> first offending instruction. */
     private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
 
-    public Cwe190IntegerOverflowChecker() {
+    public IntegerOverflowNarrowChecker() {
         // No fact kinds; pure pattern walk.
     }
 
-    @Override public String id() { return "CWE_190_INTEGER_OVERFLOW"; }
+    @Override public String id() { return "IntegerOverflowNarrow"; }
 
     @Override public String description() {
         return "CWE-190/CWE-191: integer overflow / underflow "
@@ -874,7 +874,7 @@ public final class Cwe190IntegerOverflowChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_190_INTEGER_OVERFLOW",
+                    "IntegerOverflowNarrow",
                     standards,
                     List.of()
             );

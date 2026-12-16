@@ -151,7 +151,7 @@ public class R460IntegerOverflowShadowCheckerTest {
         shadow.checkFunction(fn, null);
         assertEquals(1, reporter.findings().size());
         Finding f = reporter.findings().get(0);
-        assertTrue(f.ruleId().startsWith("bu-010"),
-                "rule id should be bu-0100-cwe190-shadow");
+        assertTrue(f.ruleId().equals("IntegerOverflowOverflowShadow"),
+                "rule id should be IntegerOverflowOverflowShadow");
     }
 }

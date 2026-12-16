@@ -49,8 +49,8 @@
  *
  * <p>The sweep uses the legacy OOB checker (the
  * same one R460-43/44/45/46 verified on CWE-121
- * s01). The R460OOBShadowChecker and
- * R460OOBProductionChecker are separate code paths
+ * s01). The OobShadowChecker and
+ * OobProductionChecker are separate code paths
  * and not exercised here — R460-48+ candidate.</p>
  */
 package org.fathom.dfa.checkers.juliet;

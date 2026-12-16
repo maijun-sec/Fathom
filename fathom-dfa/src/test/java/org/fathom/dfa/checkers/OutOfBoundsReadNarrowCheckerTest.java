@@ -59,9 +59,9 @@ import org.junit.jupiter.api.Test;
  *       over-fire; R166 candidate).</li>
  * </ul>
  */
-class Cwe125OutOfBoundsReadCheckerTest {
+class OutOfBoundsReadNarrowCheckerTest {
 
-    private static final String RULE = "CWE_125_OUT_OF_BOUNDS_READ";
+    private static final String RULE = "OutOfBoundsReadNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -73,7 +73,7 @@ class Cwe125OutOfBoundsReadCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe125OutOfBoundsReadChecker.class)
+                .addClass(OutOfBoundsReadNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -86,11 +86,11 @@ class Cwe125OutOfBoundsReadCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe125OutOfBoundsReadChecker.class)
+                .addClass(OutOfBoundsReadNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_125_OUT_OF_BOUNDS_READ", c.id());
+        assertEquals("OutOfBoundsReadNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 

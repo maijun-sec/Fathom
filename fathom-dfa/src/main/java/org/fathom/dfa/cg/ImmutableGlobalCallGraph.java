@@ -75,7 +75,7 @@ public final class ImmutableGlobalCallGraph implements GlobalCallGraph {
     // if (g.symbol().equals(name))" idiom becomes an O(1)
     // HashMap.get. Used by GlobalCallGraph.findBySymbol and
     // by checker-level caches (NullPtrDereferenceChecker,
-    // Cwe476NullPointerDereferenceChecker, ...). When the
+    // NullPointerDereferenceNarrowChecker, ...). When the
     // store registers multiple functions with the same name
     // (e.g. the static + global split), the first one wins
     // — the previous code had the same "first wins" behaviour

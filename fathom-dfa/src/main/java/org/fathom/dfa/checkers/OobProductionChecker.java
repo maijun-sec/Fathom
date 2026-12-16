@@ -41,7 +41,7 @@ import org.fathom.tac.ir.TacOperand;
  * R460 framework OOB checker.
  *
  * <p>This is the <em>production</em> twin of
- * {@link R460OOBShadowChecker}. The two checkers
+ * {@link OobShadowChecker}. The two checkers
  * share the same conservative 0-FP logic (constant
  * index against a known-size local stack or heap
  * buffer; multi-dimensional GEPs use the first
@@ -92,17 +92,17 @@ import org.fathom.tac.ir.TacOperand;
  * </ul>
  *
  * <p>Findings are emitted with rule id
- * {@code "bu-0901-cwe122"} (production), tagged
+ * {@code "OobProduction"} (production), tagged
  * with both {@code cwe-119} and {@code cwe-122} for
  * downstream dashboard routing.</p>
  */
-public class R460OOBProductionChecker extends DfaChecker {
+public class OobProductionChecker extends DfaChecker {
 
-    public R460OOBProductionChecker() {}
+    public OobProductionChecker() {}
 
     @Override
     public String id() {
-        return "R460OOB";
+        return "OobProduction";
     }
 
     @Override
@@ -306,7 +306,7 @@ public class R460OOBProductionChecker extends DfaChecker {
                                 : base)
                         + " (buf bytes=" + bufBytes + ")",
                 fn, ins, null, null,
-                "bu-0901-cwe122");
+                "OobProduction");
         reporter.report(f);
     }
 }

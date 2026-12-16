@@ -65,35 +65,35 @@ public final class DefaultCheckerRegistry {
                 // R460-11: shadow taint checker (rule id
                 // bu-0900-cwe78-shadow). Used for
                 // shadow-vs-production comparison.
-                .addClass(R460TaintChecker.class)
+                .addClass(TaintShadowChecker.class)
                 // R460-23: production migration of
-                // R460TaintChecker. Uses the full
+                // TaintShadowChecker. Uses the full
                 // Cooddy-style cross-function taint
                 // analysis (TaintCrossFunctionAnalyzer)
                 // and emits findings with rule id
                 // bu-0902-cwe78-r460. Independent of
                 // the legacy TaintChecker; both can run
                 // in parallel and be filtered separately.
-                .addClass(R460TaintProductionChecker.class)
+                .addClass(TaintProductionChecker.class)
                 // R459 phase 2 step 2c: shadow
                 // path-sensitive taint production
                 // twin. Inherits cross-fn analysis
-                // from R460TaintProductionChecker
+                // from TaintProductionChecker
                 // and layers
                 // PathConditionTaintTransfer on
                 // top. The actual path-sensitive
                 // findings emission is R459 phase
                 // 3 (Z3 path-feasibility + per-
                 // path finding filter).
-                .addClass(R459TaintProductionChecker.class)
+                .addClass(TaintPathSensitiveChecker.class)
                 // R460-22: shadow OOB checker (BufferSize
                 // + cross-fn PointsTo). Rule id
                 // bu-0901-cwe122-shadow.
-                .addClass(R460OOBShadowChecker.class)
+                .addClass(OobShadowChecker.class)
                 // R460-39: production twin of the
-                // R460OOBShadowChecker. Same logic,
+                // OobShadowChecker. Same logic,
                 // different rule id
-                // ("bu-0901-cwe122" without the
+                // ("OobProduction" without the
                 // "-shadow" suffix). Default-ON
                 // alongside the shadow so the
                 // production code path is
@@ -102,7 +102,7 @@ public final class DefaultCheckerRegistry {
                 // stage 2/3 will compare and
                 // retire the shadow if they
                 // match).
-                .addClass(R460OOBProductionChecker.class)
+                .addClass(OobProductionChecker.class)
                 // R460-24: production migration of
                 // R460IntegerOverflowShadowChecker.
                 // Rule ids bu-0100-cwe190-r460 and
@@ -114,7 +114,7 @@ public final class DefaultCheckerRegistry {
                 // legacy IntegerOverflowChecker; both
                 // can run in parallel and be filtered
                 // separately.
-                .addClass(R460IntegerOverflowProductionChecker.class)
+                .addClass(IntegerOverflowProductionChecker.class)
                 // R124: TAINTED_SCALAR check capability
                 // (covers CWE-129 / CWE-805 / CWE-121 /
                 // CWE-122 from the tainted-scalar root
@@ -186,53 +186,53 @@ public final class DefaultCheckerRegistry {
                 //   Pattern C: array access with attacker-controlled index (CVE-2024-7966).
                 // Tagged as cwe-119 / cwe-121 / cwe-122 with r160-catalog:cve-*-*
                 // standards for downstream dashboard routing.
-                .addClass(Cwe119BufferErrorChecker.class)
+                .addClass(BufferBoundsNarrowChecker.class)
                 // R162: CWE-125 (out-of-bounds read) narrow-whitelist.
                 // FP-suppressed by same-block constant-fold, same-block
                 // bounds guard, and for-loop induction detection.
-                .addClass(Cwe125OutOfBoundsReadChecker.class)
+                .addClass(OutOfBoundsReadNarrowChecker.class)
                 // R163: CWE-416 (use-after-free) narrow-whitelist.
                 // Complements R83 UseAfterFreeChecker with return-after-free
                 // and 1-hop caller-free patterns.
-                .addClass(Cwe416UseAfterFreeChecker.class)
+                .addClass(UseAfterFreeNarrowChecker.class)
                 // R164: CWE-476 (NULL pointer dereference) narrow-whitelist.
                 // Complements the detailed NullPtrDereferenceChecker with
                 // 4-rule FP suppression (same-block / predecessor-Branch
                 // null guard + immediate non-null init).
-                .addClass(Cwe476NullPointerDereferenceChecker.class)
+                .addClass(NullPointerDereferenceNarrowChecker.class)
                 // R165: CWE-787 (out-of-bounds write) narrow-whitelist.
                 // Complements R162 (read-side) with write-side detection.
-                .addClass(Cwe787OutOfBoundsWriteChecker.class)
+                .addClass(OutOfBoundsWriteNarrowChecker.class)
                 // R166: CWE-190 / CWE-191 (integer overflow / underflow)
                 // narrow-whitelist with 5-rule FP suppression.
-                .addClass(Cwe190IntegerOverflowChecker.class)
+                .addClass(IntegerOverflowNarrowChecker.class)
                 // R218: CWE-191 (integer underflow) focused sub-only
                 // checker. Complements Cwe190 (which covers ADD / SUB /
                 // MUL) with a separate ruleId for fine-grained
                 // routing AND a tighter a >= b underflow guard
                 // (Cwe190's a < N guard does not match this shape).
-                .addClass(Cwe191IntegerUnderflowChecker.class)
+                .addClass(IntegerUnderflowNarrowChecker.class)
                 // R167a: CWE-134 (format string) narrow-whitelist.
                 // Complements TaintRuleChecker's taint-flow with a
                 // dedicated narrow pattern (printf-family with
                 // non-const first arg).
-                .addClass(Cwe134FormatStringChecker.class)
+                .addClass(FormatStringNarrowChecker.class)
                 // R167b: CWE-415 (double free) narrow-whitelist.
                 // Complements R83 / R163 (use-after-free) with a
                 // dedicated narrow pattern (same pointer freed
                 // twice, no realloc in between).
-                .addClass(Cwe415DoubleFreeChecker.class)
+                .addClass(DoubleFreeNarrowChecker.class)
                 // R168a: CWE-131 (incorrect buffer size
                 // calculation) narrow-whitelist. Complements
                 // SizeofMismatchChecker / BadAllocStrlenChecker
                 // with a dedicated narrow pattern
                 // (strlen-then-memcpy off-by-one).
-                .addClass(Cwe131IncorrectCalculationChecker.class)
+                .addClass(BufferSizeCalculationNarrowChecker.class)
                 // R168b: CWE-401 (memory leak) narrow-whitelist.
                 // Complements MemoryLeakChecker (R69) with a
                 // dedicated narrow pattern (alloc + early return
                 // without free).
-                .addClass(Cwe401MemoryLeakNarrowChecker.class)
+                .addClass(MemoryLeakNarrowChecker.class)
                 // R117: code-quality checkers (DEADCODE / UNREACHABLE /
                 // INFINITE_LOOP / USELESS_CALL / NO_EFFECT / UNUSED_VALUE).
                 .addClass(DeadCodeChecker.class)

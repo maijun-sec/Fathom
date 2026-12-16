@@ -109,7 +109,7 @@ import org.fathom.reporter.FindingReporter;
  * {@code Call} / {@code Assign} / {@code Return} fields and the
  * existing {@code GlobalCallGraph}.</p>
  */
-public final class Cwe416UseAfterFreeChecker extends DfaChecker {
+public final class UseAfterFreeNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr163.debug=1 (system property
      *  rather than env var — same lesson as R162). */
@@ -145,13 +145,13 @@ public final class Cwe416UseAfterFreeChecker extends DfaChecker {
                     .with(FactKind.Trait.UNTRUSTED_SOURCE)
                     .build();
 
-    public Cwe416UseAfterFreeChecker() {
+    public UseAfterFreeNarrowChecker() {
         // R230: declare the fact kinds so the analysis engine
         // accepts the SuspiciousPath objects emitted below.
         declareKinds(useSinkKind, freeSourceKind);
     }
 
-    @Override public String id() { return "CWE_416_USE_AFTER_FREE"; }
+    @Override public String id() { return "UseAfterFreeNarrow"; }
 
     @Override public String description() {
         return "CWE-416: use after free (R163 narrow-whitelist, R160 catalog)";
@@ -382,7 +382,7 @@ public final class Cwe416UseAfterFreeChecker extends DfaChecker {
                     ins,
                     null,           // location derived from atInstruction
                     null,           // counterexample
-                    "CWE_416_USE_AFTER_FREE",   // ruleId (UPPER_SNAKE_CASE)
+                    "UseAfterFreeNarrow",   // ruleId (UPPER_SNAKE_CASE)
                     standards,
                     List.of()       // pathLocations
             );

@@ -42,7 +42,7 @@ import org.fathom.reporter.FindingReporter;
  * R167b: CWE-415 (Double Free) narrow-whitelist checker.
  *
  * <p>Complements the existing {@link UseAfterFreeChecker} (R83,
- * CWE-416 use-after-free) and {@link Cwe416UseAfterFreeChecker}
+ * CWE-416 use-after-free) and {@link UseAfterFreeNarrowChecker}
  * (R163, return-after-free) by detecting the narrow pattern that
  * NVD 2024-2025 CWE-415 CVEs repeatedly show:
  *
@@ -76,7 +76,7 @@ import org.fathom.reporter.FindingReporter;
  * tracks freed state per SSA version across the whole function
  * (intra-function only).</p>
  */
-public final class Cwe415DoubleFreeChecker extends DfaChecker {
+public final class DoubleFreeNarrowChecker extends DfaChecker {
 
     /** Enable debug prints when -Dr167.debug=1. */
     private static final boolean DEBUG = "1".equals(
@@ -124,13 +124,13 @@ public final class Cwe415DoubleFreeChecker extends DfaChecker {
                     .with(FactKind.Trait.UNTRUSTED_SOURCE)
                     .build();
 
-    public Cwe415DoubleFreeChecker() {
+    public DoubleFreeNarrowChecker() {
         // R230: declare the fact kinds so the analysis engine
         // accepts the SuspiciousPath objects emitted below.
         declareKinds(doubleFreeSinkKind, doubleFreeSourceKind);
     }
 
-    @Override public String id() { return "CWE_415_DOUBLE_FREE"; }
+    @Override public String id() { return "DoubleFreeNarrow"; }
 
     @Override public String description() {
         return "CWE-415: double free (R167b narrow-whitelist, "
@@ -264,7 +264,7 @@ public final class Cwe415DoubleFreeChecker extends DfaChecker {
                     ins,
                     null,
                     null,
-                    "CWE_415_DOUBLE_FREE",
+                    "DoubleFreeNarrow",
                     standards,
                     List.of()
             );

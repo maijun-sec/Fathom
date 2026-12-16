@@ -49,9 +49,9 @@ import org.junit.jupiter.api.Test;
  * <p>Tests use real-world code shapes (kernel / Lua / error
  * recovery patterns) per the user's "complete and realistic code" requirement.</p>
  */
-class Cwe415DoubleFreeCheckerTest {
+class DoubleFreeNarrowCheckerTest {
 
-    private static final String RULE = "CWE_415_DOUBLE_FREE";
+    private static final String RULE = "DoubleFreeNarrow";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -63,7 +63,7 @@ class Cwe415DoubleFreeCheckerTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
-                .addClass(Cwe415DoubleFreeChecker.class)
+                .addClass(DoubleFreeNarrowChecker.class)
                 .build();
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
@@ -76,11 +76,11 @@ class Cwe415DoubleFreeCheckerTest {
     @Test
     void checkerIsRegistered() {
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(Cwe415DoubleFreeChecker.class)
+                .addClass(DoubleFreeNarrowChecker.class)
                 .build();
         assertEquals(1, r.size());
         Checker c = r.checkers().get(0);
-        assertEquals("CWE_415_DOUBLE_FREE", c.id());
+        assertEquals("DoubleFreeNarrow", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 
@@ -269,8 +269,8 @@ class Cwe415DoubleFreeCheckerTest {
     @Test
     void r211_reverseValidatePathReturnsTrueForNonCwe415() {
         org.fathom.dfa.analyze.SuspiciousPath p = makeSuspiciousPath(
-                new Cwe125OutOfBoundsReadChecker(), "some-source");
-        Cwe415DoubleFreeChecker checker = new Cwe415DoubleFreeChecker();
+                new OutOfBoundsReadNarrowChecker(), "some-source");
+        DoubleFreeNarrowChecker checker = new DoubleFreeNarrowChecker();
         assertTrue(checker.reverseValidatePath(p, null),
                 "non-Cwe415 path should be kept (return true)");
     }
@@ -285,8 +285,8 @@ class Cwe415DoubleFreeCheckerTest {
     @Test
     void r211_reverseValidatePathReturnsTrueForCwe415Path() {
         org.fathom.dfa.analyze.SuspiciousPath p = makeSuspiciousPath(
-                new Cwe415DoubleFreeChecker(), "free(p); free(p)");
-        Cwe415DoubleFreeChecker checker = new Cwe415DoubleFreeChecker();
+                new DoubleFreeNarrowChecker(), "free(p); free(p)");
+        DoubleFreeNarrowChecker checker = new DoubleFreeNarrowChecker();
         assertTrue(checker.reverseValidatePath(p, null),
                 "Cwe415 path kept today (no sourceName logic yet)");
     }

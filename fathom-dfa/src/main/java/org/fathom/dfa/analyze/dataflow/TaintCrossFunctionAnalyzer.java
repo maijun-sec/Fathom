@@ -578,7 +578,7 @@ public class TaintCrossFunctionAnalyzer {
      * <p>Default implementation falls back to
      * {@link #defaultCalleeLookup}, which uses the
      * bare name + the {@code fnByName} index.
-     * Callers (e.g. {@code R460TaintProductionChecker})
+     * Callers (e.g. {@code TaintProductionChecker})
      * can supply a richer lookup that consults the
      * {@code GlobalCallGraph} for cross-TU
      * disambiguation.</p>

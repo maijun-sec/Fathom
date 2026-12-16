@@ -75,18 +75,18 @@ import org.fathom.tac.ir.TacFunction;
  * legacy {@code IntegerOverflowChecker}; both run in
  * parallel and can be filtered by rule id.</p>
  */
-public class R460IntegerOverflowProductionChecker extends DfaChecker {
+public class IntegerOverflowProductionChecker extends DfaChecker {
 
     /** Production rule id for CWE-190 (overflow). */
-    public static final String RULE_ID_OVERFLOW = "bu-0100-cwe190-r460";
+    public static final String RULE_ID_OVERFLOW = "IntegerOverflowOverflow";
     /** Production rule id for CWE-191 (underflow). */
-    public static final String RULE_ID_UNDERFLOW = "bu-0101-cwe191-r460";
+    public static final String RULE_ID_UNDERFLOW = "IntegerOverflowUnderflow";
 
-    public R460IntegerOverflowProductionChecker() {}
+    public IntegerOverflowProductionChecker() {}
 
     @Override
     public String id() {
-        return "R460IntegerOverflowProduction";
+        return "IntegerOverflowProduction";
     }
 
     @Override

@@ -42,7 +42,7 @@ import org.junit.jupiter.api.Test;
  * the R460 integer-overflow checker.
  *
  * <p>Tests verify that the production
- * {@link R460IntegerOverflowProductionChecker}
+ * {@link IntegerOverflowProductionChecker}
  * correctly fires on CWE-190 / CWE-191 patterns
  * and emits findings with the production rule
  * ids.</p>
@@ -59,9 +59,9 @@ public class R46024IntegerOverflowProductionTest {
 
     @Test
     void checkerHasCorrectId() {
-        R460IntegerOverflowProductionChecker c =
-                new R460IntegerOverflowProductionChecker();
-        assertEquals("R460IntegerOverflowProduction", c.id());
+        IntegerOverflowProductionChecker c =
+                new IntegerOverflowProductionChecker();
+        assertEquals("IntegerOverflowProduction", c.id());
         assertEquals(Finding.Severity.HIGH, c.defaultSeverity());
     }
 
@@ -69,10 +69,10 @@ public class R46024IntegerOverflowProductionTest {
     void ruleIdsAreProduction() {
         // The rule ids must be the production ones,
         // NOT the shadow ids.
-        assertEquals("bu-0100-cwe190-r460",
-                R460IntegerOverflowProductionChecker.RULE_ID_OVERFLOW);
-        assertEquals("bu-0101-cwe191-r460",
-                R460IntegerOverflowProductionChecker.RULE_ID_UNDERFLOW);
+        assertEquals("IntegerOverflowOverflow",
+                IntegerOverflowProductionChecker.RULE_ID_OVERFLOW);
+        assertEquals("IntegerOverflowUnderflow",
+                IntegerOverflowProductionChecker.RULE_ID_UNDERFLOW);
     }
 
     @Test
@@ -86,15 +86,15 @@ public class R46024IntegerOverflowProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460IntegerOverflowProductionChecker.class)
+                .addClass(IntegerOverflowProductionChecker.class)
                 .build();
         new AnalysisEngine(store, r, reporter).run();
         int cwe190 = 0;
         int cwe191 = 0;
         for (Finding f : reporter.findings()) {
-            if (R460IntegerOverflowProductionChecker.RULE_ID_OVERFLOW
+            if (IntegerOverflowProductionChecker.RULE_ID_OVERFLOW
                     .equals(f.ruleId())) cwe190++;
-            else if (R460IntegerOverflowProductionChecker.RULE_ID_UNDERFLOW
+            else if (IntegerOverflowProductionChecker.RULE_ID_UNDERFLOW
                     .equals(f.ruleId())) cwe191++;
         }
         assertTrue(cwe190 >= 1,
@@ -115,12 +115,12 @@ public class R46024IntegerOverflowProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460IntegerOverflowProductionChecker.class)
+                .addClass(IntegerOverflowProductionChecker.class)
                 .build();
         new AnalysisEngine(store, r, reporter).run();
         int cwe191 = 0;
         for (Finding f : reporter.findings()) {
-            if (R460IntegerOverflowProductionChecker.RULE_ID_UNDERFLOW
+            if (IntegerOverflowProductionChecker.RULE_ID_UNDERFLOW
                     .equals(f.ruleId())) cwe191++;
         }
         assertTrue(cwe191 >= 1,
@@ -140,7 +140,7 @@ public class R46024IntegerOverflowProductionTest {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry r = CheckerRegistry.builder()
-                .addClass(R460IntegerOverflowProductionChecker.class)
+                .addClass(IntegerOverflowProductionChecker.class)
                 .build();
         new AnalysisEngine(store, r, reporter).run();
         assertEquals(0, reporter.size(),

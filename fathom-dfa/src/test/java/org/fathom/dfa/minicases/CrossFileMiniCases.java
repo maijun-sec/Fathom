@@ -25,10 +25,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.fathom.dfa.analyze.TaintChecker;
-import org.fathom.dfa.checkers.Cwe119BufferErrorChecker;
-import org.fathom.dfa.checkers.Cwe125OutOfBoundsReadChecker;
-import org.fathom.dfa.checkers.Cwe134FormatStringChecker;
-import org.fathom.dfa.checkers.Cwe787OutOfBoundsWriteChecker;
+import org.fathom.dfa.checkers.BufferBoundsNarrowChecker;
+import org.fathom.dfa.checkers.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.FormatStringNarrowChecker;
+import org.fathom.dfa.checkers.OutOfBoundsWriteNarrowChecker;
 import org.fathom.dfa.checkers.DoubleFreeChecker;
 import org.fathom.dfa.checkers.MemoryLeakChecker;
 import org.fathom.dfa.checkers.UseAfterFreeChecker;
@@ -174,7 +174,7 @@ public final class CrossFileMiniCases {
         // The size of the array is in the other file, and the
         // out-of-bounds access is reported anyway.
         out.add(MiniCase.builder("c125-xtu-report", "CWE-125",
-                        Cwe125OutOfBoundsReadChecker.class)
+                        OutOfBoundsReadNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds read")
                 .file("table.c", "int shared_table[10];\n")
@@ -186,7 +186,7 @@ public final class CrossFileMiniCases {
 
         // ── CWE-787: the array is a global of the other unit ───────
         out.add(MiniCase.builder("c787-xtu-report", "CWE-787",
-                        Cwe787OutOfBoundsWriteChecker.class)
+                        OutOfBoundsWriteNarrowChecker.class)
                 .expect(2)
                 .message("Out-of-bounds write")
                 .file("table.c", "int shared_table[10];\n")
@@ -198,7 +198,7 @@ public final class CrossFileMiniCases {
 
         // ── CWE-119: the destination is a global of the other unit ──
         out.add(MiniCase.builder("c119-xtu-report", "CWE-119",
-                        Cwe119BufferErrorChecker.class)
+                        BufferBoundsNarrowChecker.class)
                 .expect(1)
                 .message("Buffer error")
                 .file("buffer.c", "char shared_buffer[64];\n")
@@ -211,7 +211,7 @@ public final class CrossFileMiniCases {
 
         // ── CWE-134: the format string crosses the file boundary ───
         out.add(MiniCase.builder("c134-xtu-report", "CWE-134",
-                        Cwe134FormatStringChecker.class)
+                        FormatStringNarrowChecker.class)
                 .expect(1)
                 .message("Format string")
                 .file("printer.c",

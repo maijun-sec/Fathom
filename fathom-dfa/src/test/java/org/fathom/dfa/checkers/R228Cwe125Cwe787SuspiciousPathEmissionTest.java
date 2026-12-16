@@ -51,8 +51,8 @@ import org.junit.jupiter.api.Test;
  */
 class R228Cwe125Cwe787SuspiciousPathEmissionTest {
 
-    private static final String CWE125_RULE = "CWE_125_OUT_OF_BOUNDS_READ";
-    private static final String CWE787_RULE = "CWE_787_OUT_OF_BOUNDS_WRITE";
+    private static final String CWE125_RULE = "OutOfBoundsReadNarrow";
+    private static final String CWE787_RULE = "OutOfBoundsWriteNarrow";
 
     private static int runAndCount(String src, Class<? extends org.fathom.dfa.analyze.Checker> checker) {
         InMemoryGlobalTACStore store = new InMemoryGlobalTACStore();
@@ -62,9 +62,9 @@ class R228Cwe125Cwe787SuspiciousPathEmissionTest {
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
         for (Finding f : reporter.findings()) {
-            if (checker == Cwe125OutOfBoundsReadChecker.class
+            if (checker == OutOfBoundsReadNarrowChecker.class
                     && CWE125_RULE.equals(f.ruleId())) n++;
-            if (checker == Cwe787OutOfBoundsWriteChecker.class
+            if (checker == OutOfBoundsWriteNarrowChecker.class
                     && CWE787_RULE.equals(f.ruleId())) n++;
         }
         return n;
@@ -84,7 +84,7 @@ class R228Cwe125Cwe787SuspiciousPathEmissionTest {
         String src = "int bad(unsigned char buf[10]) {\n"
                    + "    return buf[16];\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe125OutOfBoundsReadChecker.class);
+        int n = runAndCount(src, OutOfBoundsReadNarrowChecker.class);
         assertEquals(0, n,
                 "expected 0 CWE_125 findings for OOB against 10-elem "
                         + "stack array (S1.5 suppresses), got " + n);
@@ -100,7 +100,7 @@ class R228Cwe125Cwe787SuspiciousPathEmissionTest {
         String src = "void bad(unsigned char buf[10]) {\n"
                    + "    buf[16] = 1;\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe787OutOfBoundsWriteChecker.class);
+        int n = runAndCount(src, OutOfBoundsWriteNarrowChecker.class);
         assertEquals(0, n,
                 "expected 0 CWE_787 findings for OOB write against "
                         + "10-elem stack array, got " + n);
@@ -116,7 +116,7 @@ class R228Cwe125Cwe787SuspiciousPathEmissionTest {
         String src = "int ok(unsigned char buf[10]) {\n"
                    + "    return buf[5];\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe125OutOfBoundsReadChecker.class);
+        int n = runAndCount(src, OutOfBoundsReadNarrowChecker.class);
         assertEquals(0, n,
                 "expected 0 CWE_125 findings for in-bounds const, got " + n);
     }
@@ -131,7 +131,7 @@ class R228Cwe125Cwe787SuspiciousPathEmissionTest {
         String src = "int bad(unsigned char *buf, int index) {\n"
                    + "    return buf[index];\n"
                    + "}\n";
-        int n = runAndCount(src, Cwe125OutOfBoundsReadChecker.class);
+        int n = runAndCount(src, OutOfBoundsReadNarrowChecker.class);
         assertTrue(n >= 1,
                 "expected >= 1 CWE_125 finding for attacker-index, got " + n);
     }
