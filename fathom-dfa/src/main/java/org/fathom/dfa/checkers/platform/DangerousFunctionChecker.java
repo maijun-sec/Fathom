@@ -167,7 +167,20 @@ public final class DangerousFunctionChecker extends DfaChecker {
                         Finding.Kind.SUSPICIOUS_PATH,
                         defaultSeverity(),
                         "Use of dangerous function: " + e.getKey(),
-                        fn, e.getValue(), null, null));
+                        fn, e.getValue(), null, null,
+                        // R311: this group used to report no rule id at
+                        // all, so the engine's kind backstop named it
+                        // "fathom:PATH" - "some path was suspicious",
+                        // which says neither which rule found it nor
+                        // which weakness it is. The dangerous-function
+                        // family is the *inherently* dangerous one
+                        // (gets / strcpy / sprintf / ...), so the
+                        // finding names CWE-242; the unbounded stream
+                        // extraction below names CWE-676. That is what
+                        // lets the two weaknesses be counted apart
+                        // instead of merged into one number.
+                        "fathom:CWE-242",
+                        List.of("cwe-242", "cwe-676")));
             }
         }
         if (extractions == null) return;

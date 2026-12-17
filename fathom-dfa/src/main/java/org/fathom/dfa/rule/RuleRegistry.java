@@ -328,6 +328,35 @@ public final class RuleRegistry {
         // registry build time).
         public static final UUID LOCK_LEAK                = UUID.fromString("b1c2d3e4-f5a6-7890-bcde-f01234567890");
 
+        // R311: LOCK ORDER check capability. Covers CWE-833 (deadlock):
+        // two functions that acquire the same set of locks in opposite
+        // orders are a potential AB-BA deadlock. This is the other half
+        // of the lock family R136 opened - R136 counts acquires against
+        // releases, this one compares the order of the acquires.
+        //
+        // The UUID is derived from the rule's own name
+        // (UUID.nameUUIDFromBytes("fathom:lock-order")), so it is stable
+        // without being a constant somebody has to copy by hand.
+        public static final UUID LOCK_ORDER               = UUID.fromString("95d6c81d-9cc5-35b6-95a0-ec580f673bf7");
+
+        // R311: UNBOUNDED_RECURSION check capability. Covers
+        // CWE-674 (Uncontrolled Recursion). The checker has been
+        // there since R156 and the Juliet driver exercised it, but
+        // it had no rule - and a checker with no rule is never
+        // instantiated by the scan entry point, so the capability
+        // was unreachable from a scan.
+        //
+        // R259 deliberately left this checker unregistered because
+        // its family measurement then showed zero detections. The
+        // R156++ hard-cap heuristic has since fixed that: measured
+        // on the CWE-674 family the checker reports TP 2 / FP 0 /
+        // FN 0 / TN 2 (precision 100%, recall 100%), so the
+        // capability works and the rule is due.
+        //
+        // The UUID is derived from the rule's own name
+        // (UUID.nameUUIDFromBytes("fathom:unbounded-recursion")).
+        public static final UUID UNBOUNDED_RECURSION      = UUID.fromString("c504a786-7aa9-379b-8fa7-c432e2083dae");
+
         // R137: MISSING_RESTORE check capability. Covers
         // CWE-696 (Incorrect Behaviour Order). Detects a
         // signal handler that modifies errno (or other
@@ -610,6 +639,47 @@ public final class RuleRegistry {
                                 + "unlock without matching acquire).",
                         Finding.Severity.MEDIUM,
                         "cwe-667", "cwe-832"))
+                // R311: LOCK ORDER check capability. Covers CWE-833
+                // (deadlock): two functions that acquire the same set of
+                // locks in opposite orders are a potential AB-BA
+                // deadlock. This is the other half of the lock family
+                // R136 opened - R136 counts acquires against releases,
+                // this one compares the order of the acquires.
+                //
+                // The checker is a pure consumer of the lock.acquire
+                // sink family: no new IR, no new side-table. It reuses
+                // Finding.Kind.SUSPICIOUS_PATH, the same kind the
+                // lock-leak rule uses, so consumers route by rule id.
+                .add(def(Builtins.LOCK_ORDER,
+                        "LOCK_ORDER",
+                        "org.fathom.dfa.checkers.resource.LockOrderChecker",
+                        "Potential AB-BA deadlock: two functions acquire the "
+                                + "same set of locks in opposite orders "
+                                + "(CWE-833).",
+                        Finding.Severity.MEDIUM,
+                        "cwe-833"))
+                // R311: UNBOUNDED_RECURSION check capability. Covers
+                // CWE-674 (Uncontrolled Recursion): a function that
+                // calls itself without a recognisable base case, or
+                // with a base case but no hard cap on the depth.
+                //
+                // The checker reports under the "fathom:CWE-674"
+                // token today, so the finding reaches this rule over
+                // the weakness fallback. The rule is what makes the
+                // capability reachable from the scan entry point at
+                // all: a checker with no rule is never instantiated
+                // there.
+                //
+                // Measured on the CWE-674 family (2 files): TP 2 /
+                // FP 0 / FN 0 / TN 2.
+                .add(def(Builtins.UNBOUNDED_RECURSION,
+                        "UNBOUNDED_RECURSION",
+                        "org.fathom.dfa.checkers.quality.UnboundedRecursionChecker",
+                        "Uncontrolled recursion: a function calls itself "
+                                + "without a recognisable base case or a hard "
+                                + "cap on the recursion depth (CWE-674).",
+                        Finding.Severity.MEDIUM,
+                        "cwe-674"))
                 // R137: MISSING_RESTORE check capability
                 // (CWE-696). Cross-function: scans every
                 // function for signal() / sigaction()

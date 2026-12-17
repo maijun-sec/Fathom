@@ -62,7 +62,20 @@ import org.junit.jupiter.api.Test;
  * </ol>
  *
  * <p>The measured numbers this gate is based on are recorded in
- * {@code docs/R259-RULE-WIRING-2026-12-09.md}.</p>
+ * {@code docs/R259-RULE-WIRING-2026-12-09.md}; the R311
+ * re-measurements that moved one checker out of the unwired list
+ * are recorded in
+ * {@code docs/R311-LOCK-ORDER-AND-P0-MEASUREMENT-2026-12-17.md}.</p>
+ *
+ * <p>One checker is wired without a corpus number, and the reason
+ * belongs here rather than only in a document: R311's
+ * {@code LockOrderChecker} reports nothing on the Juliet corpus,
+ * because the corpus has no AB-BA shape at all - the lock family
+ * (CWE-667) is about lock <em>imbalance</em>. "The corpus cannot
+ * answer this question" is not "the capability does not work", and
+ * the evidence there is the self-written case that must fire. That
+ * is a different situation from a checker whose family exists and
+ * measures zero.</p>
  */
 public class R259WiredRuleTest {
 
@@ -152,6 +165,33 @@ public class R259WiredRuleTest {
     }
 
     @Test
+    @DisplayName("R311: LOCK_ORDER rule is registered with the right class and tags")
+    void lockOrderRuleIsRegistered() {
+        RuleDef def = ruleNamed("LOCK_ORDER").orElse(null);
+        assertNotNull(def, "LOCK_ORDER must be a registered rule: the lock "
+                + "family has two halves - R136 counts acquires against "
+                + "releases (lock leak), this one compares their ORDER");
+        assertEquals("org.fathom.dfa.checkers.resource.LockOrderChecker",
+                def.javaClass());
+        assertTrue(def.cwe().contains("cwe-833"),
+                "LOCK_ORDER must be tagged cwe-833, got " + def.cwe());
+    }
+
+    @Test
+    @DisplayName("R311: UNBOUNDED_RECURSION rule is registered with the right class and tags")
+    void unboundedRecursionRuleIsRegistered() {
+        RuleDef def = ruleNamed("UNBOUNDED_RECURSION").orElse(null);
+        assertNotNull(def, "UNBOUNDED_RECURSION must be a registered rule: "
+                + "the checker has existed since R156, and a checker with no "
+                + "rule is never instantiated by the scan entry point - so "
+                + "without the rule the capability is unreachable");
+        assertEquals("org.fathom.dfa.checkers.quality.UnboundedRecursionChecker",
+                def.javaClass());
+        assertTrue(def.cwe().contains("cwe-674"),
+                "UNBOUNDED_RECURSION must be tagged cwe-674, got " + def.cwe());
+    }
+
+    @Test
     @DisplayName("R259: a wired checker's finding resolves to a registered rule")
     void wiredCheckersProduceAttributedFindings() throws Exception {
         // One source per wired checker.
@@ -197,7 +237,12 @@ public class R259WiredRuleTest {
         //   NoEffectChecker         CWE-561  TP   0 / FP   0 / FN   2 / TN   2
         //   UnreachableChecker      CWE-561  TP   1 / FP   0 / FN   1 / TN   2
         //   SizeofMismatchChecker   CWE-467  TP   0 / FP   0 / FN  54 / TN  54
-        //   UnboundedRecursionChecker CWE-674 TP  0 / FP   0 / FN   2 / TN   2
+        //   UnboundedRecursionChecker CWE-674 TP  2 / FP   0 / FN   0 / TN   2
+        //                                 (R259 measured 0 / 0 / 2 / 2; R311
+        //                                  re-measured it as 2 / 0 / 0 / 2
+        //                                  after the hard-cap heuristic was
+        //                                  fixed, so the checker now earns
+        //                                  its rule - see UNBOUNDED_RECURSION)
         //   BadAllocStrlenChecker   (no Juliet family in v1.3)
         // A checker that detects nothing on its own corpus, or that
         // floods it with false positives, must not be part of the
@@ -209,7 +254,6 @@ public class R259WiredRuleTest {
                 "org.fathom.dfa.checkers.quality.UselessCallChecker",
                 "org.fathom.dfa.checkers.quality.NoEffectChecker",
                 "org.fathom.dfa.checkers.memory.SizeofMismatchChecker",
-                "org.fathom.dfa.checkers.quality.UnboundedRecursionChecker",
                 "org.fathom.dfa.checkers.memory.BadAllocStrlenChecker");
 
         List<String> registered = registry().rules().stream()

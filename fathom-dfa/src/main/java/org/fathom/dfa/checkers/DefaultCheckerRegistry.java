@@ -65,6 +65,7 @@ import org.fathom.dfa.checkers.quality.UnreachableChecker;
 import org.fathom.dfa.checkers.quality.UnusedValueChecker;
 import org.fathom.dfa.checkers.quality.UselessCallChecker;
 import org.fathom.dfa.checkers.resource.LockLeakChecker;
+import org.fathom.dfa.checkers.resource.LockOrderChecker;
 import org.fathom.dfa.checkers.resource.UncheckedReturnChecker;
 import org.fathom.dfa.checkers.taint.FormatStringNarrowChecker;
 import org.fathom.dfa.checkers.taint.TaintPathSensitiveChecker;
@@ -190,6 +191,14 @@ public final class DefaultCheckerRegistry {
                 // extend to cross-function lock passing and
                 // lock-order analysis.
                 .addClass(LockLeakChecker.class)
+                // R311: LOCK ORDER check (CWE-833). The other
+                // half of the lock family: where the leak
+                // checker counts the acquires, this one
+                // compares their ORDER - two functions that
+                // take the same set of locks in opposite
+                // orders are a potential AB-BA deadlock.
+                // Ported from Plumb's DeadlockChecker.
+                .addClass(LockOrderChecker.class)
                 // R137: MISSING_RESTORE check (CWE-696).
                 // Cross-function: scans every function for
                 // signal() / sigaction() registrations,

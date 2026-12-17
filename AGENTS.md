@@ -798,6 +798,37 @@ corpus, not with ad-hoc probes.
   without running them: `mvn ... '-Dmaven.test.skip.exec=true'
   test-compile` - and the `-D` argument has to be **quoted**, or
   PowerShell splits it into a lifecycle phase.
+- **The other half of a family is a separate checker.** The lock
+  family had two halves: R136 counts acquires against releases (lock
+  leak), and R311 compares the *order* of the acquires (AB-BA
+  deadlock). "LOCK is partial" was two capabilities, and measuring one
+  of them says nothing about the other.
+- **Measure before you change.** The P0 three measured 100% / 100% /
+  **0%** - so two of them needed a *rule*, not a fix, and the third
+  needed work that is not a one-liner. A list of "capabilities without
+  a measurement" is not a list of "bugs".
+- **A capability that already exists at HEAD is measured, not A/B'd.**
+  The P0 three (`SizeofMismatchChecker`, `UnboundedRecursionChecker`,
+  `DangerousFunctionChecker`) exist at HEAD, so their family numbers
+  are a *baseline*: the A/B is about **reachability** (the old side
+  cannot select the rule at all), not about the numbers moving.
+- **A family with no such shape is not a gap.** Juliet's CWE-667 is
+  about lock *imbalance*, not lock *order*, so a lock-order checker is
+  correctly silent on it. "Silent on this family" is the expected
+  result there, and the evidence that it is not noise is the
+  self-written case that must fire.
+- **A checker that reports without a rule id gets its *detector* id,
+  not a weakness.** R308's producer context fills the id in, so the
+  engine's kind-based backstop ("fathom:PATH") is nearly dead code -
+  and a finding's rule id is the detector's name unless the checker
+  states one. "Which weakness is it?" is answered by the rule behind
+  the detector, not by the finding.
+- **A fact the front end folds away is not in the IR.** `sizeof(x)` is
+  evaluated at translation time into a plain constant, so "the operand
+  was a pointer" - the whole of CWE-467 - is gone. No analysis can
+  recover it: `malloc(sizeof(p))` and `malloc(8)` are the same
+  constant. The fix belongs in the IR (a `SizeofPointer` instruction
+  the constant propagation knows), not in a guess made by the checker.
 
 
 ## Hard constraints
