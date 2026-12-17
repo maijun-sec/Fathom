@@ -717,6 +717,46 @@ corpus, not with ad-hoc probes.
   the defect set (count, message, location) and reports the
   attribution separately.
 
+- **A weakness is not a rule.** Two rules can cover one CWE - the
+  detailed null-pointer rule and the narrow whitelist rule both cover
+  CWE-476 - so a finding that carries `fathom:CWE-476` cannot be
+  filed by looking at the CWE. The **detector** that produced the
+  finding decides: the finding carries its producer, and the runner
+  maps the producer to the rule that owns it. Before R309 the
+  detailed detector's findings were filed under the *narrow* rule,
+  and the detailed rule never saw a finding at all.
+- **The producer and the rule id are two different names.** A
+  checker may state its own rule id (`TaintedScalarChecker` says
+  "Taint"), and that name is not the checker's id
+  (`TaintedScalar`). One thread-local that carries one string cannot
+  serve both: the runner looks the *detector* up by id, and a rule
+  name would send it to a different detector.
+- **A finding built outside the producer context has no producer.**
+  The engine builds the path findings after every checker has run
+  (the solver post-pass), so they never passed through the producer
+  context. They are the findings that most needed it - the detailed
+  path checkers are the ones whose sibling rule was stealing them.
+- **A post-pass that rebuilds a finding drops what it does not
+  copy.** `AnalysisEngine.enrichLocations` rebuilt a finding with the
+  ten-argument constructor, so the producer - and then the rule it
+  names - was silently dropped, and the finding fell back to the
+  weakness name. When `Finding` grows a field, every constructor
+  call and every copy method has to carry it.
+- **Two rules over one class must not be two registry entries.** The
+  registry rejects a duplicate checker id, so a user who declared a
+  rule over a built-in detector got a crash - not a mis-attribution
+  but a dead scan. One instance per class; *which* rule owns the
+  detector's findings is decided afterwards, by the rule that claims
+  it (`RuleDef.checkerIdOverride`).
+- **A rule that claims a detector must be running to own a
+  finding.** A claim is a statement about the detector; a rule that is
+  off, or that a standard replaced, did not find anything.
+- **A gate that pins an old gap has to be re-read after the gap is
+  closed.** The R308 gate carried an exemption list for the two
+  finding-level ids that resolved to nothing; after R309 the list is
+  empty, and the gate says so.
+
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

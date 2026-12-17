@@ -49,7 +49,6 @@ import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.rule.RuleDef;
 import org.fathom.dfa.rule.RuleId;
-import org.fathom.dfa.rule.RuleRegistry;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.fathom.dfa.store.DiskBackedGlobalTACStore;
 import org.fathom.dfa.store.GlobalTACStore;
@@ -508,13 +507,21 @@ public final class ScanRunner {
         // checker if the underlying Java class deduplicates
         // by itself — current checkers do not).
         var b = CheckerRegistry.builder();
+        // R309: one instance per class. Two rules may share one
+        // detector - a user can declare a second rule over a
+        // built-in checker - and the registry rejects a duplicate
+        // checker id, so the class is instantiated once and the
+        // second rule points at the same detector. Which rule
+        // owns that detector's findings is decided later, by the
+        // rule that claims it (RuleDef.checkerIdOverride).
+        java.util.Set<String> instantiated = new java.util.LinkedHashSet<>();
         // Determine the set of enabled rule ids.
         List<RuleId> enabled = cfg.enabledRuleIds();
         if (enabled == null) {
             // No filter: enable every rule whose def says
             // enabled=true (the default).
             for (RuleDef def : cfg.rules().rules()) {
-                if (def.enabled()) b.addClass(resolveClass(def));
+                if (def.enabled()) addChecker(b, instantiated, def);
             }
         } else {
             for (RuleId rid : enabled) {
@@ -524,10 +531,22 @@ public final class ScanRunner {
                 // by default. "Off by default" says "a scan that asks
                 // for nothing does not run it"; it does not say "the
                 // user cannot ask for it".
-                b.addClass(resolveClass(def));
+                addChecker(b, instantiated, def);
             }
         }
         return b.build();
+    }
+
+    /**
+     * R309: add the detector a rule names, unless the class is
+     * already in the registry.
+     */
+    private static void addChecker(CheckerRegistry.Builder b,
+                                   java.util.Set<String> instantiated,
+                                   RuleDef def) {
+        Class<? extends Checker> cls = resolveClass(def);
+        if (!instantiated.add(cls.getName())) return;
+        b.addClass(cls);
     }
 
     /**
@@ -962,185 +981,21 @@ public final class ScanRunner {
         };
     }
 
-    /**
-     * R308: the rule whose Java class is {@code className}.
-     *
-     * <p>The registry holds one rule per class, so this is an exact
-     * lookup and not a guess. A user may still declare two rules over
-     * one checker; then the finding's own id picks the one, and the
-     * UUID breaks a remaining tie - so the answer does not depend on
-     * the registry's iteration order.</p>
-     */
-    private static RuleDef ruleForClass(RuleRegistry rules, String className,
-                                         String findingRuleId) {
-        RuleDef best = null;
-        for (RuleDef d : rules.rules()) {
-            if (!d.javaClass().equals(className)) continue;
-            if (best == null) {
-                best = d;
-                continue;
-            }
-            boolean named = d.id().name().equalsIgnoreCase(findingRuleId);
-            boolean bestNamed = best.id().name().equalsIgnoreCase(findingRuleId);
-            if (named && !bestNamed) {
-                best = d;
-            } else if (named == bestNamed
-                    && d.id().uuid().toString().compareTo(best.id().uuid().toString()) < 0) {
-                best = d;
-            }
-        }
-        return best;
-    }
-
     private org.fathom.reporter.format.ReportIssue buildIssue(
             org.fathom.reporter.Finding f, CheckerRegistry registry,
             GlobalTACStore store, java.util.Set<RuleId> active) {
-        // R113: the Finding's ruleId is set by the engine
-        // in three ways:
-        //  1. The legacy pipeline uses "fathom:CWE-XXX" strings
-        //     (see AnalysisEngine.ruleIdFor()).
-        //  2. Direct 8-arg Finding ctor calls set the ruleId
-        //     from the checker's id() (e.g. "IntegerOverflow").
-        //  3. 9-arg Finding ctor calls set the ruleId to a
-        //     RuleDef UUID.
-        // We need to map all three to the canonical RuleDef
-        // UUID + UPPER_SNAKE_CASE name. The legacy CWE form
-        // is the most common; we extract the CWE-XXX and
-        // match against every RuleDef whose cwe[] / tags[]
-        // contains that CWE.
-        RuleDef def = null;
-        // R308: a finding often carries the id of the checker that
-        // produced it ("NullPointerDereferenceNarrow"), because that
-        // is what the checker knows. The rule names are UPPER_SNAKE,
-        // so the name comparison in the loop below never matches it,
-        // and the finding reaches the report without the rule's UUID
-        // - the key a baseline file and a suppression file use. The
-        // class behind the checker identifies the rule exactly: the
-        // registry holds one rule per class.
-        String producerClass = null;
-        if (f.ruleId() != null) {
-            Checker producer = registry.byId(f.ruleId());
-            if (producer != null) producerClass = producer.getClass().getName();
-        }
-        if (f.ruleId() != null) {
-            // Extract CWE token if present.
-            String cweToken = null;
-            if (f.ruleId().startsWith("fathom:CWE-")) {
-                cweToken = "cwe-"
-                        + f.ruleId().substring("fathom:CWE-".length())
-                                .toLowerCase();
-            }
-            // R229: collect all cweToken-matching RuleDefs
-            // and pick the most specific one (instead of
-            // first-match-wins). The pre-R229 first-match-wins
-            // caused legacy `fathom:CWE-XXX` findings to be
-            // attributed to whichever RuleDef was registered
-            // first in RuleRegistry (often the legacy checker
-            // itself, but sometimes a narrow-whitelist
-            // depending on registration order). With
-            // specificity-based selection, the RuleDef whose
-            // id().name() most closely matches the CWE token
-            // wins, which is stable across registration
-            // re-orderings.
-            //
-            // Specificity: the preferred match is the RuleDef
-            // that is about this CWE - the narrow-whitelist rule
-            // for CWE-190 says so in its definition
-            // (RuleDef.primaryCwe). A rule that covers a family
-            // (the detailed "INTEGER_OVERFLOW") is a fallback
-            // (lower specificity).
-            RuleDef cweTokenBest = null;
-            int cweTokenBestScore = -1;
-            for (RuleDef d : cfg.rules().rules()) {
-                if (d.id().uuid().toString().equals(f.ruleId())) {
-                    def = d;
-                    break;
-                }
-                if (d.id().name().equalsIgnoreCase(f.ruleId())) {
-                    def = d;
-                    break;
-                }
-                // CWE from legacy ruleId (R113: the legacy
-                // pipeline uses "fathom:CWE-XXX" as the ruleId;
-                // we extract the CWE token and match it
-                // against every RuleDef's cwe[]/tags[]).
-                //
-                // R226: REMOVED the previous "CWE-XXX from
-                // message" fallback (was lines 614-630 of
-                // pre-R226). That heuristic was the source
-                // of the carry-forward #4 UUID-conflict bug
-                // — when two RuleDefs share a CWE (e.g. Cwe191
-                // and IntegerOverflowChecker both tagged
-                // "cwe-191"), the first match in the loop won,
-                // causing findings to be mis-attributed. The
-                // proper resolution is by checker UUID
-                // (line 605) or by checker name (line 609),
-                // both of which are set explicitly by modern
-                // checkers. Legacy "fathom:CWE-XXX" ruleIds
-                // are still handled via cweToken (extracted
-                // above, line 599) below.
-                if (cweToken != null
-                        && (d.cwe().contains(cweToken)
-                                || d.tags().contains(cweToken))) {
-                    // R307: a finding is attributed to a rule that ran.
-                    // The CWE token matches several rules, and the
-                    // scan may not have run all of them - a rule that
-                    // is off, or that a standard replaced, cannot be
-                    // the rule that found this.
-                    if (!active.contains(d.id())) continue;
-                    // R229: score this RuleDef by how
-                    // specifically it matches the CWE.
-                    //   +10 if the rule is about this CWE
-                    //       (it says so in its definition)
-                    //   +0  otherwise (a rule that covers a family)
-                    // First RuleDef with the highest score
-                    // wins; ties broken by registration order.
-                    //
-                    // R304: the score used to be read out of the
-                    // rule's NAME - "CWE_190_INTEGER_OVERFLOW"
-                    // contains "190", so the narrow-whitelist rule
-                    // won over the detailed one.  The rules are named
-                    // after what they check now, so the number is not
-                    // in the name any more; the fact it stood for
-                    // lives in the rule definition instead
-                    // (RuleDef.primaryCwe).
-                    int score = 0;
-                    if (d.primaryCwe().map(cweToken::equals).orElse(false)) {
-                        score = 10;
-                    }
-                    // R614: break the tie deterministically. The old
-                    // "first match wins" depended on the registry's
-                    // iteration order, which the JDK randomises per
-                    // JVM run, so the same finding was attributed to
-                    // a different rule on every scan. Prefer the
-                    // higher score; on a tie prefer the smaller
-                    // UUID.
-                    //
-                    // R304: the tie was broken on the rule's NAME,
-                    // and a name is not a stable key - renaming the
-                    // rules moves them against each other. The UUID
-                    // is the contract (RuleId: "the UUID is the
-                    // contract; the name is the alias"), so it is
-                    // what the tie is broken on now.
-                    String uuid = d.id().uuid().toString();
-                    String bestUuid = (cweTokenBest == null) ? null
-                            : cweTokenBest.id().uuid().toString();
-                    if (score > cweTokenBestScore
-                            || (score == cweTokenBestScore
-                                && bestUuid != null
-                                && uuid.compareTo(bestUuid) < 0)) {
-                        cweTokenBest = d;
-                        cweTokenBestScore = score;
-                    }
-                }
-            }
-            if (def == null && producerClass != null) {
-                def = ruleForClass(cfg.rules(), producerClass, f.ruleId());
-            }
-            if (def == null && cweTokenBest != null) {
-                def = cweTokenBest;
-            }
-        }
+        // R113: the finding carries a rule id of some form - the
+        // legacy "fathom:CWE-XXX" weakness name, a checker's own id,
+        // or a rule's UUID - and the report needs the rule's UUID and
+        // its UPPER_SNAKE name.
+        //
+        // R309: the rule that owns a finding is resolved from the
+        // detector that produced it. The detector knows which analysis
+        // saw the defect; the weakness name on the finding does not
+        // (two rules can cover one weakness, and the weakness does
+        // not say which of them found the defect). The reader is
+        // RuleAttribution.
+        RuleDef def = RuleAttribution.resolve(cfg.rules(), registry, active, f);
         String ruleId = def == null ? (f.ruleId() == null ? "unknown" : f.ruleId())
                 : def.id().uuid().toString();
         String ruleName = def == null ? (f.ruleId() == null ? "unknown" : f.ruleId())

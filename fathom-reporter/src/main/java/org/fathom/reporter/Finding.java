@@ -153,6 +153,22 @@ public class Finding {
      * case.
      */
     private final List<PathLocation> pathLocations;
+    /**
+     * R309: the id of the <em>detector</em> that produced this
+     * finding - the id of the checker, not the id of the rule.
+     *
+     * <p>The rule id answers "which rule is this defect
+     * reported under"; that is a decision the rule registry
+     * makes, and it is made from the rule set the scan runs.
+     * The producer answers a different question - "which
+     * detector saw this" - and only the detector can answer
+     * it, because several rules can share one detector and one
+     * detector can report under several ids.</p>
+     *
+     * <p>Nullable: a finding that was not produced by a
+     * checker (an AST-only style rule) has no producer.</p>
+     */
+    private final String producerId;
 
     public Finding(Kind kind, Severity severity, String message,
                   TacFunction function, TacInstruction atInstruction,
@@ -189,6 +205,23 @@ public class Finding {
                   SourceLocation location, String counterexample,
                   String ruleId, List<String> standards,
                   List<PathLocation> pathLocations) {
+        this(kind, severity, message, function, atInstruction, location,
+                counterexample, ruleId, standards, pathLocations, null);
+    }
+
+    /**
+     * R309: full ctor including the id of the detector that
+     * produced the finding.
+     *
+     * @param producerId the id of the producing detector, or
+     *                   {@code null} when the finding did not
+     *                   come from a checker
+     */
+    public Finding(Kind kind, Severity severity, String message,
+                  TacFunction function, TacInstruction atInstruction,
+                  SourceLocation location, String counterexample,
+                  String ruleId, List<String> standards,
+                  List<PathLocation> pathLocations, String producerId) {
         this.kind = Objects.requireNonNull(kind, "kind");
         this.severity = Objects.requireNonNull(severity, "severity");
         this.message = Objects.requireNonNull(message, "message");
@@ -203,6 +236,7 @@ public class Finding {
         this.pathLocations = pathLocations == null
                 ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(pathLocations));
+        this.producerId = producerId;
     }
 
     public Kind kind() { return kind; }
@@ -216,6 +250,11 @@ public class Finding {
     public List<String> standards() { return standards; }
     /** R113: explicit source-to-sink data-flow path. */
     public List<PathLocation> pathLocations() { return pathLocations; }
+    /**
+     * R309: the id of the detector that produced this finding,
+     * or {@code null} when it did not come from a checker.
+     */
+    public String producerId() { return producerId; }
 
     /**
      * R308: a copy of this finding that carries another rule id.
@@ -227,7 +266,22 @@ public class Finding {
      */
     public Finding withRuleId(String newRuleId) {
         return new Finding(kind, severity, message, function, atInstruction,
-                location, counterexample, newRuleId, standards, pathLocations);
+                location, counterexample, newRuleId, standards, pathLocations,
+                producerId);
+    }
+
+    /**
+     * R309: a copy of this finding that names the detector that
+     * produced it.
+     *
+     * <p>Everything else - the kind, the severity, the message, the
+     * location, the counter-example, the rule id, the standards and
+     * the path - is kept as it was: only the producer changes.</p>
+     */
+    public Finding withProducerId(String newProducerId) {
+        return new Finding(kind, severity, message, function, atInstruction,
+                location, counterexample, ruleId, standards, pathLocations,
+                newProducerId);
     }
 
     @Override public String toString() {

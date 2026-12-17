@@ -55,8 +55,26 @@ public final class FindingReporter {
      * checkers in parallel, and each of them reports into the same
      * reporter. A field would race; a thread-local cannot, because a
      * task runs one checker at a time.</p>
+     *
+     * <p>R309: the context carries two ids. The <em>detector</em> id
+     * names the checker, and it is what says which analysis produced
+     * the finding. The <em>rule</em> id is what a finding without a
+     * rule id is named after, and a checker may state its own - which
+     * is a rule-level name and not the checker's own id. Keeping the
+     * two apart is what lets the runner map a finding to the rule
+     * that owns the <em>detector</em> even when the finding carries a
+     * rule-level id of its own.</p>
      */
-    private static final ThreadLocal<String> PRODUCER = new ThreadLocal<>();
+    private static final ThreadLocal<Producer> PRODUCER = new ThreadLocal<>();
+
+    /**
+     * R309: who is reporting, and under which name.
+     *
+     * @param detectorId the id of the checker that is reporting
+     * @param ruleId     the id a finding without a rule id is named
+     *                   after
+     */
+    public record Producer(String detectorId, String ruleId) {}
 
     /**
      * R308: run {@code body} with {@code producerId} as the id of
@@ -66,8 +84,22 @@ public final class FindingReporter {
      * checker that set it knew better than this context does.</p>
      */
     public static void withProducer(String producerId, Runnable body) {
-        String prev = PRODUCER.get();
-        PRODUCER.set(producerId);
+        withProducer(producerId, producerId, body);
+    }
+
+    /**
+     * R309: run {@code body} with {@code detectorId} as the id of
+     * the checker that reports into any reporter on this thread, and
+     * {@code ruleId} as the id a finding without a rule id is named
+     * after.
+     *
+     * @param detectorId the id of the checker that is reporting
+     * @param ruleId     the id a finding without a rule id takes
+     */
+    public static void withProducer(String detectorId, String ruleId,
+                                    Runnable body) {
+        Producer prev = PRODUCER.get();
+        PRODUCER.set(new Producer(detectorId, ruleId));
         try {
             body.run();
         } finally {
@@ -80,19 +112,31 @@ public final class FindingReporter {
     }
 
     /** R308: the id of the checker reporting on this thread, if any. */
-    public static String currentProducer() { return PRODUCER.get(); }
+    public static String currentProducer() {
+        Producer p = PRODUCER.get();
+        return p == null ? null : p.detectorId();
+    }
 
     /**
-     * Record one finding.
+     * R308: record one finding.
      *
      * <p>R308: a finding without a rule id takes the id of the
      * checker that is reporting, so it names the rule that produced
-     * it instead of falling back to the kind.</p>
+     * it instead of falling back to the kind. R309: every finding
+     * also takes the id of the detector that produced it, so the
+     * runner can tell which rule owns the detector even when the
+     * finding carries a rule-level id of its own.</p>
      */
     public void report(Finding f) {
-        String producer = PRODUCER.get();
-        findings.add((producer == null || f.ruleId() != null)
-                ? f : f.withRuleId(producer));
+        Producer p = PRODUCER.get();
+        if (p == null) {
+            findings.add(f);
+            return;
+        }
+        Finding out = f;
+        if (out.ruleId() == null) out = out.withRuleId(p.ruleId());
+        if (out.producerId() == null) out = out.withProducerId(p.detectorId());
+        findings.add(out);
     }
 
     /** Stream the findings currently collected. */

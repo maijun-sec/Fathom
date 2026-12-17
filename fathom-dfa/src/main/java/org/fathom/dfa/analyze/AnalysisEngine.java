@@ -723,7 +723,12 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
             rebuilt.add(new Finding(
                     f.kind(), f.severity(), f.message(),
                     fn, at, sl.get(), f.counterexample(),
-                    f.ruleId(), f.standards(), f.pathLocations()));
+                    f.ruleId(), f.standards(), f.pathLocations(),
+                    // R309: the producer travels with the finding. A
+                    // finding that loses it says only which weakness
+                    // it is, and the runner then has to guess which of
+                    // the rules covering that weakness found it.
+                    f.producerId()));
         }
         reporter.clear();
         for (Finding f : rebuilt) reporter.report(f);
@@ -784,7 +789,7 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
                             f.function(), f.atInstruction(),
                             f.location(), f.counterexample(),
                             rid, f.standards(),
-                            f.pathLocations()));
+                            f.pathLocations(), f.producerId()));
                     continue;
                 }
             }
@@ -1209,10 +1214,19 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
      * one ({@link Checker#findingRuleId()}), and the checker's id
      * otherwise. A finding that already carries a rule id keeps it -
      * the checker that set it knew better than this context does.</p>
+     *
+     * <p>R309: the context carries the checker's id as the
+     * <em>detector</em> id as well. The rule id above is a name the
+     * checker uses for its findings; the detector id is the checker's
+     * own name, and it is the one that says which analysis produced
+     * the finding. The scan runner needs the detector to map a
+     * finding to the rule that owns it - two rules can cover one
+     * weakness, and a rule-level name does not say which of them
+     * found the defect.</p>
      */
     private static void asProducer(Checker c, Runnable body) {
         String ruleId = c.findingRuleId() != null ? c.findingRuleId() : c.id();
-        org.fathom.reporter.FindingReporter.withProducer(ruleId, body);
+        org.fathom.reporter.FindingReporter.withProducer(c.id(), ruleId, body);
     }
 
     /**
@@ -1710,7 +1724,18 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
                 break;
             }
         }
-        if (keep) reporter.report(f);
+        if (!keep) return;
+        // R309: a path finding is produced by the checker the path
+        // belongs to, but it is built here - after the checkers have
+        // run - so it never passed through the producer context. It
+        // therefore carried no producer, and the scan runner had
+        // nothing better than the finding's rule id to map it to a
+        // rule with. The rule id of a path finding is a weakness name
+        // ("fathom:CWE-476"), and several rules cover one weakness -
+        // so the finding landed on whichever of them the runner
+        // happened to pick. The producer says which analysis found
+        // it, and the runner maps that to the rule that owns it.
+        asProducer(pf.path.checker(), () -> reporter.report(f));
     }
 
     /** R171b/R171c: shut down a shared {@link java.util.concurrent.ForkJoinPool}

@@ -75,16 +75,15 @@ class R308RuleAttributionTest {
             + "}\n";
 
     /**
-     * The one rule id that is not a UUID and is not expected to be
-     * one: the production overflow checker reports under its own
-     * finding-level id ("IntegerOverflowOverflow" /
-     * "IntegerOverflowUnderflow"), which names neither the checker
-     * nor the rule behind it. The registry holds one rule for that
-     * checker, and the seam for "one class, two rule ids" is
-     * {@code RuleDef.checkerIdOverride} - wired up in a later round.
+     * R309: the one rule id that is not a UUID used to be the two
+     * finding-level ids of the production overflow checker
+     * ("IntegerOverflowOverflow" / "IntegerOverflowUnderflow"), which
+     * name neither the checker nor the rule behind it. A finding now
+     * carries the detector that produced it, and the runner maps that
+     * detector to the rule that owns it - so the leftover is gone and
+     * the gate needs no exemption any more.
      */
-    private static final List<String> KNOWN_LEFTOVER = List.of(
-            "IntegerOverflowOverflow", "IntegerOverflowUnderflow");
+    private static final List<String> KNOWN_LEFTOVER = List.of();
 
     @Test
     void everyFindingCarriesTheRulesUuid(@TempDir Path tmp) throws Exception {
@@ -127,9 +126,14 @@ class R308RuleAttributionTest {
         for (JsonObject issue : issues) {
             names.add(issue.get("ruleName").getAsString());
         }
-        assertTrue(names.contains("NULL_POINTER_DEREFERENCE_NARROW"),
-                "R308: the null dereference belongs to the narrow null "
-                        + "pointer rule, got: " + names);
+        // R309: the null dereference belongs to the rule that owns the
+        // detector that found it - the detailed null-pointer rule.
+        // Before this round it was filed under the narrow rule, because
+        // the finding carried a weakness name and the runner picked the
+        // rule that was "about" that weakness.
+        assertTrue(names.contains("NULL_POINTER_DEREFERENCE"),
+                "R308: the null dereference belongs to the null pointer "
+                        + "rule that found it, got: " + names);
         assertTrue(names.contains("UNCHECKED_RETURN"),
                 "R308: the unchecked return belongs to the unchecked return "
                         + "rule, got: " + names);

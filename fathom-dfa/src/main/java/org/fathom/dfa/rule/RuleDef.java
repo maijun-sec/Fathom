@@ -72,8 +72,7 @@ public final class RuleDef {
     private final List<String> tags;
     private final boolean enabled;
     /** Optional override for the rule's checker-id
-     *  (when multiple rules share one Java class, each can
-     *  report findings under its own name). */
+     *  (the id of the detector this rule stands for). */
     private final String checkerIdOverride;
     /**
      * R304: the CWE this rule is <em>about</em>, when it is about
@@ -128,11 +127,28 @@ public final class RuleDef {
         return Optional.ofNullable(primaryCwe);
     }
 
-    /** If non-null, override the checker's
-     *  {@link Checker#id()} with this string. Useful when
-     *  one Java class backs multiple rule definitions
-     *  (e.g. several TAINT-* rules share the TaintChecker
-     *  but each reports under its own id). */
+    /**
+     * If non-null, the id of the <em>detector</em> this rule stands
+     * for.
+     *
+     * <p>A rule normally stands for the detector whose Java class it
+     * names, and that is what the scan runner resolves a finding
+     * through. A rule that declares an id here says something
+     * else: it claims that detector, and every finding that detector
+     * produces is filed under this rule.</p>
+     *
+     * <p>Two uses:</p>
+     * <ul>
+     *   <li>a user declares a rule of their own over a built-in
+     *       detector - the rule claims it, and the built-in rule
+     *       does not report the same defect a second time;</li>
+     *   <li>several rules stand for one detector, and each claims the
+     *       detector's findings under its own name.</li>
+     * </ul>
+     *
+     * <p>A rule that did not run owns nothing: the claim only counts
+     * for a rule the scan actually ran.</p>
+     */
     public Optional<String> checkerIdOverride() {
         return Optional.ofNullable(checkerIdOverride);
     }
