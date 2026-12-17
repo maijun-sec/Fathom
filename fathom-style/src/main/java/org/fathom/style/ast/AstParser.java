@@ -107,10 +107,36 @@ public final class AstParser {
         FileContent code = FileContent.create(fileName, text.toCharArray());
         IScannerInfo scannerInfo = new ScannerInfo(macros,
                 includePaths == null ? new String[0] : includePaths.toArray(new String[0]));
+        boolean useWorkspace = includePaths != null && !includePaths.isEmpty();
+        try {
+            return parse(code, scannerInfo, includePaths, cpp, useWorkspace);
+        } catch (RuntimeException ex) {
+            if (!useWorkspace) {
+                throw new IllegalArgumentException("CDT parse failed: "
+                        + ex.getMessage(), ex);
+            }
+            // R310: the saved-files include provider needs an Eclipse
+            // workspace, and a standalone JVM has none - the provider
+            // throws "Workspace is already closed or not ready yet".  The
+            // empty-files provider answers an include with an empty file,
+            // which is enough for a syntactic rule set: an unresolved
+            // include does not change what the file itself says.  The
+            // CDT frontend works the same way (it prepends the modelled
+            // system headers to the text instead of resolving them).
+            return parse(code, scannerInfo, includePaths, cpp, false);
+        }
+    }
+
+    /** One parse, with or without the workspace-backed include provider. */
+    private static IASTTranslationUnit parse(FileContent code,
+                                              IScannerInfo scannerInfo,
+                                              List<String> includePaths,
+                                              boolean cpp,
+                                              boolean useWorkspace) {
         IncludeFileContentProvider includeProvider =
-                includePaths == null || includePaths.isEmpty()
-                        ? IncludeFileContentProvider.getEmptyFilesProvider()
-                        : IncludeFileContentProvider.getSavedFilesProvider();
+                useWorkspace
+                        ? IncludeFileContentProvider.getSavedFilesProvider()
+                        : IncludeFileContentProvider.getEmptyFilesProvider();
         IParserLogService log = new DefaultLogService();
         ILanguage language = cpp
                 ? GPPLanguage.getDefault()

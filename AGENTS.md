@@ -755,6 +755,49 @@ corpus, not with ad-hoc probes.
   closed.** The R308 gate carried an exemption list for the two
   finding-level ids that resolved to nothing; after R309 the list is
   empty, and the gate says so.
+- **A rule the scan cannot select is a rule nobody can measure.** The
+  350 AST rules ran, but only through their own entry point
+  (`fathom-ast-scan`): the main scan's registry knew nothing about
+  them, so a finding they produced had no rule to resolve to. "The
+  class exists" is not "the capability is reachable".
+- **A rule set that reads the syntax tree must parse the source
+  itself.** The TAC pipeline's parse expands the macros and strips the
+  `#define` lines, and it force-includes the modelled system headers -
+  a rule about a macro's side effects has nothing to look at, and the
+  system headers' own declarations are reported as if they were the
+  scanned file's (measured: 82 lines of C++ -> 1006 findings, line
+  numbers up to 1304). The AST track parses the source *as written*,
+  which is also what the standalone entry point does.
+- **Two tracks can spell the same rule.** Six of the AST content ids
+  (`memory-leak`, `use-after-free`, `double-free`, `infinite-loop`,
+  `dangerous-function`, `free-non-heap`) spell a rule the data-flow
+  track already has, and the registry refuses two rules with one name.
+  The track's prefix is what keeps the two name spaces apart - and it
+  says which track a finding came from.
+- **A rule's standards are not its weaknesses.** The standards a rule
+  covers (`misra-cpp-2023:5.13.3`) are not CWEs. Put them in their own
+  field: the legacy weakness fallback matches a `fathom:CWE-XXX`
+  finding against the rules' `cwe` / `tags`, and a rule that lists
+  `cwe-758` there claims findings it did not produce.
+- **A derived id is a stable id.** The AST rules' UUIDs come from
+  their own content id (`UUID.nameUUIDFromBytes`), so there is no
+  table of 350 constants to keep in sync with the catalogue - and two
+  rules cannot collide by accident.
+- **A module suite that fails on a catalogue that was there a minute
+  earlier was measured wrong.** Another session rebuilt
+  `fathom-style` while the `fathom-main` suite was running; the AST
+  checkers were momentarily not on the classpath, so every AST rule
+  looked unknown and 16 tests failed. The fix is the one the corpus
+  runs already use: **snapshot the class directories and run the suite
+  against the copy** (`tmp/r311/run_module_suite.py`), and check the
+  snapshot's class counts before trusting the run. A maven run writes
+  into `target/`, which the other session owns.
+- **`-DskipTests` does nothing in this repository.** The poms pin
+  `<skipTests>false</skipTests>` in the surefire configuration, so the
+  user property is overridden and the tests run anyway. To compile
+  without running them: `mvn ... '-Dmaven.test.skip.exec=true'
+  test-compile` - and the `-D` argument has to be **quoted**, or
+  PowerShell splits it into a lifecycle phase.
 
 
 ## Hard constraints

@@ -130,6 +130,18 @@ public final class ScanConfig {
      * the built-in rules and reports the CWE.</p>
      */
     private final List<String> standards;
+    /**
+     * R310: run the AST rule set as part of this scan.
+     *
+     * <p>Off by default. The AST rules are <em>known</em> to the registry
+     * (so they can be named and advertised), but a scan that does not ask
+     * for them does not run them - the same shape the MISRA data-flow
+     * rules have.</p>
+     *
+     * <p>The AST rules parse the source for themselves, so they work with
+     * either TAC backend.</p>
+     */
+    private final boolean astRules;
     private final int parallelism;
     /** R171a: DFA engine per-function worklist parallelism (1 = sequential).
      *  Distinct from {@link #parallelism} which sizes the TAC build + emit pool.
@@ -232,12 +244,14 @@ public final class ScanConfig {
         this.input = Objects.requireNonNull(b.input, "input");
         this.outputPath = b.outputPath;
         this.cacheDir = b.cacheDir;
-        this.rules = withMisraRules(Objects.requireNonNullElse(b.rules,
-                org.fathom.dfa.rule.RuleRegistry.withBuiltinDefaults()));
+        this.rules = withAstRules(withMisraRules(
+                Objects.requireNonNullElse(b.rules,
+                        org.fathom.dfa.rule.RuleRegistry.withBuiltinDefaults())));
         this.enabledRuleIds = b.enabledRuleIds == null
                 ? null : List.copyOf(b.enabledRuleIds);
         this.standards = b.standards == null
                 ? List.of() : List.copyOf(b.standards);
+        this.astRules = b.astRules;
         int p = b.parallelism <= 0
                 ? Math.max(1, Runtime.getRuntime().availableProcessors())
                 : b.parallelism;
@@ -319,6 +333,33 @@ public final class ScanConfig {
         return b.build();
     }
 
+    /**
+     * R310: the AST rules are known to the rule registry, so a user can
+     * name them ({@code --rule AST_OCTAL_CONSTANT}, or the content id
+     * {@code --rule octal-constant}) and a finding they produce resolves
+     * back to a rule with a stable id.
+     *
+     * <p>They are known but <em>off</em>, for the same reason the MISRA
+     * data-flow rules are: a scan that asks for nothing does not run them.
+     * A scan runs them when it passes {@code --ast-rules} or when it names
+     * one of them.</p>
+     *
+     * <p>A rule the user's own configuration already declares wins: the
+     * registry refuses a duplicate name, and a user who wrote their own
+     * entry for one of these rules meant it.</p>
+     */
+    private static org.fathom.dfa.rule.RuleRegistry withAstRules(
+            org.fathom.dfa.rule.RuleRegistry base) {
+        org.fathom.dfa.rule.RuleRegistry.Builder b =
+                org.fathom.dfa.rule.RuleRegistry.builder();
+        b.addAll(base.rules());
+        for (org.fathom.dfa.rule.RuleDef def : AstRules.defs()) {
+            if (base.byName(def.id().name()).isPresent()) continue;
+            b.add(def);
+        }
+        return b.build();
+    }
+
     public Path input()                  { return input; }
     public Path outputPath()             { return outputPath; }
     public Path cacheDir()               { return cacheDir; }
@@ -328,6 +369,8 @@ public final class ScanConfig {
     }
     /** R307: the coding standards the scan reports against. */
     public List<String> standards()      { return standards; }
+    /** R310: whether the AST rule set runs as part of this scan. */
+    public boolean astRules()            { return astRules; }
     public int parallelism()             { return parallelism; }
     /** R171a: DFA engine per-function worklist parallelism (1 = sequential). */
     public int dfaParallelism()          { return dfaParallelism; }
@@ -539,6 +582,11 @@ public final class ScanConfig {
                 b.standard((String) stds);
             }
 
+            // ── R310: the AST rule set ──
+            Object ast = map.get("astRules");
+            if (ast == null) ast = map.get("ast-rules");
+            if (ast instanceof Boolean) b.astRules((Boolean) ast);
+
             // ── macros ──
             if (map.get("macros") instanceof Map) {
                 @SuppressWarnings("unchecked")
@@ -737,6 +785,8 @@ public final class ScanConfig {
         private Path baselineFile;
         /** R307: the coding standards the scan reports against. */
         private List<String> standards = new java.util.ArrayList<>();
+        /** R310: run the AST rule set. Off by default. */
+        private boolean astRules = false;
 
         public Builder input(Path p) { this.input = p; return this; }
         public Builder outputPath(Path p) { this.outputPath = p; return this; }
@@ -766,6 +816,10 @@ public final class ScanConfig {
             if (id != null && !id.isBlank()) this.standards.add(id);
             return this;
         }
+        /** R310: run the AST rule set as part of the scan. */
+        public Builder astRules(boolean b) { this.astRules = b; return this; }
+        /** R310: whether the AST rule set runs in this scan. */
+        public boolean astRules() { return this.astRules; }
         public Builder parallelism(int n) { this.parallelism = n; return this; }
         /** R171a: DFA engine worklist worker count (1 = sequential). */
         public Builder dfaParallelism(int n) { this.dfaParallelism = n; return this; }
@@ -811,6 +865,8 @@ public final class ScanConfig {
         public Builder languageStandard(String s) { this.languageStandard = s; return this; }
         /** R608: choose the TAC generation backend. */
         public Builder frontend(Frontend f) { this.frontend = f; return this; }
+        /** The TAC generation backend this builder will build with. */
+        public Frontend frontend() { return this.frontend; }
         public Builder useBuiltinHeaders(boolean b) { this.useBuiltinHeaders = b; return this; }
         /** R612: force a Clang target triple (e.g. {@code x86_64-unknown-linux-gnu}). */
         public Builder target(String t) { this.target = t; return this; }

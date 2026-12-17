@@ -151,6 +151,11 @@ public final class ScanMain {
                     pa.config.standard(std);
                     i++; break;
                 }
+                case "--ast-rules": {
+                    // R310: run the AST rule set as part of this scan.
+                    pa.config.astRules(true);
+                    i++; break;
+                }
                 case "--define": {
                     if (i + 1 >= args.length) { err.println("--define requires KEY=VALUE"); return null; }
                     String dv = args[++i];
@@ -343,6 +348,12 @@ public final class ScanMain {
         // Try by name (case-insensitive).
         var byName = cfg.rules().byName(spec.toUpperCase());
         if (byName.isPresent()) return byName.get().id();
+        // R310: an AST rule may be named by its content id
+        // ("octal-constant"), which is the id the rule itself uses and
+        // the one `fathom-ast-scan` prints.
+        var byContentId = cfg.rules().byName(
+                AstRules.NAME_PREFIX + spec.toUpperCase().replace('-', '_'));
+        if (byContentId.isPresent()) return byContentId.get().id();
         // Try as UUID.
         try { return new RuleId(UUID.fromString(spec), spec); }
         catch (IllegalArgumentException ignored) {}
@@ -402,6 +413,15 @@ public final class ScanMain {
         for (String std : ScanRunner.supportedStandards()) {
             out.println("                              " + std);
         }
+        out.println("      --ast-rules       Run the AST rule set (the coding-standard");
+        out.println("                         rules that read the syntax tree).");
+        out.println("                         Off by default. The AST track parses");
+        out.println("                         the source as written, so it works");
+        out.println("                         with either TAC backend.");
+        out.println("                         A single AST rule can be named with");
+        out.println("                         --rule, by its content id or by name:");
+        out.println("                         --rule octal-constant,");
+        out.println("                         --rule AST_OCTAL_CONSTANT.");
         out.println();
         out.println("Execution:");
         out.println("  -p, --parallel N     Worker pool size (default: # CPUs).");

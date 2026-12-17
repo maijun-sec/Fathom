@@ -346,6 +346,15 @@ public final class ScanRunner {
             }
             org.fathom.reporter.FindingReporter reporter =
                     new org.fathom.reporter.FindingReporter();
+            // R310: the AST track. It runs before the data-flow engine,
+            // over the same translation units, and its findings go into
+            // the same reporter - so the report carries both tracks and
+            // the attribution rules apply to both.
+            int astFindings = runAstStage(sources, active, reporter);
+            if (cfg.logProgress() && astFindings > 0) {
+                log.println("[fathom-scan] ast rules: " + astFindings
+                        + " finding(s)");
+            }
             // R171a: pass dfaParallelism to the engine. <= 1 keeps the
             // pre-R171 sequential RPO walk (preserves determinism and
             // all existing test expectations). > 1 enables the
@@ -540,10 +549,16 @@ public final class ScanRunner {
     /**
      * R309: add the detector a rule names, unless the class is
      * already in the registry.
+     *
+     * <p>R310: an AST rule is not a detector - it is a rule that reads
+     * the syntax tree, and it runs in the AST stage rather than in the
+     * data-flow engine. So it never enters this registry; the AST stage
+     * picks it up from the rule definitions instead.</p>
      */
     private static void addChecker(CheckerRegistry.Builder b,
                                    java.util.Set<String> instantiated,
                                    RuleDef def) {
+        if (AstRules.isAstRule(def)) return;
         Class<? extends Checker> cls = resolveClass(def);
         if (!instantiated.add(cls.getName())) return;
         b.addClass(cls);
@@ -676,6 +691,89 @@ public final class ScanRunner {
             // where the CME actually originates (was: silently swallowed).
             errors.values().iterator().next().printStackTrace();
         }
+    }
+
+    /**
+     * R310: run the AST rules over the scanned sources.
+     *
+     * <h2>Why the AST track parses for itself</h2>
+     * <p>The TAC pipeline parses through the macro-augmented parser: it
+     * expands the source's macros and strips the {@code #define} lines,
+     * because the TAC must model the code as it runs. That is the wrong
+     * input for a rule set that reads the syntax tree - a rule about a
+     * macro's side effects, about a macro parameter without parentheses,
+     * about an include guard, has nothing to look at once the directive
+     * is gone. The AST rules therefore get their own parse of the source
+     * <em>as written</em>, which is also what the standalone
+     * {@code fathom-ast-scan} entry point does: the two entry points see
+     * the same rules over the same text, and say the same things.</p>
+     *
+     * <p>The cost is a second parse of every file, and it is paid only
+     * when the scan asks for the AST track.</p>
+     *
+     * <h2>What a finding carries</h2>
+     * <p>A finding produced here names the rule that produced it by its
+     * UUID, so the attribution rules resolve it to the same rule the
+     * report advertises.</p>
+     *
+     * @param sources  the scanned files
+     * @param active   the rules this scan runs
+     * @param reporter where the findings go
+     * @return the number of findings produced
+     */
+    private int runAstStage(java.util.List<TacSource> sources,
+                            java.util.Set<RuleId> active,
+                            org.fathom.reporter.FindingReporter reporter) {
+        java.util.Set<String> selected = new java.util.LinkedHashSet<>();
+        for (RuleDef def : cfg.rules().rules()) {
+            if (!active.contains(def.id())) continue;
+            String contentId = AstRules.contentIdOf(def);
+            if (contentId != null) selected.add(contentId);
+        }
+        if (selected.isEmpty()) return 0;
+
+        org.fathom.style.ast.AstRuleSet ruleSet = AstRules.ruleSet(selected);
+        int count = 0;
+        int failed = 0;
+        for (TacSource source : sources) {
+            org.eclipse.cdt.core.dom.ast.IASTTranslationUnit tu;
+            try {
+                // No include paths: the AST rules are syntactic, and the
+                // workspace-backed include provider needs an Eclipse
+                // workspace that a standalone scan does not have. An
+                // include that resolves to an empty file does not change
+                // what the file itself says - and the CDT frontend
+                // works the same way, by putting the modelled system
+                // headers into the text rather than resolving them.
+                tu = org.fathom.style.ast.AstParser.parseFile(
+                        source.file(), java.util.List.of());
+            } catch (java.io.IOException | RuntimeException ex) {
+                failed++;
+                log.println("[fathom-scan] ast rules could not parse "
+                        + source.file() + ": " + ex);
+                continue;
+            }
+            org.fathom.reporter.FindingReporter local =
+                    new org.fathom.reporter.FindingReporter();
+            try {
+                ruleSet.run(tu, source.file().toString(), local);
+            } catch (RuntimeException ex) {
+                failed++;
+                log.println("[fathom-scan] ast rules failed on "
+                        + source.file() + ": " + ex);
+                continue;
+            }
+            for (org.fathom.reporter.Finding f : local.findings()) {
+                RuleDef def = AstRules.def(f.ruleId());
+                reporter.report(def == null ? f
+                        : f.withRuleId(def.id().uuid().toString()));
+                count++;
+            }
+        }
+        if (failed > 0) {
+            completeness.note("files the AST rules could not read: " + failed);
+        }
+        return count;
     }
 
     // ==================================================================
@@ -914,9 +1012,32 @@ public final class ScanRunner {
             emitter.registerRule(def.id().uuid().toString(), def.id().name(),
                     description,
                     severityToReporter(def.severity()),
-                    org.fathom.reporter.format.IssueType.VULNERABILITY,
-                    def.tags().isEmpty() ? def.cwe() : def.tags());
+                    def.type(),
+                    ruleTags(def));
         }
+    }
+
+    /**
+     * R310: the tags a rule is advertised with.
+     *
+     * <p>The rule's own tags, its CWEs and - for the rules that belong to
+     * a coding standard - the standards it covers. The standards are
+     * listed last and separately on purpose: they are what a consumer
+     * routes a finding by, and they are not weaknesses.</p>
+     */
+    private static java.util.List<String> ruleTags(RuleDef def) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (String tag : def.cwe()) {
+            if (seen.add(tag)) out.add(tag);
+        }
+        for (String tag : def.tags()) {
+            if (seen.add(tag)) out.add(tag);
+        }
+        for (String std : def.standards()) {
+            if (seen.add(std)) out.add(std);
+        }
+        return out;
     }
 
     /**
@@ -941,6 +1062,15 @@ public final class ScanRunner {
         } else {
             for (RuleDef def : cfg.rules().rules()) {
                 if (def.enabled()) active.add(def.id());
+            }
+        }
+        // R310: the AST track runs when the scan asks for it. The AST
+        // rules are off by default, so "asks for it" is either the flag
+        // or the user naming one of them (which puts it in `selected`
+        // above).
+        if (cfg.astRules()) {
+            for (RuleDef def : cfg.rules().rules()) {
+                if (AstRules.isAstRule(def)) active.add(def.id());
             }
         }
         for (String standard : cfg.standards()) {
@@ -1001,6 +1131,11 @@ public final class ScanRunner {
         String ruleName = def == null ? (f.ruleId() == null ? "unknown" : f.ruleId())
                 : def.id().name();
         var sev = severityToReporter(f.severity());
+        // R310: the rule says what kind of issue it is. An AST rule
+        // reports a coding-standard violation, not a vulnerability.
+        var issueType = def == null
+                ? org.fathom.reporter.format.IssueType.VULNERABILITY
+                : def.type();
         // Resolve the atInstruction to a SourceLocation via
         // the function's TacProgram's SourceMap. The Finding's
         // 6-arg `location` is rarely set by checkers (they
@@ -1057,7 +1192,7 @@ public final class ScanRunner {
                 buildFlows(f, store);
         return new org.fathom.reporter.format.ReportIssue(
                 ruleId, ruleName, sev,
-                org.fathom.reporter.format.IssueType.VULNERABILITY,
+                issueType,
                 loc, flows);
     }
 

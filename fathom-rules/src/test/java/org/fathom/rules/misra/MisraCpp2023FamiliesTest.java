@@ -41,10 +41,11 @@ class MisraCpp2023FamiliesTest {
 
     @Test
     void loadsAllExpectedFamilies() {
-        // 14 misra.* families + 2 taint.* families declared
-        // in the file.
-        assertEquals(16, MisraCpp2023Families.size(),
-                "expected 16 families, got " + MisraCpp2023Families.size());
+        // 16 misra.* families (14 general ones + the two the
+        // precondition rule of MISRA Directive 0.3.2 uses) + 2
+        // taint.* families declared in the file.
+        assertEquals(18, MisraCpp2023Families.size(),
+                "expected 18 families, got " + MisraCpp2023Families.size());
     }
 
     @Test

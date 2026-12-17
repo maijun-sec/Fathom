@@ -70,6 +70,24 @@ public final class RuleDef {
     private final IssueType type;
     private final List<String> cwe;
     private final List<String> tags;
+    /**
+     * R310: the standards this rule belongs to.
+     *
+     * <p>Distinct from {@link #cwe()} and {@link #tags()}: a CWE is a
+     * weakness, a tag is a label, and a standard is a normative document
+     * with a section - {@code "misra-cpp-2023:5.13.3"}. The AST rules
+     * carry standards rather than CWEs, because the same syntactic
+     * construct is a violation of several guidelines and of no single
+     * weakness.</p>
+     *
+     * <p>The standards travel to the report as the rule's tags, so a
+     * consumer can route a finding by the guideline it breaks. They are
+     * deliberately <em>not</em> part of {@link #cwe()} or
+     * {@link #tags()}: those two are what the legacy weakness fallback
+     * matches against, and a rule that lists {@code cwe-758} there would
+     * claim findings it did not produce.</p>
+     */
+    private final List<String> standards;
     private final boolean enabled;
     /** Optional override for the rule's checker-id
      *  (the id of the detector this rule stands for). */
@@ -105,6 +123,7 @@ public final class RuleDef {
                 IssueType.VULNERABILITY);
         this.cwe = b.cwe == null ? List.of() : List.copyOf(b.cwe);
         this.tags = b.tags == null ? List.of() : List.copyOf(b.tags);
+        this.standards = b.standards == null ? List.of() : List.copyOf(b.standards);
         this.enabled = b.enabled;
         this.checkerIdOverride = b.checkerIdOverride;
         this.primaryCwe = b.primaryCwe;
@@ -117,6 +136,8 @@ public final class RuleDef {
     public IssueType type()             { return type; }
     public List<String> cwe()           { return cwe; }
     public List<String> tags()          { return tags; }
+    /** R310: the standards this rule belongs to. */
+    public List<String> standards()     { return standards; }
     public boolean enabled()            { return enabled; }
 
     /**
@@ -164,6 +185,7 @@ public final class RuleDef {
         private IssueType type;
         private List<String> cwe;
         private List<String> tags;
+        private List<String> standards;
         private boolean enabled = true;
         private String checkerIdOverride;
         private String primaryCwe;
@@ -177,6 +199,9 @@ public final class RuleDef {
         public Builder cwe(String... c)                     { this.cwe = List.of(c); return this; }
         public Builder tags(List<String> t)                  { this.tags = t; return this; }
         public Builder tags(String... t)                     { this.tags = List.of(t); return this; }
+        /** R310: the standards this rule belongs to. */
+        public Builder standards(List<String> s)             { this.standards = s; return this; }
+        public Builder standards(String... s)                { this.standards = List.of(s); return this; }
         public Builder enabled(boolean e)                    { this.enabled = e; return this; }
         public Builder checkerIdOverride(String s)          { this.checkerIdOverride = s; return this; }
         /** The CWE this rule is about, when it is about one. */
