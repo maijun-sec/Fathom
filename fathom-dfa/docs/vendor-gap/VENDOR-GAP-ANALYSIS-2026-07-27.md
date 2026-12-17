@@ -1,10 +1,10 @@
 # Coverity vs Fathom C/C++ SAST 能力差距分析
 
 **分析日期**: 2026-07-27
-**更新日期**: 2026-12-16 (R308 完成后状态刷新)
-**跟踪到**: R308 (HEAD `10a1a01`), 已提交
+**更新日期**: 2026-12-17 (R309 完成后状态刷新)
+**跟踪到**: R309 (HEAD `088f970`), 已提交
 **分析对象**: Coverity 2023.6.0 C/C++ checkers + 工具链能力
-**对比对象**: Fathom C/C++ SAST (R1-R308 累计)
+**对比对象**: Fathom C/C++ SAST (R1-R309 累计)
 **数据来源**:
 - Checker ref: the vendor's published C/C++ checker reference
 - Coverage table: the vendor's published C/C++ checker coverage table
@@ -17,11 +17,11 @@
 > (the reference commercial analyzer)。原因: 规则的来源应当是本项目自己的测量, 而不是
 > 别人的目录; 而且工具名会一路进入下游的每一条报告和每一个配置文件。
 
-### 状态摘要 (2026-12-16, R308)
+### 状态摘要 (2026-12-17, R309)
 
 | 项 | 值 | 口径 / 来源 |
 |----|----|------|
-| 跟踪到 | **R308** (HEAD `10a1a01`) | 已提交 |
+| 跟踪到 | **R309** (HEAD `088f970`) | 已提交 |
 | 在飞 | — | 本次刷新时没有在飞的轮次; 下一轮目标见 §6 |
 | DFA checker 类 | **52** | 继承闭包下继承 `DfaChecker` / `TaintedChecker` / `TaintChecker` / `TaintRuleChecker` 的具体 checker: `checkers/**` 48 + `misra/**` 4 (R307 起两条 MISRA taint 规则各自成类)。另有 `analyze/**` 1 + `rule/**` 1 是适配器, 不计入 |
 | 默认注册 checker | **48** | `DefaultCheckerRegistry.all()` 的 `.addClass(...)` 计数 (MISRA 规则**不进**这个集合) |
@@ -174,10 +174,11 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | **MISRA data-flow 规则配置化 (R306)** | ✅ 4 条规则由两份配置驱动, 段号经 `RuleIdMapper`; 探测器与规则 id 解耦 (R306 收尾) | 商业工具把 MISRA 做成现成 profile, Fathom 是可改的配置 |
 | **MISRA data-flow 规则可达 (R307)** | ✅ 每条规则一个类 + public 无参构造 ⇒ 扫描入口实例化得出来; `--standard misra-cpp-2023` / `--rule` 能选中; 默认扫描逐字节不变 | 同上 —— 但 Fathom 的 profile 是**可改的配置**, 不是现成档 |
 | **发现的归属 (R308)** | ✅ 每条发现都带规则的 UUID (语料抽样: 没有规则 id 的发现 270 → 0); 归属由**产出它的检查器**决定 (类 → 规则, 一一对应) | 参考商业工具把 ruleId 当契约用 (基线 / 抑制 / 分流); Fathom 现在也是 |
+| **归属精确到探测器 (R309)** | ✅ 规则由**产出发现的探测器**决定 (声明接管 > 探测器所属类 > 规则名 > 弱点兜底); 用户可在 YAML 里用 `checker_id` 接管内建探测器 (语料抽样: 缺陷集逐条相同, 97 条换了归属) | 参考商业工具按 ruleId 做基线 / 抑制; Fathom 的 ruleId 现在**唯一对应一条规则**, 不再靠 CWE 猜 |
 
 ---
 
-## 4. 已完成里程碑 (R117 → R307)
+## 4. 已完成里程碑 (R117 → R309)
 
 ### 4.1 R117 code-quality 6 checker (2026-07-27)
 
@@ -214,7 +215,7 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | R136 LOCK-IMBALANCE | ✅ DONE (范围有限) | `LockLeakChecker`, CWE-667/832; **不是锁顺序** |
 | R137 MISSING_RESTORE | ✅ DONE | `SignalHandlerErrnoChecker`, CWE-696/758 |
 
-### 4.3 R130-R307 能力里程碑 (按主题, 不是逐 round)
+### 4.3 R130-R309 能力里程碑 (按主题, 不是逐 round)
 
 | 主题 | 代表轮次 | 落点 |
 |------|---------|------|
@@ -228,8 +229,9 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | 指向分析与空指针 | R302 | `NullPlaces`: 地方语义的 null 通道 |
 | 规则与探测器解耦 | R304, R306, R307 | 规则 id 不带 CWE 前缀; CWE 映射单一真相源; MISRA data-flow 配置化并接进扫描入口; `Checker.detectorId()` 接缝 |
 | 工程重整 | R305, R306 | `checkers` 按能力域拆 7 个子包; 框架不再依赖 `checkers` |
+| 发现的归属 | R308, R309 | 规则 id 是契约 (基线 / 抑制 / 分流都按它); 归属由**产出发现的探测器**决定, 弱点名只作兜底 |
 
-> 逐 round 的文档在 `fathom-dfa/docs/R1xx-*.md` (R100-R156) 与 `docs/R1xx-*.md` (R161-R307)。
+> 逐 round 的文档在 `fathom-dfa/docs/R1xx-*.md` (R100-R156) 与 `docs/R1xx-*.md` (R161-R309)。
 
 ---
 
@@ -371,6 +373,8 @@ SIGMA / BUILD-CAPTURE / CONNECT-SERVER 三项按 2026-07-28 的用户反馈降�
     不变的是缺陷 (条数 / 消息 / 位置)。R308 的语料 A/B 就是这么做的: 480 条缺陷两侧**逐条相同**
     (sha256 相同), 而"没有规则 id 的发现"从 270 降到 0。
 
+13. **弱点名不是规则名** (R309)。同一弱点上可以有两条规则 (详细 / narrow), 所以 `fathom:CWE-XXX` 不能用来挑规则 —— 归属由**产出发现的探测器**决定。用户声明的规则可以用 `checker_id` 接管探测器。测量口径不变: 缺陷集逐条相同, 归属单独报 (R309 的语料抽样: 40 个文件 / 1173 条缺陷两侧逐条相同, 97 条换了归属 —— **全量语料没跑**, 与前几轮的全量口径不可比)。
+
 ### 7.1 计时与噪声底
 
 交替取最小值的计时法在这台机器上, 对一个 0.35 分钟的 driver 有大约 **±6%** 的底噪 —— 这是量出来的,
@@ -381,7 +385,7 @@ SIGMA / BUILD-CAPTURE / CONNECT-SERVER 三项按 2026-07-28 的用户反馈降�
 
 ## 8. 总结
 
-| 维度 | 现状 (R307) | 诚实的缺口 |
+| 维度 | 现状 (R309) | 诚实的缺口 |
 |-----|----------------|-----------|
 | Security checker (CWE 190/191/369/476/416/415/78/89/22) | 强。污点走 source/sink family; R301 域敏感、R302 指向分析 + 地方语义、R303 重复释放按对象身份都已接上 | 这些能力的**家族级检测率**在当前协议下没有建立过 |
 | Code quality (DEADCODE/UNREACHABLE/INFINITE_LOOP/UNUSED/NO_EFFECT/USELESS) | ✅ R117 全 done; R118-7 Z3 精化也做了 | — |
@@ -391,7 +395,7 @@ SIGMA / BUILD-CAPTURE / CONNECT-SERVER 三项按 2026-07-28 的用户反馈降�
 | Compliance (MISRA C++:2023) | 350 条 AST 规则 + 174 条 AST→段号映射 + 179 个已知段 + 4 条 data-flow 规则 (data-flow 侧 R306/R307 已接进扫描入口, AST 侧仍未接) | 缺的**不是"能不能报", 是"报得准不准"没有测量**; 179 段里被覆盖的比例没清点 |
 | 工程能力 (SARIF/Diff/并行/输出后端) | SARIF (R122)、diff 增量 (R123)、三档并行 (R113) 都有 | HTML/CSV 后端缺; build 级捕获与 Connect server 缺, 且已被降级为外围 |
 
-**R307 后的对标覆盖**: 28 个对标 checker 里 —— **20 个有完整实现**, **4 个部分实现**
+**R309 后的对标覆盖**: 28 个对标 checker 里 —— **20 个有完整实现**, **4 个部分实现**
 (RESOURCE_LEAK / FORWARD_NULL / OVERFLOW_BEFORE_WIDEN / LOCK), **2 个未实现**
 (UNCAUGHT_EXCEPT / UNINIT_CTOR), **2 个不适用** (REGEX_INJECTION / REGEX_CONFUSION, 官方实现
 只覆盖 Java/Kotlin)。
