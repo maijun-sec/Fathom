@@ -1,10 +1,10 @@
 # Coverity vs Fathom C/C++ SAST 能力差距分析
 
 **分析日期**: 2026-07-27
-**更新日期**: 2026-12-17 (R309 完成后状态刷新)
-**跟踪到**: R309 (HEAD `088f970`), 已提交
+**更新日期**: 2026-12-17 (R312 完成后状态刷新)
+**跟踪到**: R312, 已提交
 **分析对象**: Coverity 2023.6.0 C/C++ checkers + 工具链能力
-**对比对象**: Fathom C/C++ SAST (R1-R309 累计)
+**对比对象**: Fathom C/C++ SAST (R1-R312 累计)
 **数据来源**:
 - Checker ref: the vendor's published C/C++ checker reference
 - Coverage table: the vendor's published C/C++ checker coverage table
@@ -17,21 +17,21 @@
 > (the reference commercial analyzer)。原因: 规则的来源应当是本项目自己的测量, 而不是
 > 别人的目录; 而且工具名会一路进入下游的每一条报告和每一个配置文件。
 
-### 状态摘要 (2026-12-17, R309)
+### 状态摘要 (2026-12-17, R312)
 
 | 项 | 值 | 口径 / 来源 |
 |----|----|------|
-| 跟踪到 | **R309** (HEAD `088f970`) | 已提交 |
+| 跟踪到 | **R312** | 已提交 |
 | 在飞 | — | 本次刷新时没有在飞的轮次; 下一轮目标见 §6 |
-| DFA checker 类 | **52** | 继承闭包下继承 `DfaChecker` / `TaintedChecker` / `TaintChecker` / `TaintRuleChecker` 的具体 checker: `checkers/**` 48 + `misra/**` 4 (R307 起两条 MISRA taint 规则各自成类)。另有 `analyze/**` 1 + `rule/**` 1 是适配器, 不计入 |
-| 默认注册 checker | **48** | `DefaultCheckerRegistry.all()` 的 `.addClass(...)` 计数 (MISRA 规则**不进**这个集合) |
-| 默认扫描注册表里的规则 | **39** 开启 / 注册表共 **43** 条 | `RuleRegistry.withBuiltinDefaults()` 仍是 28 个 `def(...)` + 11 个 `specificDef(...)` = 39; R307 起配置层再并入 4 条 MISRA 条目 (`enabled=false`) ⇒ 注册表 43 条、默认开 39 条 |
+| DFA checker 类 | **53** | 继承闭包下继承 `DfaChecker` / `TaintedChecker` / `TaintChecker` / `TaintRuleChecker` 的具体 checker: `checkers/**` 49 + `misra/**` 2 + 2 个适配器 (`analyze/**` / `rule/**`, 不计入)。R311 新增 `LockOrderChecker` |
+| 默认注册 checker | **49** | `DefaultCheckerRegistry.all()` 的 `.addClass(...)` 计数 (MISRA 规则**不进**这个集合); R311 加了锁顺序检查器 |
+| 默认扫描注册表里的规则 | **41** 开启 / 注册表共 **41** 条 | `RuleRegistry.withBuiltinDefaults()` 是 30 个 `def(...)` + 11 个 `specificDef(...)` = 41; R311 加了 `LOCK_ORDER` 与 `UNBOUNDED_RECURSION`; 配置层再并入 4 条 MISRA 条目 (`enabled=false`) |
 | MISRA data-flow 规则 | **4** | Directive 0.3.2 / Rule 4.1.3 / Rule 6.8.1 / Rule 11.6.2; R307 起**接进扫描入口** —— `--standard misra-cpp-2023` 或 `--rule MISRACPP_4_1_3` 能打开, 默认关闭 |
-| AST 规则 | **350** | `fathom-style/src/main/resources/ast-rule-catalog.txt` 的条目数 (文件 353 行 = 350 条规则 + 3 行头注释) |
+| AST 规则 | **350** | `fathom-style/src/main/resources/ast-rule-catalog.txt` 的条目数 (文件 353 行 = 350 条规则 + 3 行头注释); R310 起**也接进扫描入口** (`--ast-rules`, 默认关闭) |
 | AST 规则分类 | class 49 / expression 44 / library 40 / statement 39 / declaration 37 / security 37 / quality 32 / preprocessor 27 / function 23 / lexical 22 | 同上, 按第 3 列分类统计, 合计 350 |
 | AST→MISRA C++:2023 映射 | **174** | `fathom-rules/.../misra-cpp-2023/misra-cpp-2023-rule-mapping.properties` 的条目数 |
-| MISRA C++:2023 已知段 | **179** | `fathom-rules/.../misra-cpp-2023-standards.properties` 的去重段号 |
-| 规则总数 | **354** | 350 (AST) + 4 (MISRA data-flow) |
+| MISRA C++:2023 已知段 | **179** | `fathom-rules/.../misra-cpp-2023-standards.properties` 的去重段号; R311 已清点覆盖情况 (§6-6) |
+| 规则总数 | **356** | 350 (AST) + 4 (MISRA data-flow) + 2 (R311 的 LOCK_ORDER / UNBOUNDED_RECURSION) |
 | 可测语料家族目录 | **118** | Juliet v1.3 `C/testcases` 下的目录数 |
 | 引擎真正读的 classpath 资源 | 7 组 | `sink-families.properties` / `suppressions.properties` / `ast-standards.properties` / `misra-cpp-2023-standards.properties` / `misra-cpp-2023/*.properties` / `ast-rule-catalog.txt` / `ast-rule-soundness.properties` |
 
@@ -67,7 +67,7 @@ Coverity 2023.6.0 官方 C/C++ checker 28 个, 按类型分组 (Fathom 实现状
 |---------|-----|------|-------------|
 | **INTEGER_OVERFLOW** | 190 | signed overflow (PLUS/MINUS/MUL) | ✅ **DONE** — R108-R111 (R111 LLONG_MAX+1); R125 修了 Z3 的 signed/unsigned 谓词; R460-24 生产版 + R166 narrow 版 |
 | **OVERFLOW_BEFORE_WIDEN** | 190 | "narrow type arithmetic that overflows before being widened to a larger type" | ⚠ **PARTIAL** — R98 (R107 已填 type 精度) |
-| **SIZEOF_MISMATCH** | 467/805 | "finds combinations of pointers and sizeof expressions that appear to be mismatched. e.g. memcpy(&obj, ptr, sizeof(ptr)) where sizeof(*ptr) was intended" | ✅ **DONE** — `SizeofMismatchChecker` (R118-1), CWE-467; **检测率未测**, 见 §5 |
+| **SIZEOF_MISMATCH** | 467/805 | "finds combinations of pointers and sizeof expressions that appear to be mismatched. e.g. memcpy(&obj, ptr, sizeof(ptr)) where sizeof(*ptr) was intended" | ⚠ **PARTIAL** — `SizeofMismatchChecker` (R118-1), CWE-467; **R311 实测召回 0%** (TP 0 / FN 54) —— 缺口在 IR: `sizeof(x)` 在翻译期被折成常量, 「被取 sizeof 的是指针」不在 IR 里 |
 
 ### 1.3 API Misuse / Bad Practice 类 (5 个)
 
@@ -83,7 +83,7 @@ Coverity 2023.6.0 官方 C/C++ checker 28 个, 按类型分组 (Fathom 实现状
 
 | Checker | CWE | 描述 (官方) | Fathom 现状 |
 |---------|-----|------|-------------|
-| **LOCK** | 764/667/820 | 锁顺序 / 反序 / 锁内异常未释放 | ⚠ **PARTIAL** — 只有 `LockLeakChecker` (R136), CWE-667/832, 即**锁泄漏 / 锁不平衡**; **锁顺序 (lock ordering) 未实现**。R136 是 LOCK-IMBALANCE, 不是锁顺序 |
+| **LOCK** | 764/667/820 | 锁顺序 / 反序 / 锁内异常未释放 | ⚠ **PARTIAL** — 两半都有了: `LockLeakChecker` (R136), CWE-667/832 = **锁泄漏 / 锁不平衡**; `LockOrderChecker` (R311), CWE-833 = **锁顺序 (AB-BA)**。仍未覆盖: 锁内异常未释放、跨函数的锁传递、三把锁以上的环 |
 | **MISSING_RESTORE** | 671 | "signal handler that does not properly save and restore errno or other interruptible state" | ✅ **DONE** — `SignalHandlerErrnoChecker` (R137), CWE-696/758; **检测率未测** |
 | **UNCAUGHT_EXCEPT** | 248/703 | C++ 异常未捕获 | ❌ **NOT DONE** — TAC builder C++ 侧弱, 异常路径没建模 |
 
@@ -215,11 +215,11 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | R136 LOCK-IMBALANCE | ✅ DONE (范围有限) | `LockLeakChecker`, CWE-667/832; **不是锁顺序** |
 | R137 MISSING_RESTORE | ✅ DONE | `SignalHandlerErrnoChecker`, CWE-696/758 |
 
-### 4.3 R130-R309 能力里程碑 (按主题, 不是逐 round)
+### 4.3 R130-R312 能力里程碑 (按主题, 不是逐 round)
 
 | 主题 | 代表轮次 | 落点 |
 |------|---------|------|
-| AST / style 规则体系 | R270-R276, R297 | 350 条 AST 规则, 174 条 MISRA 段号映射, 179 个已知段; R297 把两条重复 style 规则合成一条 |
+| AST / style 规则体系 | R270-R276, R297, R310 | 350 条 AST 规则, 174 条 MISRA 段号映射, 179 个已知段; R297 把两条重复 style 规则合成一条; **R310 把 350 条 AST 规则接进扫描入口** (`--ast-rules`, 默认关, 默认扫描逐字节不变) |
 | C++ 对象模型 | R236-R248, R257 | 类 / 继承 / 析构 / 聚合初始化进入 TAC; 成员派发 (R262, R299) |
 | 跨过程 taint 与容器 | R271-R276, R281, R295, R297 | 容器元素 / 路径 taint; R281 发现成员调用在 TAC 里有**两种**下降级 |
 | 引用与结构体按值 | R282, R285 | 引用绑定在 TAC 里落成拷贝 ⇒ 靠**作用域**分三种形状; 结构体按值跨 TU 靠成员步路径 |
@@ -229,9 +229,11 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | 指向分析与空指针 | R302 | `NullPlaces`: 地方语义的 null 通道 |
 | 规则与探测器解耦 | R304, R306, R307 | 规则 id 不带 CWE 前缀; CWE 映射单一真相源; MISRA data-flow 配置化并接进扫描入口; `Checker.detectorId()` 接缝 |
 | 工程重整 | R305, R306 | `checkers` 按能力域拆 7 个子包; 框架不再依赖 `checkers` |
-| 发现的归属 | R308, R309 | 规则 id 是契约 (基线 / 抑制 / 分流都按它); 归属由**产出发现的探测器**决定, 弱点名只作兜底 |
+| 发现的归属 | R308, R309, **R312** | 规则 id 是契约 (基线 / 抑制 / 分流都按它); 归属由**产出发现的探测器**决定, 弱点名只作兜底; **R312 把引擎自己那张「checker id → 弱点 token」的表删了** —— 那是规则注册表的第二份拷贝, 现在发现一律带**探测器 id** |
+| 并发 / 锁 | **R311** | 锁家族的另一半: `LockOrderChecker` (CWE-833, AB-BA), 移植自 Plumb 的 `DeadlockChecker`; R136 的是锁泄漏 / 不平衡 |
+| 能力的家族级测量 | **R311** | P0 四项测完: CWE-674 / CWE-676 / CWE-242 **P/R 100%**; CWE-467 **0%** (缺口在 IR); 锁顺序**自写用例 7/7** (语料里没有 AB-BA 形状) |
 
-> 逐 round 的文档在 `fathom-dfa/docs/R1xx-*.md` (R100-R156) 与 `docs/R1xx-*.md` (R161-R309)。
+> 逐 round 的文档在 `fathom-dfa/docs/R1xx-*.md` (R100-R156) 与 `docs/R1xx-*.md` (R161-R312)。
 
 ---
 
@@ -243,7 +245,7 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 
 | Item | 对标对应 | 状态 | 代码依据 | 缺什么 |
 |------|-------------|------|----------|--------|
-| **SIZEOF_MISMATCH** | SIZEOF_MISMATCH | ✅ **DONE** | `SizeofMismatchChecker` (R118-1), CWE-467 | 检测率未测 |
+| **SIZEOF_MISMATCH** | SIZEOF_MISMATCH | ⚠ **PARTIAL** | `SizeofMismatchChecker` (R118-1), CWE-467 | **已测 (R311): TP 0 / FP 0 / FN 54 / TN 54 —— 召回 0%**。缺口在 **IR**, 不在检查器: `sizeof(x)` 在翻译期被折成常量, 「被取 sizeof 的是指针」这件事根本不在 IR 里 (`malloc(sizeof(p))` 与 `malloc(8)` 是同一个常量)。修法是加一条 `TacInstruction.SizeofPointer` |
 | **MIXED_ENUMS** | MIXED_ENUMS | ✅ **DONE** | `MixedEnumsChecker` (R134), CWE-704 | 检测率未测 |
 | **BAD_EQ** | BAD_EQ | ✅ **DONE** | `BadEqChecker` (R135), CWE-697 | 检测率未测 |
 | **BAD_ALLOC_STRLEN** | BAD_ALLOC_STRLEN | ✅ **DONE** | `BadAllocStrlenChecker` (R118-2), CWE-131/467 | 检测率未测 |
@@ -251,9 +253,9 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 | **MISSING_RESTORE** | MISSING_RESTORE | ✅ **DONE** | `SignalHandlerErrnoChecker` (R137), CWE-696/758 | 检测率未测 |
 | **SARIF-OUTPUT** | SARIF | ✅ **DONE** | R122: `SarifEmitter` + `OutputBackend`, `--format` | — |
 | **DIFF-INCREMENTAL** | `--diff` | ✅ **DONE** | R123: `DiffHelper` + `BaselineFilter`, `--changed-since` / `--baseline` | — |
-| **LOCK** | LOCK | ⚠ **PARTIAL** | 只有 `LockLeakChecker` (R136), CWE-667/832 = 锁泄漏 / 锁不平衡 | **锁顺序 (lock ordering) 没做**。R136 做的是 LOCK-IMBALANCE |
+| **LOCK** | LOCK | ⚠ **PARTIAL** | `LockLeakChecker` (R136), CWE-667/832 = 锁泄漏 / 锁不平衡; `LockOrderChecker` (R311), CWE-833 = 锁顺序 (AB-BA) | 锁顺序那一半**已补上并测过** (自写用例 7/7; 语料里没有 AB-BA 形状 ⇒ 家族侧只能给「不误报」)。仍未覆盖: 锁内异常未释放、跨函数的锁传递、三把锁以上的环 |
 | **RESOURCE_LEAK_OSTREAM** | RESOURCE_LEAK | ⚠ **PARTIAL** | 无专用 checker; `MemoryLeakChecker` 经 `resource.alloc` / `resource.free` family 覆盖 pthread_mutex 与 stdio 家族 | **C++ 对象路径没覆盖**: `std::ofstream` 的构造侧在 TAC 里落成占位名, 引擎看不到 alloc。真正的修复要 C++ class registry / 类型求解器 (R119-2 已回退) |
-| **MISRA-SUBSET** | MISRA-C / MISRA-C++ | ⚠ **PARTIAL** | data-flow 侧 4 条规则, 配置驱动 (R306) 且**已接进扫描入口** (R307: `--standard misra-cpp-2023` 或 `--rule`, 默认关闭); AST 侧 350 条在 `fathom-style` (`MisraCpp2023StyleRuleSet`), 174 条 AST→段号映射, 179 个已知段 | AST 侧**仍没接进扫描入口**; 179 个已知段里被规则覆盖的比例没有清点过; data-flow 侧只验过"能跑通", 各条规则在家族级的检测率未测 |
+| **MISRA-SUBSET** | MISRA-C / MISRA-C++ | ⚠ **PARTIAL** | data-flow 侧 4 条规则, 配置驱动 (R306) 且**已接进扫描入口** (R307: `--standard misra-cpp-2023` 或 `--rule`, 默认关闭); AST 侧 350 条**也已接进扫描入口** (R310: `--ast-rules`, 默认关闭), 174 条 AST→段号映射, 179 个已知段 | **179 个段的覆盖已清点 (R311)**: AST+data-flow 都有 **3** (4.1.3 / 6.8.1 / 11.6.2), 只有 AST **117**, 只有 data-flow **1** (0.3.2), **两者都没有 58**。剩下的是「报得准不准」: 各条规则在家族级的检测率未测 |
 | **ENCODING-EXT** | encoding 80+ options | ❌ **NOT DONE** | CLI 无编码选项 (`--target` / `--std` / `--define` 只管语言侧) | GBK / SHIFT-JIS / EUC-JP 等 |
 | **REGEX_INJECTION** | REGEX_INJECTION | ⛔ **NOT APPLICABLE** | — | 官方实现覆盖 Java/Kotlin, 本引擎是 C/C++ |
 | **REGEX_CONFUSION** | REGEX_CONFUSION | ⛔ **NOT APPLICABLE** | — | 同上 |
@@ -284,19 +286,24 @@ Fathom 一列写的是当前代码里真实存在的 CLI 开关与类。
 
 ### P0 —— 把已实现但未测的能力测出来
 
-| # | 项 | done 的定义 |
-|---|----|------------|
-| 1 | **`SizeofMismatchChecker` (CWE-467)** | 在跑得动的 Juliet 家族上做一次带**旧侧对照**的测量: 新侧该报的报出来, 旧侧在该用上失败; 给出 P/R 两个数 |
-| 2 | **`UnboundedRecursionChecker` (CWE-674)** | 同上。这个 checker 的"硬上限识别"需要一条专门的用例, 不能只靠家族 |
-| 3 | **`DangerousFunctionChecker` (CWE-676)** | 同上。它跟 CWE-242 共用一组函数, 两个 CWE 的计数要分开报, 不要合并 |
-| 4 | **LOCK 的另一半: 锁顺序** | 一组自写用例: 两个函数以**相反顺序**拿两把锁 ⇒ 必须报出; 单函数内顺序一致的对照组必须沉默; 再在跑得动的家族上给一次测量。**"锁泄漏"不算这一项** —— 那是 R136 已经做完的另一件事 |
+**R311 把这四项都做掉了** (详见 `docs/R311-LOCK-ORDER-AND-P0-MEASUREMENT-2026-12-17.md`)。
+"done 的定义" 那一列保留, 右边加一列**实测结果**。
+
+| # | 项 | done 的定义 | 实测 (R311) |
+|---|----|------------|------------|
+| 1 | **`SizeofMismatchChecker` (CWE-467)** | 在跑得动的 Juliet 家族上做一次带**旧侧对照**的测量: 新侧该报的报出来, 旧侧在该用上失败; 给出 P/R 两个数 | **TP 0 / FP 0 / FN 54 / TN 54 —— 召回 0%**。缺口在 **IR**: `sizeof` 在翻译期被折成常量, 「被取 sizeof 的是指针」不在 IR 里 ⇒ 修法是加一条 `TacInstruction.SizeofPointer`, **不是**改检查器 |
+| 2 | **`UnboundedRecursionChecker` (CWE-674)** | 同上。这个 checker 的"硬上限识别"需要一条专门的用例, 不能只靠家族 | **TP 2 / FP 0 / FN 0 / TN 2 —— P/R 100%**。能力早就够格, 缺的是**规则** ⇒ 已补 `UNBOUNDED_RECURSION` (没有规则的检查器, 扫描入口根本不会实例化它) |
+| 3 | **`DangerousFunctionChecker` (CWE-676)** | 同上。它跟 CWE-242 共用一组函数, 两个 CWE 的计数要分开报, 不要合并 | **CWE-676: TP 18 / FP 0 / FN 0 / TN 18; CWE-242: TP 18 / FP 0 / FN 0 / TN 18** —— **分开报**。这一组发现原先**根本不报规则 id** (引擎按 kind 兜底成 `fathom:PATH`), 现在名字匹配组说 `fathom:CWE-242`、流抽取组说 `fathom:CWE-676` |
+| 4 | **LOCK 的另一半: 锁顺序** | 一组自写用例: 两个函数以**相反顺序**拿两把锁 ⇒ 必须报出; 单函数内顺序一致的对照组必须沉默; 再在跑得动的家族上给一次测量。**"锁泄漏"不算这一项** —— 那是 R136 已经做完的另一件事 | **自写用例 7/7**; 家族侧只能给「不误报」—— 语料里**没有 AB-BA 的形状** (锁家族 CWE-667 说的是锁**不平衡**), 那不是缺口, 是这个家族答不了这个问题 |
+
+⇒ P0 四项**已清空**。下一轮该动的是 P1。
 
 ### P1 —— 把"接上了但没验证"的东西验证一遍
 
 | # | 项 | done 的定义 |
 |---|----|------------|
 | 5 | **R307 的 MISRA data-flow 规则** | 🔶 **部分 done (R307)**: "接得上"已验完 —— `--standard misra-cpp-2023` 端到端退出码 0, 报告里出现 `MISRACPP_0_3_2` / `MISRACPP_4_1_3` / `MISRACPP_11_6_2`, 被顶替的内建规则不再出现; **旧侧对照失败** (`unknown flag: --standard`), 默认扫描两侧逐字节相同。**剩下的是**: 4 条规则各自"报什么、不报什么"还没有家族级的说法 (实测见 §6.5) |
-| 6 | **MISRA 覆盖面的清点** | 179 个已知段里, 哪些段有对应 AST 规则、哪些有 data-flow 规则、哪些两者都没有 —— 一张表。没有这张表就说不清"还差多少" |
+| 6 | **MISRA 覆盖面的清点** | 179 个已知段里, 哪些段有对应 AST 规则、哪些有 data-flow 规则、哪些两者都没有 —— 一张表。没有这张表就说不清"还差多少" | ✅ **done (R311)**: AST+data-flow 都有 **3** (4.1.3 / 6.8.1 / 11.6.2), 只有 AST **117**, 只有 data-flow **1** (0.3.2), **两者都没有 58** |
 | 7 | **域敏感 (R301) / 指向分析 (R302) / 重复释放 (R303) 的家族级数字** | 这三条能力有自写用例 (能力矩阵的格), 但没有家族级的测量。done 是各自在跑得动的家族上一次带旧侧对照的测量 |
 | 8 | **RESOURCE_LEAK_OSTREAM 的 C++ 对象路径** | 一个 `std::ofstream` 不 close 的用例必须报出 (今天它**不**报 —— 构造侧在 TAC 里是占位名), 一个 close 了的对照组必须沉默。依赖 C++ class registry / 类型求解器 |
 
@@ -375,6 +382,8 @@ SIGMA / BUILD-CAPTURE / CONNECT-SERVER 三项按 2026-07-28 的用户反馈降�
 
 13. **弱点名不是规则名** (R309)。同一弱点上可以有两条规则 (详细 / narrow), 所以 `fathom:CWE-XXX` 不能用来挑规则 —— 归属由**产出发现的探测器**决定。用户声明的规则可以用 `checker_id` 接管探测器。测量口径不变: 缺陷集逐条相同, 归属单独报 (R309 的语料抽样: 40 个文件 / 1173 条缺陷两侧逐条相同, 97 条换了归属 —— **全量语料没跑**, 与前几轮的全量口径不可比)。
 
+14. **发现也不带弱点名** (R312)。引擎自己那张「checker id → 弱点 token」的表是规则注册表的**第二份拷贝**, 删了: 一条发现说的是**哪个探测器看到了它**, 弱点在**规则**上。判据: 报告里的 `ruleId` 是**规则的 UUID**, 所以报告**逐字节不变**; 被数的那一组发现用 **producer** 过滤 (而不是名字), 于是两侧**条数逐条相同**、期望值一个都不用改 (R312 的探针: 九个场景, 两侧条数 4/4/4/4/1、3、6、4、1 全同, 变的只有名字)。
+
 ### 7.1 计时与噪声底
 
 交替取最小值的计时法在这台机器上, 对一个 0.35 分钟的 driver 有大约 **±6%** 的底噪 —— 这是量出来的,
@@ -385,29 +394,36 @@ SIGMA / BUILD-CAPTURE / CONNECT-SERVER 三项按 2026-07-28 的用户反馈降�
 
 ## 8. 总结
 
-| 维度 | 现状 (R309) | 诚实的缺口 |
+| 维度 | 现状 (R312) | 诚实的缺口 |
 |-----|----------------|-----------|
-| Security checker (CWE 190/191/369/476/416/415/78/89/22) | 强。污点走 source/sink family; R301 域敏感、R302 指向分析 + 地方语义、R303 重复释放按对象身份都已接上 | 这些能力的**家族级检测率**在当前协议下没有建立过 |
+| Security checker (CWE 190/191/369/476/416/415/78/89/22) | 强。污点走 source/sink family; R301 域敏感、R302 指向分析 + 地方语义、R303 重复释放按对象身份都已接上 | 这些能力的**家族级检测率**在当前协议下没有建立过 (R311 只测了 P0 那三项) |
 | Code quality (DEADCODE/UNREACHABLE/INFINITE_LOOP/UNUSED/NO_EFFECT/USELESS) | ✅ R117 全 done; R118-7 Z3 精化也做了 | — |
-| API misuse (SIZEOF_MISMATCH/MIXED_ENUMS/BAD_EQ) | ✅ 三个全 DONE | 三个的检测率都未测 |
+| API misuse (SIZEOF_MISMATCH/MIXED_ENUMS/BAD_EQ) | MIXED_ENUMS / BAD_EQ DONE; SIZEOF_MISMATCH **部分** (R311 实测召回 0%) | SIZEOF_MISMATCH 的缺口在 IR (`sizeof` 在翻译期被折成常量) ⇒ 要加 `TacInstruction.SizeofPointer`; MIXED_ENUMS / BAD_EQ 的检测率仍未测 |
 | Memory (BAD_ALLOC_STRLEN / RESOURCE_LEAK_OSTREAM) | BAD_ALLOC_STRLEN DONE; RESOURCE_LEAK 只覆盖 pthread_mutex 与 stdio 家族 | **C++ 对象路径** (ofstream 等) 未覆盖, 卡在 C++ class registry / 类型求解器 |
-| Concurrency (LOCK/MISSING_RESTORE) | MISSING_RESTORE DONE; LOCK 只做了锁泄漏/不平衡 | **锁顺序未实现** |
-| Compliance (MISRA C++:2023) | 350 条 AST 规则 + 174 条 AST→段号映射 + 179 个已知段 + 4 条 data-flow 规则 (data-flow 侧 R306/R307 已接进扫描入口, AST 侧仍未接) | 缺的**不是"能不能报", 是"报得准不准"没有测量**; 179 段里被覆盖的比例没清点 |
+| Concurrency (LOCK/MISSING_RESTORE) | MISSING_RESTORE DONE; LOCK 两半都有 (R136 锁泄漏/不平衡 + R311 锁顺序 AB-BA, CWE-833) | 锁顺序之外的形状: 锁内异常未释放、跨函数的锁传递、三把锁以上的环 |
+| Compliance (MISRA C++:2023) | 350 条 AST 规则 (R310 已接进扫描入口) + 174 条 AST→段号映射 + 179 个已知段 + 4 条 data-flow 规则 (R306/R307 已接进扫描入口) | 缺的**不是"能不能报", 是"报得准不准"没有测量**; 179 段的覆盖**已清点 (R311)**: 两者都有 3 / 只有 AST 117 / 只有 data-flow 1 / **都没有 58** |
 | 工程能力 (SARIF/Diff/并行/输出后端) | SARIF (R122)、diff 增量 (R123)、三档并行 (R113) 都有 | HTML/CSV 后端缺; build 级捕获与 Connect server 缺, 且已被降级为外围 |
 
-**R309 后的对标覆盖**: 28 个对标 checker 里 —— **20 个有完整实现**, **4 个部分实现**
+**R312 后的对标覆盖**: 28 个对标 checker 里 —— **20 个有完整实现**, **4 个部分实现**
 (RESOURCE_LEAK / FORWARD_NULL / OVERFLOW_BEFORE_WIDEN / LOCK), **2 个未实现**
 (UNCAUGHT_EXCEPT / UNINIT_CTOR), **2 个不适用** (REGEX_INJECTION / REGEX_CONFUSION, 官方实现
 只覆盖 Java/Kotlin)。
 
-**但"有实现"不等于"测过"**: 这 20 个的检测率在当前协议下都没有复测过, 本文因此不给任何
-P/R 数字。要说清 Fathom 今天到底报得准不准, 得先把 §6 的 P0 四项测掉 —— 那是下一步, 不是现在
-就能引用的结论。
+**"有实现"不等于"测过", 但 R311 之后不再是一片空白**: §6 的 P0 四项都测了 ——
+CWE-674 / CWE-676 / CWE-242 **P/R 100%**, CWE-467 **0%** (缺口在 IR),
+锁顺序 **自写用例 7/7** (语料里没有 AB-BA 形状)。
+本文**只给这三个家族**的 P/R 数字; 其余的检测率仍然没复测过, 别把它们当结论引用。
+
+**R310-R312 把三件"接上了但没人看见"的事接上了**: 350 条 AST 规则进了扫描入口
+(R310)、P0 四项测了 (R311)、引擎自己那张「checker id → 弱点 token」的表删了 (R312
+—— 那是规则注册表的第二份拷贝, 发现现在一律带**探测器 id**)。
 
 **下一轮该做什么**:
 
-1. **P0 四项** (§6-1..4): 三个"有 checker 没有测量"的检查器各做一次带旧侧对照的测量; LOCK
-   补上锁顺序那一半。done = 一次测量, 不是一个类。
-2. **§6 的第 5 项剩下的那半**: MISRA data-flow 规则**接得上**已经验完 (§6.5), 但"每条规则报什么"
+1. **§6 的 P1-5 剩下的那半**: MISRA data-flow 规则**接得上**已经验完 (§6.5), 但"每条规则报什么"
    还没有逐家族的说法 —— 接着测它。
-3. **不要在测之前扩面**。扩面会稀释测量, 而当前最缺的就是测量。
+2. **§6 的 P1-7**: 域敏感 (R301) / 指向分析 (R302) / 重复释放 (R303) 各自在跑得动的家族上
+   做一次带旧侧对照的测量。
+3. **CWE-467 的实现**: 它现在是一个**明确的 IR 缺口**, 不是"还没测" ⇒ 该加
+   `TacInstruction.SizeofPointer` 了。
+4. **不要在测之前扩面**。扩面会稀释测量, 而当前最缺的就是测量。
