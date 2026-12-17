@@ -299,9 +299,17 @@ class R615Cwe121StructBoundTest {
         return reporter;
     }
 
-    private static long countCwe121(FindingReporter reporter) {
+    /**
+     * R312: a finding names the <b>detector</b> that produced it, not a
+     * weakness token.  The counted set is the out-of-bounds checker's
+     * path findings - the same set the old "fathom:CWE-121" filter
+     * selected - and the producer identifies them without depending on
+     * how the finding happens to be named.
+     */
+    private static long countOobPathFindings(FindingReporter reporter) {
         return reporter.findings().stream()
-                .filter(f -> "fathom:CWE-121".equals(f.ruleId()))
+                .filter(f -> f.kind() == Finding.Kind.SUSPICIOUS_PATH)
+                .filter(f -> "OutOfBounds".equals(f.producerId()))
                 .count();
     }
 
@@ -354,7 +362,7 @@ class R615Cwe121StructBoundTest {
         // 800 bytes = 100 elements of 8 bytes; index 99 is the last
         // valid element.
         FindingReporter reporter = runEngine(structBufferFunction(800, 99));
-        assertEquals(0L, countCwe121(reporter),
+        assertEquals(0L, countOobPathFindings(reporter),
                 "p[99] into a 100-element malloc'd struct buffer is in bounds "
                         + "and must not be reported as CWE-121");
     }
@@ -370,7 +378,7 @@ class R615Cwe121StructBoundTest {
         // margin (and past the end of the 800-byte allocation under
         // either the byte or the element reading of the bound).
         FindingReporter reporter = runEngine(structBufferFunction(800, 800));
-        assertTrue(countCwe121(reporter) > 0,
+        assertTrue(countOobPathFindings(reporter) > 0,
                 "p[800] into a 100-element / 800-byte buffer is out of bounds "
                         + "and must still be reported as CWE-121");
     }
@@ -393,9 +401,9 @@ class R615Cwe121StructBoundTest {
         assertEquals(400L, bound,
                 "the merged pointer must resolve to the 400-byte (50-element) "
                         + "allocation, not to the struct size (8) and not to UNKNOWN");
-        assertEquals(0L, countCwe121(runEngine(mergedStructBufferFunction(false, 49))),
+        assertEquals(0L, countOobPathFindings(runEngine(mergedStructBufferFunction(false, 49))),
                 "element 49 of the 50-element buffer is in bounds");
-        assertTrue(countCwe121(runEngine(mergedStructBufferFunction(false, 50))) > 0,
+        assertTrue(countOobPathFindings(runEngine(mergedStructBufferFunction(false, 50))) > 0,
                 "element 50 of the 50-element buffer is out of bounds "
                         + "and must be reported as CWE-121");
     }
@@ -415,10 +423,10 @@ class R615Cwe121StructBoundTest {
         assertEquals(800L, bound,
                 "the second ALLOCA (800 bytes) must not be shadowed by the "
                         + "first one (400 bytes)");
-        assertEquals(0L, countCwe121(runEngine(mergedStructBufferFunction(true, 99))),
+        assertEquals(0L, countOobPathFindings(runEngine(mergedStructBufferFunction(true, 99))),
                 "element 99 of the 100-element buffer is in bounds "
                         + "and must not be reported as CWE-121");
-        assertTrue(countCwe121(runEngine(mergedStructBufferFunction(true, 100))) > 0,
+        assertTrue(countOobPathFindings(runEngine(mergedStructBufferFunction(true, 100))) > 0,
                 "element 100 of the 100-element buffer is out of bounds "
                         + "and must be reported as CWE-121");
     }

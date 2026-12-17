@@ -829,6 +829,39 @@ corpus, not with ad-hoc probes.
   recover it: `malloc(sizeof(p))` and `malloc(8)` are the same
   constant. The fix belongs in the IR (a `SizeofPointer` instruction
   the constant propagation knows), not in a guess made by the checker.
+- **A second copy of the registry's knowledge is wrong in the way a
+  copy is wrong.** The engine kept its own table mapping a checker's
+  id to a weakness token ("OutOfBounds" -> "fathom:CWE-121"), while
+  the rule registry already said which rule stands for which
+  detector. The copy mis-named the checkers it did not know (a token
+  that names no rule at all) and pinned the ones it knew to one
+  weakness even when several rules covered that weakness. R312 deleted
+  it: a finding names the **detector**, and the one place that knows
+  the detector-to-rule mapping resolves it.
+- **"Which findings does this test count?" is a question about the
+  SET, not about the filter.** When the naming changed, the filters
+  that counted "fathom:CWE-121" moved to "kind is a path finding and
+  the producer is the out-of-bounds detector" - the producer is
+  R309's "which detector saw it", so it does not depend on how the
+  finding is named. The counted set then stayed provably identical
+  (same numbers on both sides) and **not one expectation had to
+  move**. Filtering on the new name instead would have re-tuned
+  every threshold and proved nothing.
+- **A table's dead entries look like live ones.** The engine's
+  "DivideByZero" arm was never reached: that checker reports its own
+  `SUSPICIOUS_PATH` finding with no rule id, so R308's producer
+  context had already named it. Read the trace, not the table, to
+  know which entries do anything.
+- **A proxy assertion has three hiding places, and grep only finds
+  one of them.** When a finding's name changes, the tests that filter
+  on that name break - and they hide it as a full literal
+  (`"fathom:CWE-121"`), as a **prefix** (`ruleId().contains("CWE-12")`),
+  or as a `startsWith`. A literal search for the old name misses the
+  other two. R312's module suite caught the seventh one, after the
+  search had found six. **The exhaustive evidence is the module
+  suite, not the grep** - and the fix for each of them is the same:
+  filter on the **producer** (who saw it), which does not depend on
+  how the finding is named.
 
 
 ## Hard constraints

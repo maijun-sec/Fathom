@@ -173,7 +173,16 @@ class DataFlowEndToEndTest {
      *  (see {@code AnalysisEngine.ruleIdFor}). The test
      *  asserts on the ruleId rather than the kind so the
      *  pipeline test is robust against future kind
-     *  re-classification. */
+     *  re-classification.
+     *
+     *  <p>R312: that rule id is now the <b>detector</b> that produced
+     *  the finding, not a weakness token.  The engine used to keep a
+     *  table of its own that mapped a checker's id to a weakness name
+     *  ("NullPtrDereference" -&gt; "fathom:CWE-476"), and the table was
+     *  a second copy of what the rule registry already holds.  The
+     *  weakness is on the rule behind the detector now - the scan
+     *  runner resolves the detector to that rule - so the ids below
+     *  are the detectors' own names.</p> */
     private static boolean hasRuleId(List<Finding> findings, String ruleId) {
         return findings.stream()
                 .map(Finding::ruleId)
@@ -213,22 +222,24 @@ class DataFlowEndToEndTest {
 
     @Test void nullDerefEmitsNullDereference() {
         List<Finding> findings = runPipeline(NULL_DEREF);
-        assertTrue(hasRuleId(findings, "fathom:CWE-476"),
-                "expected a CWE-476 ruleId for null deref, got: "
+        // R312: the id is the detector that found it, not a weakness
+        // name.  The weakness (CWE-476) is on the rule behind it.
+        assertTrue(hasRuleId(findings, "NullPtrDereference"),
+                "expected the null-dereference detector for null deref, got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void useAfterFreeEmitsUseAfterFree() {
         List<Finding> findings = runPipeline(USE_AFTER_FREE);
-        assertTrue(hasRuleId(findings, "fathom:CWE-416"),
-                "expected a CWE-416 ruleId for UAF, got: "
+        assertTrue(hasRuleId(findings, "UseAfterFree"),
+                "expected the use-after-free detector for UAF, got: "
                         + ruleIdsByCount(findings));
     }
 
     @Test void doubleFreeEmitsDoubleFree() {
         List<Finding> findings = runPipeline(DOUBLE_FREE);
-        assertTrue(hasRuleId(findings, "fathom:CWE-415"),
-                "expected a CWE-415 ruleId for double-free, got: "
+        assertTrue(hasRuleId(findings, "DoubleFree"),
+                "expected the double-free detector for double-free, got: "
                         + ruleIdsByCount(findings));
     }
 
@@ -257,8 +268,10 @@ class DataFlowEndToEndTest {
         // post-processor should have filled the ruleId.
         for (Finding f : findings) {
             if (f.kind() == Finding.Kind.DIVISION_BY_ZERO) {
-                assertEquals("fathom:CWE-369", f.ruleId(),
-                        "DIVISION_BY_ZERO must be attributed to CWE-369");
+                // R312: the id names the detector, not the weakness.
+                assertEquals("DivideByZero", f.ruleId(),
+                        "a DIVISION_BY_ZERO finding must name the detector "
+                                + "that found it");
             }
         }
     }

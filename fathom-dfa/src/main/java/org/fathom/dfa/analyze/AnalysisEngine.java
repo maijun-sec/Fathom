@@ -870,54 +870,30 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
     /**
      * The rule id a checker's findings carry.
      *
-     * <p>A checker that states its own id wins; otherwise the engine's
-     * own table decides, and a checker outside that table leaves the
-     * finding to the engine's kind-based fallback.</p>
+     * <p>A checker that states its own id wins. Otherwise the finding
+     * names the <b>detector</b> that found it - the checker's id. That
+     * is the fact only the analysis can state, and the scan runner
+     * resolves it to the rule behind the detector: the rule registry
+     * already knows which rule stands for which detector class, and
+     * two rules can cover one weakness, so a weakness name would not
+     * say which of them found the defect.</p>
+     *
+     * <p>R312: the engine used to keep a table of its own that mapped
+     * a checker's id to a weakness token ({@code "OutOfBounds" ->
+     * "fathom:CWE-121"}), and the engine's own rule id came out of
+     * it. The table was a second copy of knowledge the rule registry
+     * already holds, and it was wrong in the way a copy is wrong: a
+     * checker the table did not know fell back to a kind-based token
+     * that named no rule at all, and a checker it knew was pinned to
+     * one weakness even when several rules covered that weakness. The
+     * finding now names its detector, and the one place that knows
+     * which rule stands for which detector resolves it.</p>
      */
     static String ruleIdFor(Checker checker) {
         if (checker == null) return null;
         String own = checker.findingRuleId();
         if (own != null) return own;
-        String legacy = ruleIdFor(checker.id());
-        // R308: a checker the engine's own table does not know - the
-        // narrow variants, the rule-scoped ones - used to leave the
-        // finding without a rule id, and the kind's backstop id then
-        // named it ("fathom:PATH": "some path was suspicious", not
-        // "this rule found it"). The checker's own id names the rule
-        // that produced it, and the scan runner maps that id to the
-        // rule behind the checker.
-        return legacy != null ? legacy : checker.id();
-    }
-
-    /** Map a checker's stable id (e.g. {@code "NullPtrDereference"})
-     *  to the canonical rule id used in the report schema
-     *  (e.g. {@code "fathom:CWE-476"}). Returns {@code null}
-     *  if the checker id is not part of the default registry
-     *  — callers should treat the absence as "use the finding
-     *  kind and message to attribute". */
-    static String ruleIdFor(String checkerId) {
-        if (checkerId == null) return null;
-        return switch (checkerId) {
-            case "NullPtrDereference"  -> "fathom:CWE-476";
-            case "UseAfterFree"        -> "fathom:CWE-416";
-            case "DoubleFree"          -> "fathom:CWE-415";
-            case "MemoryLeak"          -> "fathom:CWE-401";
-            case "FreeNonHeap"         -> "fathom:CWE-590";
-            case "DivideByZero"        -> "fathom:CWE-369";
-            case "OutOfBounds"         -> "fathom:CWE-121";
-            case "IntegerOverflow"     -> "fathom:CWE-190";
-            case "UninitRead"          -> "fathom:CWE-457";
-            case "DangerousFunction"   -> "fathom:CWE-676";
-            case "UncheckedReturn"     -> "fathom:CWE-252";
-            case "ReturnStackAddr"     -> "fathom:CWE-562";
-            case "HardcodedCred"       -> "fathom:CWE-798";
-            case "WeakCrypto"          -> "fathom:CWE-327";
-            case "Taint", "TaintSqlInjection",
-                 "TaintLdapInjection", "TaintOsCommandInjection",
-                 "TaintFormatString", "TaintPathTraversal",
-                 "TaintProcessControl" -> "fathom:CWE-668";
-            default -> null;
-        };
+        return checker.id();
     }
 
     /**
@@ -1730,11 +1706,12 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         // run - so it never passed through the producer context. It
         // therefore carried no producer, and the scan runner had
         // nothing better than the finding's rule id to map it to a
-        // rule with. The rule id of a path finding is a weakness name
-        // ("fathom:CWE-476"), and several rules cover one weakness -
-        // so the finding landed on whichever of them the runner
-        // happened to pick. The producer says which analysis found
-        // it, and the runner maps that to the rule that owns it.
+        // rule with. The producer says which analysis found it, and
+        // the runner maps that to the rule that owns it.
+        //
+        // R312: the finding's rule id now names the detector too, so
+        // the producer and the rule id agree - and neither of them is
+        // a weakness name any more. The weakness is on the rule.
         asProducer(pf.path.checker(), () -> reporter.report(f));
     }
 

@@ -237,9 +237,17 @@ class R617AddressCellTest {
         return reporter;
     }
 
-    private static long countCwe121(FindingReporter reporter) {
+    /**
+     * R312: a finding names the <b>detector</b> that produced it, not a
+     * weakness token.  The counted set is the out-of-bounds checker's
+     * path findings - the same set the old "fathom:CWE-121" filter
+     * selected - and the producer identifies them without depending on
+     * how the finding happens to be named.
+     */
+    private static long countOobPathFindings(FindingReporter reporter) {
         return reporter.findings().stream()
-                .filter(f -> "fathom:CWE-121".equals(f.ruleId()))
+                .filter(f -> f.kind() == Finding.Kind.SUSPICIOUS_PATH)
+                .filter(f -> "OutOfBounds".equals(f.producerId()))
                 .count();
     }
 
@@ -314,10 +322,10 @@ class R617AddressCellTest {
     void outOfBoundsWriteThroughTheCellIsReported() {
         // 400 bytes = 50 elements of 8 bytes. Element 50 starts at byte
         // 400, i.e. exactly at the end of the buffer.
-        assertTrue(countCwe121(runEngine(twoPointerFunction(400, 50))) > 0,
+        assertTrue(countOobPathFindings(runEngine(twoPointerFunction(400, 50))) > 0,
                 "element 50 of a 50-element buffer is out of bounds "
                         + "and must be reported as CWE-121");
-        assertEquals(0L, countCwe121(runEngine(twoPointerFunction(400, 49))),
+        assertEquals(0L, countOobPathFindings(runEngine(twoPointerFunction(400, 49))),
                 "element 49 of a 50-element buffer is in bounds "
                         + "and must not be reported as CWE-121");
     }

@@ -62,7 +62,14 @@ import org.junit.jupiter.api.Test;
  */
 class R367UnderwriteChainTest {
 
-    private static final String RULE_OOB = "fathom:CWE-121";
+    /**
+     * R312: a finding names the <b>detector</b> that produced it, not a
+     * weakness token.  The set this test counts is the out-of-bounds
+     * checker's path findings - the same set the old "fathom:CWE-121"
+     * filter selected - and the producer identifies them without
+     * depending on how the finding happens to be named.
+     */
+    private static final String DETECTOR = "OutOfBounds";
 
     private static int runAndCountOob(String src) {
         InMemoryGlobalTACStore store = new InMemoryGlobalTACStore();
@@ -72,7 +79,8 @@ class R367UnderwriteChainTest {
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
         for (Finding f : reporter.findings()) {
-            if (RULE_OOB.equals(f.ruleId())) n++;
+            if (f.kind() == Finding.Kind.SUSPICIOUS_PATH
+                    && DETECTOR.equals(f.producerId())) n++;
         }
         return n;
     }

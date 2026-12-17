@@ -56,8 +56,9 @@ import org.fathom.style.StyleCheckRunner;
  *   <li>Both engines find at least one issue in a
  *       deliberately-buggy program.</li>
  *   <li>The two issue kinds don't collide: data-flow
- *       findings carry the engine's own {@code fathom:CWE-NNN}
- *       ids, style findings carry the content-derived name of
+ *       findings carry the <b>detector</b> that produced them
+ *       (R312 - the engine's own weakness table is gone), style
+ *       findings carry the content-derived name of
  *       the rule that fired, and the post-processor never
  *       produces a null ruleId for any reported finding.</li>
  * </ul>

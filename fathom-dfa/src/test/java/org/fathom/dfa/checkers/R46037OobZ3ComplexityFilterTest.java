@@ -78,10 +78,16 @@ public class R46037OobZ3ComplexityFilterTest {
         return reporter.findings();
     }
 
-    private static List<Finding> filterByRuleIdPrefix(List<Finding> all, String prefix) {
+    /**
+     * R312: a finding names the <b>detector</b> that produced it, not a
+     * weakness token, so the old "the rule id contains CWE-12" marker no
+     * longer matches.  The producer is the identity that does not depend
+     * on how the finding is named, and this registry holds exactly one
+     * checker - so the producer names the whole set.
+     */
+    private static List<Finding> filterByProducer(List<Finding> all, String producerId) {
         return all.stream()
-                .filter(f -> f.ruleId() != null
-                        && f.ruleId().contains(prefix))
+                .filter(f -> producerId.equals(f.producerId()))
                 .collect(Collectors.toList());
     }
 
@@ -135,12 +141,11 @@ public class R46037OobZ3ComplexityFilterTest {
                 }
                 """;
         List<Finding> findings = run(src, "const_oob.c");
-        // Rule id "CWE-121" or "CWE-122" (OOB) is the
-        // marker here. We use a prefix check because
-        // OOB findings may be tagged with a different
-        // Finding.Kind (TAINT_FLOW / ARRAY_ACCESS)
+        // The out-of-bounds detector is the marker here. We use the
+        // producer because a finding names the detector that produced
+        // it (R312) and the kind may differ (TAINT_FLOW / ARRAY_ACCESS)
         // depending on the checker's path.
-        List<Finding> oob = filterByRuleIdPrefix(findings, "CWE-12");
+        List<Finding> oob = filterByProducer(findings, "OutOfBounds");
         assertTrue(!oob.isEmpty(),
                 "constant-index OOB should fire, got " + findings);
     }

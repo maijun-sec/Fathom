@@ -48,7 +48,14 @@ import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 class R375AssignCallChainTest {
 
-    private static final String RULE = "fathom:CWE-121";
+    /**
+     * R312: a finding names the <b>detector</b> that produced it, not a
+     * weakness token.  The set this test counts is the out-of-bounds
+     * checker's path findings - the same set the old "fathom:CWE-121"
+     * filter selected - and the producer identifies them without
+     * depending on how the finding happens to be named.
+     */
+    private static final String DETECTOR = "OutOfBounds";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -56,7 +63,7 @@ class R375AssignCallChainTest {
         return s;
     }
 
-    private static int runAndCount(String src, String ruleId) {
+    private static int runAndCount(String src, String detectorId) {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
@@ -65,7 +72,8 @@ class R375AssignCallChainTest {
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
         for (Finding f : reporter.findings()) {
-            if (ruleId.equals(f.ruleId())) n++;
+            if (f.kind() == Finding.Kind.SUSPICIOUS_PATH
+                    && detectorId.equals(f.producerId())) n++;
         }
         return n;
     }
@@ -91,7 +99,7 @@ class R375AssignCallChainTest {
                 + "        dest[i] = data[i];\n"
                 + "    }\n"
                 + "}\n";
-        int n = runAndCount(src, RULE);
+        int n = runAndCount(src, DETECTOR);
         // R375 must not exceed the synthetic baseline (4 fires
         // for unrelated reasons tracked in R37X). We don't
         // require 0 because the for-loop pattern is a known
@@ -117,7 +125,7 @@ class R375AssignCallChainTest {
                 + "        dest[i] = data[i];\n"
                 + "    }\n"
                 + "}\n";
-        int n = runAndCount(src, RULE);
+        int n = runAndCount(src, DETECTOR);
         assertTrue(n >= 1,
                 "R375: BAD case must fire >=1, got " + n);
     }

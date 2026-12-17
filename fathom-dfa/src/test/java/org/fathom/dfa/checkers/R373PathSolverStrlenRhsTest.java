@@ -52,7 +52,14 @@ import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 
 class R373PathSolverStrlenRhsTest {
 
-    private static final String RULE = "fathom:CWE-121";
+    /**
+     * R312: a finding names the <b>detector</b> that produced it, not a
+     * weakness token.  The set this test counts is the out-of-bounds
+     * checker's path findings - the same set the old "fathom:CWE-121"
+     * filter selected - and the producer identifies them without
+     * depending on how the finding happens to be named.
+     */
+    private static final String DETECTOR = "OutOfBounds";
 
     private static GlobalTACStore storeOf(String src) {
         InMemoryGlobalTACStore s = new InMemoryGlobalTACStore();
@@ -60,7 +67,7 @@ class R373PathSolverStrlenRhsTest {
         return s;
     }
 
-    private static int runAndCount(String src, String ruleId) {
+    private static int runAndCount(String src, String detectorId) {
         GlobalTACStore store = storeOf(src);
         FindingReporter reporter = new FindingReporter();
         CheckerRegistry reg = CheckerRegistry.builder()
@@ -69,7 +76,8 @@ class R373PathSolverStrlenRhsTest {
         new AnalysisEngine(store, reg, reporter).run();
         int n = 0;
         for (Finding f : reporter.findings()) {
-            if (ruleId.equals(f.ruleId())) n++;
+            if (f.kind() == Finding.Kind.SUSPICIOUS_PATH
+                    && detectorId.equals(f.producerId())) n++;
         }
         return n;
     }
@@ -93,7 +101,7 @@ class R373PathSolverStrlenRhsTest {
                 + "        dest[i] = data[i];\n"
                 + "    }\n"
                 + "}\n";
-        int n = runAndCount(src, RULE);
+        int n = runAndCount(src, DETECTOR);
         // R373 must not regress: assert n <= baseline 4.
         // The pre-existing OOB over-fire on synthetic
         // `for (i < N) data[i]` patterns is a separate
@@ -120,7 +128,7 @@ class R373PathSolverStrlenRhsTest {
                 + "        dest[i] = data[i];\n"
                 + "    }\n"
                 + "}\n";
-        int n = runAndCount(src, RULE);
+        int n = runAndCount(src, DETECTOR);
         assertTrue(n >= 1,
                 "R373: BAD case with strlen-bound loop must fire >=1, got " + n);
     }
