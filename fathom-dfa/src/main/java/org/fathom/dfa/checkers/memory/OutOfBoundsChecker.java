@@ -47,6 +47,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.ParameterWriteSizes;
 import org.fathom.dfa.analyze.ReverseTaintWalker;
 import org.fathom.dfa.analyze.SuspiciousPath;
+import org.fathom.dfa.analyze.constant.ConstDomain;
 import org.fathom.dfa.solver.TacToZ3;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.dataflow.PathCondition;
@@ -1212,7 +1213,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
 
         // memcpy/memmove/strncpy: need a size argument.
         if (c.arguments().size() < 3) return;
-        Long concreteSize = extractAsConst(c.arguments().get(2));
+        Long concreteSize = resolveCopySize(s, c.arguments().get(2));
         if (concreteSize != null && concreteSize > 0) {
             // R43: was `concreteSize >= bound`, which fired on
             // the canonical CWE-124 goodG2B pattern
@@ -1410,6 +1411,33 @@ public final class OutOfBoundsChecker extends DfaChecker {
             if (b != StringBoundTracker.UNKNOWN_BOUND) return b;
         }
         return 0L;
+    }
+
+    /**
+     * R313: the size of a copy, when the size is a known constant.
+     *
+     * <p>A literal size is the old case.  A size that lives in a
+     * variable is resolved through the function's constant facts, and
+     * the value is read in the operand's <em>own</em> type: an
+     * unsigned length that wrapped around is a huge number, not a
+     * negative one.  That is the whole chain of a classic defect -
+     * {@code unsigned int length = 4; memcpy(dst, src, length - 6);}
+     * copies 4294967290 bytes into a 16-byte buffer, and the engine
+     * used to stay silent because the size was not a literal.</p>
+     *
+     * <p>A size that is not constant stays unknown: a copy of an
+     * unknown size says nothing about the size of the write.</p>
+     */
+    private Long resolveCopySize(DfaState s, TacOperand sizeOp) {
+        Long literal = extractAsConst(sizeOp);
+        if (literal != null) {
+            return literal;
+        }
+        if (!(sizeOp instanceof TacOperand.TacVar)) return null;
+        java.util.Optional<Number> known =
+                s.functionState().constFacts().asNumberConst(sizeOp);
+        if (known.isEmpty()) return null;
+        return ConstDomain.reinterpret(known.get().longValue(), sizeOp.type());
     }
 
     /**

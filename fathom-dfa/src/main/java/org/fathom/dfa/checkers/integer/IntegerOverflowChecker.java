@@ -51,6 +51,7 @@ import org.fathom.dfa.analyze.GuardCollector;
 import org.fathom.dfa.analyze.GuardDetector;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.analyze.SuspiciousPath;
+import org.fathom.dfa.analyze.constant.ConstDomain;
 import org.fathom.dfa.analyze.constant.ConstantFacts;
 import org.fathom.dfa.analyze.constant.ConstantPropagation;
 import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;
@@ -2174,16 +2175,7 @@ public final class IntegerOverflowChecker extends DfaChecker {
     }
 
     private static boolean isUnsignedKind(TacType.PrimitiveKind kind) {
-        switch (kind) {
-            case UCHAR:
-            case USHORT:
-            case UINT:
-            case ULONG:
-            case ULONGLONG:
-                return true;
-            default:
-                return false;
-        }
+        return ConstDomain.isUnsigned(kind);
     }
 
     /**
@@ -2206,16 +2198,7 @@ public final class IntegerOverflowChecker extends DfaChecker {
      * non-primitive type leaves the value alone.</p>
      */
     private static long reinterpretInType(long recorded, TacType type) {
-        if (!(type instanceof TacType.Primitive p)) return recorded;
-        int w = p.sizeBytes();
-        if (w <= 0 || w >= 8) return recorded;
-        int bits = w * 8;
-        long mask = (1L << bits) - 1;
-        long v = recorded & mask;
-        if (!isUnsignedKind(p.kind()) && (v & (1L << (bits - 1))) != 0) {
-            v -= (1L << bits);
-        }
-        return v;
+        return ConstDomain.reinterpret(recorded, type);
     }
 
     /**

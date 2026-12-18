@@ -862,6 +862,40 @@ corpus, not with ad-hoc probes.
   suite, not the grep** - and the fix for each of them is the same:
   filter on the **producer** (who saw it), which does not depend on
   how the finding is named.
+- **A constant that lives in a variable is invisible to every reader that
+  only looks at literals - and the reason is often a shared reader that
+  kills too much.** R313's buffer checker read the size of a `memcpy`
+  from the call's argument, and the argument had to be a literal. The
+  reason was not the checker: the constant facts behind it killed every
+  plain variable argument of every call ("a call may write to it"),
+  because that was true before an argument's address became a typed
+  constant (R607). A scalar passed **by value** is a copy - the callee
+  cannot change the caller's variable - so the kill was wrong, and it
+  took the fact ("this copy is 48 bytes long") with it.
+- **A constant has to be read in the domain of its own type.** The
+  propagation records the value a variable was *assigned*; an unsigned
+  variable holds the modular value. `unsigned int length = 4;` and then
+  `length - 6` is 4294967294, not -2, and the difference between "huge"
+  and "negative" is the difference between a reported overflow and a
+  silent one. The reader lives in one place (`ConstDomain`) because two
+  checkers ask the same question.
+- **A chain needs every link.** The wrap-around into an overflow chain
+  has two: the size has to be resolved through the variable, and it has
+  to be read as unsigned. Fixing one and not the other leaves the chain
+  silent - and a silent chain looks exactly like a checker that cannot
+  do it.
+- **A capability matrix is a set of cells, and a cell without a quiet
+  half is half a cell.** R313's matrix has 30 cells; each has a
+  reporting shape and a quiet shape, and the counts are measured, not
+  guessed. The gaps are written down as `KNOWN_GAP` and the false
+  positives as `KNOWN_FALSE_POSITIVE`, so the suite summary counts them
+  instead of the table hiding them.
+- **The corpus is measured on its own; the unit suite is the gate.** The
+  dfa module suite includes the Juliet corpus runners, and a full run of
+  it scans thousands of files per family - on a 16 GB box it gets
+  killed mid-family. Exclude the corpus runners from the unit run
+  (`--exclude-classname=.*checkers\.juliet\..*`) and measure the corpus
+  on a sample.
 
 
 ## Hard constraints

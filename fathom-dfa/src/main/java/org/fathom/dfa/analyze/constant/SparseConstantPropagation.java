@@ -30,6 +30,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
 import org.fathom.dfa.analyze.CfgLiveness;
 import org.fathom.dfa.analyze.SparseDataFlowAnalysis;
 
@@ -147,7 +148,22 @@ public final class SparseConstantPropagation extends SparseDataFlowAnalysis<Cons
      *  direct address-taken argument (i.e. its name matches a local
      *  var, no dereference) as BOTTOM. This is a conservative
      *  approximation: a call may write to the passed address,
-     *  invalidating any const-fact we previously held for it. */
+     *  invalidating any const-fact we previously held for it.
+     *
+     *  <p>R313: the rule used to kill <em>every</em> plain TacVar
+     *  argument, because before R607 an address argument was lowered
+     *  to a plain variable. R607 lowered the address to a typed
+     *  {@code AddressOf} constant instead, so the rule now kills a
+     *  variable only when the callee can actually write through the
+     *  argument: a pointer, an array, a reference, an aggregate - or
+     *  a scalar that is <em>not</em> passed by value.</p>
+     *
+     *  <p>A scalar passed by value is a copy: the callee cannot change
+     *  the caller's variable, so the call does not invalidate the
+     *  caller's constant. Killing it anyway threw away facts the
+     *  analysis had earned - and it is the fact that says how big a
+     *  copy is, which is how a buffer overflow hides behind a
+     *  variable.</p> */
     @SuppressWarnings("unchecked")
     private void killAddressTakenArgs(TacInstruction ins,
                                       Map<TacOperand.TacVar,
@@ -160,15 +176,27 @@ public final class SparseConstantPropagation extends SparseDataFlowAnalysis<Cons
         }
         ConstantLattice.Value bottom = (ConstantLattice.Value) lattice.bottom();
         for (TacOperand arg : args) {
-            if (arg instanceof TacOperand.TacVar tv) {
-                // Conservative: if the argument is a plain TacVar
-                // (no GEP/Load wrapper), assume the call writes to
-                // it. We don't track indirect addresses (GEP/Load)
-                // here — the precision gain isn't worth the
-                // complexity for Juliet goodG2B patterns.
-                facts.put(tv, bottom);
+            if (!(arg instanceof TacOperand.TacVar tv)) {
+                continue;
             }
+            if (isScalarByValue(tv)) {
+                // The callee gets a copy; the caller's variable is
+                // untouched, so its constant survives the call.
+                continue;
+            }
+            // Conservative: if the argument is a plain TacVar
+            // (no GEP/Load wrapper), assume the call writes to
+            // it. We don't track indirect addresses (GEP/Load)
+            // here — the precision gain isn't worth the
+            // complexity for Juliet goodG2B patterns.
+            facts.put(tv, bottom);
         }
+    }
+
+    /** R313: whether the variable is a scalar the callee receives by
+     *  value, which it therefore cannot modify. */
+    private static boolean isScalarByValue(TacOperand.TacVar tv) {
+        return tv.type() instanceof TacType.Primitive;
     }
 
     /** Compute {@code ins}'s per-target fact, using {@code facts} as

@@ -86,6 +86,7 @@ public final class MiniCases {
         out.addAll(R301CapabilityMatrixCases.all());
         out.addAll(R302PointsToCases.all());
         out.addAll(R303DoubleFreeCases.all());
+        out.addAll(R313MatrixCases.all());
         return out;
     }
 
