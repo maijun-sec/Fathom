@@ -240,8 +240,11 @@ public final class R316MatrixCases {
         // and the caller releases the same member itself: the same
         // block is given back twice.
         //
-        // This is a gap: the engine sees neither release of the
-        // member, so it says nothing.
+        // R317: this was a gap - the release of the member is named by
+        // a temporary the front end read the member into, and the name
+        // of that temporary says nothing about the place.  The release
+        // carries the place now, and the two sides of the call name
+        // the same one.
         out.add(cell("c415-r316-member-release", "CWE-415",
                 DoubleFreeChecker.class,
                 unit("a.c",
@@ -261,7 +264,7 @@ public final class R316MatrixCases {
                 + "void r316_release_box(struct r316_box *box) {\n"
                 + "  free(box->slot);\n"
                 + "}\n"),
-                null,
+                "r316_df_member",
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
                 + "extern void free(void *pointer);\n"
@@ -280,9 +283,13 @@ public final class R316MatrixCases {
                 + "void r316_release_box(struct r316_box *box) {\n"
                 + "  free(box->slot);\n"
                 + "}\n"),
-                0, 0, MiniCase.Verdict.KNOWN_GAP, null));
+                1, 0, null, null));
 
         // The same, with an element of an array instead of a member.
+        //
+        // R317: this was a gap too, and it closed with the same change:
+        // the caller has an array and says "element 0", the callee has
+        // a pointer to that array and says "element 0" as well.
         out.add(cell("c415-r316-element-release", "CWE-415",
                 DoubleFreeChecker.class,
                 unit("a.c",
@@ -300,7 +307,7 @@ public final class R316MatrixCases {
                 + "void r316_release_slots(void **slots) {\n"
                 + "  free(slots[0]);\n"
                 + "}\n"),
-                null,
+                "r316_df_element",
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
                 + "extern void free(void *pointer);\n"
@@ -317,7 +324,7 @@ public final class R316MatrixCases {
                 + "void r316_release_slots(void **slots) {\n"
                 + "  free(slots[0]);\n"
                 + "}\n"),
-                0, 0, MiniCase.Verdict.KNOWN_GAP, null));
+                1, 0, null, null));
 
         // =====================================================
         // CWE-415: the release state is judged per call context

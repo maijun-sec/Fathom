@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.fathom.dfa.analyze.ParamPath;
+import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -77,12 +79,33 @@ public final class MemoryOps {
 
     /**
      * The level of a parameter a callee releases.
+     *
+     * <p>R317: the level is a <em>reading</em> of the path, not the
+     * path itself.  The file-scope table asks whether the release
+     * gives back the file-scope object or the thing it points at, and
+     * a release of a value that sits <em>inside</em> the object - a
+     * member, an element - gives back neither: it is a different
+     * object, and the file-scope object is untouched.</p>
      */
     public enum Level {
         /** The callee releases the parameter itself. */
         DIRECT,
         /** The callee releases what the parameter points at. */
         DEREF
+    }
+
+    /**
+     * The level a path names, or null when the path names a value that
+     * sits inside the object rather than the object itself.
+     *
+     * @param path the path inside the parameter
+     * @return the level, or null
+     */
+    public static Level levelOf(ParamPath path) {
+        if (path == null) return null;
+        if (path.isWhole()) return Level.DIRECT;
+        if (path.isDeref()) return Level.DEREF;
+        return null;
     }
 
     private MemoryOps() {}
@@ -171,43 +194,45 @@ public final class MemoryOps {
     }
 
     /**
-     * The parameters a callee releases, and at which level.
+     * The parameters a callee releases, and the path inside each of
+     * them at which it releases.
      *
      * <p>The key is the parameter's <em>index</em>, not its name: the
      * callee's parameter name and the caller's variable name are
      * unrelated, and matching them by name was the accident that made
      * the old summary work at all.</p>
      *
-     * <p>Which parameter a dereferenced value comes from is decided by
-     * the loads of the body: a callee that releases {@code *holder}
-     * releases what {@code holder} points at, so the release reaches
-     * one level below the parameter.</p>
+     * <p>R317: the value is a <em>path</em>, not a level.  The old
+     * answer had two values - "the parameter itself" and "what the
+     * parameter points at" - and every release of a value that sits
+     * <em>inside</em> the parameter had no answer at all: a callee
+     * that releases {@code box->slot} releases the member of the
+     * object the parameter points at, and the caller has to name that
+     * same member to see the two releases as the two releases of one
+     * block.</p>
+     *
+     * <p>The path is read with {@link ParamReads#placeOf}, so the
+     * callee and the caller spell a place the same way - the rule
+     * lives in one reader.</p>
+     *
+     * @param callee the function that releases
+     * @return the path inside each released parameter
      */
-    public static Map<Integer, Level> freedParamsOf(TacFunction callee) {
-        Map<Integer, Level> freed = new LinkedHashMap<>();
+    public static Map<Integer, ParamPath> freedParamsOf(TacFunction callee) {
+        Map<Integer, ParamPath> freed = new LinkedHashMap<>();
         List<TacOperand.TacVar> params = callee.parameters();
         if (params == null || params.isEmpty()) return freed;
-        Map<String, Integer> derefOfParam = new java.util.HashMap<>();
-        for (TacBasicBlock block : callee.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (!(ins instanceof TacInstruction.Load ld)) continue;
-                if (!(ld.target() instanceof TacOperand.TacVar tv)) continue;
-                if (!(ld.address() instanceof TacOperand.TacVar av)) continue;
-                Integer pi = paramIndex(params, av);
-                if (pi != null) derefOfParam.putIfAbsent(tv.name(), pi);
-            }
-        }
+        Map<String, TacInstruction> producers = ParamReads.producerMap(callee);
         for (TacBasicBlock block : callee.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 TacOperand.TacVar v = freeOperandOf(ins);
                 if (v == null) continue;
-                Integer pi = paramIndex(params, v);
-                if (pi != null) {
-                    freed.putIfAbsent(pi, Level.DIRECT);
-                    continue;
-                }
-                Integer dpi = derefOfParam.get(v.name());
-                if (dpi != null) freed.putIfAbsent(dpi, Level.DEREF);
+                ParamReads.Place place =
+                        ParamReads.placeOf(v, callee, producers, 0);
+                if (place == null) continue;
+                Integer pi = paramIndex(params, place.root());
+                if (pi == null) continue;
+                freed.putIfAbsent(pi, place.path());
             }
         }
         return freed;

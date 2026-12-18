@@ -27,7 +27,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -177,10 +176,6 @@ public final class FileScopeReleases {
     /** The CFG reader of every function the ordering had to look at. */
     private final Map<GlobalFunctionId, CfgLiveness> cfgByFunction = new HashMap<>();
 
-    /** The forward reachability of every function the ordering had to look at. */
-    private final Map<GlobalFunctionId, Set<GlobalFunctionId>> reachableCache =
-            new HashMap<>();
-
     /** The parameters every callee releases, built once per callee. */
     private final Map<GlobalFunctionId, Map<Integer, MemoryOps.Level>> freedParamsCache =
             new HashMap<>();
@@ -196,23 +191,39 @@ public final class FileScopeReleases {
     private static final int MAX_ANCESTOR_DEPTH = 6;
 
     /**
+     * R317: how many functions one ancestor search may collect.
+     *
+     * <p>The search is breadth-first, so the functions it keeps are the
+     * <em>closest</em> ones - and the closest ones are the ones the
+     * order question is about.  A function that is called by half the
+     * program therefore costs a bounded amount of memory and time, and
+     * the price is that the order of such a pair stays undecided: the
+     * search gives up rather than answer with what it did not
+     * explore.</p>
+     */
+    private static final int MAX_ANCESTORS = 512;
+
+    /**
+     * R317: how many ancestor maps are kept.
+     *
+     * <p>The maps are the whole program's memory bound of this class:
+     * each one holds up to {@link #MAX_ANCESTORS} functions.  Past
+     * this many the maps are computed and thrown away instead of
+     * being kept, so a program with a very large number of release
+     * sites does not turn the cache into the dominant memory
+     * consumer.</p>
+     */
+    private static final int MAX_ANCESTOR_CACHE = 1024;
+
+    /**
      * R316: the distance of every function that reaches a function.
      *
      * <p>Keyed by the function that is reached; the value maps every
-     * function that reaches it to the number of calls it takes.</p>
+     * function that reaches it to the number of calls it takes.  The
+     * map is bounded - see {@link #MAX_ANCESTORS}.</p>
      */
     private final Map<GlobalFunctionId, Map<GlobalFunctionId, Integer>> ancestorCache =
             new HashMap<>();
-
-    /**
-     * R316: the call sites of a function from which another one can be
-     * reached.
-     *
-     * <p>Keyed by the calling function, then by the function that is
-     * reached.</p>
-     */
-    private final Map<GlobalFunctionId, Map<GlobalFunctionId, List<Integer>>>
-            leadingCallsCache = new HashMap<>();
 
     private FileScopeReleases(GlobalTACStore store, GlobalCallGraph cg) {
         this.store = store;
@@ -422,22 +433,34 @@ public final class FileScopeReleases {
 
     /**
      * How two releases of one object relate in the program's order.
+     *
+     * <p>R317: every question here is answered with the <em>ancestors</em>
+     * of the function that is reached - the functions that reach it, and
+     * how many calls it takes.  The earlier version asked the other way
+     * round, once per callee: "can this callee reach the target?".  Each
+     * of those questions needs the callee's own forward reachability,
+     * and a program has many callees - so the answers were cached, and
+     * the cache grew with the product of the two.  The ancestor table
+     * answers all of them at once: a callee reaches the target exactly
+     * when the callee is in the target's ancestor table.</p>
      */
     public Order orderOf(Release a, Release b) {
         if (a == null || b == null) return Order.UNKNOWN;
         if (a.function().equals(b.function())) {
             return a.index() < b.index() ? Order.EARLIER : Order.LATER;
         }
-        Order viaReach = orderByReach(a, b);
+        Map<GlobalFunctionId, Integer> ancestorsOfB = ancestorDistances(b.function());
+        Order viaReach = orderByReach(a, b, ancestorsOfB);
         if (viaReach != Order.UNKNOWN) return viaReach;
         // The other direction: the answer the reach rule gives is the
         // order of the second one relative to the first, so it has to
         // be turned around.
-        viaReach = orderByReach(b, a);
+        Map<GlobalFunctionId, Integer> ancestorsOfA = ancestorDistances(a.function());
+        viaReach = orderByReach(b, a, ancestorsOfA);
         if (viaReach != Order.UNKNOWN) {
             return viaReach == Order.EARLIER ? Order.LATER : Order.EARLIER;
         }
-        return orderByCommonCaller(a, b);
+        return orderByCommonCaller(a, b, ancestorsOfA, ancestorsOfB);
     }
 
     /**
@@ -450,16 +473,19 @@ public final class FileScopeReleases {
      * release happens <em>inside</em> the call.  When the function
      * calls the callee more than once, the two answers can disagree,
      * and then the order is not decided.</p>
+     *
+     * @param ancestorsOfTo the functions that reach the second one
      */
-    private Order orderByReach(Release from, Release to) {
-        if (!reachableFrom(from.function()).contains(to.function())) {
+    private Order orderByReach(Release from, Release to,
+            Map<GlobalFunctionId, Integer> ancestorsOfTo) {
+        if (!ancestorsOfTo.containsKey(from.function())) {
             return Order.UNKNOWN;
         }
         Boolean earlier = null;
         for (CallSite cs : cg.callSitesFrom(from.function())) {
             TacInstruction callIns = cs.callInstruction();
             if (callIns == null) continue;
-            if (!reachableFrom(cs.callee()).contains(to.function())) continue;
+            if (!reachesTarget(cs.callee(), to.function(), ancestorsOfTo)) continue;
             Integer i = indexIn(from.function(), callIns);
             if (i == null) continue;
             if (from.index() == i) continue;   // the release IS the call
@@ -484,10 +510,12 @@ public final class FileScopeReleases {
      * further up - and then the place where they meet says the
      * order.</p>
      */
-    private Order orderByCommonCaller(Release a, Release b) {
+    private Order orderByCommonCaller(Release a, Release b,
+            Map<GlobalFunctionId, Integer> ancestorsOfA,
+            Map<GlobalFunctionId, Integer> ancestorsOfB) {
         Order direct = orderByDirectCommonCaller(a, b);
         if (direct != Order.UNKNOWN) return direct;
-        return orderByCommonAncestor(a, b);
+        return orderByCommonAncestor(a, b, ancestorsOfA, ancestorsOfB);
     }
 
     /**
@@ -536,14 +564,17 @@ public final class FileScopeReleases {
      * The closest one is the one that sees the two releases as two
      * separate calls.</p>
      */
-    private Order orderByCommonAncestor(Release a, Release b) {
-        List<GlobalFunctionId> common = commonAncestors(a.function(), b.function());
+    private Order orderByCommonAncestor(Release a, Release b,
+            Map<GlobalFunctionId, Integer> ancestorsOfA,
+            Map<GlobalFunctionId, Integer> ancestorsOfB) {
+        List<GlobalFunctionId> common =
+                commonAncestors(a.function(), b.function(), ancestorsOfA, ancestorsOfB);
         if (common.isEmpty()) return Order.UNKNOWN;
         List<Order> verdicts = new ArrayList<>();
         for (GlobalFunctionId caller : common) {
             Order verdict = orderInCommonCaller(caller,
-                    callIndexesLeadingTo(caller, a.function()),
-                    callIndexesLeadingTo(caller, b.function()));
+                    callIndexesLeadingTo(caller, a.function(), ancestorsOfA),
+                    callIndexesLeadingTo(caller, b.function(), ancestorsOfB));
             if (verdict != Order.UNKNOWN) verdicts.add(verdict);
         }
         return combine(verdicts);
@@ -559,9 +590,9 @@ public final class FileScopeReleases {
      * usually has, and the answer it gives is weak anyway.</p>
      */
     private List<GlobalFunctionId> commonAncestors(GlobalFunctionId a,
-            GlobalFunctionId b) {
-        Map<GlobalFunctionId, Integer> da = ancestorDistances(a);
-        Map<GlobalFunctionId, Integer> db = ancestorDistances(b);
+            GlobalFunctionId b,
+            Map<GlobalFunctionId, Integer> da,
+            Map<GlobalFunctionId, Integer> db) {
         int best = Integer.MAX_VALUE;
         for (Map.Entry<GlobalFunctionId, Integer> e : da.entrySet()) {
             Integer other = db.get(e.getKey());
@@ -652,23 +683,44 @@ public final class FileScopeReleases {
      * <p>The call does not have to be the call of the target itself:
      * a driver that calls a helper which calls the target reaches it
      * through that call, and the release happens inside it.</p>
+     *
+     * <p>R317: the question "can this callee reach the target?" is
+     * answered with the target's <em>ancestor</em> table, not with the
+     * callee's own forward reachability.  The second way needs one
+     * whole-program reachability set per callee, and a program has
+     * many callees - so the answers were cached and the cache grew with
+     * the product of the two.  The ancestor table is one set per
+     * target, and it answers every callee at once.</p>
+     *
+     * @param ancestorsOfTarget the functions that reach the target
      */
     private List<Integer> callIndexesLeadingTo(GlobalFunctionId caller,
-            GlobalFunctionId target) {
-        return leadingCallsCache
-                .computeIfAbsent(caller, k -> new HashMap<>())
-                .computeIfAbsent(target, t -> {
-                    List<Integer> out = new ArrayList<>();
-                    for (CallSite cs : cg.callSitesFrom(caller)) {
-                        TacInstruction callIns = cs.callInstruction();
-                        if (callIns == null) continue;
-                        if (!reachableFrom(cs.callee()).contains(target)) continue;
-                        Integer i = indexIn(caller, callIns);
-                        if (i != null) out.add(i);
-                    }
-                    Collections.sort(out);
-                    return out;
-                });
+            GlobalFunctionId target,
+            Map<GlobalFunctionId, Integer> ancestorsOfTarget) {
+        List<Integer> out = new ArrayList<>();
+        for (CallSite cs : cg.callSitesFrom(caller)) {
+            TacInstruction callIns = cs.callInstruction();
+            if (callIns == null) continue;
+            if (!reachesTarget(cs.callee(), target, ancestorsOfTarget)) continue;
+            Integer i = indexIn(caller, callIns);
+            if (i != null) out.add(i);
+        }
+        Collections.sort(out);
+        return out;
+    }
+
+    /**
+     * R317: whether a callee can reach the target.
+     *
+     * <p>The callee reaches the target when the target is the callee
+     * itself, or when the callee is one of the functions that reach
+     * the target.</p>
+     */
+    private static boolean reachesTarget(GlobalFunctionId callee,
+            GlobalFunctionId target,
+            Map<GlobalFunctionId, Integer> ancestorsOfTarget) {
+        if (callee.equals(target)) return true;
+        return ancestorsOfTarget.containsKey(callee);
     }
 
     /**
@@ -679,27 +731,43 @@ public final class FileScopeReleases {
      * search stops a few levels up: the callers of a caller are
      * usually the whole program, and a chain that long says little
      * about the order of two releases.</p>
+     *
+     * <p>R317: the search is bounded in the number of functions it
+     * collects as well.  It is breadth-first, so the functions it
+     * keeps are the closest ones - and the closest ones are the ones
+     * the order question is about.  What the search did not explore is
+     * simply not in the table, and a question the truncated table
+     * cannot answer stays undecided: the order of such a pair falls
+     * back to the checker's deterministic tie-break, which is a
+     * tie-break and not a wrong answer.</p>
      */
     private Map<GlobalFunctionId, Integer> ancestorDistances(GlobalFunctionId seed) {
-        return ancestorCache.computeIfAbsent(seed, k -> {
-            Map<GlobalFunctionId, Integer> out = new LinkedHashMap<>();
-            out.put(k, 0);
-            List<GlobalFunctionId> frontier = new ArrayList<>();
-            frontier.add(k);
-            for (int depth = 1;
-                    depth <= MAX_ANCESTOR_DEPTH && !frontier.isEmpty(); depth++) {
-                List<GlobalFunctionId> next = new ArrayList<>();
-                for (GlobalFunctionId f : frontier) {
-                    for (GlobalFunctionId caller : cg.callersOf(f)) {
-                        if (out.containsKey(caller)) continue;
-                        out.put(caller, depth);
-                        next.add(caller);
-                    }
+        Map<GlobalFunctionId, Integer> cached = ancestorCache.get(seed);
+        if (cached != null) return cached;
+        Map<GlobalFunctionId, Integer> out = new LinkedHashMap<>();
+        out.put(seed, 0);
+        List<GlobalFunctionId> frontier = new ArrayList<>();
+        frontier.add(seed);
+        for (int depth = 1;
+                depth <= MAX_ANCESTOR_DEPTH && !frontier.isEmpty(); depth++) {
+            List<GlobalFunctionId> next = new ArrayList<>();
+            for (GlobalFunctionId f : frontier) {
+                for (GlobalFunctionId caller : cg.callersOf(f)) {
+                    if (out.containsKey(caller)) continue;
+                    if (out.size() >= MAX_ANCESTORS) return out;   // bounded
+                    out.put(caller, depth);
+                    next.add(caller);
                 }
-                frontier = next;
             }
-            return out;
-        });
+            frontier = next;
+        }
+        // The cache is this class's memory bound: one table per
+        // release function, each of them bounded.  Past the cap the
+        // table is computed and thrown away rather than kept.
+        if (ancestorCache.size() < MAX_ANCESTOR_CACHE) {
+            ancestorCache.put(seed, out);
+        }
+        return out;
     }
 
     /**
@@ -781,17 +849,21 @@ public final class FileScopeReleases {
      * walked once per call site that reaches it, so the answer is
      * cached: without the cache the table would walk every callee
      * once per call site.</p>
+     *
+     * <p>R317: the summary is a path now, and this table only cares
+     * about two of its readings - the file-scope object itself and the
+     * thing it points at.  A release of a value that sits inside the
+     * object gives back neither, so it is not a release of the
+     * file-scope object and the table does not see it.</p>
      */
     private Map<Integer, MemoryOps.Level> freedParamsOf(GlobalFunctionId calleeId,
             TacFunction callee) {
-        return freedParamsCache.computeIfAbsent(calleeId,
-                k -> MemoryOps.freedParamsOf(callee));
-    }
-
-    /** The forward reachability of a function, built once. */
-    private Set<GlobalFunctionId> reachableFrom(GlobalFunctionId fid) {
-        return reachableCache.computeIfAbsent(fid, k -> {
-            Set<GlobalFunctionId> out = new LinkedHashSet<>(cg.reachableFrom(k));
+        return freedParamsCache.computeIfAbsent(calleeId, k -> {
+            Map<Integer, MemoryOps.Level> out = new LinkedHashMap<>();
+            for (var e : MemoryOps.freedParamsOf(callee).entrySet()) {
+                MemoryOps.Level level = MemoryOps.levelOf(e.getValue());
+                if (level != null) out.put(e.getKey(), level);
+            }
             return out;
         });
     }

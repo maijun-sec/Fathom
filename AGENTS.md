@@ -997,6 +997,38 @@ corpus, not with ad-hoc probes.
   differently for "a step on a pointer". A release that travels inside
   a container is invisible until they agree - and merging them is a
   round of its own, because it moves the leak family's numbers.
+  R317 merged them: the rules live in `analyze/ParamReads`, and the
+  taint side's spelling won, because it is the one where **the two
+  sides of a call meet** - the caller has an array and says "element
+  0", the callee has a pointer to that array and has to say "element 0"
+  too, because the pointer's first element *is* the array's first
+  element.  The leak side's spelling put the two one level apart.
+- **A release of a value that sits inside an object is named by a
+  temporary, and the name says nothing.** `free(box->slot)` lowers to
+  `field_0 = extractvalue load_0, 0` followed by `free(field_0)`, so
+  the released variable is `field_0` - a name that two releases of one
+  member can never share.  The release has to carry the **place** it
+  gives back: the object and the path inside it
+  (`analyze/ParamReads.placeOf`).  A place is named by a member step or
+  an index step; the two sides of a call spell it the same way, and
+  that is what makes the two releases meet.
+- **A path that starts with a dereference is not a path that is one.**
+  `isDeref()` asks "is the path exactly `[*]`"; the path of
+  `free(box->slot)` is `[* , m:0]`, and the caller that handed over
+  `&box` consumes that leading step - the callee's parameter holds the
+  address, so a dereference of it reaches the caller's variable itself.
+  Use `startsWithDeref()` for the binding, `isDeref()` for the reading.
+- **A copy is another place, and the two questions have different
+  answers.** "Whose value is this" follows a copy - the value of a copy
+  is the value of its source.  "Which place holds this" does not: a
+  copy has a slot of its own.  One reader that answers both questions
+  with one rule set either loses the copy or invents the place, and the
+  release side is the one that pays.
+- **A place has to be protected against being refilled.** Two releases
+  of one member are a double free only while the member holds the same
+  block; `box.slot = other` between them makes them two blocks.  The
+  protection is **path-granular**: a write to *another* member of the
+  same aggregate is not a rewrite of the place the path names.
 
 
 ## Hard constraints

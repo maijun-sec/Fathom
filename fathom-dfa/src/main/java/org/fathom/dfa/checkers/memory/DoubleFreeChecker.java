@@ -148,8 +148,32 @@ public final class DoubleFreeChecker extends DfaChecker {
     /**
      * R303: one free site: where the free happens, and the variable
      * whose object it releases.
+     *
+     * <p>R317: the site carries a <em>place</em> as well - the object
+     * the release gives back and the path inside it.  A release of a
+     * value that sits inside an object - {@code free(s.field)},
+     * {@code free(s[0])} - is named by a temporary the front end read
+     * the member into, and the name of that temporary says nothing
+     * about the place: two releases of one member can only be
+     * recognized as the two releases of one block by the place.</p>
      */
-    private record FreeSite(TacInstruction at, TacOperand.TacVar freed) { }
+    private record FreeSite(TacInstruction at, TacOperand.TacVar freed,
+                            ParamReads.Place place) { }
+
+    /**
+     * R317: a release the call site carries.
+     *
+     * <p>The callee releases a value inside one of its parameters, and
+     * the call site says which place of the caller's that is: the
+     * caller handed the object over, and the callee released a value
+     * inside it.</p>
+     *
+     * @param freed the caller's variable the release gives back, or
+     *              null when the release gives back a value inside it
+     * @param place the place the release gives back
+     */
+    private record BoundRelease(TacOperand.TacVar freed,
+                                ParamReads.Place place) { }
 
     /**
      * R273: {@code TacFunction -> { call instruction -> the caller's
@@ -159,8 +183,12 @@ public final class DoubleFreeChecker extends DfaChecker {
      *  frees because the caller passed it as the argument of the freed
      *  parameter — and the value carries the call instruction, which is
      *  where the free happens from the caller's point of view.</p>
+     *
+     * <p>R317: the value is a release and not a variable, because a
+     *  callee that frees a value <em>inside</em> its parameter releases
+     *  a place of the caller's, and a place is not a variable.</p>
      */
-    private final Map<TacFunction, Map<TacInstruction, List<TacOperand.TacVar>>>
+    private final Map<TacFunction, Map<TacInstruction, List<BoundRelease>>>
             calleeFreedArgsByFunction = new LinkedHashMap<>();
 
     /**
@@ -184,7 +212,7 @@ public final class DoubleFreeChecker extends DfaChecker {
     // calleeFreesParamByFunction, then have
     // buildInterProcFirstFreesMap just look up each reachable
     // callee in O(1) instead of re-walking the body.
-    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Map<Integer, MemoryOps.Level>>
+    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Map<Integer, ParamPath>>
             calleeFreesParamByFunction = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
@@ -247,8 +275,19 @@ public final class DoubleFreeChecker extends DfaChecker {
         // {@link #varNameOfFree} recognises them.
         calleeFreedArgsByFunction.put(fn, buildCalleeFreedArgsMap(fn, fs));
         insnIdxByFunction.put(fn, indexInstructions(fn));
+        producersByFunction.put(fn, ParamReads.producerMap(fn));
         freeSitesByFunction.put(fn, buildFreeSites(fn));
     }
+
+    /**
+     * R317: the instruction that defined each variable of a function.
+     *
+     * <p>The reader of a place walks the producer chain, and the chain
+     * of a function is asked for once per function - not once per
+     * release.</p>
+     */
+    private final Map<TacFunction, Map<String, TacInstruction>> producersByFunction =
+            new LinkedHashMap<>();
 
     /**
      * R273: the instruction index of a function.  The index is assigned
@@ -286,50 +325,101 @@ public final class DoubleFreeChecker extends DfaChecker {
      * unrelated, and the R5.B summary's key — the callee's parameter
      * name — only met its lookup key — the caller's variable name —
      * by accident.</p>
+     *
+     * <p>R317: the callee says <em>where inside</em> its parameter it
+     * releases, and the call site maps that onto the caller's own
+     * object.  A callee that releases {@code box->slot} releases the
+     * member of the object the caller handed over, and the caller's
+     * own release of that member is the second release of the same
+     * block.</p>
      */
-    private Map<TacInstruction, List<TacOperand.TacVar>> buildCalleeFreedArgsMap(
+    private Map<TacInstruction, List<BoundRelease>> buildCalleeFreedArgsMap(
             TacFunction fn, DfaFunctionState fs) {
-        Map<TacInstruction, List<TacOperand.TacVar>> out = new LinkedHashMap<>();
+        Map<TacInstruction, List<BoundRelease>> out = new LinkedHashMap<>();
         GlobalCallGraph cg = fs.callGraph();
         if (cg == null || fs.functionId() == null) return out;
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
             TacInstruction callIns = cs.callInstruction();
             if (callIns == null) continue;   // synthetic call site
             TacFunction callee = fs.store().function(cs.callee()).orElse(null);
             if (callee == null || callee == fn) continue;
-            Map<Integer, MemoryOps.Level> freedParams =
+            Map<Integer, ParamPath> freedParams =
                     calleeFreesParamByFunction.computeIfAbsent(callee,
                             k -> MemoryOps.freedParamsOf(k));
             if (freedParams.isEmpty()) continue;
             List<TacOperand> args = MemoryOps.argumentsOf(callIns);
             List<TacOperand.TacVar> params = callee.parameters();
             for (int i = 0; i < params.size() && i < args.size(); i++) {
-                MemoryOps.Level kind = freedParams.get(i);
-                if (kind == null) continue;
-                TacOperand arg = args.get(i);
-                if (kind == MemoryOps.Level.DIRECT) {
-                    if (arg instanceof TacOperand.TacVar v) {
-                        out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
-                                .add(v);
-                    }
-                    continue;
-                }
-                // R314: the callee releases what the parameter points
-                // at, so the caller has to have handed over the
-                // ADDRESS of one of its own variables - `&block` for a
-                // helper that frees `*holder`.  Before R607 the
-                // address was a string constant; it is a typed
-                // constant now, and this is the one reader of it.
-                TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
-                if (addr == null || !addr.designatesNamedObject()) continue;
-                TacOperand.TacVar v =
-                        variableDefinedBefore(fn, addr.baseName(), callIns);
-                if (v == null) continue;
+                ParamPath path = freedParams.get(i);
+                if (path == null) continue;
+                BoundRelease bound = bindRelease(fn, callIns, args.get(i),
+                        path, producers);
+                if (bound == null) continue;
                 out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
-                        .add(v);
+                        .add(bound);
             }
         }
         return out;
+    }
+
+    /**
+     * R317: the release a call site carries.
+     *
+     * <p>The callee releases a value at a path inside its parameter.
+     * The path is relative to the parameter, and the parameter holds
+     * what the caller passed - so the path is relative to the
+     * caller's own object, and the two sides of the call name the
+     * same place.</p>
+     *
+     * <p>Two shapes of argument:</p>
+     * <ul>
+     *   <li><b>a variable</b> - the parameter holds the value of that
+     *       variable, so the path is the path inside it;</li>
+     *   <li><b>the address of a variable</b> - the parameter holds
+     *       that address, so a dereference inside the callee reaches
+     *       the caller's variable itself and the leading dereference
+     *       of the path is consumed.</li>
+     * </ul>
+     *
+     * <p>A release that reaches the caller's variable <em>itself</em>
+     * names the variable; a release that reaches a value inside it
+     * names the place, and the variable is not given back.</p>
+     */
+    private static BoundRelease bindRelease(TacFunction fn,
+            TacInstruction callIns, TacOperand arg, ParamPath path,
+            Map<String, TacInstruction> producers) {
+        TacOperand.TacVar variable;
+        ParamPath bound;
+        // R314: the callee releases what the parameter points at, so
+        // the caller has to have handed over the ADDRESS of one of its
+        // own variables - `&block` for a helper that frees
+        // `*holder`.  Before R607 the address was a string constant;
+        // it is a typed constant now, and this is the one reader of it.
+        TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
+        if (addr != null) {
+            if (!addr.designatesNamedObject()) return null;
+            // The parameter holds the address itself, so a release of
+            // what the parameter points at gives back the caller's
+            // variable, and the leading dereference of the path is
+            // consumed here.
+            if (!path.startsWithDeref()) return null;
+            variable = variableDefinedBefore(fn, addr.baseName(), callIns);
+            if (variable == null) return null;
+            bound = ParamPath.of(
+                    path.steps().subList(1, path.steps().size()));
+        } else {
+            if (!(arg instanceof TacOperand.TacVar tv)) return null;
+            ParamReads.Place base = ParamReads.placeOf(tv, fn, producers, 0);
+            if (base == null) return null;
+            variable = base.root();
+            List<String> steps = new java.util.ArrayList<>(base.path().steps());
+            steps.addAll(path.steps());
+            bound = ParamPath.of(steps);
+        }
+        ParamReads.Place place = new ParamReads.Place(variable, bound);
+        TacOperand.TacVar freed = bound.isWhole() ? variable : null;
+        return new BoundRelease(freed, place);
     }
 
     /**
@@ -345,20 +435,26 @@ public final class DoubleFreeChecker extends DfaChecker {
      * releases.  The name of the variable is not enough - the two
      * names of one object have to meet, and they meet on the
      * object.</p>
+     *
+     * <p>R317: each site carries the place it releases as well, so a
+     * release of a value that sits inside an object - a member, an
+     * element - can be recognized as the release of one place.</p>
      */
     private List<FreeSite> buildFreeSites(TacFunction fn) {
         List<FreeSite> out = new java.util.ArrayList<>();
-        Map<TacInstruction, List<TacOperand.TacVar>> calleeFreed =
+        Map<TacInstruction, List<BoundRelease>> calleeFreed =
                 calleeFreedArgsByFunction.getOrDefault(fn, Map.of());
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 TacOperand.TacVar direct = MemoryOps.freeOperandOf(ins);
                 if (direct != null) {
-                    out.add(new FreeSite(ins, direct));
+                    out.add(new FreeSite(ins, direct,
+                            ParamReads.placeOf(direct, fn, producers, 0)));
                 }
-                for (TacOperand.TacVar v :
+                for (BoundRelease bound :
                         calleeFreed.getOrDefault(ins, List.of())) {
-                    out.add(new FreeSite(ins, v));
+                    out.add(new FreeSite(ins, bound.freed(), bound.place()));
                 }
             }
         }
@@ -371,7 +467,7 @@ public final class DoubleFreeChecker extends DfaChecker {
         if (ins instanceof TacInstruction.Free f
                 && f.operand() instanceof TacOperand.TacVar tv) {
             s.annotate(freeSinkKind);
-            checkFree(s, tv, ins);
+            checkFree(s, tv, placeOf(s, tv), ins);
             return;
         }
         if (ins instanceof TacInstruction.Call c) {
@@ -379,23 +475,38 @@ public final class DoubleFreeChecker extends DfaChecker {
                     && !c.arguments().isEmpty()
                     && c.arguments().get(0) instanceof TacOperand.TacVar tv) {
                 s.annotate(freeSinkKind);
-                checkFree(s, tv, ins);
+                checkFree(s, tv, placeOf(s, tv), ins);
                 return;
             }
             // R273: the callee frees one of its parameters and the
             // caller passed this variable as that argument.  The call
             // is a free of the variable, so a second free of it is a
             // double free.
-            Map<TacInstruction, List<TacOperand.TacVar>> calleeFreed =
+            //
+            // R317: the callee may release a value that sits inside
+            // the parameter, and then the release is a place of the
+            // caller's rather than a variable of it.
+            Map<TacInstruction, List<BoundRelease>> calleeFreed =
                     calleeFreedArgsByFunction.get(s.functionState().function());
             if (calleeFreed == null) return;
-            for (TacOperand.TacVar tv : calleeFreed.getOrDefault(ins, List.of())) {
-                checkFree(s, tv, ins);
+            for (BoundRelease bound :
+                    calleeFreed.getOrDefault(ins, List.of())) {
+                checkFree(s, bound.freed(), bound.place(), ins);
             }
         }
     }
 
-    private void checkFree(DfaState s, TacOperand.TacVar tv, TacInstruction ins) {
+    /**
+     * R317: the place a release of the given variable gives back.
+     */
+    private static ParamReads.Place placeOf(DfaState s, TacOperand.TacVar tv) {
+        TacFunction fn = s.functionState().function();
+        if (fn == null || tv == null) return null;
+        return ParamReads.placeOf(tv, fn, ParamReads.producerMap(fn), 0);
+    }
+
+    private void checkFree(DfaState s, TacOperand.TacVar tv,
+            ParamReads.Place place, TacInstruction ins) {
         TacFunction fn = s.functionState().function();
         GlobalFunctionId fid = s.functionState().functionId();
 
@@ -407,7 +518,9 @@ public final class DoubleFreeChecker extends DfaChecker {
         // cannot see that - every function has its own list, and each
         // copy says "released once" - so the program-wide state is
         // consulted here.
-        checkGlobalRelease(s, fn, fid, tv, ins);
+        if (tv != null) {
+            checkGlobalRelease(s, fn, fid, tv, ins);
+        }
 
         // R273: the ordered free sites of this function.  A second
         // free of the same object, with no re-allocation in between,
@@ -427,12 +540,26 @@ public final class DoubleFreeChecker extends DfaChecker {
         for (FreeSite site : sites) {
             if (site.at() == ins) continue;
             if (!isEarlier(site.at(), ins, idx)) continue;
-            if (!sameObject(fid, site.freed(), tv)) continue;
-            if (isReallocatedAfter(fn, site.at(), tv)) continue;
+            // R317: a release of a value that sits inside an object is
+            // named by a temporary, and the two releases of one member
+            // meet on the place and not on the name.
+            boolean samePlace = samePlace(site.place(), place);
+            if (!samePlace) {
+                if (site.freed() == null || tv == null) continue;
+                if (!sameObject(fid, site.freed(), tv)) continue;
+            }
+            // R317: the place may have been written between the two
+            // releases - the member filled with another block - and
+            // then the two releases give back two different blocks.
+            if (samePlace && isPlaceRewritten(fn, site.at(), ins, place,
+                    producersByFunction.getOrDefault(fn, Map.of()))) {
+                continue;
+            }
+            if (tv != null && isReallocatedAfter(fn, site.at(), tv)) continue;
             // R315: the variable was set to NULL between the two
             // releases, so the second one gives back NULL - and the C
             // standard defines releasing NULL as a no-op.
-            if (isNulledAfter(fn, site.at(), tv)) continue;
+            if (tv != null && isNulledAfter(fn, site.at(), tv)) continue;
             // R314: two releases in blocks that can never both run -
             // the two arms of an if/else - are not a double free.
             // Only one of the arms ever executes.
@@ -440,10 +567,148 @@ public final class DoubleFreeChecker extends DfaChecker {
                     cfg.blockOf(site.at()), cfg.blockOf(ins))) {
                 continue;
             }
-            reportDoubleFree(s, tv);
+            reportDoubleFree(s, tv != null ? tv
+                    : (place != null ? place.root() : null));
             return;
         }
 
+    }
+
+    /**
+     * R317: do two releases name the same place?
+     *
+     * <p>The place is the object and the path inside it.  Two
+     * releases name the same place when the object is the same
+     * variable and the paths cover each other.</p>
+     *
+     * <p>The rule is deliberately narrow: it applies to the paths that
+     * name a value <em>inside</em> an object - a member, an element.
+     * A release of the variable itself, or of what the variable points
+     * at, is named by the variable, and it is judged by the object
+     * behind the variable - which is what the heap model is for.</p>
+     */
+    private static boolean samePlace(ParamReads.Place a, ParamReads.Place b) {
+        if (a == null || b == null) return false;
+        if (!namesValueInside(a.path())) return false;
+        if (!namesValueInside(b.path())) return false;
+        if (!a.root().name().equals(b.root().name())) return false;
+        return a.path().reaches(b.path()) || b.path().reaches(a.path());
+    }
+
+    /**
+     * R317: does the path name a value that sits inside an object - a
+     * member of an aggregate, an element of an array?
+     */
+    private static boolean namesValueInside(ParamPath path) {
+        if (path == null) return false;
+        for (String step : path.steps()) {
+            if (step.startsWith("m:") || step.startsWith("i:")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R317: was the place written between the two releases?
+     *
+     * <p>The place is a member of an object or an element of an array,
+     * and the block it holds can be replaced: {@code s.field = other}
+     * fills the member with another block, and the two releases then
+     * give back two different blocks.</p>
+     *
+     * <p>Only a write that touches <em>the place the path names</em>
+     * counts.  A write to another member of the same aggregate leaves
+     * the place alone, and so does a new version of the aggregate
+     * that changed another member.</p>
+     */
+    private static boolean isPlaceRewritten(TacFunction fn,
+            TacInstruction from, TacInstruction to, ParamReads.Place place,
+            Map<String, TacInstruction> producers) {
+        if (fn == null || place == null) return false;
+        String member = memberStepOf(place.path());
+        String index = indexStepOf(place.path());
+        String root = place.root().name();
+        boolean seen = false;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == from) { seen = true; continue; }
+                if (ins == to) return false;
+                if (!seen) continue;
+                // A new version of the object itself.
+                TacOperand target = ParamReads.targetOf(ins);
+                if (target instanceof TacOperand.TacVar tv
+                        && tv.name().equals(root)) {
+                    if (ins instanceof TacInstruction.InsertValue iv) {
+                        String ordinal = ordinalOf(iv.indices());
+                        if (member != null && member.equals(ordinal)) return true;
+                        // Another member was written: the place the
+                        // path names did not change.
+                        continue;
+                    }
+                    if (member == null) return true;
+                    continue;
+                }
+                // A write into the element of an array.
+                if (index != null
+                        && writesElement(ins, root, index, producers)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The member step of a path, or null when it names none. */
+    private static String memberStepOf(ParamPath path) {
+        if (path == null) return null;
+        for (String step : path.steps()) {
+            if (step.startsWith("m:")) return step;
+        }
+        return null;
+    }
+
+    /** The index step of a path, or null when it names none. */
+    private static String indexStepOf(ParamPath path) {
+        if (path == null) return null;
+        for (String step : path.steps()) {
+            if (step.startsWith("i:")) return step;
+        }
+        return null;
+    }
+
+    /** The ordinal a member step names. */
+    private static String ordinalOf(List<Integer> indices) {
+        if (indices == null || indices.isEmpty()) return null;
+        return "m:" + indices.get(0);
+    }
+
+    /**
+     * R317: does this instruction write into the element of the array
+     * the path names?
+     *
+     * <p>Two forms write into an element: the indexed store of an
+     * array, and a store through the address of the element.</p>
+     */
+    private static boolean writesElement(TacInstruction ins, String root,
+            String index, Map<String, TacInstruction> producers) {
+        if (ins instanceof TacInstruction.ArrayStore as) {
+            if (!(as.base() instanceof TacOperand.TacVar bv)) return false;
+            if (!bv.name().equals(root)) return false;
+            return ParamPath.indexStep(as.index().toString()).equals(index);
+        }
+        if (ins instanceof TacInstruction.Store st) {
+            if (!(st.address() instanceof TacOperand.TacVar av)) return false;
+            TacInstruction producer = producers.get(av.toString());
+            if (!(producer instanceof TacInstruction.GetElementPtr gep)) {
+                return false;
+            }
+            if (!(gep.base() instanceof TacOperand.TacVar bv)) return false;
+            if (!bv.name().equals(root)) return false;
+            for (String step : ParamReads.elementPath(gep, producers).steps()) {
+                if (step.equals(index)) return true;
+            }
+            return false;
+        }
+        return false;
     }
 
     /**
@@ -692,6 +957,7 @@ public final class DoubleFreeChecker extends DfaChecker {
     }
 
     private void reportDoubleFree(DfaState s, TacOperand.TacVar tv) {
+        if (tv == null) return;
         s.addSuspiciousPath(new SuspiciousPath(
                 this,
                 freeSinkKind,
@@ -711,6 +977,10 @@ public final class DoubleFreeChecker extends DfaChecker {
      * - not its version, not its type - so the variable has to be
      * looked up in the caller's body.  The latest definition before
      * the call is the one the call sees.</p>
+     *
+     * <p>R317: the reader of "which instruction defines this
+     * variable" is the shared one, so an aggregate that the front end
+     * built with an alloca and an insertvalue is found as well.</p>
      */
     private static TacOperand.TacVar variableDefinedBefore(TacFunction fn,
             String name, TacInstruction before) {
@@ -719,7 +989,7 @@ public final class DoubleFreeChecker extends DfaChecker {
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins == before) return best;
-                TacOperand target = MemoryOps.targetOf(ins);
+                TacOperand target = ParamReads.targetOf(ins);
                 if (target instanceof TacOperand.TacVar tv
                         && tv.name().equals(name)) {
                     best = tv;

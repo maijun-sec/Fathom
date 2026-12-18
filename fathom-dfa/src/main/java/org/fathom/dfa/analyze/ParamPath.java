@@ -160,6 +160,20 @@ public record ParamPath(List<String> steps) {
     }
 
     /**
+     * R317: does the path start with a dereference?
+     *
+     * <p>The path {@code [* , m:0]} - what the parameter points at, and
+     * the member of it - starts with a dereference even though it is
+     * not one.  The caller that handed over the <em>address</em> of one
+     * of its variables consumes that first step: the callee's
+     * parameter holds the address, and a dereference of it reaches the
+     * caller's variable itself.</p>
+     */
+    public boolean startsWithDeref() {
+        return !steps.isEmpty() && DEREF.equals(steps.get(0));
+    }
+
+    /**
      * R285: is this the path of one member of an aggregate?
      */
     public boolean isMember() {

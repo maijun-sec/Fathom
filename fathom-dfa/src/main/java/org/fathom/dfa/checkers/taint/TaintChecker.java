@@ -55,6 +55,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.MemberCalls;
 import org.fathom.dfa.analyze.ParamPath;
+import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.dfa.analyze.ReverseTaintWalker;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.constant.ConstantPropagation;
@@ -5014,66 +5015,14 @@ public class TaintChecker extends TaintedChecker {
             TacFunction fn,
             java.util.Map<String, TacInstruction> producers,
             int depth) {
-        final int MAX_PARAM_TRACE_DEPTH = 4;
-        if (depth > MAX_PARAM_TRACE_DEPTH) return null;
-        if (!(op instanceof TacOperand.TacVar tv)) return null;
-        int direct = paramIndexOf(tv, params);
-        if (direct >= 0) return new ParamOrigin(direct, ParamPath.whole());
-        TacInstruction producer =
-                producers == null ? null : producers.get(tv.toString());
-        if (producer instanceof TacInstruction.Assign a) {
-            return traceSinkArgToParam(
-                    a.source(), params, fn, producers, depth + 1);
-        }
-        if (producer instanceof TacInstruction.Cast c) {
-            return traceSinkArgToParam(
-                    c.source(), params, fn, producers, depth + 1);
-        }
-        if (producer instanceof TacInstruction.Load ld) {
-            // The value was read from memory: what it holds is the
-            // content of the location the address names.
-            return traceAddressToParam(
-                    ld.address(), params, fn, producers, depth + 1);
-        }
-        if (producer instanceof TacInstruction.ExtractValue ev) {
-            // R285: a member read out of a formal parameter names the
-            // member the value sits in.  The aggregate the member is
-            // read from is the parameter itself when the struct was
-            // passed by value, and then the value sits one member step
-            // below the parameter.  The member is named by its ordinal:
-            // two names can be the same location - the members of a
-            // union share one slot - and the ordinal is the one
-            // identity both sides of a call agree on.
-            if (ev.indices().isEmpty()) return null;
-            ParamOrigin base = paramOfExpression(
-                    ev.aggregate(), params, fn, producers, depth + 1);
-            if (base == null) return null;
-            java.util.List<String> steps =
-                    new java.util.ArrayList<>(base.path.steps());
-            steps.add(ParamPath.memberStep(ev.indices().get(0)));
-            return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
-        }
-        if (producer instanceof TacInstruction.Call mc) {
-            // R281: the result of a call through a member is one element
-            // of the object the member was read from.  A C++ container
-            // reads its elements that way - `list.back()` is a call
-            // through the container's own member - so the element the
-            // value sits in is one step below the parameter.
-            MemberCall member = memberCallOf(mc, producers);
-            if (member == null) return null;
-            String key = ContainerElements.readerKey(
-                    member.memberName(), mc.arguments());
-            if (key == null) return null;
-            ParamOrigin base = paramOfExpression(
-                    member.aggregate(), params, fn, producers, depth + 1);
-            if (base == null) return null;
-            java.util.List<String> steps =
-                    new java.util.ArrayList<>(base.path.steps());
-            steps.add(ParamPath.indexStep(key));
-            return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
-        }
-        return null;
+        // R317: the rules live in the shared reader, so the taint side
+        // and the memory-leak side spell a place the same way.
+        ParamReads.Read read = ParamReads.sinkArgOriginOf(
+                op, params, fn, producers, depth);
+        if (read == null) return null;
+        return new ParamOrigin(read.paramIndex(), read.path());
     }
+
 
     /**
      * R300: the formal parameters whose values reach a sink through an
@@ -5161,15 +5110,11 @@ public class TaintChecker extends TaintedChecker {
             TacFunction fn,
             java.util.Map<String, TacInstruction> producers,
             int depth) {
-        ParamOrigin origin =
-                paramOfExpression(address, params, fn, producers, depth);
-        if (origin == null) return null;
-        if (origin.path.isWhole()) {
-            // The address is the parameter itself: the load reads the
-            // value the parameter points at.
-            return new ParamOrigin(origin.paramIdx, ParamPath.deref());
-        }
-        return origin;
+        // R317: the rules live in the shared reader.
+        ParamReads.Read read = ParamReads.addressOriginOf(
+                address, params, fn, producers, depth);
+        if (read == null) return null;
+        return new ParamOrigin(read.paramIndex(), read.path());
     }
 
     /**
@@ -5187,33 +5132,12 @@ public class TaintChecker extends TaintedChecker {
             TacFunction fn,
             java.util.Map<String, TacInstruction> producers,
             int depth) {
-        final int MAX_PARAM_TRACE_DEPTH = 4;
-        if (depth > MAX_PARAM_TRACE_DEPTH) return null;
-        if (!(op instanceof TacOperand.TacVar tv)) return null;
-        int direct = paramIndexOf(tv, params);
-        if (direct >= 0) return new ParamOrigin(direct, ParamPath.whole());
-        TacInstruction producer =
-                producers == null ? null : producers.get(tv.toString());
-        if (producer instanceof TacInstruction.Assign a) {
-            return paramOfExpression(
-                    a.source(), params, fn, producers, depth + 1);
-        }
-        if (producer instanceof TacInstruction.Cast c) {
-            return paramOfExpression(
-                    c.source(), params, fn, producers, depth + 1);
-        }
-        if (producer instanceof TacInstruction.GetElementPtr g) {
-            ParamOrigin base = paramOfExpression(
-                    g.base(), params, fn, producers, depth + 1);
-            if (base == null) return null;
-            java.util.List<String> steps =
-                    new java.util.ArrayList<>(base.path.steps());
-            for (TacOperand idx : g.indices()) {
-                steps.add(ParamPath.indexStep(idx.toString()));
-            }
-            return new ParamOrigin(base.paramIdx, ParamPath.of(steps));
-        }
-        return null;
+        // R317: the rules live in the shared reader, so the taint side
+        // and the memory-leak side spell a place the same way.
+        ParamReads.Read read = ParamReads.originOf(
+                op, params, fn, producers, depth);
+        if (read == null) return null;
+        return new ParamOrigin(read.paramIndex(), read.path());
     }
 
     /**
@@ -5222,14 +5146,7 @@ public class TaintChecker extends TaintedChecker {
     private static int paramIndexOf(
             TacOperand.TacVar tv,
             java.util.List<TacOperand.TacVar> params) {
-        for (int i = 0; i < params.size(); i++) {
-            TacOperand.TacVar p = params.get(i);
-            if (tv.name().equals(p.name())
-                    || tv.name().startsWith(p.name() + "_")) {
-                return i;
-            }
-        }
-        return -1;
+        return ParamReads.paramIndexOf(tv, params);
     }
 
     /**

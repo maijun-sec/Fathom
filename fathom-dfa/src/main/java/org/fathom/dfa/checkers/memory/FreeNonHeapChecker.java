@@ -46,6 +46,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.MemberCalls;
 import org.fathom.dfa.analyze.ParamPath;
+import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
 import org.fathom.dfa.cg.ReceiverAllocation;
 import org.fathom.dfa.store.GlobalFunctionId;
@@ -317,9 +318,6 @@ public final class FreeNonHeapChecker extends DfaChecker {
         BY_ADDRESS
     }
 
-    /** R295: a value a function read out of one of its parameters. */
-    private record ParamRead(int paramIndex, ParamPath path) {}
-
     /**
      * R295: the parameter path each variable of a function was read
      * from.
@@ -334,7 +332,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * <p>Keyed by the versioned variable name: two versions of one
      * variable are two different places.</p>
      */
-    private final Map<TacFunction, Map<String, ParamRead>> paramReadsByFunction =
+    private final Map<TacFunction, Map<String, ParamReads.Read>> paramReadsByFunction =
             new LinkedHashMap<>();
 
     /**
@@ -1366,11 +1364,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                 for (CallArgRef ref : entry.getValue()) {
                     for (TacFunction callee : calleesOf(ref.calleeName(),
                                     byName, byQualifiedName)) {
-                        Map<String, ParamRead> reads =
+                        Map<String, ParamReads.Read> reads =
                                 paramReadsByFunction.get(callee);
                         if (reads == null) continue;
                         for (var read : reads.entrySet()) {
-                            ParamRead pr = read.getValue();
+                            ParamReads.Read pr = read.getValue();
                             if (pr.paramIndex() != ref.argIndex()) continue;
                             // The whole parameter is R291's case.
                             if (pr.path().isWhole()) continue;
@@ -1892,23 +1890,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * different places.</p>
      */
     private static String definedName(TacInstruction ins) {
-        TacOperand target = null;
-        if (ins instanceof TacInstruction.Assign a) target = a.target();
-        else if (ins instanceof TacInstruction.Cast c) target = c.target();
-        else if (ins instanceof TacInstruction.Load l) target = l.target();
-        else if (ins instanceof TacInstruction.GetElementPtr g) target = g.target();
-        else if (ins instanceof TacInstruction.ExtractValue e) target = e.target();
-        else if (ins instanceof TacInstruction.InsertValue i) target = i.target();
-        else if (ins instanceof TacInstruction.Alloca a) target = a.target();
-        else if (ins instanceof TacInstruction.Alloc a) target = a.target();
-        // R297: the result of a call is a value too.  The list of
-        // instructions the path computation looks at is this one, so a
-        // call that was missing here was never looked at at all - and
-        // the element a container read through a member call came out
-        // of nowhere.
-        else if (ins instanceof TacInstruction.Call c) target = c.target();
-        if (target instanceof TacOperand.TacVar v) return v.toString();
-        return null;
+        return ParamReads.definedName(ins);
     }
 
     /**
@@ -1978,26 +1960,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
      */
     private static ParamPath elementPath(TacInstruction.GetElementPtr gep,
             Map<String, TacInstruction> producerOf) {
-        if (gep.indices().size() != 1) return null;
-        TacOperand idx = gep.indices().get(0);
-        if (idx instanceof TacOperand.TacConst tc) {
-            Object v = tc.value();
-            if (v instanceof Integer i) return ParamPath.index(String.valueOf(i));
-            if (v instanceof Long l) return ParamPath.index(String.valueOf(l));
-            return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
-        }
-        if (idx instanceof TacOperand.TacVar v) {
-            // A constant that came through a temporary still names a
-            // position that both sides of the call can agree on.
-            TacInstruction p = producerOf.get(v.toString());
-            if (p instanceof TacInstruction.Cast c
-                    && c.source() instanceof TacOperand.TacConst tc
-                    && tc.value() instanceof Integer i) {
-                return ParamPath.index(String.valueOf(i));
-            }
-            return ParamPath.index(v.toString());
-        }
-        return ParamPath.index(ParamPath.UNRESOLVED_INDEX);
+        return ParamReads.elementPath(gep, producerOf);
     }
 
     /**
@@ -2019,30 +1982,12 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * {@code vector&lt;char *&gt; &amp;} is the container's first
      * element, not the memory below it.</p>
      */
-    private static boolean isPointerValued(TacOperand base) {
-        if (!(base instanceof TacOperand.TacVar v)) return false;
-        return isPointerType(v.type());
-    }
 
     /** R297: does this type name a pointer? */
-    private static boolean isPointerType(TacType t) {
-        if (t instanceof TacType.Qualified q) return isPointerType(q.inner());
-        return t instanceof TacType.Pointer;
-    }
 
     /** R295: a path with more steps. */
-    private static ParamPath append(ParamPath base, String... steps) {
-        List<String> all = new ArrayList<>(base.steps());
-        for (String s : steps) all.add(s);
-        return ParamPath.of(all);
-    }
 
     /** R295: a path with more steps. */
-    private static ParamPath append(ParamPath base, List<String> steps) {
-        List<String> all = new ArrayList<>(base.steps());
-        all.addAll(steps);
-        return ParamPath.of(all);
-    }
 
     /**
      * R295: the parameter path each variable of a function was read
@@ -2054,34 +1999,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * it was read at, so that the release of the local can be judged
      * against the kind that sits at that place.</p>
      */
-    private static Map<String, ParamRead> paramReads(TacFunction fn,
+    private static Map<String, ParamReads.Read> paramReads(TacFunction fn,
             Map<String, TacInstruction> producerOf) {
-        Map<String, ParamRead> reads = new LinkedHashMap<>();
-        List<TacOperand.TacVar> params = fn.parameters();
-        for (int i = 0; i < params.size(); i++) {
-            reads.put(params.get(i).toString(),
-                    new ParamRead(i, ParamPath.whole()));
-        }
-        boolean grew = true;
-        int rounds = 0;
-        while (grew && rounds < MAX_RESOLUTION_ROUNDS) {
-            grew = false;
-            rounds++;
-            for (TacBasicBlock block : fn.blocks()) {
-                for (TacInstruction ins : block.instructions()) {
-                    String target = definedName(ins);
-                    if (target == null) continue;
-                    ParamRead read = readOf(ins, reads, producerOf);
-                    if (read == null) continue;
-                    ParamRead old = reads.get(target);
-                    if (!read.equals(old)) {
-                        reads.put(target, read);
-                        grew = true;
-                    }
-                }
-            }
-        }
-        return reads;
+        return ParamReads.of(fn, producerOf).reads();
     }
 
     /**
@@ -2092,83 +2012,15 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * element itself: the element is a place of its own, and what it
      * holds is not one step further in.</p>
      */
-    private static ParamRead readOf(TacInstruction ins,
-            Map<String, ParamRead> reads,
-            Map<String, TacInstruction> producerOf) {
-        if (ins instanceof TacInstruction.Load load) {
-            if (!(load.address() instanceof TacOperand.TacVar av)) return null;
-            ParamRead base = reads.get(av.toString());
-            if (base == null) return null;
-            TacInstruction p = producerOf.get(av.toString());
-            if (p instanceof TacInstruction.GetElementPtr gep
-                    && !isPointerValued(gep.base())) {
-                return base;
-            }
-            return new ParamRead(base.paramIndex(),
-                    append(base.path(), ParamPath.DEREF));
-        }
-        if (ins instanceof TacInstruction.GetElementPtr gep) {
-            if (!(gep.base() instanceof TacOperand.TacVar bv)) return null;
-            ParamRead base = reads.get(bv.toString());
-            if (base == null) return null;
-            ParamPath idx = elementPath(gep, producerOf);
-            if (idx == null) return null;
-            List<String> steps = new ArrayList<>();
-            if (isPointerValued(gep.base())) {
-                steps.add(ParamPath.DEREF);
-            }
-            steps.addAll(idx.steps());
-            return new ParamRead(base.paramIndex(),
-                    append(base.path(), steps));
-        }
-        if (ins instanceof TacInstruction.ExtractValue ev) {
-            if (!(ev.aggregate() instanceof TacOperand.TacVar av)) return null;
-            ParamRead base = reads.get(av.toString());
-            if (base == null) return null;
-            if (ev.indices().isEmpty()) return null;
-            return new ParamRead(base.paramIndex(),
-                    append(base.path(),
-                            ParamPath.memberStep(ev.indices().get(0))));
-        }
-        if (ins instanceof TacInstruction.Assign a) {
-            if (!(a.source() instanceof TacOperand.TacVar sv)) return null;
-            return reads.get(sv.toString());
-        }
-        if (ins instanceof TacInstruction.Cast c) {
-            if (!(c.source() instanceof TacOperand.TacVar sv)) return null;
-            return reads.get(sv.toString());
-        }
-        if (ins instanceof TacInstruction.Call call) {
-            // R297: the element a member call reads out of a container
-            // is a place inside the parameter, and the member's name
-            // says which one: `back()` reads the last element, `at(2)`
-            // reads the third.  The same vocabulary the taint side
-            // uses (ContainerElements), so the two say the same thing.
-            MemberCalls.MemberCall member = MemberCalls.of(call, producerOf);
-            if (member == null) return null;
-            if (!ContainerElements.isReader(member.memberName())) return null;
-            if (!(member.aggregate() instanceof TacOperand.TacVar av)) {
-                return null;
-            }
-            ParamRead base = reads.get(av.toString());
-            if (base == null) return null;
-            String key = ContainerElements.readerKey(
-                    member.memberName(), call.arguments());
-            if (key == null) return null;
-            return new ParamRead(base.paramIndex(),
-                    append(base.path(), ParamPath.indexStep(key)));
-        }
-        return null;
-    }
 
     /**
      * R295: the path at which a function read a variable out of one of
      * its parameters, or {@code null} when it did not.
      */
-    private ParamRead readAtPath(TacFunction fn, String varName) {
-        Map<String, ParamRead> reads = paramReadsByFunction.get(fn);
+    private ParamReads.Read readAtPath(TacFunction fn, String varName) {
+        Map<String, ParamReads.Read> reads = paramReadsByFunction.get(fn);
         if (reads == null) return null;
-        ParamRead r = reads.get(varName);
+        ParamReads.Read r = reads.get(varName);
         if (r == null || r.path().isWhole()) return null;
         return r;
     }
@@ -2231,7 +2083,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
     private void reportContainerMismatches(FindingReporter reporter) {
         for (var entry : handedKindsByFunction.entrySet()) {
             TacFunction calleeFn = entry.getKey();
-            Map<String, ParamRead> reads = paramReadsByFunction.get(calleeFn);
+            Map<String, ParamReads.Read> reads = paramReadsByFunction.get(calleeFn);
             if (reads == null) continue;
             Map<String, AllocKind> local = allocKindByFunction.get(calleeFn);
             // The release sites of this function, by the variable they
@@ -2252,7 +2104,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     ParamPath path = byPath.getKey();
                     Set<AllocKind> kinds = byPath.getValue();
                     for (var read : reads.entrySet()) {
-                        ParamRead pr = read.getValue();
+                        ParamReads.Read pr = read.getValue();
                         if (pr.paramIndex() != paramIndex) continue;
                         if (!pr.path().equals(path)) continue;
                         String varName = read.getKey();
