@@ -1,0 +1,286 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.checkers;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.fathom.dfa.minicases.MiniCase;
+import org.fathom.dfa.minicases.MiniCases;
+import org.fathom.dfa.minicases.R301CapabilityMatrixCases;
+import org.fathom.dfa.minicases.R302PointsToCases;
+import org.fathom.dfa.minicases.R313MatrixCases;
+import org.fathom.dfa.minicases.R314MatrixCases;
+import org.fathom.dfa.minicases.R315MatrixCases;
+import org.fathom.dfa.minicases.R316MatrixCases;
+import org.fathom.dfa.minicases.R317MatrixCases;
+import org.fathom.dfa.minicases.R318MatrixCases;
+import org.fathom.dfa.minicases.R319MatrixCases;
+import org.fathom.reporter.Finding;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * R319: the capability matrix's own regression assertions.
+ *
+ * <p>The suite of small cases pins what the engine <em>does</em>: a case
+ * carries the count the engine has to produce, and the suite fails when
+ * the count moves.  That is enough to catch a regression that changes
+ * the behaviour, but it is not enough to catch one that changes the
+ * <em>expectation</em>.  A cell whose quiet half starts to fire can be
+ * made green again by writing the new count into the cell - and then the
+ * suite is green and the capability is gone.</p>
+ *
+ * <p>This class closes that hole.  It pins three things the suite does
+ * not:</p>
+ *
+ * <ul>
+ *   <li><b>the shape of the matrix</b> - every cell has two halves, and
+ *       the cells of the null rule's line are the ones that are listed
+ *       here, so a cell cannot be deleted without this file being
+ *       touched;</li>
+ *   <li><b>the verdict of the cells this round moved</b> - the three
+ *       load cells of the sixth edition and the points-to cell of the
+ *       fifth are as-expected, and the cross-file cell of the fifth is
+ *       still the one known false positive;</li>
+ *   <li><b>the debt</b> - the matrix's list of gaps and false positives
+ *       is exactly the list written down here, so a new one has to be
+ *       recorded on purpose.</li>
+ * </ul>
+ *
+ * <p>The pinned cells are also <em>run</em>: a claim that the engine no
+ * longer honours has to fail here, not only in the suite.  The two
+ * together are the capability - a change that makes the engine wrong
+ * has to change a claim, and a change that changes a claim has to be
+ * made on purpose.</p>
+ */
+class R319MatrixRegressionTest {
+
+    /** The cells of the null rule's line, as the matrix has them. */
+    private static final List<String> NULL_LINE = List.of(
+            "c476-r301-local",
+            "c476-r301-cross-proc",
+            "c476-r301-cross-file",
+            "c476-r301-domain",
+            "c476-r301-flow-sensitive",
+            "c476-r302-pt-copy",
+            "c476-r302-pt-deref",
+            "c476-r302-pt-member",
+            "c476-r302-pt-element",
+            "c476-r302-pt-domain",
+            "c476-r302-pt-cross-file",
+            "c476-r313-cross-file",
+            "c476-r313-domain",
+            "c476-r313-points-to",
+            "c476-r313-return-value",
+            "c476-r313-flow-sensitive",
+            "c476-r318-cross-file",
+            "c476-r318-cross-proc",
+            "c476-r318-domain",
+            "c476-r318-points-to",
+            "c476-r318-flow-sensitive",
+            "c476-r319-member-load",
+            "c476-r319-element-load",
+            "c476-r319-slot-load");
+
+    /** How many cells the matrix has, over all of its rounds. */
+    private static final int MATRIX_CELLS = 122;
+
+    @Test
+    @DisplayName("every matrix cell has a reporting half and a quiet half")
+    void everyCellHasBothHalves() {
+        Map<String, List<String>> halves = new LinkedHashMap<>();
+        for (MiniCase c : matrixCases()) {
+            halves.computeIfAbsent(cellId(c.id()), k -> new ArrayList<>()).add(c.id());
+        }
+        for (Map.Entry<String, List<String>> e : halves.entrySet()) {
+            List<String> ids = e.getValue();
+            assertTrue(ids.contains(e.getKey() + "-report"),
+                    "the cell " + e.getKey() + " has no reporting half: " + ids);
+            assertTrue(ids.contains(e.getKey() + "-quiet"),
+                    "the cell " + e.getKey() + " has no quiet half: " + ids);
+            assertEquals(2, ids.size(),
+                    "the cell " + e.getKey() + " has " + ids.size()
+                            + " halves; a cell has exactly two");
+        }
+        assertEquals(MATRIX_CELLS, halves.size(),
+                "the matrix has " + halves.size() + " cells; the expected number is "
+                        + MATRIX_CELLS + ".  A cell that is added or removed has to "
+                        + "be written down here on purpose.");
+    }
+
+    @Test
+    @DisplayName("the null rule's line of the matrix keeps its cells")
+    void theNullLineKeepsItsCells() {
+        Set<String> actual = new TreeSet<>();
+        for (MiniCase c : matrixCases()) {
+            if ("CWE-476".equals(c.rule())) {
+                actual.add(cellId(c.id()));
+            }
+        }
+        Set<String> expected = new TreeSet<>(NULL_LINE);
+        assertEquals(expected, actual,
+                "the null rule's line of the matrix changed; the change has to be "
+                        + "written down on purpose");
+    }
+
+    @Test
+    @DisplayName("the load cells of the sixth edition are green on both halves")
+    void theLoadCellsAreGreen() {
+        for (String cell : List.of("c476-r319-member-load",
+                "c476-r319-element-load",
+                "c476-r319-slot-load")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+    }
+
+    @Test
+    @DisplayName("the points-to cell of the fifth edition is green")
+    void thePointsToCellIsGreen() {
+        assertVerdict("c476-r318-points-to-report", MiniCase.Verdict.AS_EXPECTED, 1);
+        assertVerdict("c476-r318-points-to-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+        assertEngine("c476-r318-points-to-report", 1);
+        assertEngine("c476-r318-points-to-quiet", 0);
+    }
+
+    @Test
+    @DisplayName("the cross-file cell of the fifth edition is still the one false positive")
+    void theCrossFileCellIsStillOpen() {
+        assertVerdict("c476-r318-cross-file-report", MiniCase.Verdict.AS_EXPECTED, 1);
+        // The cell is still a false positive: a file-scope pointer is not
+        // a shape the place model knows.  The day it goes green this
+        // assertion is the one that says so - and the matrix has to be
+        // updated with it.
+        assertVerdict("c476-r318-cross-file-quiet",
+                MiniCase.Verdict.KNOWN_FALSE_POSITIVE, 1);
+        assertEngine("c476-r318-cross-file-report", 1);
+        assertEngine("c476-r318-cross-file-quiet", 1);
+    }
+
+    @Test
+    @DisplayName("the matrix's debt is exactly the debt that is written down")
+    void theDebtIsTheWrittenDownDebt() {
+        Set<String> debt = new TreeSet<>();
+        for (MiniCase c : matrixCases()) {
+            if (c.verdict() != MiniCase.Verdict.AS_EXPECTED) {
+                debt.add(c.id());
+            }
+        }
+        Set<String> expected = new TreeSet<>(List.of("c476-r318-cross-file-quiet"));
+        assertEquals(expected, debt,
+                "the matrix's list of gaps and false positives changed; a new one "
+                        + "has to be written down on purpose");
+    }
+
+    /** Every case of every matrix round. */
+    private static List<MiniCase> matrixCases() {
+        List<MiniCase> out = new ArrayList<>();
+        out.addAll(R301CapabilityMatrixCases.all());
+        out.addAll(R302PointsToCases.all());
+        out.addAll(R313MatrixCases.all());
+        out.addAll(R314MatrixCases.all());
+        out.addAll(R315MatrixCases.all());
+        out.addAll(R316MatrixCases.all());
+        out.addAll(R317MatrixCases.all());
+        out.addAll(R318MatrixCases.all());
+        out.addAll(R319MatrixCases.all());
+        return out;
+    }
+
+    /** The cell a case belongs to: its id without the half's suffix. */
+    private static String cellId(String caseId) {
+        if (caseId.endsWith("-report")) {
+            return caseId.substring(0, caseId.length() - "-report".length());
+        }
+        if (caseId.endsWith("-quiet")) {
+            return caseId.substring(0, caseId.length() - "-quiet".length());
+        }
+        return caseId;
+    }
+
+    /**
+     * The case has to carry this verdict and this count.
+     */
+    private static void assertVerdict(String caseId, MiniCase.Verdict verdict, int count) {
+        MiniCase found = caseById(caseId);
+        assertNotNull(found, "the matrix has no case " + caseId);
+        assertEquals(verdict, found.verdict(),
+                "case " + caseId + " is pinned at " + verdict + " but the matrix "
+                        + "says " + found.verdict());
+        assertEquals(count, found.expectedFindings(),
+                "case " + caseId + " is pinned at " + count + " finding(s) but the "
+                        + "matrix says " + found.expectedFindings());
+    }
+
+    /**
+     * The engine has to produce this many findings for the case.
+     *
+     * <p>The verdict above pins what the matrix <em>claims</em>; this one
+     * pins what the engine <em>does</em>.  The two together are the
+     * capability: a change that makes the engine wrong has to change a
+     * claim, and a change that changes a claim has to be made on
+     * purpose.</p>
+     */
+    private static void assertEngine(String caseId, int count) {
+        MiniCase found = caseById(caseId);
+        assertNotNull(found, "the matrix has no case " + caseId);
+        List<Finding> findings = MiniCases.run(found);
+        assertEquals(count, findings.size(),
+                "case " + caseId + " produced " + findings.size()
+                        + " finding(s) but is pinned at " + count + ": "
+                        + messages(findings));
+    }
+
+    /** The matrix's case with this id. */
+    private static MiniCase caseById(String caseId) {
+        for (MiniCase c : matrixCases()) {
+            if (c.id().equals(caseId)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    /** The messages of the findings, for a failure message. */
+    private static String messages(List<Finding> findings) {
+        if (findings.isEmpty()) return "<none>";
+        StringBuilder sb = new StringBuilder();
+        for (Finding f : findings) {
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(f.function() == null ? "?" : f.function().name());
+            sb.append(": ");
+            sb.append(f.message());
+        }
+        return sb.toString();
+    }
+}

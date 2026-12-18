@@ -619,7 +619,7 @@ public final class R318MatrixCases {
                 + "  char c = **pp;\n"
                 + "  if (c == 0) { c = 1; }\n"
                 + "}\n"),
-                1, 1, null, null));
+                1, 0, null, null));
 
         // The null is dereferenced on one branch only.
         out.add(cell("c476-r318-flow-sensitive", "CWE-476",

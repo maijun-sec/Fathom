@@ -1069,6 +1069,61 @@ corpus, not with ad-hoc probes.
   the producer, and the producer of a loaded value is a load: the place
   model has to learn "this place holds a *known non-null*", not only
   "this place holds null".
+- **A tri-valued fact has to say "not known" out loud.**  The place
+  model of the null channel had two states - a place holds null, or
+  nothing is known - and "nothing is known" was the *absence* of a
+  fact, so the conservative fallback ("the IR does not show where this
+  pointer came from, so it may be null") fired on every pointer that
+  came out of a load.  Plumb's model is a three-valued slot by
+  construction (object non-empty and no null => certainly an object;
+  object empty and a null => certainly null; object empty and no null
+  => UNKNOWN), and Fathom had implemented one of the three cells.
+  The second direction is **"this place holds a known non-null"**, and
+  its facts come from the value being *the address of an object*: an
+  allocation's target, `&name`, a `GetElementPtr`, and their copies.
+- **A conservative fallback may only stand down on a positive fact.**
+  "Known non-null" lets the fallback stand down; "not known" must not.
+  The new direction must therefore never be used to derive the
+  *opposite* of "null" - the null side stays a one-way gate.
+- **Do not teach a shared reader to follow a load to make a gap
+  disappear.**  The obvious fix for "a loaded pointer is maybe-null" is
+  to let the constant-fact reader follow `Load` / `ExtractValue`.  It
+  loses true positives: "the callee writes null into a member, the
+  caller reads it back" is only separable from "the caller wrote null
+  into a member" *because* the reader cannot follow the load.  Fix the
+  model that states the fact, not the reader that cannot see it.
+- **A hand-written case's source has to be a real program, byte for
+  byte.**  `"...;\\n"` in a Java string is a literal backslash and an
+  `n`, so the whole snippet arrives at the parser as one line of
+  garbage; the parser recovers *something*, the engine analyses the
+  garbage, and the case reports numbers that belong to no program.
+  The symptom is two probes of the same source disagreeing.  The
+  diagnosis is short: print the **TAC** of the case and compare it
+  with the TAC of the intended source - an identical TAC means the
+  front end is fine and the *case* is wrong.
+- **The small-case suite pins what the engine does, not what it should
+  do.**  A case carries the count the engine has to produce, so a cell
+  whose quiet half starts to fire can be made green again by writing
+  the new count into the cell - and the suite is green while the
+  capability is gone.  A capability matrix needs a **second** assertion
+  that pins the *verdict* of every cell, the list of cells itself, and
+  the list of open gaps and false positives; otherwise the debt can be
+  paid off silently.
+- **An assertion that only pins the CLAIM is constant-true with
+  respect to the engine.**  The matrix's claims live in the test
+  sources, so both sides of an A/B read the same claims - an assertion
+  that checks the claim against the claim is green on the old engine
+  too, and it measures nothing.  A matrix assertion has to pin the
+  claim **and run the engine**: the claim says what the matrix wants,
+  the run says what the engine does, and the two together are the
+  capability.  Check the discriminating power by running the new
+  assertion on the OLD engine - it must go red on exactly the cells
+  the round fixed.
+- **The quiet half of a cell has to be the same shape as its reporting
+  half.**  A twin that differs in more than the one value under test
+  measures a different question - R318's division-by-zero row had a
+  quiet half that was a copy of the reporting one, and it measured
+  nothing.
 
 
 ## Hard constraints

@@ -98,6 +98,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private final Map<TacFunction, Set<String>> nullVarNames = new LinkedHashMap<>();
 
     /**
+     * R319: per-function, which var names hold a value that is
+     * <em>not</em> null.
+     *
+     * <p>The third state of the tri-valued fact: a name in the null set
+     * is null, a name in this set is not null, and a name in neither is
+     * unknown.  A pointer that is unknown may be null; a pointer that
+     * is known not to be null is not a null dereference.</p>
+     */
+    private final Map<TacFunction, Set<String>> nonNullVarNames = new LinkedHashMap<>();
+
+    /**
      * R268: per-function copy equivalence, used to transfer a null check
      * from one name to the names it was copied to.
      */
@@ -618,6 +629,9 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         nulls.removeAll(loopAssigned);
 
         nullVarNames.put(fn, nulls);
+        // R319: the names that hold a value that is not null - the
+        // third state of the tri-valued fact.
+        nonNullVarNames.put(fn, places.nonNullVarNames());
 
         // R268: the copy equivalence of this function's names. Two names
         // that are the same reference share a null check: a guard on `a`
@@ -1897,6 +1911,21 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     // correct code - `char c = *p;` is a load through
                     // a parameter, and a parameter never has a
                     // definition in the function that reads it.
+                    //
+                    // R319: the IR does not show where this pointer
+                    // came from, but the place model may still know
+                    // that it holds a value that is not null - a
+                    // pointer that was ASSIGNED the address of an
+                    // object, or one that was read out of a place
+                    // that holds such a value.  A pointer that is
+                    // known not to be null is not a null
+                    // dereference, so the conservative report does
+                    // not apply to it.
+                    Set<String> nonNulls =
+                            nonNullVarNames.get(s.functionState().function());
+                    if (nonNulls != null && nonNulls.contains(tv.name())) {
+                        return;
+                    }
                     if (ins instanceof TacInstruction.Load
                             && !isParameter(s.functionState().function(), tv)) {
                         nullCheckPassed = true;

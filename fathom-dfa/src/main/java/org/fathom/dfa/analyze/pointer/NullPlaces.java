@@ -155,6 +155,35 @@ public final class NullPlaces {
      */
     private final Set<String> derived = new LinkedHashSet<>();
 
+    /**
+     * R319: the places that hold a value that is <em>not</em> null.
+     *
+     * <p>The null channel is one direction of a three-valued fact: a
+     * place either holds the null literal, holds a value that is known
+     * not to be null, or the analysis does not know.  The third state
+     * is the one that decides a pointer that came out of a load: it is
+     * not a null pointer unless the place it was read from holds null -
+     * so a place that holds a known non-null value makes the value
+     * read out of it a non-null pointer, and a dereference through it
+     * is not a defect.</p>
+     *
+     * <p>As in Plumb, the two directions are one fact: a slot is
+     * tri-valued by construction, and "not known" is a state of its
+     * own rather than the absence of a fact.</p>
+     */
+    private final Set<Place> nonNullPlaces = new LinkedHashSet<>();
+
+    /**
+     * R319: the names of the variables that hold a value that is not
+     * null.
+     *
+     * <p>A variable's own slot is a place too, and it is kept here
+     * rather than in {@link #nonNullPlaces} because the name is what
+     * identifies it - the same way the caller's null set is keyed by
+     * name.</p>
+     */
+    private final Set<String> nonNullVars = new LinkedHashSet<>();
+
     private NullPlaces(TacFunction fn, Collection<String> seed) {
         this.fn = fn;
         this.producers = producerMap(fn);
@@ -217,6 +246,20 @@ public final class NullPlaces {
     }
 
     /**
+     * R319: the names of the variables that hold a value that is not
+     * null.
+     *
+     * <p>This is the third state of the tri-valued fact: a name that is
+     * in the caller's null set is null, a name that is in this set is
+     * not null, and a name that is in neither is unknown.  A pointer
+     * that is unknown is a potential null dereference; a pointer that
+     * is known not to be null is not one.</p>
+     */
+    public Set<String> nonNullVarNames() {
+        return Collections.unmodifiableSet(nonNullVars);
+    }
+
+    /**
      * True when the place the address designates holds the null literal.
      *
      * @param address the address operand
@@ -257,12 +300,16 @@ public final class NullPlaces {
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (recordNullPlace(ins)) changed = true;
+                    // R319: the same round records the other
+                    // direction of the tri-valued fact.
+                    if (recordNonNullPlace(ins)) changed = true;
                 }
             }
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (deriveNullName(ins)) changed = true;
                     if (propagate(ins)) changed = true;
+                    if (deriveNonNullName(ins)) changed = true;
                 }
             }
             if (!changed) return;
@@ -415,6 +462,169 @@ public final class NullPlaces {
         return false;
     }
 
+    // ─── the non-null direction ──────────────────────────────────────
+
+    /**
+     * R319: is the value this operand holds the address of an object?
+     *
+     * <p>The address of an object is never a null pointer, so it is the
+     * base fact of the non-null direction.  The three shapes are the
+     * ones the IR has: the target of an allocation, the address of a
+     * named object, and the element pointer - whose result is an
+     * address when its base is one.</p>
+     */
+    private boolean isAddress(TacOperand op, int depth) {
+        if (op == null || depth > MAX_DEPTH) return false;
+        TacOperand.AddressOf addr = TacAddresses.addressOf(op);
+        if (addr != null) return addr.designatesNamedObject();
+        if (op instanceof TacOperand.TacConst c
+                && c.value() instanceof String legacy
+                && legacy.startsWith("&")) {
+            return legacy.length() > 1;
+        }
+        if (!(op instanceof TacOperand.TacVar tv)) return false;
+        TacInstruction producer = producers.get(tv.toString());
+        if (producer instanceof TacInstruction.Alloca) return true;
+        if (producer instanceof TacInstruction.GetElementPtr gep) {
+            return isAddress(gep.base(), depth + 1);
+        }
+        if (producer instanceof TacInstruction.Assign asg) {
+            return isAddress(asg.source(), depth + 1);
+        }
+        if (producer instanceof TacInstruction.Cast cst) {
+            return isAddress(cst.source(), depth + 1);
+        }
+        return false;
+    }
+
+    /**
+     * R319: does this value hold something that is not null?
+     *
+     * <p>Two ways to know: the value is the address of an object, or it
+     * is a variable this model has already concluded holds a value that
+     * is not null.</p>
+     */
+    private boolean isNonNullValue(TacOperand op) {
+        if (op == null) return false;
+        if (isAddress(op, 0)) return true;
+        if (op instanceof TacOperand.TacVar tv) {
+            return nonNullVars.contains(tv.name());
+        }
+        return false;
+    }
+
+    /**
+     * R319: record the place a write puts a value that is not null into.
+     *
+     * <p>The four shapes are the ones the IR has: a member of an
+     * aggregate, a cell of an array, the slot behind a pointer, and a
+     * variable's own slot.</p>
+     */
+    private boolean recordNonNullPlace(TacInstruction ins) {
+        if (ins instanceof TacInstruction.InsertValue iv) {
+            if (!isNonNullValue(iv.value())) return false;
+            return recordNonNullPlace(fieldPlace(iv.aggregate(), iv.indices()));
+        }
+        if (ins instanceof TacInstruction.Store st) {
+            if (!isNonNullValue(st.value())) return false;
+            return recordNonNullPlace(placeOf(st.address()));
+        }
+        if (ins instanceof TacInstruction.ArrayStore as) {
+            if (!isNonNullValue(as.value())) return false;
+            return recordNonNullPlace(cellPlace(as.base(), List.of(as.index())));
+        }
+        if (ins instanceof TacInstruction.Assign asg) {
+            if (!isNonNullValue(asg.source())) return false;
+            return recordNonNullPlace(variablePlace(asg.target()));
+        }
+        if (ins instanceof TacInstruction.Cast cst) {
+            if (!isNonNullValue(cst.source())) return false;
+            return recordNonNullPlace(variablePlace(cst.target()));
+        }
+        return false;
+    }
+
+    /**
+     * R319: record one place as holding a value that is not null.
+     *
+     * <p>A variable's slot is kept by name and a member or a cell by
+     * the place itself, so the two kinds stay apart.</p>
+     */
+    private boolean recordNonNullPlace(Place place) {
+        if (place == null) return false;
+        if (place.kind() == Kind.VARIABLE) {
+            return nonNullVars.add(place.object());
+        }
+        return nonNullPlaces.add(place);
+    }
+
+    /**
+     * R319: turn a read of a place that holds a value that is not null
+     * into a name that is not null.
+     *
+     * <p>The rule is the mirror image of the null rule: a load of a
+     * place that holds null makes the loaded value null, and a load of
+     * a place that holds something else makes the loaded value
+     * something else.</p>
+     */
+    private boolean deriveNonNullName(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Load ld) {
+            if (!isPointerValue(ld.target())) return false;
+            if (!holdsNonNull(placeOf(ld.address()))) return false;
+            return addNonNull(ld.target());
+        }
+        if (ins instanceof TacInstruction.ExtractValue ev) {
+            if (!isPointerValue(ev.target())) return false;
+            if (!holdsNonNull(fieldPlace(ev.aggregate(), ev.indices()))) return false;
+            return addNonNull(ev.target());
+        }
+        if (ins instanceof TacInstruction.ArrayLoad al) {
+            if (!isPointerValue(al.target())) return false;
+            if (!holdsNonNull(cellPlace(al.base(), List.of(al.index())))) return false;
+            return addNonNull(al.target());
+        }
+        return false;
+    }
+
+    /**
+     * R319: record that a variable holds a value that is not null.
+     */
+    private boolean addNonNull(TacOperand target) {
+        if (!(target instanceof TacOperand.TacVar tv)) return false;
+        return nonNullVars.add(tv.name());
+    }
+
+    /**
+     * R319: does the place hold a value that is not null?
+     *
+     * <p>A variable's slot holds what the variable holds, and a
+     * member's or a cell's place holds what was written into it.  The
+     * index rule is the mirror image of the null one: a read at a
+     * known index does NOT see a write at an unknown one, because such
+     * a write may have put something else into this cell.</p>
+     */
+    private boolean holdsNonNull(Place place) {
+        if (place == null) return false;
+        if (place.kind() == Kind.VARIABLE) {
+            return nonNullVars.contains(place.object());
+        }
+        if (!nonNullPlaces.contains(place)) return false;
+        if (place.kind() == Kind.CELL
+                && nonNullPlaces.contains(
+                        new Place(Kind.CELL, place.object(), ANY_INDEX))) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * R319: the place of a variable's own slot.
+     */
+    private Place variablePlace(TacOperand op) {
+        if (!(op instanceof TacOperand.TacVar tv)) return null;
+        return new Place(Kind.VARIABLE, tv.name(), "");
+    }
+
     // ─── naming a place ─────────────────────────────────────────────
 
     /**
@@ -530,6 +740,11 @@ public final class NullPlaces {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.InsertValue iv) {
                     out.put(iv.target().toString(), iv);
+                }
+                // R319: the target of an allocation holds the ADDRESS
+                // of the storage, and that address is never null.
+                if (ins instanceof TacInstruction.Alloca al) {
+                    out.put(al.target().toString(), al);
                 }
             }
         }
