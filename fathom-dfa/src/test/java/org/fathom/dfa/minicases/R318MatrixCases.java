@@ -548,7 +548,7 @@ public final class R318MatrixCases {
                 "b.c",
                 "char r318_g_storage;\n"
                 + "char *r318_g_ptr = &r318_g_storage;\n"),
-                1, 1, null, null));
+                1, 0, null, null));
 
         // The null comes back from a helper of the same unit.
         out.add(cell("c476-r318-cross-proc", "CWE-476",

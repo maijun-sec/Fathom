@@ -338,6 +338,63 @@ public final class ExpressionTranslator {
         }
     }
 
+    /**
+     * R320: the value of a <b>static address</b> expression, without
+     * emitting an instruction and without needing a translator.
+     *
+     * <p>A file-scope variable may be initialised with the address of an
+     * object: {@code char *g = &storage;}.  The address is a constant
+     * value - it designates the same object for the whole run of the
+     * program - so the global table can carry it, and a downstream
+     * analysis can tell that the pointer is <em>not null</em> without
+     * having to guess.</p>
+     *
+     * <p>Only a lvalue whose root is a plain name is accepted, and only
+     * an array subscript whose index is a literal: anything else is an
+     * expression whose value is not known before the program runs, and
+     * an address that is not known is not a constant.</p>
+     *
+     * <p>The value is the same shape the unary {@code &} produces
+     * (R607): a {@link TacOperand.TacConst} carrying a
+     * {@link TacOperand.AddressOf}.</p>
+     *
+     * @param expr    the initializer expression
+     * @param ptrType the type the address carries
+     * @return the address operand, or {@code null} when the expression
+     *         is not a static address
+     */
+    public static TacOperand staticAddressValue(IASTExpression expr, TacType ptrType) {
+        if (!(expr instanceof IASTUnaryExpression u)
+                || u.getOperator() != IASTUnaryExpression.op_amper) {
+            return null;
+        }
+        IASTExpression inner = u.getOperand();
+        if (!isStaticLvalue(inner)) return null;
+        String base = rootIdentifier(inner);
+        if (base.isEmpty()) return null;
+        return new TacOperand.TacConst(
+                new TacOperand.AddressOf(base, memberPath(inner)), ptrType);
+    }
+
+    /**
+     * R320: whether the lvalue designates an object whose address is
+     * known before the program runs.
+     */
+    private static boolean isStaticLvalue(IASTExpression e) {
+        if (e instanceof IASTIdExpression id) {
+            return id.getName() != null
+                    && !id.getName().getRawSignature().isEmpty();
+        }
+        if (e instanceof IASTFieldReference fr) {
+            return isStaticLvalue(fr.getFieldOwner());
+        }
+        if (e instanceof IASTArraySubscriptExpression ar) {
+            return isStaticLvalue(ar.getArrayExpression())
+                    && ar.getSubscriptExpression() instanceof IASTLiteralExpression;
+        }
+        return false;
+    }
+
     private TacOperand translateLiteral(IASTLiteralExpression lit) {
         TacType type = typeMapper.fromCDTType(lit.getExpressionType());
         char[] raw = lit.getValue();

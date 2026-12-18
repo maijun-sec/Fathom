@@ -1059,12 +1059,15 @@ public final class DeclarationTranslator {
     /**
      * R269: the constant value of a file-scope variable's
      * initializer, or {@code null} when the initializer is not a
-     * literal.
+     * constant.
      *
-     * <p>Only a literal is recognised. An initializer that is an
-     * expression (a call, an arithmetic expression) is left
-     * unresolved on purpose: guessing a value would let a branch
-     * pruning treat a reachable arm as dead.</p>
+     * <p>Two kinds of constant are recognised. A literal is the value
+     * itself; R320 adds a <b>static address</b> ({@code &storage}),
+     * which is a constant too - it designates the same object for the
+     * whole run of the program.  An initializer that is an expression
+     * (a call, an arithmetic expression) is left unresolved on purpose:
+     * guessing a value would let a branch pruning treat a reachable
+     * arm as dead.</p>
      */
     private TacOperand constantInitializer(IASTInitializer init,
                                            TacType varType) {
@@ -1077,8 +1080,18 @@ public final class DeclarationTranslator {
             return null;
         }
         Object value = ExpressionTranslator.constantLiteralValue(e);
-        if (value == null) return null;
-        return new TacOperand.TacConst(value, varType);
+        if (value != null) {
+            return new TacOperand.TacConst(value, varType);
+        }
+        // R320: an address is a constant value as well, but only a
+        // STATIC one - the address of an object that exists before the
+        // program runs.  A pointer variable is the only thing that can
+        // hold one, so the type decides.
+        if (varType instanceof TacType.Pointer) {
+            TacOperand address = ExpressionTranslator.staticAddressValue(e, varType);
+            if (address != null) return address;
+        }
+        return null;
     }
 
     /** R269: whether the declaration specifier is {@code const}. */

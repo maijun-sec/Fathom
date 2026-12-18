@@ -43,12 +43,13 @@ import org.fathom.dfa.minicases.R316MatrixCases;
 import org.fathom.dfa.minicases.R317MatrixCases;
 import org.fathom.dfa.minicases.R318MatrixCases;
 import org.fathom.dfa.minicases.R319MatrixCases;
+import org.fathom.dfa.minicases.R320MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * R319: the capability matrix's own regression assertions.
+ * The capability matrix's own regression assertions.
  *
  * <p>The suite of small cases pins what the engine <em>does</em>: a case
  * carries the count the engine has to produce, and the suite fails when
@@ -66,10 +67,9 @@ import org.junit.jupiter.api.Test;
  *       the cells of the null rule's line are the ones that are listed
  *       here, so a cell cannot be deleted without this file being
  *       touched;</li>
- *   <li><b>the verdict of the cells this round moved</b> - the three
- *       load cells of the sixth edition and the points-to cell of the
- *       fifth are as-expected, and the cross-file cell of the fifth is
- *       still the one known false positive;</li>
+ *   <li><b>the verdict of the cells the rounds moved</b> - the load
+ *       cells of the sixth edition, the points-to cell of the fifth and
+ *       the initializer cells of the seventh are as-expected;</li>
  *   <li><b>the debt</b> - the matrix's list of gaps and false positives
  *       is exactly the list written down here, so a new one has to be
  *       recorded on purpose.</li>
@@ -80,8 +80,11 @@ import org.junit.jupiter.api.Test;
  * together are the capability - a change that makes the engine wrong
  * has to change a claim, and a change that changes a claim has to be
  * made on purpose.</p>
+ *
+ * <p>The class is not named after a round: every round that adds a cell
+ * updates it, so a round's name on it would be wrong by the next one.</p>
  */
-class R319MatrixRegressionTest {
+class MatrixRegressionTest {
 
     /** The cells of the null rule's line, as the matrix has them. */
     private static final List<String> NULL_LINE = List.of(
@@ -108,10 +111,12 @@ class R319MatrixRegressionTest {
             "c476-r318-flow-sensitive",
             "c476-r319-member-load",
             "c476-r319-element-load",
-            "c476-r319-slot-load");
+            "c476-r319-slot-load",
+            "c476-r320-global-init",
+            "c476-r320-global-assigned-null");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 122;
+    private static final int MATRIX_CELLS = 124;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -174,17 +179,28 @@ class R319MatrixRegressionTest {
     }
 
     @Test
-    @DisplayName("the cross-file cell of the fifth edition is still the one false positive")
-    void theCrossFileCellIsStillOpen() {
+    @DisplayName("the cross-file cell of the fifth edition is green")
+    void theCrossFileCellIsGreen() {
         assertVerdict("c476-r318-cross-file-report", MiniCase.Verdict.AS_EXPECTED, 1);
-        // The cell is still a false positive: a file-scope pointer is not
-        // a shape the place model knows.  The day it goes green this
-        // assertion is the one that says so - and the matrix has to be
-        // updated with it.
-        assertVerdict("c476-r318-cross-file-quiet",
-                MiniCase.Verdict.KNOWN_FALSE_POSITIVE, 1);
+        // R320: the cell used to be the matrix's one known false positive
+        // - a file-scope pointer initialised with the address of an
+        // object was reported as maybe-null.  The initializer's address
+        // is a constant value now, so the cell is green.
+        assertVerdict("c476-r318-cross-file-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
         assertEngine("c476-r318-cross-file-report", 1);
-        assertEngine("c476-r318-cross-file-quiet", 1);
+        assertEngine("c476-r318-cross-file-quiet", 0);
+    }
+
+    @Test
+    @DisplayName("the initializer cells of the seventh edition are green on both halves")
+    void theInitializerCellsAreGreen() {
+        for (String cell : List.of("c476-r320-global-init",
+                "c476-r320-global-assigned-null")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
     }
 
     @Test
@@ -196,7 +212,10 @@ class R319MatrixRegressionTest {
                 debt.add(c.id());
             }
         }
-        Set<String> expected = new TreeSet<>(List.of("c476-r318-cross-file-quiet"));
+        // R320: the matrix carries no debt any more.  A new one has to
+        // be written down here on purpose - that is what this assertion
+        // is for.
+        Set<String> expected = new TreeSet<>();
         assertEquals(expected, debt,
                 "the matrix's list of gaps and false positives changed; a new one "
                         + "has to be written down on purpose");
@@ -214,6 +233,7 @@ class R319MatrixRegressionTest {
         out.addAll(R317MatrixCases.all());
         out.addAll(R318MatrixCases.all());
         out.addAll(R319MatrixCases.all());
+        out.addAll(R320MatrixCases.all());
         return out;
     }
 

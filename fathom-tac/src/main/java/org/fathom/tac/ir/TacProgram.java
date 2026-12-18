@@ -132,11 +132,35 @@ public final class TacProgram implements Serializable {
      * variable outlives its function - an analysis could not reason
      * about a value one function writes and another one reads.  The
      * side table is new information, so the version follows.</p>
+     *
+     * <p>R320: the initializer of a file-scope variable may now be a
+     * <em>static address</em> ({@code char *g = &storage;}) and not
+     * only a literal.  The address designates the same object for the
+     * whole run of the program, so it is a constant value - and it is
+     * the only thing that tells an analysis that such a pointer is not
+     * null.  The initializer's payload domain widened, so the version
+     * follows.</p>
      */
-    public static final String IR_VERSION = "r296";
+    public static final String IR_VERSION = "r320";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
+    /**
+     * R320: the initializer may carry a <em>static address</em> and not
+     * only a literal.
+     *
+     * <p>A file-scope pointer may be initialised with the address of an
+     * object: {@code char *g = &storage;}.  The address designates the
+     * same object for the whole run of the program, so it is a constant
+     * value, and it is the only thing that tells an analysis that such
+     * a pointer is not null.</p>
+     *
+     * <p>Every reader of the initializer has to know that.  A reader
+     * that folds a branch on the value must skip an address - it is not
+     * a literal, and substituting it would prune a reachable arm - and a
+     * reader that wants to know "is this pointer null?" has to look
+     * here.</p>
+     */
     public record GlobalVariable(
             String name,
             TacType type,

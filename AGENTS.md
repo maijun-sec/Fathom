@@ -1124,6 +1124,49 @@ corpus, not with ad-hoc probes.
   measures a different question - R318's division-by-zero row had a
   quiet half that was a copy of the reporting one, and it measured
   nothing.
+- **A memo for a recursive reader has to be keyed by the ENTRY
+  depth.**  `NullPlaces.isAddress` walks a producer chain under a depth
+  guard, so the answer depends on the depth the walk starts at: at
+  depth `d` the walk has a smaller budget and runs out of depth where
+  the answer at depth 0 still has one.  A memo read at any depth
+  therefore answers a *different* question than the walk it replaces,
+  and for chains longer than the guard the verdict changes silently.
+  Read and write the memo **only at the entry depth**, and write it
+  only when the walk was not cut short - then the memoisation changes
+  the work, not the verdicts.
+- **Putting a new shape into an IR field means checking every consumer
+  of that field.**  The global table's `initializer` used to hold a
+  literal, and the constant folder read it to replace a condition by
+  its value.  When the initializer may hold an *address*, the folder
+  has to skip that payload - otherwise `if (g)` becomes `if
+  (&storage)`, which is always true, and a correct program loses a
+  branch.  A new payload is a new *meaning* for that field, and every
+  reader of the field has to know it.
+- **A file-scope initializer is a front-end fact; the analysis cannot
+  rebuild it.**  `char *g = &storage;` - the address is dropped by a
+  front end that recognises literals only, so the IR carries `@g =
+  external global char*` and nothing else.  The analysis side has no way
+  to recover it: the initializer is not in the instruction stream.  The
+  fix belongs in the front end, the round has to bump the IR version,
+  and then the old side of the A/B has to be HEAD's *whole* chain - not
+  HEAD's engine against the new front end.
+- **"Known not to be null" has to be symmetric.**  A global whose
+  initializer is an address is not null **only if** nothing in the
+  program assigns null to it.  "The initializer says non-null" and
+  "nothing overwrites it" are two facts and the verdict needs both -
+  otherwise a global that is initialised to an address and set to null
+  further down is a silent false negative.
+- **A performance round that adds a program-level table should take
+  over an existing scan, not add a second one.**  The null checker
+  already scanned the program for globals assigned null; the new table
+  needs the same fact, so the table *is* that scan - one pass, two
+  readers.  A second scan of the same program is not just slower, it is
+  two answers to the same question.
+- **A rule class that outlives its round must not carry the round's
+  name.**  The matrix's regression assertion is updated by every round
+  that adds a cell, so a name like `R319MatrixRegressionTest` is wrong
+  by the next round.  Name it for what it does (`MatrixRegressionTest`)
+  and let the round add to it.
 
 
 ## Hard constraints

@@ -36,6 +36,8 @@ import org.fathom.dfa.store.GlobalTACStore;
  *       ({@link GlobalVarScopes});</li>
  *   <li>the points-to sets ({@link PointsToEngine});</li>
  *   <li>the heap model over them ({@link HeapModel}).</li>
+ *   <li>R320: the null facts about the file-scope variables
+ *       ({@link GlobalNullFacts}).</li>
  * </ul>
  *
  * <p>Each of them is expensive - the points-to analysis is eager and
@@ -71,6 +73,7 @@ public final class ProgramTables {
     private GlobalVarScopes scopes;
     private PointsToEngine pointsTo;
     private HeapModel heap;
+    private GlobalNullFacts globalNullFacts;
 
     /**
      * The tables of one program.
@@ -89,6 +92,18 @@ public final class ProgramTables {
             scopes = GlobalVarScopes.of(store);
         }
         return scopes;
+    }
+
+    /**
+     * R320: the null facts about the program's file-scope variables.
+     *
+     * <p>The table needs the scope table, so it is built after it.</p>
+     */
+    public synchronized GlobalNullFacts globalNullFacts() {
+        if (globalNullFacts == null) {
+            globalNullFacts = GlobalNullFacts.of(store, scopes());
+        }
+        return globalNullFacts;
     }
 
     /**

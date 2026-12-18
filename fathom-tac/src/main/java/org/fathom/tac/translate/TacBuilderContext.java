@@ -1866,6 +1866,13 @@ public final class TacBuilderContext {
      * value available lets a downstream analysis see that a branch on
      * the variable has one unreachable arm - which is what decides
      * whether the value behind that arm ever reaches a merge.</p>
+     *
+     * <p>R320: an <em>address</em> initializer is not a value this
+     * method hands out.  The branch folder compares the value against
+     * literals, and an address is not one - substituting it would turn
+     * a comparison into an operand no fold understands.  The address
+     * stays in the global table, where the analysis that asks "is this
+     * pointer null?" looks for it.</p>
      */
     public TacOperand constantGlobalValue(String name) {
         if (name == null) return null;
@@ -1873,7 +1880,10 @@ public final class TacBuilderContext {
                 program.globalByName(name);
         if (g == null || !g.isConst() || g.isVolatile()) return null;
         TacOperand init = g.initializer();
-        if (init instanceof TacOperand.TacConst c) return c;
+        if (init instanceof TacOperand.TacConst c
+                && !(c.value() instanceof TacOperand.AddressOf)) {
+            return c;
+        }
         return null;
     }
 

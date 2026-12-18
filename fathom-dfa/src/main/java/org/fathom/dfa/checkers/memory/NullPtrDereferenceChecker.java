@@ -1082,27 +1082,33 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         if (nullGlobalsBuilt) return nullGlobalsCache;
         synchronized (this) {
             if (nullGlobalsBuilt) return nullGlobalsCache;
-            Set<String> ng = new HashSet<>();
-            GlobalTACStore store = ctx.store();
-            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(ctx);
-            for (GlobalFunctionId gid : store.allFunctionIds()) {
-                var gfn = store.function(gid).orElse(null);
-                if (gfn == null) continue;
-                for (TacBasicBlock gb : gfn.blocks()) {
-                    for (TacInstruction gins : gb.instructions()) {
-                        if (gins instanceof TacInstruction.Assign asg
-                                && asg.target() instanceof TacOperand.TacVar dst
-                                && NullSourceDetector.isNullSource(asg.source(), gfn)) {
-                            String key = scopes.keyOfInFunction(gfn.name(), dst.name());
-                            if (key != null) ng.add(key);
-                        }
-                    }
-                }
-            }
-            nullGlobalsCache = java.util.Collections.unmodifiableSet(ng);
+            // R320: the scan is a property of the PROGRAM, so it lives
+            // in the program-wide table now.  The checker asks for the
+            // result instead of walking the store itself - the same
+            // walk, one time, in one place.
+            nullGlobalsCache = ctx.programTables().globalNullFacts()
+                    .nullAssignedGlobals();
             nullGlobalsBuilt = true;
             return nullGlobalsCache;
         }
+    }
+
+    /**
+     * R320: whether the address variable is a file-scope variable that
+     * is known to hold a value that is not null.
+     *
+     * <p>The question is asked about the <em>object</em>, so it is asked
+     * with the scope key: a name alone is not an object, and two
+     * translation units' statics of the same name are two objects.</p>
+     */
+    private boolean isKnownNonNullGlobal(DfaState s, TacOperand.TacVar tv) {
+        CheckerContext ctx = s.functionState().context();
+        TacFunction fn = s.functionState().function();
+        if (fn == null) return false;
+        GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(ctx);
+        String key = scopes.keyOfInFunction(fn.name(), tv.name());
+        if (key == null) return false;
+        return ctx.programTables().globalNullFacts().isKnownNonNull(key);
     }
 
     /**
@@ -1924,6 +1930,16 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     Set<String> nonNulls =
                             nonNullVarNames.get(s.functionState().function());
                     if (nonNulls != null && nonNulls.contains(tv.name())) {
+                        return;
+                    }
+                    // R320: a file-scope variable whose initializer is
+                    // the address of an object holds a value that is
+                    // not null.  The fact is about the PROGRAM - the
+                    // initializer is read once, at the start - and
+                    // nothing inside the reading function says so, so
+                    // the conservative fallback fires on it unless the
+                    // program-wide table answers.
+                    if (isKnownNonNullGlobal(s, tv)) {
                         return;
                     }
                     if (ins instanceof TacInstruction.Load

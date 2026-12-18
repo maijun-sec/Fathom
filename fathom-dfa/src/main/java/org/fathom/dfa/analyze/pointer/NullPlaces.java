@@ -132,6 +132,25 @@ public final class NullPlaces {
     /** The producer map: who defined which variable. */
     private final Map<String, TacInstruction> producers;
 
+    /**
+     * R320: the address test's answer per variable.
+     *
+     * <p>The producer chain of a variable is fixed for the whole
+     * function, so the answer is too - and the fixed point asks the
+     * question again in every round.</p>
+     */
+    private final Map<String, Boolean> addressMemo = new java.util.HashMap<>();
+
+    /**
+     * R320: whether the chain of the answer being computed was cut
+     * short by the depth guard.
+     *
+     * <p>A cut chain has no verdict: the walk stopped before it
+     * reached the end, so the answer depends on the depth it started
+     * at.  Such an answer is not memoised.</p>
+     */
+    private boolean chainTruncated;
+
     /** The places that hold the null literal. */
     private final Set<Place> nullPlaces = new LinkedHashSet<>();
 
@@ -472,9 +491,33 @@ public final class NullPlaces {
      * ones the IR has: the target of an allocation, the address of a
      * named object, and the element pointer - whose result is an
      * address when its base is one.</p>
+     *
+     * <p>R320: the answer is <b>memoised</b>.  The producer chain of a
+     * variable does not change while the fixed point runs, but the
+     * chain was walked again in every round and for every write - so a
+     * chain of n assignments was walked n times per round.  The memo
+     * makes the walk happen once per variable.</p>
+     *
+     * <p>The memo is keyed by the <em>entry depth</em>: it is read and
+     * written only at depth 0, and it is written only when the chain was
+     * <em>not</em> cut short by the depth guard.</p>
+     *
+     * <p>Both restrictions are there for the same reason - the answer
+     * must be the one the unmemoised walk gives.  A chain that the depth
+     * guard cut short has no verdict: the answer depends on the depth
+     * the walk started at, so it is not an answer at all.  And a memo
+     * read at a depth below 0 would answer a <em>different</em> question
+     * than the walk it replaces: at depth d the walk has a smaller
+     * budget, so it may run out of depth where the memoised answer
+     * still has one.  The memoisation changes the work, not the
+     * verdicts.</p>
      */
     private boolean isAddress(TacOperand op, int depth) {
-        if (op == null || depth > MAX_DEPTH) return false;
+        if (op == null) return false;
+        if (depth > MAX_DEPTH) {
+            chainTruncated = true;
+            return false;
+        }
         TacOperand.AddressOf addr = TacAddresses.addressOf(op);
         if (addr != null) return addr.designatesNamedObject();
         if (op instanceof TacOperand.TacConst c
@@ -483,6 +526,22 @@ public final class NullPlaces {
             return legacy.length() > 1;
         }
         if (!(op instanceof TacOperand.TacVar tv)) return false;
+        if (depth > 0) return computeIsAddress(tv, depth);
+        String key = tv.toString();
+        Boolean cached = addressMemo.get(key);
+        if (cached != null) return cached;
+        chainTruncated = false;
+        boolean answer = computeIsAddress(tv, depth);
+        if (!chainTruncated) {
+            addressMemo.put(key, answer);
+        }
+        return answer;
+    }
+
+    /**
+     * R320: the address test for one variable, without the memo.
+     */
+    private boolean computeIsAddress(TacOperand.TacVar tv, int depth) {
         TacInstruction producer = producers.get(tv.toString());
         if (producer instanceof TacInstruction.Alloca) return true;
         if (producer instanceof TacInstruction.GetElementPtr gep) {
