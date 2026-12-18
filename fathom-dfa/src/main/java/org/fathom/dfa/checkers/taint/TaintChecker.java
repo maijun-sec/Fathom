@@ -1240,7 +1240,11 @@ public class TaintChecker extends TaintedChecker {
                     // every unit, so the table is a fact about the
                     // program rather than a guess about its names;
                     // R422's name heuristic goes with it.
-                    globalVarScopes = GlobalVarScopes.of(ctx.store());
+                    //
+                    // R318: the scope table is a property of the
+                    // program, so the run's shared holder builds it
+                    // once - the checkers used to build one copy each.
+                    globalVarScopes = ctx.programTables().scopes();
                     for (var id : ctx.store().allFunctionIds()) {
                         var fn = ctx.store().function(id).orElse(null);
                         if (fn != null) {

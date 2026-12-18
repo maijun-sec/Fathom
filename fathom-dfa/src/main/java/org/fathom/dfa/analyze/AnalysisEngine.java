@@ -546,8 +546,12 @@ public final class AnalysisEngine implements java.lang.AutoCloseable {
         // R6.M4: build the heap model once per engine run, after initEngine and before
         // per-function analysis. Checkers can query it via getHeapModel() to distinguish
         // individual malloc blocks, track realloc semantics, etc.
-        PointsToEngine pts = new PointsToEngine(store);
-        heapModel = new HeapModel(pts, store);
+        //
+        // R318: the model is the program's, so it is built once per run
+        // and shared with the checkers - the engine, the double-free
+        // checker and the use-after-free checker used to build three
+        // copies of the same points-to analysis.
+        heapModel = context.programTables().heap();
 
         // 2. Per-function lifecycle (collect suspicious paths).
         // R171a: when dfaParallelism > 1, use a worklist-based scheduler

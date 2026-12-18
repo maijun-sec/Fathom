@@ -44,6 +44,7 @@ import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 
 import org.fathom.dfa.analyze.FactKind;
+import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.CopyEquivalence;
 import org.fathom.dfa.analyze.DfaChecker;
@@ -467,7 +468,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // method and ran for every function, giving an N² total.
         // Now it runs once per engine run (see
         // ensureNullGlobalsBuilt) and is shared.
-        Set<String> nullGlobals = ensureNullGlobalsBuilt(store);
+        Set<String> nullGlobals = ensureNullGlobalsBuilt(fs.context());
         if (!nullGlobals.isEmpty()) {
             // Fold nullGlobals into this function's nulls set via
             // an extra pass: any local assigned from a null global
@@ -482,7 +483,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // first one was. The key is the one the taint side uses
             // (GlobalVarScopes), so the two analyses cannot name the
             // same object differently.
-            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(store);
+            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(fs.context());
             for (TacBasicBlock gb : fn.blocks()) {
                 for (TacInstruction gins : gb.instructions()) {
                     if (gins instanceof TacInstruction.Assign asg
@@ -1063,12 +1064,13 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * variable of the file its function lives in has no key and is
      * therefore not in the set at all.</p>
      */
-    private Set<String> ensureNullGlobalsBuilt(GlobalTACStore store) {
+    private Set<String> ensureNullGlobalsBuilt(CheckerContext ctx) {
         if (nullGlobalsBuilt) return nullGlobalsCache;
         synchronized (this) {
             if (nullGlobalsBuilt) return nullGlobalsCache;
             Set<String> ng = new HashSet<>();
-            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(store);
+            GlobalTACStore store = ctx.store();
+            GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(ctx);
             for (GlobalFunctionId gid : store.allFunctionIds()) {
                 var gfn = store.function(gid).orElse(null);
                 if (gfn == null) continue;
@@ -1099,12 +1101,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * a silent bug. Built under the monitor because
      * {@code initFunction} runs from the bb-parallel workers.</p>
      */
-    private GlobalVarScopes ensureGlobalVarScopesBuilt(GlobalTACStore store) {
+    private GlobalVarScopes ensureGlobalVarScopesBuilt(CheckerContext ctx) {
         GlobalVarScopes scopes = globalVarScopesCache;
         if (scopes != null) return scopes;
         synchronized (this) {
             if (globalVarScopesCache == null) {
-                globalVarScopesCache = GlobalVarScopes.of(store);
+                // R318: the scope table belongs to the program, so it
+                // is built once per run and shared - this checker used
+                // to build a copy of its own.
+                globalVarScopesCache = ctx.programTables().scopes();
             }
             return globalVarScopesCache;
         }

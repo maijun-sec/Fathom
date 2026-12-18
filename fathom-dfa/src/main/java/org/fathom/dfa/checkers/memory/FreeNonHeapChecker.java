@@ -39,6 +39,7 @@ import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.analyze.pointer.AddressCells;
 import org.fathom.dfa.analyze.ContainerElements;
+import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
@@ -495,7 +496,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
         Map<String, AllocKind> map = new LinkedHashMap<>();
         // R296: the file-scope references of this function, and the
         // scope tables they are keyed by.
-        ensureGlobalScopeTables(fs.store());
+        ensureGlobalScopeTables(fs.context());
         Map<String, String> globalRefs = fn.globalRefs();
         String file = fileByFunction.get(fn);
         // R296: a file-scope variable that IS an object in static
@@ -986,12 +987,16 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * so the walk costs one pass over the units and one over the
      * functions.</p>
      */
-    private void ensureGlobalScopeTables(GlobalTACStore store) {
+    private void ensureGlobalScopeTables(CheckerContext ctx) {
+        GlobalTACStore store = ctx == null ? null : ctx.store();
         if (store == null) return;
         if (globalStore == store && globalVarScopes != null) return;
         synchronized (this) {
             if (globalStore == store && globalVarScopes != null) return;
-            GlobalVarScopes scopes = GlobalVarScopes.of(store);
+            // R318: the scope table belongs to the program, so it is
+            // built once per run and shared - this checker used to
+            // build a copy of its own.
+            GlobalVarScopes scopes = ctx.programTables().scopes();
             Map<TacFunction, String> files = new LinkedHashMap<>();
             // R299: the classes of the program, read off the qualified
             // names of its functions.

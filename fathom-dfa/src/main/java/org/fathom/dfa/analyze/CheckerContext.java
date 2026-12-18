@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.fathom.dfa.analyze.pointer.ProgramTables;
 import org.fathom.dfa.context.AnalysisConfig;
 import org.fathom.dfa.context.ContextSensitiveAnalyzer;
 import org.fathom.dfa.cg.GlobalCallGraph;
@@ -60,6 +61,15 @@ public final class CheckerContext {
     private final Map<String, FactKind> kinds = new HashMap<>();
     /** Lazily set by the engine once the call graph is built. */
     private ContextSensitiveAnalyzer contextAnalyzer;
+    /**
+     * R318: the program-wide tables - the scope keys, the points-to
+     * sets, the heap model.
+     *
+     * <p>They are properties of the program, and the program is
+     * analysed once per run: the tables are built once and shared by
+     * every checker, instead of every checker building its own.</p>
+     */
+    private ProgramTables programTables;
 
     public CheckerContext(GlobalTACStore store,
                           GlobalCallGraph callGraph,
@@ -86,6 +96,20 @@ public final class CheckerContext {
     public ContextSensitiveAnalyzer contextAnalyzer() { return contextAnalyzer; }
     public void setContextAnalyzer(ContextSensitiveAnalyzer a) {
         this.contextAnalyzer = a;
+    }
+
+    /**
+     * R318: the program-wide tables of this run.
+     *
+     * <p>One holder per context, and the context is one per run - so
+     * the tables are built once and shared, and they cannot outlive
+     * the run they belong to.</p>
+     */
+    public synchronized ProgramTables programTables() {
+        if (programTables == null) {
+            programTables = new ProgramTables(store);
+        }
+        return programTables;
     }
 
     /** Register a kind. Called by checkers in their constructor (via

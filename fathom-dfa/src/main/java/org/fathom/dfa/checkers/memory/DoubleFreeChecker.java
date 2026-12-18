@@ -50,7 +50,6 @@ import org.fathom.dfa.analyze.pointer.FileScopeReleases;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.HeapModel;
 import org.fathom.dfa.analyze.pointer.MemoryOps;
-import org.fathom.dfa.analyze.pointer.PointsToEngine;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
 import org.fathom.reporter.format.Severity;
 
@@ -843,7 +842,10 @@ public final class DoubleFreeChecker extends DfaChecker {
         if (globalReleaseTable != null && globalReleaseTableStore == store) {
             return globalReleaseTable;
         }
-        globalReleaseTable = FileScopeReleases.of(store, s.functionState().callGraph());
+        // R318: the scope table is the run's shared one, so the
+        // release table does not build a second copy of it.
+        globalReleaseTable = FileScopeReleases.of(store, s.functionState().callGraph(),
+                s.functionState().context().programTables().scopes());
         globalReleaseTableStore = store;
         return globalReleaseTable;
     }
@@ -872,7 +874,8 @@ public final class DoubleFreeChecker extends DfaChecker {
         org.fathom.dfa.store.GlobalTACStore store = s.functionState().store();
         if (store == null) return null;
         if (globalScopes != null && globalScopesStore == store) return globalScopes;
-        globalScopes = GlobalVarScopes.of(store);
+        // R318: the scope table is the run's shared one.
+        globalScopes = s.functionState().context().programTables().scopes();
         globalScopesStore = store;
         return globalScopes;
     }
@@ -952,8 +955,10 @@ public final class DoubleFreeChecker extends DfaChecker {
     private void ensureHeapModel(DfaState s) {
         if (heapModelBuilt) return;
         heapModelBuilt = true;
-        PointsToEngine pts = new PointsToEngine(s.functionState().store());
-        heapModel = new HeapModel(pts, s.functionState().store());
+        // R318: the heap model is the program's, and the engine has
+        // already built it - the checker used to build a second copy
+        // of the same points-to analysis.
+        heapModel = s.functionState().context().programTables().heap();
     }
 
     private void reportDoubleFree(DfaState s, TacOperand.TacVar tv) {

@@ -222,7 +222,10 @@ public final class LockOrderChecker extends DfaChecker {
         collected.clear();
         reported.clear();
         readFamilies();
-        scopes = GlobalVarScopes.of(ctx.store());
+        // R318: the scope table belongs to the program, so it is
+        // built once per run and shared - this checker used to build
+        // a copy of its own.
+        scopes = ctx.programTables().scopes();
     }
 
     /**

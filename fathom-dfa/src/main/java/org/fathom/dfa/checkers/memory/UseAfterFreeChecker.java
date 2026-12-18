@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.Set;
 
 import org.fathom.dfa.analyze.*;
-import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -46,7 +45,6 @@ import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.pointer.HeapModel;
-import org.fathom.dfa.analyze.pointer.PointsToEngine;
 import org.fathom.reporter.format.Severity;
 
 /**
@@ -600,10 +598,10 @@ public class UseAfterFreeChecker extends DfaChecker {
     private void ensureHeapModel(DfaState s) {
         if (heapModelBuilt) return;
         heapModelBuilt = true;
-        GlobalTACStore store =
-                s.functionState().store();
-        PointsToEngine pts = new PointsToEngine(store);
-        heapModel = new HeapModel(pts, store);
+        // R318: the heap model is the program's, and the engine has
+        // already built it - the checker used to build a second copy
+        // of the same points-to analysis.
+        heapModel = s.functionState().context().programTables().heap();
     }
 
     private static boolean isReallocatedAfter(TacFunction fn,

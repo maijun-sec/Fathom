@@ -1031,6 +1031,46 @@ corpus, not with ad-hoc probes.
   same aggregate is not a rewrite of the place the path names.
 
 
+- **A program-wide table that every checker builds is a resource bug, and
+  the measurement is identity.**  The scope table of the file-scope
+  variables was built by six checkers and the points-to analysis by
+  three, so one program was walked six times and three times over - and
+  the copies lived at the same time.  Two copies of the same table are
+  *equal* but not the *same* object, so "the numbers did not move" says
+  nothing about the duplication: read the tables out of the engine and
+  out of the checkers and count the **distinct identities**.  A change
+  that only moves *where* a table is built moves no finding count -
+  that is the point of it, and it still has to be measured.
+- **The holder of a shared program-wide table belongs to the run, not to
+  the JVM.**  `CheckerContext` is built once per engine run and handed
+  to every checker, so a holder on it is per-run by construction and
+  cannot outlive the run it belongs to.  A static cache would survive
+  the run and answer the *next* store's question with the previous
+  store's table.
+- **The shape of "I need this table" decides the plumbing.**  Some
+  checkers have a `CheckerContext` (in `initEngine`), some have a
+  `DfaFunctionState` (which carries `context()`), and some had only a
+  `GlobalTACStore` - and a store cannot reach the holder.  Change the
+  signature rather than adding a second way in, and **delete the
+  overload that builds its own copy**: a table with two construction
+  paths has one path too many, and the next caller will take it.
+- **A capability matrix has to cross the classes with the dimensions.**
+  An edition that asks one shape of one question cannot answer "does
+  the taint checker carry the fact across the file boundary" and "does
+  the division-by-zero checker carry it through a pointer" in one
+  place - and the answers differ, which is exactly what only shows up
+  when the two axes are in one table.
+- **A pointer that comes out of a LOAD is not a pointer that was
+  ASSIGNED.**  The null side knows that a pointer assigned a local
+  address is not null, and that a pointer returned by a helper is not
+  null - but a pointer read out of a member, an array cell or a
+  file-scope variable is conservatively maybe-null, whatever it was
+  initialised to.  "Where did the value come from" is a question about
+  the producer, and the producer of a loaded value is a load: the place
+  model has to learn "this place holds a *known non-null*", not only
+  "this place holds null".
+
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

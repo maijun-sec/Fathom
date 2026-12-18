@@ -225,10 +225,11 @@ public final class FileScopeReleases {
     private final Map<GlobalFunctionId, Map<GlobalFunctionId, Integer>> ancestorCache =
             new HashMap<>();
 
-    private FileScopeReleases(GlobalTACStore store, GlobalCallGraph cg) {
+    private FileScopeReleases(GlobalTACStore store, GlobalCallGraph cg,
+            GlobalVarScopes scopes) {
         this.store = store;
         this.cg = cg;
-        this.scopes = GlobalVarScopes.of(store);
+        this.scopes = scopes;
     }
 
     /**
@@ -238,9 +239,16 @@ public final class FileScopeReleases {
      * <p>The table is built once per program: the release state of a
      * file-scope object is a property of the program, not of the
      * function the analysis happens to be walking.</p>
+     *
+     * <p>R318: the scope keys come from the caller, because they are
+     * a property of the program too, and the run's shared holder keeps
+     * one copy of them - so the table does not build a second one.
+     * There is no overload that builds its own: a program-wide table
+     * that is built twice is the duplication this round removes.</p>
      */
-    public static FileScopeReleases of(GlobalTACStore store, GlobalCallGraph cg) {
-        FileScopeReleases out = new FileScopeReleases(store, cg);
+    public static FileScopeReleases of(GlobalTACStore store, GlobalCallGraph cg,
+            GlobalVarScopes scopes) {
+        FileScopeReleases out = new FileScopeReleases(store, cg, scopes);
         out.build();
         return out;
     }
