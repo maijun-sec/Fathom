@@ -973,6 +973,30 @@ corpus, not with ad-hoc probes.
   the caller did not ask about, and the finding lands on the first
   release of the pair instead of the second one. Invert it, and pin
   both directions with their own case.
+- **Two release functions need not have a common caller.** The program
+  may reach them through two chains that meet further up, and the
+  place where they meet is a common *ancestor* - it decides the order
+  exactly the way a common caller does. Without it the order is
+  undecided, and the finding lands on the deterministic tie-break,
+  which is the alphabetical order of the names and not the order of
+  the program. Ask the *closest* ancestor: a further one sees the two
+  chains through wider doors and says less.
+- **A branch that the order cannot see is a branch the checker cannot
+  see.** The two releases of one object may sit in the two arms of a
+  branch two calls away, and the engine reports a double free the
+  program cannot make. The mutual-exclusion question has to be asked
+  where the two chains meet, not where each of them starts.
+- **A probe whose names line up with the program cannot see a
+  tie-break.** Name the functions so that the alphabetical order and
+  the order of the program disagree: the fallback and the right answer
+  then give different results, and the probe shows which one the
+  engine produced.
+- **Two readers of one path shape can disagree, and the disagreement
+  is silent.** The taint side and the memory-leak side both say "which
+  step inside the parameter does this value sit at", and they answer
+  differently for "a step on a pointer". A release that travels inside
+  a container is invisible until they agree - and merging them is a
+  round of its own, because it moves the leak family's numbers.
 
 
 ## Hard constraints

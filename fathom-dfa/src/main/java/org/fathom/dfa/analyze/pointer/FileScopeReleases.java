@@ -112,6 +112,16 @@ import org.fathom.tac.ir.TacOperand;
  *       releases can never both happen.</li>
  * </ol>
  *
+ * <p>R316 adds a fourth: the two release functions need not have a
+ * common caller at all.  The program may reach them through two
+ * chains that meet further up - a driver that calls a helper which
+ * calls the first release function, and another helper which calls
+ * the second one - and the place where the chains meet decides the
+ * order in the same way a common caller does.  Without it the order
+ * of such a pair was undecided, and the finding landed on whichever
+ * of the two the tie-break picked - which is the alphabetical order
+ * of their names, not the order of the program.</p>
+ *
  * <p>When none of the three says anything, the order is
  * {@link Order#UNKNOWN}.  An unknown order is not a licence to
  * report: the checker asks the object identity first, and only a pair
@@ -174,6 +184,35 @@ public final class FileScopeReleases {
     /** The parameters every callee releases, built once per callee. */
     private final Map<GlobalFunctionId, Map<Integer, MemoryOps.Level>> freedParamsCache =
             new HashMap<>();
+
+    /**
+     * R316: how far the search for a common ancestor goes.
+     *
+     * <p>The callers of a caller are usually the whole program, and a
+     * chain that long says little about the order of two releases: the
+     * place where the chains meet is so far up that the two calls it
+     * makes are rarely the only ones that reach the releases.</p>
+     */
+    private static final int MAX_ANCESTOR_DEPTH = 6;
+
+    /**
+     * R316: the distance of every function that reaches a function.
+     *
+     * <p>Keyed by the function that is reached; the value maps every
+     * function that reaches it to the number of calls it takes.</p>
+     */
+    private final Map<GlobalFunctionId, Map<GlobalFunctionId, Integer>> ancestorCache =
+            new HashMap<>();
+
+    /**
+     * R316: the call sites of a function from which another one can be
+     * reached.
+     *
+     * <p>Keyed by the calling function, then by the function that is
+     * reached.</p>
+     */
+    private final Map<GlobalFunctionId, Map<GlobalFunctionId, List<Integer>>>
+            leadingCallsCache = new HashMap<>();
 
     private FileScopeReleases(GlobalTACStore store, GlobalCallGraph cg) {
         this.store = store;
@@ -436,7 +475,23 @@ public final class FileScopeReleases {
     }
 
     /**
-     * The order of two releases when one function calls both.
+     * The order of two releases when one function reaches both.
+     *
+     * <p>Two ways, and the direct one comes first because it is the
+     * sharper: a function that calls both of them says which call
+     * happens first.  When there is no such function, the program may
+     * still reach the two releases through two chains that meet
+     * further up - and then the place where they meet says the
+     * order.</p>
+     */
+    private Order orderByCommonCaller(Release a, Release b) {
+        Order direct = orderByDirectCommonCaller(a, b);
+        if (direct != Order.UNKNOWN) return direct;
+        return orderByCommonAncestor(a, b);
+    }
+
+    /**
+     * R315: the order of two releases when one function calls both.
      *
      * <p>The release of a function happens during the call to it, so
      * the order of the two call sites in the common caller is the
@@ -444,7 +499,7 @@ public final class FileScopeReleases {
      * branches that never both run, in which case the two releases
      * can never both happen.</p>
      */
-    private Order orderByCommonCaller(Release a, Release b) {
+    private Order orderByDirectCommonCaller(Release a, Release b) {
         Set<GlobalFunctionId> callersA = cg.callersOf(a.function());
         Set<GlobalFunctionId> callersB = cg.callersOf(b.function());
         List<GlobalFunctionId> common = new ArrayList<>(callersA);
@@ -455,9 +510,89 @@ public final class FileScopeReleases {
                 .thenComparing(f -> f.namespace()));
         List<Order> verdicts = new ArrayList<>();
         for (GlobalFunctionId caller : common) {
-            Order verdict = orderInCommonCaller(caller, a, b);
+            Order verdict = orderInCommonCaller(caller,
+                    callIndexesIn(caller, a.function()),
+                    callIndexesIn(caller, b.function()));
             if (verdict != Order.UNKNOWN) verdicts.add(verdict);
         }
+        return combine(verdicts);
+    }
+
+    /**
+     * R316: the order of two releases whose functions have no common
+     * caller.
+     *
+     * <p>The program may reach the two release functions through two
+     * chains that meet further up: a driver that calls a helper which
+     * calls the first release function, and another helper which calls
+     * the second one.  The place where the chains meet is a function
+     * that reaches both, and the order of its two call sites is the
+     * order of the two releases.</p>
+     *
+     * <p>Only the <em>closest</em> such function is asked.  A function
+     * further up sees the two chains through wider doors - it may
+     * call the same helper twice, or reach one release through two
+     * different paths - and what it says about the order is weaker.
+     * The closest one is the one that sees the two releases as two
+     * separate calls.</p>
+     */
+    private Order orderByCommonAncestor(Release a, Release b) {
+        List<GlobalFunctionId> common = commonAncestors(a.function(), b.function());
+        if (common.isEmpty()) return Order.UNKNOWN;
+        List<Order> verdicts = new ArrayList<>();
+        for (GlobalFunctionId caller : common) {
+            Order verdict = orderInCommonCaller(caller,
+                    callIndexesLeadingTo(caller, a.function()),
+                    callIndexesLeadingTo(caller, b.function()));
+            if (verdict != Order.UNKNOWN) verdicts.add(verdict);
+        }
+        return combine(verdicts);
+    }
+
+    /**
+     * The closest functions that reach both of two functions.
+     *
+     * <p>The distance of a function is how many calls it takes to
+     * reach the seed; the closest common ancestor is the one whose
+     * distance is the smallest on the deeper side.  The search stops
+     * a few levels up: a chain that long is not a shape a program
+     * usually has, and the answer it gives is weak anyway.</p>
+     */
+    private List<GlobalFunctionId> commonAncestors(GlobalFunctionId a,
+            GlobalFunctionId b) {
+        Map<GlobalFunctionId, Integer> da = ancestorDistances(a);
+        Map<GlobalFunctionId, Integer> db = ancestorDistances(b);
+        int best = Integer.MAX_VALUE;
+        for (Map.Entry<GlobalFunctionId, Integer> e : da.entrySet()) {
+            Integer other = db.get(e.getKey());
+            if (other == null) continue;
+            if (e.getKey().equals(a) || e.getKey().equals(b)) continue;
+            best = Math.min(best, Math.max(e.getValue(), other));
+        }
+        if (best == Integer.MAX_VALUE) return List.of();
+        List<GlobalFunctionId> out = new ArrayList<>();
+        for (Map.Entry<GlobalFunctionId, Integer> e : da.entrySet()) {
+            Integer other = db.get(e.getKey());
+            if (other == null) continue;
+            if (e.getKey().equals(a) || e.getKey().equals(b)) continue;
+            if (Math.max(e.getValue(), other) == best) out.add(e.getKey());
+        }
+        out.sort(Comparator
+                .comparing((GlobalFunctionId f) -> f.symbol())
+                .thenComparing(f -> f.namespace()));
+        return out;
+    }
+
+    /**
+     * R316: the answers of several places that were asked the same
+     * question.
+     *
+     * <p>They have to agree: two places that disagree leave the order
+     * undecided.  The exception is the exclusive answer - "the two
+     * can never both happen" - which only counts when every place
+     * says it.</p>
+     */
+    private static Order combine(List<Order> verdicts) {
         if (verdicts.isEmpty()) return Order.UNKNOWN;
         boolean onlyExclusive = true;
         Order single = null;
@@ -476,10 +611,12 @@ public final class FileScopeReleases {
 
     /**
      * The order of two releases in one common caller.
+     *
+     * @param ia the indexes of the call sites that reach the first one
+     * @param ib the indexes of the call sites that reach the second one
      */
-    private Order orderInCommonCaller(GlobalFunctionId caller, Release a, Release b) {
-        List<Integer> ia = callIndexesIn(caller, a.function());
-        List<Integer> ib = callIndexesIn(caller, b.function());
+    private Order orderInCommonCaller(GlobalFunctionId caller,
+            List<Integer> ia, List<Integer> ib) {
         if (ia.isEmpty() || ib.isEmpty()) return Order.UNKNOWN;
         if (allMutuallyExclusive(caller, ia, ib)) return Order.EXCLUSIVE;
         int maxA = Collections.max(ia);
@@ -506,6 +643,63 @@ public final class FileScopeReleases {
         }
         Collections.sort(out);
         return out;
+    }
+
+    /**
+     * R316: the indexes of the call sites of one function from which
+     * another one can be reached.
+     *
+     * <p>The call does not have to be the call of the target itself:
+     * a driver that calls a helper which calls the target reaches it
+     * through that call, and the release happens inside it.</p>
+     */
+    private List<Integer> callIndexesLeadingTo(GlobalFunctionId caller,
+            GlobalFunctionId target) {
+        return leadingCallsCache
+                .computeIfAbsent(caller, k -> new HashMap<>())
+                .computeIfAbsent(target, t -> {
+                    List<Integer> out = new ArrayList<>();
+                    for (CallSite cs : cg.callSitesFrom(caller)) {
+                        TacInstruction callIns = cs.callInstruction();
+                        if (callIns == null) continue;
+                        if (!reachableFrom(cs.callee()).contains(target)) continue;
+                        Integer i = indexIn(caller, callIns);
+                        if (i != null) out.add(i);
+                    }
+                    Collections.sort(out);
+                    return out;
+                });
+    }
+
+    /**
+     * R316: the distance of every function that reaches a function.
+     *
+     * <p>The distance is the number of calls it takes, so the seed
+     * itself is at distance zero and its callers at distance one.  The
+     * search stops a few levels up: the callers of a caller are
+     * usually the whole program, and a chain that long says little
+     * about the order of two releases.</p>
+     */
+    private Map<GlobalFunctionId, Integer> ancestorDistances(GlobalFunctionId seed) {
+        return ancestorCache.computeIfAbsent(seed, k -> {
+            Map<GlobalFunctionId, Integer> out = new LinkedHashMap<>();
+            out.put(k, 0);
+            List<GlobalFunctionId> frontier = new ArrayList<>();
+            frontier.add(k);
+            for (int depth = 1;
+                    depth <= MAX_ANCESTOR_DEPTH && !frontier.isEmpty(); depth++) {
+                List<GlobalFunctionId> next = new ArrayList<>();
+                for (GlobalFunctionId f : frontier) {
+                    for (GlobalFunctionId caller : cg.callersOf(f)) {
+                        if (out.containsKey(caller)) continue;
+                        out.put(caller, depth);
+                        next.add(caller);
+                    }
+                }
+                frontier = next;
+            }
+            return out;
+        });
     }
 
     /**
