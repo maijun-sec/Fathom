@@ -942,6 +942,37 @@ corpus, not with ad-hoc probes.
   signed number is what kept the engine silent on that shape - and the
   comparison has to be an unsigned one, or the huge value never
   compares larger than the buffer.
+- **A program-wide fact cannot be filled in "as the analysis walks".**
+  The release state of a file-scope object is program-wide, so the
+  table that holds it has to be built from the whole program. A table
+  filled in the order the analysis visits the functions carries the
+  ANALYSIS's order, not the program's - and the finding then lands on
+  the first release of a pair instead of the second one.
+- **"Which of the two happens first" is a separate question from
+  "are they the same object", and the object question comes first.**
+  Two releases of one file-scope object are a double free only when
+  they give back the SAME object: a release of an object the function
+  allocated itself is never the second release of a cross-function
+  pair, and a release of NULL is never a double free at all (the C
+  standard defines `free(NULL)` as a no-op). The order only decides
+  WHERE the finding lands.
+- **"This release gives back a fresh object" is relative to the
+  previous release.** `g = malloc(); free(g); free(g);` - the second
+  release is NOT fresh: the allocation was already given back. A
+  freshness flag computed from "the last assignment is an allocation"
+  alone makes that pair look like two different objects, and the real
+  double free disappears.
+- **An order the program does not decide still needs a deterministic
+  landing site.** Two releases whose order nothing can settle are
+  still one defect, and it must be reported once, at the same place,
+  whatever order the analysis walks the program in. Sort by identity
+  and take the later one - and say out loud that it is a tie-break,
+  not a claim about runtime order.
+- **A reverse reachability answer has to be turned around.** "A can
+  reach B" asked about the wrong pair gives the answer for the pair
+  the caller did not ask about, and the finding lands on the first
+  release of the pair instead of the second one. Invert it, and pin
+  both directions with their own case.
 
 
 ## Hard constraints

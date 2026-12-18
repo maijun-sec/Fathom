@@ -1020,7 +1020,11 @@ public final class R313MatrixCases {
                 + "  r313_block = malloc(64);\n"
                 + "  free(r313_block);\n"
                 + "}\n"),
-                "r313_alloc_global",
+                // R315: the finding lands on the SECOND release, and
+                // the second one is the release of the inherited
+                // object - the other function released a block it
+                // allocated itself, and that is a different object.
+                "r313_df_xfile_global",
                 unit("a.c",
                 "extern void *r313_block;\n"
                 + "void r313_df_xfile_global(void) {\n"
