@@ -49,6 +49,7 @@ import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTPackExpansionExpression;
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTSimpleTypeConstructorExpression;
 
 import org.fathom.tac.ir.BinaryOperator;
+import org.fathom.tac.ir.ConstDomain;
 import org.fathom.tac.ir.FieldOrdinals;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
@@ -518,7 +519,15 @@ public final class ExpressionTranslator {
                 && isArithmeticBinop(tacOp)) {
             Long folded = foldArithmetic(tacOp, ln.longValue(), rn.longValue());
             if (folded != null) {
-                return new TacOperand.TacConst(folded, type);
+                // R314: the fold was type-blind - the arithmetic ran in
+                // an infinite-precision signed domain and the result
+                // was handed over as it came out.  An unsigned result
+                // has a defined value, and that value is not the
+                // signed one: `0u - 1u` is 4294967295, not -1.  The
+                // value is read in the domain of the result type, by
+                // the one reader of that question.
+                return new TacOperand.TacConst(
+                        ConstDomain.asResultType(folded, type), type);
             }
         }
         // R269: fold a comparison of two constants.

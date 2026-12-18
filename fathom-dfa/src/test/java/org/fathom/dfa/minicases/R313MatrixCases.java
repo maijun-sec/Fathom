@@ -787,7 +787,7 @@ public final class R313MatrixCases {
                 "void r313_touch(char **holder) {\n"
                 + "  **holder = 'x';\n"
                 + "}\n"),
-                1, 1, null, MiniCase.Verdict.KNOWN_FALSE_POSITIVE, false));
+                1, 0, null, null, false));
 
         // The null comes out of a RETURN VALUE: the callee hands back
         // a null pointer and the caller dereferences it.
@@ -932,7 +932,7 @@ public final class R313MatrixCases {
                 + "void r313_release(void **holder) {\n"
                 + "  free(*holder);\n"
                 + "}\n"),
-                null,
+                "r313_df_points_to",
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
                 + "extern void free(void *pointer);\n"
@@ -946,7 +946,7 @@ public final class R313MatrixCases {
                 + "void r313_release(void **holder) {\n"
                 + "  free(*holder);\n"
                 + "}\n"),
-                0, 0, null, null, false));
+                1, 0, null, null, false));
 
         // Flow sensitivity: the double release sits on one branch.
         out.add(cell("c415-r313-flow-sensitive", "CWE-415", DoubleFreeChecker.class,
@@ -990,7 +990,7 @@ public final class R313MatrixCases {
                 + "    free(block);\n"
                 + "  }\n"
                 + "}\n"),
-                "r313_df_exclusive",
+                null,
                 unit("a.c",
                 "extern void *malloc(unsigned long n);\n"
                 + "extern void free(void *pointer);\n"
@@ -1001,7 +1001,7 @@ public final class R313MatrixCases {
                 + "    free(block);\n"
                 + "  }\n"
                 + "}\n"),
-                1, 0, MiniCase.Verdict.KNOWN_FALSE_POSITIVE, null, false));
+                0, 0, MiniCase.Verdict.AS_EXPECTED, null, false));
 
         // The two releases sit in two translation units and the
         // released object is a GLOBAL.
@@ -1020,7 +1020,7 @@ public final class R313MatrixCases {
                 + "  r313_block = malloc(64);\n"
                 + "  free(r313_block);\n"
                 + "}\n"),
-                null,
+                "r313_alloc_global",
                 unit("a.c",
                 "extern void *r313_block;\n"
                 + "void r313_df_xfile_global(void) {\n"
@@ -1036,7 +1036,7 @@ public final class R313MatrixCases {
                 + "  r313_block = malloc(64);\n"
                 + "  free(r313_block);\n"
                 + "}\n"),
-                0, 0, null, null, false));
+                1, 0, null, null, false));
 
         // =====================================================
         // Diagnostics: shapes that tell a gap apart from a mistake.

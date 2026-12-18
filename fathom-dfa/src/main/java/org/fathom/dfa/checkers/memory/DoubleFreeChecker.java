@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.fathom.dfa.analyze.*;
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -45,8 +46,10 @@ import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.pointer.AbstractLoc;
+import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.HeapModel;
 import org.fathom.dfa.analyze.pointer.PointsToEngine;
+import org.fathom.dfa.analyze.pointer.StorageScopes;
 import org.fathom.reporter.format.Severity;
 
 /**
@@ -179,8 +182,62 @@ public final class DoubleFreeChecker extends DfaChecker {
     // calleeFreesParamByFunction, then have
     // buildInterProcFirstFreesMap just look up each reachable
     // callee in O(1) instead of re-walking the body.
-    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Map<String, TacInstruction>>
+    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Map<Integer, CalleeFree>>
             calleeFreesParamByFunction = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * R314: the kinds of release a callee performs on one of its own
+     * parameters.
+     *
+     * <p>The distinction is the level the release reaches.  A callee
+     * that frees its parameter releases <em>the parameter</em>; a callee
+     * that frees {@code *param} releases <em>what the parameter points
+     * at</em>, which is one level deeper, and the caller is the one
+     * that owns the object.  Before R314 the summary only knew the
+     * first kind, so a helper that released through the caller's
+     * pointer was invisible.</p>
+     */
+    private enum CalleeFree {
+        /** The callee releases the parameter itself. */
+        DIRECT,
+        /** The callee releases what the parameter points at. */
+        DEREF
+    }
+
+    /**
+     * R314: the releases of file-scope objects, over the whole
+     * program.
+     *
+     * <p>A file-scope object has one storage for the whole program, so
+     * its release state has to be program-wide too.  The per-function
+     * list cannot see that: two functions of two translation units
+     * each hold a copy of the state, and each copy says "released
+     * once" &mdash; so a global released in both units looked released
+     * exactly once.</p>
+     *
+     * <p>The key is the object's <em>scope</em> key, the same key the
+     * taint side uses ({@link GlobalVarScopes}), so a global with
+     * external linkage is one object across the program and one with
+     * internal linkage is one object per translation unit.</p>
+     */
+    private final Map<String, List<GlobalRelease>> globalReleases =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * R314: one release of a file-scope object.
+     *
+     * <p>The site id names the release uniquely - the function it
+     * happens in and the instruction it happens at - so the same
+     * release is never counted twice.</p>
+     */
+    private record GlobalRelease(String siteId, GlobalFunctionId fid, TacInstruction at) { }
+
+    /**
+     * R314: the pairs of releases already reported, so a pair is
+     * reported once however often the analysis visits it.
+     */
+    private final java.util.Set<String> reportedGlobalPairs =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** R6.M4: lazy heap model, used to verify that a candidate
      *  double-free and the recorded first-free target the same
@@ -269,18 +326,36 @@ public final class DoubleFreeChecker extends DfaChecker {
             if (callIns == null) continue;   // synthetic call site
             TacFunction callee = fs.store().function(cs.callee()).orElse(null);
             if (callee == null || callee == fn) continue;
-            Map<String, TacInstruction> freedParams =
+            Map<Integer, CalleeFree> freedParams =
                     calleeFreesParamByFunction.computeIfAbsent(callee,
                             k -> computeCalleeFreesParam(k, freeCall));
             if (freedParams.isEmpty()) continue;
             List<TacOperand> args = argumentsOf(callIns);
             List<TacOperand.TacVar> params = callee.parameters();
             for (int i = 0; i < params.size() && i < args.size(); i++) {
-                if (!freedParams.containsKey(params.get(i).name())) continue;
-                if (args.get(i) instanceof TacOperand.TacVar v) {
-                    out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
-                            .add(v);
+                CalleeFree kind = freedParams.get(i);
+                if (kind == null) continue;
+                TacOperand arg = args.get(i);
+                if (kind == CalleeFree.DIRECT) {
+                    if (arg instanceof TacOperand.TacVar v) {
+                        out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
+                                .add(v);
+                    }
+                    continue;
                 }
+                // R314: the callee releases what the parameter points
+                // at, so the caller has to have handed over the
+                // ADDRESS of one of its own variables - `&block` for a
+                // helper that frees `*holder`.  Before R607 the
+                // address was a string constant; it is a typed
+                // constant now, and this is the one reader of it.
+                TacOperand.AddressOf addr = TacAddresses.addressOf(arg);
+                if (addr == null || !addr.designatesNamedObject()) continue;
+                TacOperand.TacVar v =
+                        variableDefinedBefore(fn, addr.baseName(), callIns);
+                if (v == null) continue;
+                out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
+                        .add(v);
             }
         }
         return out;
@@ -396,6 +471,13 @@ public final class DoubleFreeChecker extends DfaChecker {
         // R6.M4: build heap model lazily on first need.
         ensureHeapModel(s);
 
+        // R314: a file-scope object released in two different
+        // functions is released twice.  The per-function list below
+        // cannot see that - every function has its own list, and each
+        // copy says "released once" - so the program-wide state is
+        // consulted here.
+        checkGlobalRelease(s, fn, fid, tv, ins);
+
         // R273: the ordered free sites of this function.  A second
         // free of the same object, with no re-allocation in between,
         // is a double free.  The order matters: a free that happens
@@ -410,15 +492,105 @@ public final class DoubleFreeChecker extends DfaChecker {
         List<FreeSite> sites = freeSitesByFunction.get(fn);
         if (sites == null) return;
         Map<TacInstruction, Integer> idx = insnIdxByFunction.get(fn);
+        CfgLiveness cfg = cfgOf(fn);
         for (FreeSite site : sites) {
             if (site.at() == ins) continue;
             if (!isEarlier(site.at(), ins, idx)) continue;
             if (!sameObject(fid, site.freed(), tv)) continue;
             if (isReallocatedAfter(fn, site.at(), tv)) continue;
+            // R314: two releases in blocks that can never both run -
+            // the two arms of an if/else - are not a double free.
+            // Only one of the arms ever executes.
+            if (cfg != null && cfg.mutuallyExclusive(
+                    cfg.blockOf(site.at()), cfg.blockOf(ins))) {
+                continue;
+            }
             reportDoubleFree(s, tv);
             return;
         }
 
+    }
+
+    /**
+     * R314: the CFG reader of a function, built once per function.
+     */
+    private final Map<TacFunction, CfgLiveness> cfgByFunction =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private CfgLiveness cfgOf(TacFunction fn) {
+        if (fn == null) return null;
+        return cfgByFunction.computeIfAbsent(fn, CfgLiveness::of);
+    }
+
+    /**
+     * R314: a file-scope object released in two different functions.
+     *
+     * <p>The object is named by its scope key - the same key the taint
+     * side uses - so a global with external linkage is one object
+     * across the program and one with internal linkage is one object
+     * per translation unit.</p>
+     *
+     * <p>A release inside the same function is not this checker's
+     * business: the per-function list already sees it, and it knows
+     * the order of the releases, which this one cannot.</p>
+     */
+    private void checkGlobalRelease(DfaState s, TacFunction fn, GlobalFunctionId fid,
+            TacOperand.TacVar tv, TacInstruction ins) {
+        String scope = globalScopeOf(s, fn, fid, tv);
+        if (scope == null) return;
+        String siteId = globalSiteId(fid, ins, fn);
+        List<GlobalRelease> prior = globalReleases.computeIfAbsent(scope,
+                k -> java.util.Collections.synchronizedList(new java.util.ArrayList<>()));
+        synchronized (prior) {
+            for (GlobalRelease r : prior) {
+                if (r.fid().equals(fid)) continue;   // same function
+                String pair = scope + "|" + r.siteId() + "|" + siteId;
+                if (!reportedGlobalPairs.add(pair)) continue;
+                reportDoubleFree(s, tv);
+                return;
+            }
+            prior.add(new GlobalRelease(siteId, fid, ins));
+        }
+    }
+
+    /**
+     * R314: the scope key of the file-scope object the variable
+     * denotes, or null when the variable is not a file-scope one.
+     */
+    private String globalScopeOf(DfaState s, TacFunction fn, GlobalFunctionId fid,
+            TacOperand.TacVar tv) {
+        if (fn == null || tv == null || fid == null) return null;
+        String globalName = fn.globalRefOf(tv);
+        if (globalName == null) return null;
+        GlobalVarScopes scopes = globalScopes(s);
+        if (scopes == null) return null;
+        String file = StorageScopes.fileOf(fid);
+        if (file == null) return null;
+        return scopes.keyOfInFile(globalName, file);
+    }
+
+    /** R314: the scope table of the store, built once. */
+    private GlobalVarScopes globalScopes;
+    private org.fathom.dfa.store.GlobalTACStore globalScopesStore;
+
+    private GlobalVarScopes globalScopes(DfaState s) {
+        org.fathom.dfa.store.GlobalTACStore store = s.functionState().store();
+        if (store == null) return null;
+        if (globalScopes != null && globalScopesStore == store) return globalScopes;
+        globalScopes = GlobalVarScopes.of(store);
+        globalScopesStore = store;
+        return globalScopes;
+    }
+
+    /**
+     * R314: the id of a release site - the function it happens in and
+     * the instruction it happens at.
+     */
+    private String globalSiteId(GlobalFunctionId fid, TacInstruction ins,
+            TacFunction fn) {
+        Map<TacInstruction, Integer> idx = insnIdxByFunction.get(fn);
+        Integer i = idx == null ? null : idx.get(ins);
+        return fid + "#" + (i == null ? "?" : i);
     }
 
     /**
@@ -514,28 +686,103 @@ public final class DoubleFreeChecker extends DfaChecker {
 
     /**
      * R180b+: pre-compute, for one callee body, the map of
-     * "var names that are freed (Free instruction or free-like
-     * Call) in this body". Built once per callee body via
-     * {@code computeIfAbsent} and reused by every caller's
+     * "which parameters are released (Free instruction or free-like
+     * Call) in this body, and at which level". Built once per callee
+     * body via {@code computeIfAbsent} and reused by every caller's
      * buildInterProcFirstFreesMap. Side-effect free.
+     *
+     * <p>R314: the key is the parameter's <em>index</em>, not its
+     * name, and the value says whether the callee releases the
+     * parameter itself or what the parameter points at.  The name was
+     * never the right key - the callee's parameter name and the
+     * caller's variable name are unrelated - and it could not say
+     * anything about the level either.</p>
      */
-    private static Map<String, TacInstruction> computeCalleeFreesParam(
+    private static Map<Integer, CalleeFree> computeCalleeFreesParam(
             TacFunction callee, java.util.Set<String> freeCall) {
-        Map<String, TacInstruction> freed = new LinkedHashMap<>();
+        Map<Integer, CalleeFree> freed = new LinkedHashMap<>();
+        List<TacOperand.TacVar> params = callee.parameters();
+        if (params == null || params.isEmpty()) return freed;
+        // Which parameter does a dereferenced value come from?  A
+        // callee that frees `*holder` releases what `holder` points
+        // at, so the release reaches one level below the parameter.
+        Map<String, Integer> derefOfParam = new java.util.HashMap<>();
         for (TacBasicBlock block : callee.blocks()) {
             for (TacInstruction ins : block.instructions()) {
-                if (ins instanceof TacInstruction.Free f
-                        && f.operand() instanceof TacOperand.TacVar v) {
-                    freed.putIfAbsent(v.name(), ins);
-                } else if (ins instanceof TacInstruction.Call c
-                        && isFreeCall(c, freeCall)
-                        && !c.arguments().isEmpty()
-                        && c.arguments().get(0) instanceof TacOperand.TacVar cv) {
-                    freed.putIfAbsent(cv.name(), ins);
+                if (!(ins instanceof TacInstruction.Load ld)) continue;
+                if (!(ld.target() instanceof TacOperand.TacVar tv)) continue;
+                if (!(ld.address() instanceof TacOperand.TacVar av)) continue;
+                Integer pi = paramIndex(params, av);
+                if (pi != null) derefOfParam.putIfAbsent(tv.name(), pi);
+            }
+        }
+        for (TacBasicBlock block : callee.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar v = varOfFree(ins);
+                if (v == null) continue;
+                Integer pi = paramIndex(params, v);
+                if (pi != null) {
+                    freed.putIfAbsent(pi, CalleeFree.DIRECT);
+                    continue;
                 }
+                Integer dpi = derefOfParam.get(v.name());
+                if (dpi != null) freed.putIfAbsent(dpi, CalleeFree.DEREF);
             }
         }
         return freed;
+    }
+
+    /**
+     * R314: the index of the parameter the variable is, or null when it
+     * is not a parameter.
+     *
+     * <p>The SSA identity is the comparison - the name and the version
+     * - because the TAC names every call target "call" and tells them
+     * apart by version.</p>
+     */
+    private static Integer paramIndex(List<TacOperand.TacVar> params,
+            TacOperand.TacVar v) {
+        for (int i = 0; i < params.size(); i++) {
+            TacOperand.TacVar p = params.get(i);
+            if (p.name().equals(v.name()) && p.version() == v.version()) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R314: the caller's own variable of that name, as it stands
+     * before the call.
+     *
+     * <p>The address of a variable names the variable and nothing else
+     * - not its version, not its type - so the variable has to be
+     * looked up in the caller's body.  The latest definition before
+     * the call is the one the call sees.</p>
+     */
+    private static TacOperand.TacVar variableDefinedBefore(TacFunction fn,
+            String name, TacInstruction before) {
+        if (fn == null || name == null) return null;
+        TacOperand.TacVar best = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == before) return best;
+                TacOperand target = targetOf(ins);
+                if (target instanceof TacOperand.TacVar tv
+                        && tv.name().equals(name)) {
+                    best = tv;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** The variable an instruction defines, or null. */
+    private static TacOperand targetOf(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Assign a) return a.target();
+        if (ins instanceof TacInstruction.Cast c) return c.target();
+        if (ins instanceof TacInstruction.Call c) return c.target();
+        return null;
     }
 
     /**

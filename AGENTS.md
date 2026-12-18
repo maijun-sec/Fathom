@@ -878,7 +878,9 @@ corpus, not with ad-hoc probes.
   `length - 6` is 4294967294, not -2, and the difference between "huge"
   and "negative" is the difference between a reported overflow and a
   silent one. The reader lives in one place (`ConstDomain`) because two
-  checkers ask the same question.
+  checkers ask the same question - and R314 added the third reader, the
+  front end's fold, so the reader moved down into the TAC module where
+  all three can see it.
 - **A chain needs every link.** The wrap-around into an overflow chain
   has two: the size has to be resolved through the variable, and it has
   to be read as unsigned. Fixing one and not the other leaves the chain
@@ -896,6 +898,50 @@ corpus, not with ad-hoc probes.
   killed mid-family. Exclude the corpus runners from the unit run
   (`--exclude-classname=.*checkers\.juliet\..*`) and measure the corpus
   on a sample.
+- **A conservative fallback has to ask what kind of variable it is
+  looking at.** "The IR shows no definition of this address, so report
+  it as a potential null dereference" is a reasonable fallback for a
+  LOCAL the function declares itself - and a wrong one for a
+  PARAMETER, because a parameter never has a definition in the
+  function that reads it: its value comes from the caller. R314 found
+  this by asking why `char c = *p;` was a null dereference. The
+  fallback fires on the *shape* of the variable, so the shape is part
+  of the question.
+- **"The parameter is null" and "the value behind the parameter is
+  null" are two facts.** A caller that hands over `&x` says something
+  about the value the callee will read out of its parameter, not about
+  the parameter itself - the parameter is a valid pointer to the slot.
+  A channel that carries one and not the other either misses the
+  defect or invents it, and the two differ by one level.
+- **An argument is not only a variable.** A call site can pass a
+  variable, the ADDRESS of a variable, or the result of a call. A
+  reader that recognises only the first shape is blind to the second,
+  and the second is the shape the pointer analysis is about. Two
+  checkers needed it in the same round (the release side and the null
+  side) - one reader, both callers.
+- **The release state belongs to the object, not to the function.** A
+  file-scope object has one storage for the whole program, so its
+  release state has to be program-wide too. A per-function set says
+  "released once" in each of two functions, and a global released in
+  two units looks released exactly once. The key is the object's
+  SCOPE key (`GlobalVarScopes`), so a global with internal linkage
+  stays one object per unit.
+- **Two releases are a defect only when both of them can happen.** The
+  checker compared two release sites and never asked whether both can
+  run; the two arms of an `if`/`else` never both run. The question is
+  reachability, and `CfgLiveness` is the one reader that knows it.
+- **A constant is read in the domain of its type, and the reader
+  lives where both sides can see it.** The front end folded
+  `0u - 1u` to -1 because the fold ran in a signed domain; the
+  checkers read a recorded constant in the domain of its type. Both
+  questions are the same question, so the reader (`ConstDomain`) lives
+  in the TAC module, and the front end and the checkers share it.
+- **The length of a copy is a count.** A `size_t` parameter turns a
+  negative argument into a huge one, so `int n = -2; memcpy(d, s, n);`
+  asks for nearly the whole address space. Reading the length as a
+  signed number is what kept the engine silent on that shape - and the
+  comparison has to be an unsigned one, or the huge value never
+  compares larger than the buffer.
 
 
 ## Hard constraints

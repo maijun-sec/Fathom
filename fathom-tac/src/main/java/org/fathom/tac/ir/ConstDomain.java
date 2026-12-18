@@ -19,9 +19,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.fathom.dfa.analyze.constant;
-
-import org.fathom.tac.ir.TacType;
+package org.fathom.tac.ir;
 
 /**
  * R313: the value of a recorded constant, read in the domain of its
@@ -42,11 +40,15 @@ import org.fathom.tac.ir.TacType;
  * An unknown width ({@code sizeBytes == 0}) or a non-primitive type
  * leaves the value alone.</p>
  *
- * <p>The reader lives here because two checkers ask the same question
- * - the integer checker, when it checks a range, and the buffer
- * checker, when it reads a copy's size - and two readers of one shape
- * drift apart. The drift shows up as a flow that is silent on one
- * side and reported on the other.</p>
+ * <p>The reader lives here because three places ask the same question
+ * - the integer checker, when it checks a range, the buffer checker,
+ * when it reads a copy's size, and the front end, when it folds an
+ * expression - and two readers of one shape drift apart. The drift
+ * shows up as a flow that is silent on one side and reported on the
+ * other.</p>
+ *
+ * <p>R314 moved the reader down into the TAC module, because the front
+ * end needs it too and the TAC module is the one both can see.</p>
  */
 public final class ConstDomain {
 
@@ -86,5 +88,53 @@ public final class ConstDomain {
             v -= (1L << bits);
         }
         return v;
+    }
+
+    /**
+     * R314: the value of a folded expression, read in the domain of its
+     * result type.
+     *
+     * <p>Only the unsigned domain is applied.  A signed result that
+     * overflowed is undefined behaviour, and folding it to a wrapped
+     * value would claim a precision the language does not give.  An
+     * unsigned result, on the other hand, has a defined value, and
+     * folding it as a signed number is simply wrong: {@code 0u - 1u}
+     * is 4294967295, not -1.</p>
+     *
+     * <p>The value is the bit pattern of the result, so an unsigned
+     * 64-bit result keeps the bits of the signed fold - which is what
+     * the unsigned reading of those bits says.</p>
+     */
+    public static long asResultType(long folded, TacType type) {
+        if (!(type instanceof TacType.Primitive p)) return folded;
+        if (!isUnsigned(p.kind())) return folded;
+        return reinterpret(folded, type);
+    }
+
+    /**
+     * R314: whether a copy's length reaches past a bound.
+     *
+     * <p>The length of a copy is a {@code size_t} - an unsigned count.
+     * A negative value handed to it is converted by the language, and
+     * the result is a huge one: {@code int n = -2; memcpy(dst, src,
+     * n);} asks for 18446744073709551614 bytes, not for minus two.
+     * Reading the length as a signed number is what kept the engine
+     * silent on that shape.</p>
+     *
+     * <p>The length is the <em>bit pattern</em> of the unsigned count,
+     * which is what {@link #reinterpret} produces when it reads a
+     * value in its own type: converting a signed -2 to an unsigned
+     * 64-bit count keeps the bits, and converting an unsigned 32-bit
+     * 4294967294 to the same count zero-extends them.</p>
+     */
+    public static boolean lengthExceeds(long length, long bound) {
+        return Long.compareUnsigned(length, bound) > 0;
+    }
+
+    /**
+     * R314: the length of a copy as the unsigned count reads it.
+     */
+    public static String lengthText(long length) {
+        return Long.toUnsignedString(length);
     }
 }

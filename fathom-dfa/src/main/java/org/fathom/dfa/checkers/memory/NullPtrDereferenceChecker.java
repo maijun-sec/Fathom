@@ -24,6 +24,7 @@ package org.fathom.dfa.checkers.memory;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,6 +37,7 @@ import org.fathom.dfa.context.FunctionSummary;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -704,6 +706,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             DfaFunctionState fs) {
         String myNameStripped = stripFamilyAlpha(myName);
         List<TacOperand.TacVar> params = fn.parameters();
+        // R314: the values the callee loads out of its parameters.
+        Map<Integer, Set<String>> loadedFromParam = loadedNamesByParam(fn);
         ContextSensitiveAnalyzer ctxAnalyzer = fs.context().contextAnalyzer();
         ContextSensitiveCallGraph cscg = ctxAnalyzer == null
                 ? null : ctxAnalyzer.graph();
@@ -720,16 +724,67 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 propagateCallSitesToCalleeParams(
                         callerSummaryFor(new ContextSensitiveCallGraph.Instance(
                                 callerId, ContextKey.EMPTY)),
-                        myNameStripped, params, nulls);
+                        myNameStripped, params, loadedFromParam, nulls);
             } else {
                 for (ContextSensitiveCallGraph.Instance callerInst
                         : cscg.instancesOf(callerId)) {
                     propagateCallSitesToCalleeParams(
                             callerSummaryFor(callerInst),
-                            myNameStripped, params, nulls);
+                            myNameStripped, params, loadedFromParam, nulls);
                 }
             }
         }
+    }
+
+    /**
+     * R314: whether the variable is one of the function's own
+     * parameters.
+     *
+     * <p>A parameter is the one variable whose definition the function
+     * does not have: its value comes from the caller.  That makes it
+     * the one case where "the IR shows no definition" says nothing
+     * about the value.</p>
+     */
+    private static boolean isParameter(TacFunction fn, TacOperand.TacVar v) {
+        if (fn == null || v == null) return false;
+        List<TacOperand.TacVar> params = fn.parameters();
+        if (params == null) return false;
+        for (TacOperand.TacVar p : params) {
+            if (p.name().equals(v.name()) && p.version() == v.version()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R314: the names of the values a parameter's dereference
+     * produces.
+     *
+     * <p>The key is the parameter's <em>position</em>, and the value is
+     * the set of names the function loads out of it.  A callee that
+     * reads {@code *param} produces a value the caller owns, and this
+     * map is how the caller says something about it.</p>
+     */
+    private static Map<Integer, Set<String>> loadedNamesByParam(TacFunction fn) {
+        Map<Integer, Set<String>> out = new LinkedHashMap<>();
+        List<TacOperand.TacVar> params = fn == null ? List.of() : fn.parameters();
+        if (params == null || params.isEmpty()) return out;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Load ld)) continue;
+                if (!(ld.target() instanceof TacOperand.TacVar tv)) continue;
+                if (!(ld.address() instanceof TacOperand.TacVar av)) continue;
+                for (int i = 0; i < params.size(); i++) {
+                    TacOperand.TacVar p = params.get(i);
+                    if (!p.name().equals(av.name()) || p.version() != av.version()) {
+                        continue;
+                    }
+                    out.computeIfAbsent(i, k -> new LinkedHashSet<>()).add(tv.name());
+                }
+            }
+        }
+        return out;
     }
 
     /**
@@ -745,6 +800,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             CallerSummary summary,
             String myNameStripped,
             List<TacOperand.TacVar> params,
+            Map<Integer, Set<String>> loadedFromParam,
             Set<String> nulls) {
         for (CallSiteEntry cs : summary.callSites) {
             if (!cs.calleeNameStripped.equals(myNameStripped)) continue;
@@ -753,7 +809,21 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 if (args.get(i) instanceof TacOperand.TacVar tv
                         && summary.nulls.contains(tv.name())) {
                     nulls.add(params.get(i).name());
+                    continue;
                 }
+                // R314: the caller handed over the ADDRESS of one of
+                // its own variables.  The value behind the callee's
+                // parameter is then that variable, so a null variable
+                // makes the value behind the parameter null - and the
+                // callee's own dereference of that value is the
+                // defect.  The parameter itself is not null: it is a
+                // valid pointer to the slot.
+                String base = TacAddresses.rootVariable(args.get(i));
+                if (base == null) continue;
+                if (!summary.nulls.contains(base)) continue;
+                Set<String> loaded = loadedFromParam.get(i);
+                if (loaded == null) continue;
+                nulls.addAll(loaded);
             }
             // R5.E.5: Juliet CWE-476 22a/22b "global gating"
             // pattern. When the caller has set any known
@@ -1807,7 +1877,23 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     // pass still filters out the common
                     // `if (p != NULL) *p;` pattern because the
                     // address var name is in safe.
-                    if (ins instanceof TacInstruction.Load) {
+                    //
+                    // R314: the conservative report is for a LOCAL
+                    // whose definition the IR does not show - a
+                    // variable the function declares itself.  A
+                    // PARAMETER is a different case: its value comes
+                    // from the caller, and the caller's side of the
+                    // analysis is what decides it (the parameter is
+                    // in the null set when the caller handed over a
+                    // null, and the value behind it is null when the
+                    // caller handed over the address of a null
+                    // variable).  Reporting every load through a
+                    // parameter as a null dereference flagged
+                    // correct code - `char c = *p;` is a load through
+                    // a parameter, and a parameter never has a
+                    // definition in the function that reads it.
+                    if (ins instanceof TacInstruction.Load
+                            && !isParameter(s.functionState().function(), tv)) {
                         nullCheckPassed = true;
                     } else {
                         return;

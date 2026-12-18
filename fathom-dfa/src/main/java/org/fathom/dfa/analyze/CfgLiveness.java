@@ -287,6 +287,68 @@ public final class CfgLiveness {
         return blockOfInstruction.get(ins);
     }
 
+    /**
+     * R314: the blocks control flow can reach from {@code label}.
+     *
+     * <p>The walk follows the same edges {@link #liveSuccessors} keeps,
+     * so a branch with a literal condition still contributes only its
+     * live arm.  When the CFG does not say where a block goes, the walk
+     * cannot answer the question, and every block is reported as
+     * reachable &mdash; the conservative answer, because a block nobody
+     * can prove unreachable may still run.</p>
+     */
+    public Set<String> reachableFrom(String label) {
+        Set<String> all = new LinkedHashSet<>();
+        if (function == null || label == null) return all;
+        if (!cfgClosed()) {
+            for (TacBasicBlock b : blocksByLabel.values()) {
+                if (b != null) all.add(b.label());
+            }
+            return all;
+        }
+        all.add(label);
+        Deque<String> work = new ArrayDeque<>();
+        work.add(label);
+        while (!work.isEmpty()) {
+            String cur = work.poll();
+            TacBasicBlock block = blocksByLabel.get(cur);
+            if (block == null) continue;
+            for (String succ : liveSuccessors(block)) {
+                if (all.add(succ)) work.add(succ);
+            }
+        }
+        return all;
+    }
+
+    /**
+     * R314: whether control flow can go from one block to another.
+     *
+     * <p>An unknown answer is a "yes": the question decides whether a
+     * report is suppressed, and a suppression that rests on an
+     * incomplete CFG would hide a real defect.</p>
+     */
+    public boolean canReach(String from, String to) {
+        if (from == null || to == null) return true;
+        if (from.equals(to)) return true;
+        return reachableFrom(from).contains(to);
+    }
+
+    /**
+     * R314: whether two blocks can never both run.
+     *
+     * <p>Two blocks are mutually exclusive when neither can reach the
+     * other: the control flow leaves the first and never comes back to
+     * the second.  That is the shape of an {@code if}/{@code else} -
+     * one arm runs, the other does not - and a checker that reports on
+     * both arms reports a defect that cannot happen.</p>
+     */
+    public boolean mutuallyExclusive(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b)) return false;
+        if (!cfgClosed()) return false;
+        return !canReach(a, b) && !canReach(b, a);
+    }
+
     /** The block with the given label, or null. */
     public TacBasicBlock blockByLabel(String label) {
         return label == null ? null : blocksByLabel.get(label);

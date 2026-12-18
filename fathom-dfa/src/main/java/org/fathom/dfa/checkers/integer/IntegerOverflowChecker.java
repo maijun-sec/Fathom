@@ -51,7 +51,7 @@ import org.fathom.dfa.analyze.GuardCollector;
 import org.fathom.dfa.analyze.GuardDetector;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.analyze.SuspiciousPath;
-import org.fathom.dfa.analyze.constant.ConstDomain;
+import org.fathom.tac.ir.ConstDomain;
 import org.fathom.dfa.analyze.constant.ConstantFacts;
 import org.fathom.dfa.analyze.constant.ConstantPropagation;
 import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;

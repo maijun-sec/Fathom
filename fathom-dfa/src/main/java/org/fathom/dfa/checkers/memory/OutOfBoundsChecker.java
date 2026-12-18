@@ -47,7 +47,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.ParameterWriteSizes;
 import org.fathom.dfa.analyze.ReverseTaintWalker;
 import org.fathom.dfa.analyze.SuspiciousPath;
-import org.fathom.dfa.analyze.constant.ConstDomain;
+import org.fathom.tac.ir.ConstDomain;
 import org.fathom.dfa.solver.TacToZ3;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.dataflow.PathCondition;
@@ -1214,7 +1214,13 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // memcpy/memmove/strncpy: need a size argument.
         if (c.arguments().size() < 3) return;
         Long concreteSize = resolveCopySize(s, c.arguments().get(2));
-        if (concreteSize != null && concreteSize > 0) {
+        // R314: the length of a copy is a size_t - an unsigned count.
+        // A negative length is not a negative number of bytes: the
+        // language converts it, and the result is a huge one.  The
+        // value is therefore compared as an unsigned count, and a
+        // length of zero - the only unsigned value that is not
+        // positive - is the one that copies nothing.
+        if (concreteSize != null && concreteSize != 0) {
             // R43: was `concreteSize >= bound`, which fired on
             // the canonical CWE-124 goodG2B pattern
             //   `char *data = dataBuffer; memcpy(data, source, 100);`
@@ -1232,7 +1238,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
             // duplicate that over-reported the goodG2B case.
             // Strictly `>` keeps the TP count (driven by the
             // Store path) and zeroes the FP.
-            if (concreteSize > bound) {
+            if (ConstDomain.lengthExceeds(concreteSize, bound)) {
                 // R363: build the sourceName in the same
                 // shape that the R200 reverse-validate
                 // expects, then run the R200 check
@@ -1251,7 +1257,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
                 // the check synchronously here without
                 // missing any precision.
                 String sourceName = calleeName + "-size="
-                        + concreteSize + " bound=" + boundBytes;
+                        + ConstDomain.lengthText(concreteSize) + " bound=" + boundBytes;
                 if (!OobReverseValidate.isProvablyInBounds(
                         sourceName, java.util.List.of())) {
                     s.addSuspiciousPath(new SuspiciousPath(
