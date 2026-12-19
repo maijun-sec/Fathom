@@ -208,9 +208,8 @@ public final class R327MatrixCases {
                 + "}\n"),
                 1, 0, null, null));
 
-        // A debt: the null pointer is the CONSTANT.  The call site's
-        // argument is a variable, so the constant never reaches the
-        // check - and the defect is missed.
+        // R327's debt, PAID in R328: the call site reads the
+        // argument's VALUE, so the null constant reaches it.
         out.add(cell("c476-r327-call-const-null", "CWE-476",
                 NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -225,14 +224,11 @@ public final class R327MatrixCases {
                 + "  char buf[8];\n"
                 + "  strcpy(buf, \"x\");\n"
                 + "}\n"),
-                0, 0, null, null));
+                1, 0, null, null));
 
-        // A debt: one defect, two reports.  The caller hands over a
-        // null pointer and the call site reports it - and the callee
-        // reports its own dereference of the same pointer.  The
-        // guarded variant shows the other half: the caller's guard
-        // silences the call site but does NOT reach the callee's
-        // parameter, so the callee still reports.
+        // R327's debt, PAID in R328: the caller owns the defect, so
+        // it is reported once - at the call site - and the caller's
+        // guard reaches the callee's parameter.
         out.add(cell("c476-r327-user-fn-double", "CWE-476",
                 NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -251,9 +247,7 @@ public final class R327MatrixCases {
                 + "  if (p == NULL) { exit(-1); }\n"
                 + "  r327_use(p);\n"
                 + "}\n"),
-                2, 1,
-                MiniCase.Verdict.KNOWN_FALSE_POSITIVE,
-                MiniCase.Verdict.KNOWN_FALSE_POSITIVE));
+                1, 0, null, null));
 
         return out;
     }

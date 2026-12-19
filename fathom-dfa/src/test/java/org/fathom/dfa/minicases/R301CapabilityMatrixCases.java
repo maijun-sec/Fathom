@@ -429,6 +429,10 @@ public final class R301CapabilityMatrixCases {
                 + "  *p = 'x';\n"
                 + "}\n"),
                 0));
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
 
         out.add(cell("c476-r301-cross-proc", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -437,7 +441,7 @@ public final class R301CapabilityMatrixCases {
                 + "  char *p = 0;\n"
                 + "  r301_touch(p);\n"
                 + "}\n"),
-                2, null,
+                1, null,
                 unit("a.c",
                 "void r301_touch(char *p) { *p = 'x'; }\n"
                 + "void r301_f(void) {\n"
@@ -446,6 +450,10 @@ public final class R301CapabilityMatrixCases {
                 + "  r301_touch(p);\n"
                 + "}\n"),
                 0));
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
 
         out.add(cell("c476-r301-cross-file", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -456,7 +464,7 @@ public final class R301CapabilityMatrixCases {
                 + "}\n",
                 "b.c",
                 "void r301_touch(char *p) { *p = 'x'; }\n"),
-                2, null,
+                1, null,
                 unit("a.c",
                 "extern void r301_touch(char *p);\n"
                 + "void r301_f(void) {\n"
@@ -470,6 +478,10 @@ public final class R301CapabilityMatrixCases {
 
         // Domain sensitivity: one caller hands over a null pointer, the
         // other a valid one.  The finding belongs to the first.
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
         out.add(cell("c476-r301-domain", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
                 "void r301_touch(char *p) { *p = 'x'; }\n"
@@ -482,7 +494,7 @@ public final class R301CapabilityMatrixCases {
                 + "  char *p = buf;\n"
                 + "  r301_touch(p);\n"
                 + "}\n"),
-                2, "r301_bad",
+                1, "r301_bad",
                 unit("a.c",
                 "void r301_touch(char *p) { *p = 'x'; }\n"
                 + "void r301_good(void) {\n"

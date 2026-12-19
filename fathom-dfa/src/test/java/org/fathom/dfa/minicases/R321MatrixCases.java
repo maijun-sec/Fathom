@@ -128,6 +128,11 @@ public final class R321MatrixCases {
         // The caller hands a LITERAL null over to a callee that
         // derefs its parameter.  The twin hands over the address of a
         // local - a value that is not null.
+        // R328: the landing moves from the callee to the CALLER.
+        // The call site could not see a literal null argument at
+        // all back then (that was the gap R327 closed), so the
+        // report had to come from the callee.  The caller owns the
+        // fact, so the report belongs there.
         out.add(cell("c476-r321-null-literal-argument", "CWE-476",
                 NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -138,7 +143,7 @@ public final class R321MatrixCases {
                 + "void r321_s(void) {\n"
                 + "  r321_take(0);\n"
                 + "}\n"),
-                "r321_take",
+                "r321_s",
                 unit("a.c",
                 "void r321_take(char *p) {\n"
                 + "  char c = *p;\n"

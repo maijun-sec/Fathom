@@ -51,6 +51,7 @@ import org.fathom.dfa.minicases.R324MatrixCases;
 import org.fathom.dfa.minicases.R325MatrixCases;
 import org.fathom.dfa.minicases.R326MatrixCases;
 import org.fathom.dfa.minicases.R327MatrixCases;
+import org.fathom.dfa.minicases.R328MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -142,10 +143,15 @@ class MatrixRegressionTest {
             "c476-r327-call-strlen",
             "c476-r327-call-free",
             "c476-r327-call-const-null",
-            "c476-r327-user-fn-double");
+            "c476-r327-user-fn-double",
+            "c476-r328-const-null",
+            "c476-r328-const-null-cast",
+            "c476-r328-user-fn-null",
+            "c476-r328-callee-guard",
+            "c476-r328-two-callers");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 156;
+    private static final int MATRIX_CELLS = 162;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -360,22 +366,39 @@ class MatrixRegressionTest {
             assertEngine(cell + "-report", 1);
             assertEngine(cell + "-quiet", 0);
         }
-        // The debt of the round: the null pointer is the CONSTANT, not a
-        // variable, so the call site's argument check never sees it.
+        // R328 PAYS this debt: the call site reads the argument's
+        // VALUE, so the null constant reaches it.
         assertVerdict("c476-r327-call-const-null-report",
-                MiniCase.Verdict.KNOWN_GAP, 0);
+                MiniCase.Verdict.AS_EXPECTED, 1);
         assertVerdict("c476-r327-call-const-null-quiet",
                 MiniCase.Verdict.AS_EXPECTED, 0);
-        assertEngine("c476-r327-call-const-null-report", 0);
+        assertEngine("c476-r327-call-const-null-report", 1);
         assertEngine("c476-r327-call-const-null-quiet", 0);
-        // The other debt: one defect, two reports - and the caller's
-        // guard does not reach the callee's parameter.
+        // And this one: the caller's guard reaches the callee's
+        // parameter, and the defect is reported ONCE - by the caller,
+        // which owns the fact.
         assertVerdict("c476-r327-user-fn-double-report",
-                MiniCase.Verdict.KNOWN_FALSE_POSITIVE, 2);
+                MiniCase.Verdict.AS_EXPECTED, 1);
         assertVerdict("c476-r327-user-fn-double-quiet",
-                MiniCase.Verdict.KNOWN_FALSE_POSITIVE, 1);
-        assertEngine("c476-r327-user-fn-double-report", 2);
-        assertEngine("c476-r327-user-fn-double-quiet", 1);
+                MiniCase.Verdict.AS_EXPECTED, 0);
+        assertEngine("c476-r327-user-fn-double-report", 1);
+        assertEngine("c476-r327-user-fn-double-quiet", 0);
+    }
+
+    @Test
+    @DisplayName("the fifteenth edition's boundary cells are green on both halves")
+    void theFifteenthEditionCellsAreGreen() {
+        for (String cell : List.of("c476-r328-const-null",
+                "c476-r328-const-null-cast",
+                "c476-r328-user-fn-null",
+                "c476-r328-callee-guard",
+                "c476-r328-two-callers",
+                "c690-r328-null-return")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
     }
 
     @Test
@@ -402,10 +425,7 @@ class MatrixRegressionTest {
         // family is made of - and the engine does not see it.
         Set<String> expected = new TreeSet<>(Set.of(
                 "c78-r324-sink-buffer-quiet",
-                "c78-r324-three-units-report",
-                "c476-r327-call-const-null-report",
-                "c476-r327-user-fn-double-quiet",
-                "c476-r327-user-fn-double-report"));
+                "c78-r324-three-units-report"));
         assertEquals(expected, debt,
                 "the matrix's list of gaps and false positives changed; a new one "
                         + "has to be written down on purpose");
@@ -431,6 +451,7 @@ class MatrixRegressionTest {
         out.addAll(R325MatrixCases.all());
         out.addAll(R326MatrixCases.all());
         out.addAll(R327MatrixCases.all());
+        out.addAll(R328MatrixCases.all());
         return out;
     }
 

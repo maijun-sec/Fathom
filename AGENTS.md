@@ -1356,6 +1356,37 @@ corpus, not with ad-hoc probes.
   would have known about the calls the new side learned.  => the old
   side gets HEAD's copy of every changed resource, exactly like
   HEAD's copy of every changed class.
+- **The two sides of a call each see HALF of the story, and a defect
+  that neither side can see alone is a defect nobody reports.**  The
+  CALL SITE knows the caller's guard; the CALLEE knows the
+  dereference.  When the guard was only on one side, the other side
+  reported a program that was already safe - and the Juliet good
+  variant came out as a defect.  => the fact has to travel over the
+  boundary in BOTH directions: the caller's guard travels WITH the
+  call site (so the callee sees it), and the callee's own guard is
+  part of the callee's summary (so the call site sees it).
+- **A CONSTANT in the source can be a VARIABLE in the IR.**
+  `strcpy(NULL, "x")` lowers to `cast_0 = (int*) 0` and then
+  `strcpy(cast_0, "x")` - the argument is a VARIABLE, so a call site
+  that only asks "is the argument's NAME null?" never sees it.  =>
+  "is this argument null?" has to read the VALUE as well, and it has
+  to read it with the SAME reader the other side of the call uses:
+  two readers disagree, and the disagreement shows up as a defect
+  reported twice or not at all.
+- **Two sides reading TWO DIFFERENT sets are not looking at the same
+  fact.**  The call site reads the flow-sensitive null set of the
+  function it is in; the caller-side summary reads a body walk.  They
+  can disagree, so the other side's report is not provably a
+  duplicate - and dropping it would lose a finding.  => an ownership
+  rule ("the defect belongs to the caller") may only be applied where
+  both sides use the SAME reader; everywhere else the duplicate stays
+  and is written down as a debt instead of being assumed away.
+- **A defect belongs to the function that OWNS the fact.**  The
+  pointer may be null because of something the CALLER did, so the
+  caller is where the report belongs - the same line the taint side
+  draws for a buffer that is too small.  => the callee must not
+  report a null that arrived through the call, or the same defect is
+  reported twice and the finding lands on a helper that owns nothing.
 - **The snapshot and the test tree have to be the same age.**  The
   snapshot was taken before the round's matrix cells were wired in, so
   twelve new cases never ran - and the suite reported "zero failures on

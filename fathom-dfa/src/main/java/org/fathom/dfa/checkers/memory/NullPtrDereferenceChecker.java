@@ -175,6 +175,50 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private final java.util.concurrent.ConcurrentHashMap<ContextSensitiveCallGraph.Instance, CallerSummary>
             callerSummaryCache = new java.util.concurrent.ConcurrentHashMap<>();
 
+    // R328: the answer to "is this operand a null source?", per
+    // function and per operand version.  The reader
+    // (NullSourceDetector) answers a PURE question, but it answers it
+    // by walking the function's def-use chain - O(blocks x
+    // instructions) - and the call site asks it for every argument of
+    // every call.  The memo changes the cost, not the verdict.
+    private final java.util.concurrent.ConcurrentHashMap<TacFunction,
+            java.util.concurrent.ConcurrentHashMap<String, Boolean>>
+    nullSourceMemo = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * R328: is the operand a null source, answered from the memo when
+     * it is known.
+     *
+     * @param fn the function the operand lives in
+     * @param op the operand
+     * @return whether the operand is the null pointer
+     */
+    private boolean isNullSourceCached(TacFunction fn, TacOperand op) {
+        if (fn == null) return NullSourceDetector.isNullSource(op, null);
+        if (!(op instanceof TacOperand.TacVar tv)) {
+            return NullSourceDetector.isNullSource(op, fn);
+        }
+        java.util.concurrent.ConcurrentHashMap<String, Boolean> memo =
+                nullSourceMemo.computeIfAbsent(fn,
+                        f -> new java.util.concurrent.ConcurrentHashMap<>());
+        return memo.computeIfAbsent(tv.toString(),
+                k -> NullSourceDetector.isNullSource(op, fn));
+    }
+
+    // R328: the caller's safe set (the variables known non-null at
+    // each block), cached per function.  It is order-independent -
+    // it is computed from the body alone - because the caller-side
+    // propagation runs while the CALLEE is being analysed, and the
+    // caller's own pass may not have run yet.
+    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Map<String, Set<String>>>
+    summarySafeByBlock = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** R328: the per-block safe set of {@code fn}, computed once. */
+    private Map<String, Set<String>> safeBlocksFor(TacFunction fn) {
+        return summarySafeByBlock.computeIfAbsent(fn,
+                f -> SafeVarAnalysis.computeSafeByBlock(f));
+    }
+
     // R180b: nullGlobals (set of global var names assigned from
     // a null source) used to be recomputed per initFunction call
     // (N² scan over the store). Now computed once per engine run
@@ -279,11 +323,27 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
          */
         final Set<Integer> nullArgs;
 
+        /**
+         * R328: the caller's variables that are known NON-NULL at this
+         * call site.
+         *
+         * <p>The guard that protects an argument lives in the CALLER,
+         * and the callee cannot see it - so the caller-side
+         * propagation has to carry it over the boundary.  Without it
+         * the callee reports a program the caller already made safe,
+         * and the caller's guard is a fact that dies at the call.</p>
+         *
+         * <p>The set holds VERSION names (R326), so it lines up with
+         * the version of the argument operand.</p>
+         */
+        final Set<String> safeAtCall;
+
         CallSiteEntry(String calleeNameStripped, List<TacOperand> args,
-                      Set<Integer> nullArgs) {
+                      Set<Integer> nullArgs, Set<String> safeAtCall) {
             this.calleeNameStripped = calleeNameStripped;
             this.args = args;
             this.nullArgs = nullArgs == null ? Set.of() : nullArgs;
+            this.safeAtCall = safeAtCall == null ? Set.of() : safeAtCall;
         }
     }
 
@@ -875,6 +935,12 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             if (!cs.calleeNameStripped.equals(myNameStripped)) continue;
             var args = cs.args;
             for (int i = 0; i < args.size() && i < params.size(); i++) {
+                // R328: the caller's guard reaches the callee's
+                // parameter.  The two sides of a call each know half
+                // of the story - the caller knows the guard, the callee
+                // knows the dereference - and a defect that neither
+                // side can see alone is a defect nobody reports.
+                if (isSafeAtCallSite(cs, args.get(i))) continue;
                 // R321: the argument is null AT THIS CALL SITE.  The
                 // caller's null set holds NAMES, so it cannot answer
                 // for a literal argument - and `sink(0)` is the most
@@ -882,8 +948,20 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // read together: the name set knows the caller's
                 // locals (and the parameters the context says are
                 // null), the call site knows the literals.
-                if (cs.nullArgs.contains(i)
-                        || (args.get(i) instanceof TacOperand.TacVar tv
+                // R328: the argument that IS the null - a literal, or
+                // a cast of zero - belongs to the CALL SITE.  Both
+                // sides read it with the same reader
+                // (NullSourceDetector), so they see the same fact, the
+                // call site reports it, and the callee reporting it
+                // again would be the same defect twice.
+                //
+                // The VARIABLE case stays below: there the two sides
+                // read two different sets - the call site's
+                // flow-sensitive one and this summary's body walk - so
+                // the callee's report is not provably a duplicate.
+                // That is still a debt.
+                if (!cs.nullArgs.contains(i)
+                        && (args.get(i) instanceof TacOperand.TacVar tv
                             && summary.nulls.contains(tv.name()))) {
                     nulls.add(params.get(i).name());
                     continue;
@@ -917,6 +995,24 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 }
             }
         }
+    }
+
+    /**
+     * R328: is the argument known to be non-null at this call site?
+     *
+     * <p>The safe set holds VERSION names (R326), so the comparison is
+     * against the version of the argument operand - the same
+     * vocabulary the call site itself uses when it asks whether the
+     * guard silences the call.</p>
+     *
+     * @param cs  the call site
+     * @param arg the argument operand at that call site
+     * @return whether the argument is known non-null there
+     */
+    private static boolean isSafeAtCallSite(CallSiteEntry cs, TacOperand arg) {
+        if (cs.safeAtCall == null || cs.safeAtCall.isEmpty()) return false;
+        if (!(arg instanceof TacOperand.TacVar tv)) return false;
+        return cs.safeAtCall.contains(tv.toString());
     }
 
     /**
@@ -1080,7 +1176,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         Set<String> nulls = new HashSet<>();
         boolean setsGlobal = false;
         java.util.List<CallSiteEntry> callSites = new java.util.ArrayList<>();
+        // R328: the caller's safe set, per block.  It is the caller's
+        // guard, and the callee cannot see it - so it travels with the
+        // call site.  Cached per function: the summary is built once
+        // per (caller, context), and the safe set does not depend on
+        // the context.
+        Map<String, Set<String>> safeBlocks = safeBlocksFor(caller);
         for (TacBasicBlock b : caller.blocks()) {
+            Set<String> safeAtBlock = safeBlocks.get(b.label());
             for (TacInstruction ins : b.instructions()) {
                 if (ins instanceof TacInstruction.Assign asg
                         && asg.target() instanceof TacOperand.TacVar dst
@@ -1117,7 +1220,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         callSites.add(new CallSiteEntry(
                                 stripFamilyAlpha(rawName),
                                 args,
-                                nullArgPositions(args, caller)));
+                                nullArgPositions(args, caller),
+                                safeAtBlock));
                     }
                 }
             }
@@ -1140,14 +1244,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * built - the propagation loop must not walk the def-use chain
      * again for every callee.</p>
      */
-    private static Set<Integer> nullArgPositions(List<TacOperand> args,
-                                                  TacFunction caller) {
+    private Set<Integer> nullArgPositions(List<TacOperand> args,
+                                          TacFunction caller) {
         Set<Integer> out = new LinkedHashSet<>();
         if (args == null) return out;
         for (int i = 0; i < args.size(); i++) {
             TacOperand arg = args.get(i);
             if (arg == null) continue;
-            if (NullSourceDetector.isNullSource(arg, caller)) {
+            if (isNullSourceCached(caller, arg)) {
                 out.add(i);
             }
         }
@@ -1727,16 +1831,21 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * i" so {@link #initState} can flag Call sites that pass a
      * known-null into such a callee.
      *
-     * <p>Conservative: we don't yet suppress the index when the
-     * callee body has a {@code if (p != NULL)} guard on the
-     * deref path. That would cut FPs for the Juliet goodG2B
-     * pattern but requires CFG-aware reachability. Deferred to
-     * a follow-up.</p>
+     * <p>R328: the index IS suppressed when the callee body has a
+     * {@code if (p != NULL)} guard on the deref path.  The guard is
+     * the callee's own safe set - the same one the dereference side
+     * uses - so the call site does not report a call that hands the
+     * callee a null the callee is about to check.</p>
      */
     private Set<Integer> scanCalleeNullUnsafeParams(TacFunction fn) {
         Set<Integer> unsafe = new HashSet<>();
         List<TacOperand.TacVar> params = fn.parameters();
+        // R328: the callee's own guard.  The safe set holds version
+        // names, so the comparison is against the version of the
+        // dereferenced value.
+        Map<String, Set<String>> safeBlocks = computeSafeByBlock(fn);
         for (TacBasicBlock block : fn.blocks()) {
+            Set<String> safeHere = safeBlocks.get(block.label());
             for (TacInstruction ins : block.instructions()) {
                 TacOperand addr = null;
                 if (ins instanceof TacInstruction.Load ld) {
@@ -1751,6 +1860,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 if (!(addr instanceof TacOperand.TacVar tv)) continue;
                 for (int i = 0; i < params.size(); i++) {
                     if (params.get(i).name().equals(tv.name())) {
+                        // R328: the callee checks this parameter
+                        // before it dereferences it - so handing it a
+                        // null is not a defect.  A parameter that is
+                        // dereferenced unguarded SOMEWHERE else is
+                        // still unsafe: the other block adds it.
+                        if (safeHere != null && safeHere.contains(tv.toString())) {
+                            break;
+                        }
                         unsafe.add(i);
                         break;
                     }
@@ -1992,31 +2109,57 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     Set<Integer> library =
                             DerefArguments.dereferencedPositions(calleeName, args.size());
                     if (unsafe != null || !library.isEmpty()) {
+                        TacFunction fn = s.functionState().function();
+                        // R327: the guard silences the CALL, the way
+                        // it silences the dereference.  Without this
+                        // the catalogue would report every guarded
+                        // call - and the guarded call is the Juliet
+                        // good variant.
+                        Set<String> safe = safeForBlock(fn, s.instruction());
                         for (int i = 0; i < args.size(); i++) {
                             boolean dereferenced =
                                     (unsafe != null && unsafe.contains(i))
                                             || library.contains(i);
                             if (!dereferenced) continue;
-                            if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
-                            if (!nulls.contains(tv.name())) continue;
-                            // R327: the guard silences the CALL, the way
-                            // it silences the dereference.  Without this
-                            // the catalogue would report every guarded
-                            // call - and the guarded call is the Juliet
-                            // good variant.
-                            Set<String> safe = safeForBlock(
-                                    s.functionState().function(), s.instruction());
-                            if (safe != null && safe.contains(tv.toString())) continue;
-                            s.addSuspiciousPath(new SuspiciousPath(
-                                    this,
-                                    pointerUseKind,
-                                    maybeNullKind,
-                                    tv.name() + "_" + tv.version()
-                                            + "_callsite_" + calleeName + "_" + i,
-                                    tv,
-                                    java.util.List.of(),
-                                    Condition.ANY,
-                                    SuspiciousPath.PathFlags.NONE));
+                            TacOperand arg = args.get(i);
+                            // R328: the argument is null - by NAME (the
+                            // flow-sensitive set of this function) or by
+                            // VALUE (the null literal, or a cast of
+                            // zero).  The value test is the reader the
+                            // caller-side summary uses for the same
+                            // question, so the two sides of a call agree
+                            // on what "the argument is null" means.
+                            boolean nullByName =
+                                    (arg instanceof TacOperand.TacVar tv2
+                                            && nulls.contains(tv2.name()));
+                            boolean nullByValue =
+                                    isNullSourceCached(fn, arg);
+                            if (!nullByName && !nullByValue) continue;
+                            if (arg instanceof TacOperand.TacVar tv) {
+                                if (safe != null && safe.contains(tv.toString())) continue;
+                                s.addSuspiciousPath(new SuspiciousPath(
+                                        this,
+                                        pointerUseKind,
+                                        maybeNullKind,
+                                        tv.name() + "_" + tv.version()
+                                                + "_callsite_" + calleeName + "_" + i,
+                                        tv,
+                                        java.util.List.of(),
+                                        Condition.ANY,
+                                        SuspiciousPath.PathFlags.NONE));
+                            } else {
+                                // R328: the argument IS the null - there
+                                // is no variable to point at.
+                                s.addSuspiciousPath(new SuspiciousPath(
+                                        this,
+                                        pointerUseKind,
+                                        maybeNullKind,
+                                        "null_value_callsite_" + calleeName + "_" + i,
+                                        null,
+                                        java.util.List.of(),
+                                        Condition.ANY,
+                                        SuspiciousPath.PathFlags.NONE));
+                            }
                         }
                     }
                 }

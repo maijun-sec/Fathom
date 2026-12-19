@@ -174,6 +174,10 @@ public final class R302PointsToCases {
         // valid pointer. The finding has to land on the bad one, and the
         // good one has to stay silent - the two callers' locals share
         // their names, so a name-keyed null set cannot tell them apart.
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
         out.add(cell("c476-r302-pt-domain", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
                 "void r302_touch(char *p) { *p = 'x'; }\n"
@@ -188,7 +192,7 @@ public final class R302PointsToCases {
                 + "  char *q = p;\n"
                 + "  r302_touch(q);\n"
                 + "}\n"),
-                2, "r302_bad", MiniCase.Verdict.AS_EXPECTED,
+                1, "r302_bad", MiniCase.Verdict.AS_EXPECTED,
                 unit("a.c",
                 "void r302_touch(char *p) { *p = 'x'; }\n"
                 + "void r302_good(void) {\n"
@@ -200,6 +204,10 @@ public final class R302PointsToCases {
                 0));
 
         // The helper that dereferences lives in another translation unit.
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
         out.add(cell("c476-r302-pt-cross-file", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
                 "extern void r302_touch(char *p);\n"
@@ -210,7 +218,7 @@ public final class R302PointsToCases {
                 + "}\n",
                 "b.c",
                 "void r302_touch(char *p) { *p = 'x'; }\n"),
-                2, null, MiniCase.Verdict.AS_EXPECTED,
+                1, null, MiniCase.Verdict.AS_EXPECTED,
                 unit("a.c",
                 "extern void r302_touch(char *p);\n"
                 + "void r302_f(void) {\n"

@@ -705,6 +705,10 @@ public final class R313MatrixCases {
         // =====================================================
 
         // The null comes from another translation unit.
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
         out.add(cell("c476-r313-cross-file", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
                 "extern void r313_touch(char *cursor);\n"
@@ -728,10 +732,14 @@ public final class R313MatrixCases {
                 "void r313_touch(char *cursor) {\n"
                 + "  *cursor = 'x';\n"
                 + "}\n"),
-                2, 0, null, null, false));
+                1, 0, null, null, false));
 
         // Domain sensitivity: one caller passes a null, the other a
         // live buffer.
+        // R328: the defect is reported ONCE, by the caller - it owns
+        // the fact (the pointer is null because of what the caller
+        // did).  Before this round the caller and the callee each
+        // reported it, and the count was pinned at 2.
         out.add(cell("c476-r313-domain", "CWE-476", NullPtrDereferenceChecker.class,
                 unit("a.c",
                 "extern void r313_touch(char *cursor);\n"
@@ -760,7 +768,7 @@ public final class R313MatrixCases {
                 "void r313_touch(char *cursor) {\n"
                 + "  *cursor = 'x';\n"
                 + "}\n"),
-                2, 0, null, null, false));
+                1, 0, null, null, false));
 
         // Points-to: the null lives in a POINTER TO POINTER, and the
         // helper dereferences it twice down.
