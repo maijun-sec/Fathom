@@ -22,10 +22,10 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=519
-as-expected=480
-known-gaps=32
-known-false-positives=7
+cases=530
+as-expected=489
+known-gaps=33
+known-false-positives=8
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
 case=c119-memcpy-report AS_EXPECTED 1
@@ -485,6 +485,16 @@ case=c78-r300-argv-element-literal-quiet AS_EXPECTED 0
 case=c78-r300-argv-element-other-index-quiet AS_EXPECTED 0
 case=c78-r300-argv-element-same-unit-report AS_EXPECTED 1
 case=c78-r300-argv-element-two-callers-report AS_EXPECTED 1
+case=c78-r324-copy-const-quiet AS_EXPECTED 0
+case=c78-r324-copy-const-report AS_EXPECTED 1
+case=c78-r324-copy-loop-quiet AS_EXPECTED 0
+case=c78-r324-copy-loop-report AS_EXPECTED 1
+case=c78-r324-copy-xfile-quiet AS_EXPECTED 0
+case=c78-r324-copy-xfile-report AS_EXPECTED 1
+case=c78-r324-sink-buffer-quiet KNOWN_FALSE_POSITIVE 1
+case=c78-r324-sink-buffer-report AS_EXPECTED 1
+case=c78-r324-three-units-quiet AS_EXPECTED 0
+case=c78-r324-three-units-report KNOWN_GAP 0
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
@@ -517,7 +527,8 @@ case=c78-taint-recursive-report AS_EXPECTED 3
 case=c78-taint-sanitized-quiet AS_EXPECTED 0
 case=c78-taint-sprintf-report AS_EXPECTED 1
 case=c78-taint-strcpy-report KNOWN_GAP 0
-case=c78-taint-switch-report KNOWN_GAP 0
+case=c78-taint-switch-pointer KNOWN_GAP 0
+case=c78-taint-switch-report AS_EXPECTED 1
 case=c78-taint-ternary-report KNOWN_GAP 0
 case=c78-taint-unsanitized-report AS_EXPECTED 1
 case=c78-taint-unused-quiet AS_EXPECTED 0

@@ -112,16 +112,35 @@ public final class TaintMiniCases {
                 .build());
 
         // ── CWE-78: the taint is set in two branches ────────────────
-        // The engine stays silent: the taint that a branch writes into
-        // a local does not reach the sink after the branch.
+        // The copy is an ELEMENT copy, so the taint rides on the
+        // element of `cmd` and the sink reads the object as a whole:
+        // the engine reports it.  R324 - the case used to be a known
+        // gap, and the comment blamed the branch; the branch was not
+        // the reason, the element was.  The branch question has a case
+        // of its own below.
         out.add(MiniCase.builder("c78-taint-switch-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "void f(int k) { char buf[64]; char cmd[64];\n"
                         + "  switch (k) { case 1: read(0, buf, 64); cmd[0] = buf[0]; break;\n"
                         + "           default: cmd[0] = 'x'; break; }\n"
+                        + "  system(cmd); }\n")
+                .build());
+
+        // ── CWE-78: the same branch, but the WHOLE value ────────────
+        // The engine stays silent: the pointer is assigned in one arm
+        // and in the other one, and the sink reads the MERGED value -
+        // the TAC's `Phi` - and the taint does not cross a Phi.
+        out.add(MiniCase.builder("c78-taint-switch-pointer", "CWE-78", TaintChecker.class)
+                .expect(0)
+                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "void f(int k) { char buf[64]; char *cmd;\n"
+                        + "  switch (k) { case 1: read(0, buf, 64); cmd = buf; break;\n"
+                        + "           default: cmd = \"x\"; break; }\n"
                         + "  system(cmd); }\n")
                 .build());
 

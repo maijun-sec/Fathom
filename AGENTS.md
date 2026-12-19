@@ -1249,6 +1249,56 @@ corpus, not with ad-hoc probes.
   and check the model against the list.**  Such a place is keyed by the
   scope key (`GlobalVarScopes`), not by the name.
 
+- **One C statement has two lowerings, so a rule has to be written for
+  each of them.**  An initializer list (`char *args[] = {a, b, c};`)
+  lowers to `TacInstruction.ArrayStore`; a statement (`args[2] = c;`)
+  lowers to `GetElementPtr` plus a `TacInstruction.Store`.  R290 put the
+  rule "a value that comes from a formal parameter is not a taint this
+  function established" on the `ArrayStore` branch of the element taint
+  table, and the copy loop - which lowers to `Store` - therefore kept
+  recording the element taint, so a sink helper that copied its
+  parameter element by element reported the defect its caller had
+  already reported.  **When a rule lands on one lowering, check the
+  other lowering of the same statement, and pin both with a case.**
+- **The same defect reported by two mechanisms is a question about
+  ownership, not about deduplication.**  The intra-function scan and
+  the cross-function mechanism both fired on one flow: the scan because
+  the sink's argument carried a dirty *element*, the cross-function
+  mechanism because the *caller* owned the taint.  **Before a rule is
+  allowed to fire inside a function, ask whether that function
+  established the taint it reports** - a parameter is auto-tainted
+  (R91) as a blanket "the caller may have passed something dirty", so
+  a sink helper whose only taint is its parameter has established
+  nothing, and the finding belongs to the caller.
+- **"The whole object is dirty" and "one element is dirty" are two
+  granularities, and they do not meet across a call.**  The caller's
+  fact is about the whole object, the callee's summary names one
+  element of it, and `ParamPath.reaches` has no rule that lets the
+  whole reach an element - and it must not have one: the whole-object
+  fact also arises from the alias rule (one dirty element taints the
+  array), where the other elements are clean.  **The fix is on the
+  index, not on the granularity: an element whose position the caller
+  cannot name is an unresolved index (`i:?`), and that is the one form
+  that covers every element of its container.**
+- **The value a branch assigns is read back as a MERGE, and the merge is
+  a value of its own.**  The TAC's `TacInstruction.Phi` is a fresh SSA
+  name: the sink reads `cmd_2 = phi(cmd_0@entry, cmd_1@if_then_1)`, and
+  a fact about `cmd_1` - the value one arm assigned - is not a fact
+  about `cmd_2`.  A taint analysis that propagates per SSA name does
+  not cross the merge, and the case then looks like a "branch gap" when
+  it is a merge gap: the same assignment without the branch reaches the
+  sink.  **A join in the control flow is a place where the analysis has
+  to say what the merged value holds - the union of the incoming
+  values.**
+- **A loop that overwrites a buffer cannot be seen at whole-object
+  granularity.**  The source taints the whole buffer, the sanitising
+  loop overwrites every byte the sink can read, and the engine still
+  reports - because the whole-object taint has no element granularity,
+  so "this element is clean again" is a fact the model cannot hold.
+  **A rule that says "the buffer is dirty" and a rule that says "the
+  byte is clean" are two different rules, and the second one needs
+  element granularity to exist.**
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

@@ -47,6 +47,7 @@ import org.fathom.dfa.minicases.R320MatrixCases;
 import org.fathom.dfa.minicases.R321MatrixCases;
 import org.fathom.dfa.minicases.R322MatrixCases;
 import org.fathom.dfa.minicases.R323MatrixCases;
+import org.fathom.dfa.minicases.R324MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -128,7 +129,7 @@ class MatrixRegressionTest {
             "c476-r323-slot-chain");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 133;
+    private static final int MATRIX_CELLS = 138;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -257,6 +258,43 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the eleventh edition's copy cells are green on both halves")
+    void theEleventhEditionCellsAreGreen() {
+        for (String cell : List.of("c78-r324-copy-loop",
+                "c78-r324-copy-const",
+                "c78-r324-copy-xfile")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+    }
+
+    @Test
+    @DisplayName("the eleventh edition's debts are written down as they are")
+    void theEleventhEditionDebtsAreWrittenDown() {
+        // The buffer the sink reads.  The reporting half hands the
+        // dirty buffer to the sink; the quiet half overwrites it
+        // first, so the program is correct - and the whole-array taint
+        // has no element granularity, so the engine reports it anyway.
+        assertVerdict("c78-r324-sink-buffer-report",
+                MiniCase.Verdict.AS_EXPECTED, 1);
+        assertEngine("c78-r324-sink-buffer-report", 1);
+        assertVerdict("c78-r324-sink-buffer-quiet",
+                MiniCase.Verdict.KNOWN_FALSE_POSITIVE, 1);
+        assertEngine("c78-r324-sink-buffer-quiet", 1);
+        // The copy one hop further down the chain: the caller's taint
+        // is a fact about the WHOLE object, the middle unit's summary
+        // names an ELEMENT of it, and the two do not meet.
+        assertVerdict("c78-r324-three-units-report",
+                MiniCase.Verdict.KNOWN_GAP, 0);
+        assertEngine("c78-r324-three-units-report", 0);
+        assertVerdict("c78-r324-three-units-quiet",
+                MiniCase.Verdict.AS_EXPECTED, 0);
+        assertEngine("c78-r324-three-units-quiet", 0);
+    }
+
+    @Test
     @DisplayName("the matrix's debt is exactly the debt that is written down")
     void theDebtIsTheWrittenDownDebt() {
         Set<String> debt = new TreeSet<>();
@@ -269,7 +307,15 @@ class MatrixRegressionTest {
         // down - the content of a file-scope slot was not in the place
         // model yet - and R323 paid it: the slot's content is a fact
         // about the program, and the program-wide table has it.
-        Set<String> expected = new TreeSet<>();
+        //
+        // R324 writes two down again, both about the taint that rides
+        // on an element of an object: the whole-array taint has no
+        // element granularity, so a loop that overwrites the buffer
+        // cannot clear it, and a caller's whole-object fact does not
+        // reach the element the callee names.
+        Set<String> expected = new TreeSet<>(Set.of(
+                "c78-r324-sink-buffer-quiet",
+                "c78-r324-three-units-report"));
         assertEquals(expected, debt,
                 "the matrix's list of gaps and false positives changed; a new one "
                         + "has to be written down on purpose");
@@ -291,6 +337,7 @@ class MatrixRegressionTest {
         out.addAll(R321MatrixCases.all());
         out.addAll(R322MatrixCases.all());
         out.addAll(R323MatrixCases.all());
+        out.addAll(R324MatrixCases.all());
         return out;
     }
 

@@ -2593,7 +2593,27 @@ public class TaintChecker extends TaintedChecker {
                                 boolean valueFieldsDirty = valueFields != null
                                         && (valueFields.allTainted
                                             || !valueFields.tainted.isEmpty());
-                                if (valueFieldsDirty || valueWhole) {
+                                // R324: the rule the ArrayStore branch
+                                // already applies (R290).  A value that
+                                // comes from a formal parameter is not a
+                                // taint this function established: the
+                                // parameter is auto-tainted (R91) as a
+                                // blanket "the caller may have passed
+                                // something dirty", so a sink helper
+                                // whose only taint is its parameter has
+                                // established nothing.  A per-element
+                                // copy lowers to a GEP plus a Store - the
+                                // other form of the same statement - so
+                                // without the rule the copy loop of a
+                                // sink helper recorded the element taint
+                                // and the helper reported the defect its
+                                // caller had already reported.
+                                boolean fromParameter =
+                                        st.value() instanceof TacOperand.TacVar vs3
+                                        && derivesFromParameter(vs3, fn,
+                                                elementProducerByName);
+                                if (!fromParameter
+                                        && (valueFieldsDirty || valueWhole)) {
                                     ElementTaint entry =
                                             elementTaintEntry(p, taintedElementByBase);
                                     if (valueFieldsDirty) {
@@ -2845,7 +2865,8 @@ public class TaintChecker extends TaintedChecker {
                         // not move when the fixpoint walks the function
                         // again.
                         if (applyContainerAppend(cc, containerSlots, tainted,
-                                taintedElementByBase)) {
+                                taintedElementByBase, fn,
+                                elementProducerByName)) {
                             changed = true;
                         }
                         // R281: a member that reads one element of a
@@ -4471,7 +4492,9 @@ public class TaintChecker extends TaintedChecker {
             TacInstruction.Call call,
             java.util.Map<String, ContainerSlot> slots,
             Set<String> tainted,
-            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable) {
+            java.util.Map<String, java.util.Map<String, ElementTaint>> elementTable,
+            TacFunction fn,
+            java.util.Map<String, TacInstruction> elementProducers) {
         if (call == null || call.target() == null || slots == null) {
             return false;
         }
@@ -4479,6 +4502,12 @@ public class TaintChecker extends TaintedChecker {
         if (slot == null || slot.value() == null) return false;
         if (!(slot.value() instanceof TacOperand.TacVar sv)) return false;
         if (tainted == null || !tainted.contains(sv.toString())) return false;
+        // R324: the same rule the array stores apply (R290) - a value
+        // that comes from a formal parameter is not a taint this
+        // function established.
+        if (fn != null && derivesFromParameter(sv, fn, elementProducers)) {
+            return false;
+        }
         boolean changed = false;
         ElementTaint entry = elementTaintEntry(
                 new ElementPath(slot.root(), java.util.List.of(slot.key())),
@@ -5235,6 +5264,37 @@ public class TaintChecker extends TaintedChecker {
     }
 
     /**
+     * R324: does the object the argument names carry the taint in one of
+     * its elements?
+     *
+     * <p>The taint set does not answer this question: it names the
+     * <em>whole</em> object, and the taint of one element of an object
+     * does not make the object dirty as a value - that is the whole
+     * point of keeping the element taint on the element.  The element
+     * taint table is the place that knows which element carries it.</p>
+     *
+     * <p>The reader is the one the cross-function side uses, so the two
+     * sides of a call cannot disagree about which element carries the
+     * taint.  An argument that is itself an element of a larger object
+     * reads that element and not the whole, and the reader keeps the
+     * two apart.</p>
+     *
+     * @param arg the argument the sink receives
+     * @param fn  the function the call is in
+     * @return true when one of the object's elements carries the taint
+     */
+    private boolean argumentCarriesElementTaint(TacOperand arg, TacFunction fn) {
+        if (!(arg instanceof TacOperand.TacVar)) return false;
+        java.util.Map<String, java.util.Map<String, ElementTaint>> table =
+                elementTaintByFunction.get(fn);
+        if (table == null || table.isEmpty()) return false;
+        java.util.List<ParamPath> paths = new java.util.ArrayList<>();
+        addElementPathsOf(paths, arg, fn, table,
+                elementProducerByFunction.get(fn));
+        return !paths.isEmpty();
+    }
+
+    /**
      * R280: the paths of the elements of the object an argument names that
      * carry the taint.
      *
@@ -5681,6 +5741,17 @@ public class TaintChecker extends TaintedChecker {
                         if (arg instanceof TacOperand.TacVar av
                                 && tainted.contains(av.toString())) {
                             taintedArgName = av.name();
+                            break;
+                        }
+                        // R324: the taint may sit in an ELEMENT of the
+                        // object the argument names.  A per-element copy
+                        // leaves the array clean as a value - the other
+                        // elements are clean too - and the sink reads
+                        // the object as a whole, so one dirty element is
+                        // enough to reach it.
+                        if (argumentCarriesElementTaint(arg, fn)) {
+                            taintedArgName = arg instanceof TacOperand.TacVar av2
+                                    ? av2.name() : "element";
                             break;
                         }
                     }
