@@ -70,11 +70,15 @@ import org.fathom.tac.ir.TacType;
  * four rules before emitting a finding, mirroring the R162 pipeline:</p>
  *
  * <ul>
- *   <li><b>S1 (same-block null guard)</b>: a {@code if (p != null) {
- *       *p; }} same-block guard suppresses. R162-1 equivalent.</li>
+ *   <li><b>S1 (same-block null guard)</b>: retired in R332.  A
+ *       Branch is the terminator of its block, so a check in the
+ *       same block as the read runs after the read and cannot guard
+ *       it; the predecessor reader (S2) covers the shapes where the
+ *       read really is inside the guarded region.</li>
  *   <li><b>S2 (predecessor-Branch null guard)</b>: a predecessor's
- *       terminator Branch on {@code (p NE null Const)} adds a
- *       path condition on the current block; suppress.</li>
+ *       terminator Branch on {@code (p NE/EQ null Const)} adds a
+ *       path condition on the current block; suppress - but only
+ *       where the pointer is NOT null on that branch (R332).</li>
  *   <li><b>S3 (no-fire on local var with immediate init)</b>: a
  *       pointer freshly initialized to a non-null expression in
  *       the same block (e.g. {@code int *p = &x; *p;}) is safe.</li>
@@ -244,18 +248,28 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         if (hasImmediateNonNullInit(addrVar, block, fn)) {
             return false;
         }
-        // S1: same-block null guard (we approximate by checking
-        // the block's instructions for an `if (addr NE null)`
-        // pattern; the predecessor pipeline (S2) catches the
-        // cross-block case).
-        if (hasSameBlockNullGuard(addrVar, block, fn)) {
-            return false;
-        }
         // S2: predecessor-terminator null guard.
+        //
+        // R332: there is no same-block guard reader any more.  A
+        // Branch is the terminator of its block, so a check that
+        // lives in the same block as the read comes AFTER the read
+        // and cannot guard it:
+        //
+        //     char c = *p;            // the read
+        //     if (p == NULL) { ... }  // the check - too late
+        //
+        // The predecessor reader is the one that applies, and it now
+        // says on which branch the pointer is null.
+        //
+        // R332: a guard only guards where the pointer is NOT null.
+        // `if (p == NULL) { *p = 1; }` puts the dereference on the
+        // side where the pointer IS null, and that is a defect - so
+        // the guard does not count there.
         for (NullGuard g : blockGuards) {
             if (operandsMatch(g.ptr, addrVar)
                     && (g.op == BinaryOperator.NE
-                        || g.op == BinaryOperator.EQ)) {
+                        || g.op == BinaryOperator.EQ)
+                    && !g.nullOnBranch()) {
                 return false;
             }
         }
@@ -502,32 +516,19 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         return false;
     }
 
-    /** S1: same-block guard on {@code v} with `NE null` (or
-     *  `EQ null` for the not-equal branch of a guarded region).
-     *  Approximated by walking the block for a Branch terminator
-     *  whose condition BinaryOp involves {@code v} and a const. */
-    private boolean hasSameBlockNullGuard(
-            TacOperand.TacVar v, TacBasicBlock block, TacFunction fn) {
-        for (TacInstruction ins : block.instructions()) {
-            if (!(ins instanceof TacInstruction.Branch br)) continue;
-            if (!(br.condition() instanceof TacOperand.TacVar condVar)) continue;
-            TacInstruction condDef = findSingleDef(fn, condVar);
-            if (!(condDef instanceof TacInstruction.BinaryOp bo)) continue;
-            if ((bo.op() == BinaryOperator.NE
-                    || bo.op() == BinaryOperator.EQ)
-                    && (operandsMatch(bo.left(), v)
-                        || operandsMatch(bo.right(), v))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Walk every block's terminator. For each Branch on a
      *  {@code (ptr NE/EQ null)} comparison, record a {@link NullGuard}
-     *  on BOTH the trueLabel and the falseLabel target. The op is
-     *  recorded as written (NE means "not equal", EQ means "equal");
-     *  the consumer (S2) treats both as null-guards. */
+     *  on BOTH the trueLabel and the falseLabel target - and the
+     *  guard says whether the pointer is null ON THAT BRANCH.
+     *
+     *  <p>R332: the two branches say opposite things.  For
+     *  {@code p == NULL} the pointer is null on the true branch and
+     *  not null on the false one; for {@code p != NULL} it is the
+     *  other way round.  Recording the same guard on both sides
+     *  without that fact is what made the checker miss a
+     *  dereference that happens on the null side of the check.</p>
+     */
+
     private Map<TacBasicBlock, List<NullGuard>> collectNullGuardsByBlock(TacFunction fn) {
         Map<TacBasicBlock, List<NullGuard>> result = new java.util.HashMap<>();
         for (TacBasicBlock block : fn.blocks()) {
@@ -564,14 +565,25 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             TacBasicBlock falseTarget = findBlockByLabel(fn, br.falseLabel());
             if (trueTarget != null && trueTarget != block) {
                 result.computeIfAbsent(trueTarget, k -> new java.util.ArrayList<>())
-                        .add(new NullGuard(ptr, bo.op()));
+                        .add(new NullGuard(ptr, bo.op(), nullOnBranch(bo.op(), true)));
             }
             if (falseTarget != null && falseTarget != block) {
                 result.computeIfAbsent(falseTarget, k -> new java.util.ArrayList<>())
-                        .add(new NullGuard(ptr, bo.op()));
+                        .add(new NullGuard(ptr, bo.op(), nullOnBranch(bo.op(), false)));
             }
         }
         return result;
+    }
+
+    /** R332: is the pointer null on the branch the condition takes?
+     *
+     *  <p>{@code p == NULL} is true exactly when the pointer is null,
+     *  and {@code p != NULL} exactly when it is not - so the answer
+     *  is the operator combined with which branch this is.</p>
+     */
+    private static boolean nullOnBranch(BinaryOperator op, boolean trueBranch) {
+        boolean equalBranchIsNull = op == BinaryOperator.EQ;
+        return trueBranch == equalBranchIsNull;
     }
 
     /**
@@ -632,8 +644,26 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
     }
 
     /** A null-guard captured from a predecessor Branch
-     *  terminator: {@code (ptr NE/EQ null)}. */
-    private record NullGuard(TacOperand.TacVar ptr, BinaryOperator op) {}
+     *  terminator: {@code (ptr NE/EQ null)}.
+     *
+     *  <p>R332: the guard also says whether the pointer is null ON
+     *  THAT BRANCH.  A comparison has two sides and the two sides
+     *  say opposite things:</p>
+     *
+     *  <pre>
+     *    p == NULL, true branch   -&gt; the pointer IS null
+     *    p == NULL, false branch  -&gt; the pointer is NOT null
+     *    p != NULL, true branch   -&gt; the pointer is NOT null
+     *    p != NULL, false branch  -&gt; the pointer IS null
+     *  </pre>
+     *
+     *  <p>Without that fact the guard was recorded on both branches
+     *  with the operator as written, and the consumer treated EQ and
+     *  NE the same - so a dereference on the NULL side of
+     *  {@code if (p == NULL)} counted as guarded.</p>
+     */
+    private record NullGuard(TacOperand.TacVar ptr, BinaryOperator op,
+                             boolean nullOnBranch) { }
 
     @Override
     public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {

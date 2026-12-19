@@ -145,6 +145,70 @@ class NullPointerDereferenceNarrowCheckerTest {
                 + "got " + n);
     }
 
+    /**
+     * R332: the read sits on the NULL side of the check.
+     *
+     * <p>{@code if (p == 0) { return *p; }} dereferences the pointer
+     * exactly where it is null - the guard does not cover that side.
+     * The checker used to treat {@code ==} and {@code !=} the same, so
+     * it counted the check as a guard here and stayed silent.</p>
+     */
+    @Test
+    void reportsDerefOnTheNullSideOfTheCheck() {
+        String src = "int bad(int *p) {\n"
+                   + "    if (p == 0) {\n"
+                   + "        return *p;\n"
+                   + "    }\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected a CWE_476 finding for a read on the NULL side of the "
+                + "check, got " + n);
+    }
+
+    /**
+     * R332: the read comes BEFORE the check.
+     *
+     * <p>A Branch is the terminator of its block, so a check in the
+     * same block as the read runs after the read and cannot guard it.
+     * The checker's same-block reader used to silence exactly this
+     * shape; it is gone now, and the predecessor reader is the only
+     * one left.</p>
+     */
+    @Test
+    void reportsDerefBeforeTheCheckInTheSameBlock() {
+        String src = "int bad(int *p) {\n"
+                   + "    int c = *p;\n"
+                   + "    if (p == 0) { return -1; }\n"
+                   + "    return c;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected a CWE_476 finding for a read before the check, got " + n);
+    }
+
+    /**
+     * R332: the check is about another pointer.
+     *
+     * <p>The check names {@code q}; the read names {@code p}.  A check
+     * about one pointer says nothing about the other one, so the read
+     * has to be reported.</p>
+     */
+    @Test
+    void reportsDerefWhenTheCheckIsAboutAnotherPointer() {
+        String src = "int bad(int *p, int *q) {\n"
+                   + "    if (q == 0) {\n"
+                   + "        return *p;\n"
+                   + "    }\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected a CWE_476 finding for a read the check does not cover, "
+                + "got " + n);
+    }
+
     /** FP-trivial: trivial function, no deref. */
     @Test
     void noFireForTrivialFunction() {

@@ -1520,6 +1520,32 @@ corpus, not with ad-hoc probes.
   treats the bitwise form as a check silences a real dereference; a
   reader that treats only the logical form as a check reports a correct
   program.
+- **A check says WHERE it applies, not just that it exists.**  A null
+  check covers the side where the pointer is NOT null; the dereference
+  on the NULL side is the defect.  A reader that treats `==` and `!=`
+  alike counts the check on both sides, so it silences the read the
+  check does not cover.  The fact is cheap to carry: the guard is
+  "the pointer is null on THIS branch", and `p == NULL` puts the null
+  on the true branch while `p != NULL` puts it on the false one.
+- **A Branch is the TERMINATOR of its block, so a check in the same
+  block runs AFTER every instruction of that block.**  A same-block
+  check cannot guard a same-block read - the read happens first.  A
+  reader that suppresses on "this block holds a check" silences a read
+  that nothing protects; the reader that applies is the one that reads
+  the PREDECESSOR's branch.
+- **A shared reader has to share the FACT, not only the predicate.**
+  Two checkers that read the same shape have to take the fact from the
+  same place.  Sharing only the predicate - "is this side the NULL
+  constant?" - and then each computing the rest on its own is how the
+  narrow checker drifted from the wide one: the wide one knew which
+  branch the null was on, the narrow one did not, and the narrow one
+  was the one that was wrong.
+- **A change that measures no difference is reverted.**  Teaching the
+  `SIZEOF_MISMATCH` allocation family to ask for the type of the
+  allocated object left the verdict IDENTICAL on both sides - so the
+  complexity bought nothing and was reverted.  Complexity that cannot
+  be shown to change a verdict is a cost with no evidence behind it,
+  and it misleads the next reader of the code.
 
 ## Hard constraints
 
