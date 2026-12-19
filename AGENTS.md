@@ -1328,6 +1328,34 @@ corpus, not with ad-hoc probes.
   less than it had.  => the file list comes from `git diff --name-only`,
   and the build **compares the two trees class by class** and refuses
   to go on when the difference is not confined to the code under test.
+- **A call that dereferences its argument has NO dereference
+  instruction in the IR.**  The pointer is handed over by value, so a
+  null pointer that goes into `strcpy(p, ...)` is invisible to a
+  checker that only looks at loads, stores and field reads - and the
+  Juliet CWE-690 family ("NULL deref from return") is made of exactly
+  that shape and produced nothing.  Two things know which argument a
+  call dereferences: the BODY of the callee (the engine summarizes it)
+  and the CATALOGUE of the library calls (it cannot look inside, so the
+  catalogue is all that is left).  => the catalogue lives in the family
+  table with the POSITION in the family name (`pointer.deref.arg0`),
+  and **one reader** (`DerefArguments`) owns that convention - a second
+  reader drifts, and the drift shows up as a flow that is silent on one
+  side of a call and reported on the other.
+- **A guard has to silence the call the way it silences the
+  dereference.**  The null-check elimination looked at the block's safe
+  set for the dereference, and the call site did not look at it at all.
+  So a catalogue that knows which calls dereference their arguments
+  turns every GUARDED call into a finding - and the guarded call is
+  the Juliet good variant.  The two places ask the same question
+  ("is this pointer known to be null here?"), so they have to ask it
+  the same way.
+- **A RESOURCE file is part of the code under test.**  The old side is
+  built by overlaying HEAD's engine classes on a copy of the new tree,
+  but the catalogue this round added lives in a PROPERTIES file - and
+  the overlay left the NEW catalogue in the old side, so the old side
+  would have known about the calls the new side learned.  => the old
+  side gets HEAD's copy of every changed resource, exactly like
+  HEAD's copy of every changed class.
 - **The snapshot and the test tree have to be the same age.**  The
   snapshot was taken before the round's matrix cells were wired in, so
   twelve new cases never ran - and the suite reported "zero failures on

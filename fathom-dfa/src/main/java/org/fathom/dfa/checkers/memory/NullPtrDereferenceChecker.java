@@ -50,6 +50,7 @@ import org.fathom.dfa.analyze.CopyEquivalence;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.DerefArguments;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.NullPlaces;
 import org.fathom.dfa.analyze.SuspiciousPath;
@@ -1984,11 +1985,28 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // Original R5.E.2: direct callee match
                 if (calleeName != null) {
                     Set<Integer> unsafe = calleeNullUnsafeParams.get(calleeName);
-                    if (unsafe != null) {
+                    // R327: the call the engine cannot see inside.  A
+                    // library call has no body, so the summary above
+                    // cannot be built for it - the catalogue says which
+                    // of its arguments it dereferences.
+                    Set<Integer> library =
+                            DerefArguments.dereferencedPositions(calleeName, args.size());
+                    if (unsafe != null || !library.isEmpty()) {
                         for (int i = 0; i < args.size(); i++) {
-                            if (!unsafe.contains(i)) continue;
+                            boolean dereferenced =
+                                    (unsafe != null && unsafe.contains(i))
+                                            || library.contains(i);
+                            if (!dereferenced) continue;
                             if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
                             if (!nulls.contains(tv.name())) continue;
+                            // R327: the guard silences the CALL, the way
+                            // it silences the dereference.  Without this
+                            // the catalogue would report every guarded
+                            // call - and the guarded call is the Juliet
+                            // good variant.
+                            Set<String> safe = safeForBlock(
+                                    s.functionState().function(), s.instruction());
+                            if (safe != null && safe.contains(tv.toString())) continue;
                             s.addSuspiciousPath(new SuspiciousPath(
                                     this,
                                     pointerUseKind,

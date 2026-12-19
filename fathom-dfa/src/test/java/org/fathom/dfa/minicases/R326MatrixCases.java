@@ -225,7 +225,7 @@ public final class R326MatrixCases {
                 + "  if (p == NULL) { exit(-1); }\n"
                 + "  strcpy(p, \"Initialize\");\n"
                 + "}\n"),
-                0, 0, null, null));
+                1, 0, null, null));
 
         return out;
     }
