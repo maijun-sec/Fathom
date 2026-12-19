@@ -37,6 +37,7 @@ import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
+import org.fathom.dfa.analyze.pointer.AddressBases;
 import org.fathom.dfa.checkers.util.ParamUtil;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalFunctionId;
@@ -255,10 +256,10 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         }
         // R333: the question is asked of the pointer the read goes
         // THROUGH, not of the address it names.
-        TacOperand through = pointerReadThrough(fn, addrVar);
+        TacOperand through = AddressBases.pointerThrough(fn, addrVar);
         // R333: the address of an element of an OBJECT is inside the
         // object - it cannot be null.
-        if (isObjectBase(through)) {
+        if (AddressBases.isObjectBase(through)) {
             return false;
         }
         if (!(through instanceof TacOperand.TacVar throughVar)) {
@@ -328,67 +329,6 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             return false;
         }
         return true;
-    }
-
-    /**
-     * R333: the pointer a read goes THROUGH.
-     *
-     * <p>{@code data[0]} lowers to a step plus a load:</p>
-     *
-     * <pre>
-     *   gep_0 = gep data_0, 0
-     *   load_0 = *(gep_0)
-     * </pre>
-     *
-     * <p>The load's address is the step's RESULT; the pointer the
-     * program checked is the step's BASE.  The pointer arithmetic
-     * shape ({@code data + 1}) lowers the same way - a {@code BinaryOp}
-     * instead of a {@code GetElementPtr} - so both are followed.</p>
-     *
-     * <p>The wide checker ({@code NullPtrDereferenceChecker}) walks the
-     * same shape, but it asks a DIFFERENT question - "is this ADDRESS
-     * null" - and the two must not be merged: {@code data + 1} is
-     * built from a null pointer, yet the address it names is not
-     * null.</p>
-     */
-    private static TacOperand pointerReadThrough(TacFunction fn, TacOperand addr) {
-        TacOperand current = addr;
-        // The chain is short in practice; the bound keeps a cyclic
-        // definition from spinning.
-        for (int depth = 0; depth < 8; depth++) {
-            if (!(current instanceof TacOperand.TacVar v)) {
-                return current;
-            }
-            TacInstruction def = SafeVarAnalysis.findSingleDef(fn, v);
-            TacOperand next = null;
-            if (def instanceof TacInstruction.GetElementPtr gep) {
-                next = gep.base();
-            } else if (def instanceof TacInstruction.BinaryOp bo
-                    && bo.op() == BinaryOperator.PLUS
-                    && bo.left() instanceof TacOperand.TacVar left
-                    && left.type() instanceof TacType.Pointer) {
-                next = left;
-            }
-            if (next == null) {
-                return current;
-            }
-            current = next;
-        }
-        return current;
-    }
-
-    /**
-     * R333: is this base an OBJECT rather than a pointer?
-     *
-     * <p>The address of an element of an object is inside the object,
-     * so it cannot be null.  A local array is the shape that shows it:
-     * {@code char arr[4]; arr[0]} reads memory that belongs to the
-     * function.</p>
-     */
-    private static boolean isObjectBase(TacOperand base) {
-        if (!(base instanceof TacOperand.TacVar v)) return false;
-        TacType t = v.type();
-        return t instanceof TacType.Array || t instanceof TacType.Struct;
     }
 
     /**

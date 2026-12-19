@@ -1566,6 +1566,26 @@ corpus, not with ad-hoc probes.
   checker carried its own `findSingleDef`, which knew three instruction
   kinds where the shared reader knows seven.  It was replaced by the
   shared one (`SafeVarAnalysis.findSingleDef`).
+- **Two checkers can ask DIFFERENT questions about one shape and still
+  share the reader that resolves it.**  The wide CWE-476 checker asks
+  "is this ADDRESS null", the narrow one asks "is this POINTER known to
+  be non-null"; `data + 1` is built from a null pointer yet the address
+  it names is not null, so the two answers differ and must not be
+  merged.  What they DO share is the step that resolves the address to
+  its base - that reader belongs to `analyze/pointer/AddressBases`, not
+  to either checker.
+- **A safe set keyed by the compared name does not cover a read through
+  a step.**  `if (data != NULL) { char c = data[0]; }` - the program
+  checked `data`, the engine asked about `gep_0`, and the safe set
+  holds neither of the two by the same name.  The set has to be
+  consulted with the BASE of the address as well, or the checker
+  reports a read the program guards.
+- **A checker that does not recognise a shape is silent on it, and the
+  silence is a gap.**  The wide checker only knows a `GetElementPtr` as
+  a use of a pointer, so `*(data + 1)` - a `BinaryOp` - is invisible to
+  it.  The narrow checker sees it.  A gap that only one of the two
+  checkers has is still a gap, and it is written down as one instead of
+  being left to be rediscovered.
 - **The same shape may have two readers when they ask DIFFERENT
   questions.**  The wide checker walks the GEP base to ask "is this
   ADDRESS null"; the narrow one walks it to ask "is this POINTER known

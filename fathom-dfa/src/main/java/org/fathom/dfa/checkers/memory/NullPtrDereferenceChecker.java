@@ -57,6 +57,7 @@ import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.NullSourceDetector;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
+import org.fathom.dfa.analyze.pointer.AddressBases;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.analyze.dataflow.PathCondition;
 import org.fathom.reporter.format.Severity;
@@ -2279,6 +2280,20 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // R326: the safe set is keyed by the versioned name - the
             // fact is about a value, not about a base name.
             if (safe != null && safe.contains(tv.toString())) return;
+
+            // R334: the check on the BASE covers the element read.
+            // `if (data != NULL) { data[0]; }` - the load's address is
+            // the step's result, but the check the program wrote is on
+            // the step's base, and that is the name the safe set holds.
+            // The reader that resolves the base is shared with the
+            // narrow checker (AddressBases); the question asked here is
+            // the wide checker's own.
+            TacOperand through = AddressBases.pointerThrough(
+                    s.functionState().function(), tv);
+            if (through instanceof TacOperand.TacVar baseVar
+                    && safe != null && safe.contains(baseVar.toString())) {
+                return;
+            }
 
             // R268: a null check on one name proves every name it was
             // copied to is non-null as well. `char *b = a; if (a != NULL)

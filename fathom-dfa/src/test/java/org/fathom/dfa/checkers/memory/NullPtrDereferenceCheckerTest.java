@@ -189,6 +189,88 @@ class NullPtrDereferenceCheckerTest {
                         + reporter.size());
     }
 
+    /**
+     * R334: the wide checker has to find the guard along the BASE of
+     * the address.
+     *
+     * <p>{@code if (data != NULL) { char c = data[0]; }} - the load's
+     * address is the step's RESULT ({@code gep_0}), but the check the
+     * program wrote is on the step's BASE ({@code data_0}), and that is
+     * the name the safe set holds.  Before the fix the wide checker
+     * asked about {@code gep_0}, found no guard, and reported a read
+     * the program guards.</p>
+     */
+    @Test
+    void guardedElementReadIsSilent() {
+        String src = "void f(void) {\n"
+                   + "    char *data = NULL;\n"
+                   + "    if (data != NULL) {\n"
+                   + "        char c = data[0];\n"
+                   + "    }\n"
+                   + "}\n";
+        assertEquals(0, runWide(src),
+                "a read the program guards must not be reported");
+    }
+
+    /**
+     * R334: the same for the allocation shape - the Juliet
+     * {@code null_check_after_deref} family.
+     */
+    @Test
+    void guardedMallocElementReadIsSilent() {
+        String src = "void* malloc(unsigned long);\n"
+                   + "void f(void) {\n"
+                   + "    char *data = (char *)malloc(4);\n"
+                   + "    if (data != NULL) {\n"
+                   + "        char c = data[0];\n"
+                   + "    }\n"
+                   + "}\n";
+        assertEquals(0, runWide(src),
+                "a read of an allocation the program checks must not be reported");
+    }
+
+    /**
+     * R334: the fix must not lose the read that happens on the NULL
+     * side of the check - on that branch the pointer IS null.
+     */
+    @Test
+    void nullSideElementReadIsStillReported() {
+        String src = "void f(void) {\n"
+                   + "    char *data = NULL;\n"
+                   + "    if (data != NULL) {\n"
+                   + "        char c = data[0];\n"
+                   + "    } else {\n"
+                   + "        char d = data[1];\n"
+                   + "    }\n"
+                   + "}\n";
+        assertEquals(1, runWide(src),
+                "the read on the null side must still be reported");
+    }
+
+    /**
+     * R334: the true positive has to stay - the fix removes a false
+     * positive, it does not blind the checker.
+     */
+    @Test
+    void unguardedElementReadIsStillReported() {
+        String src = "void f(void) {\n"
+                   + "    char *data = NULL;\n"
+                   + "    char c = data[0];\n"
+                   + "}\n";
+        assertEquals(1, runWide(src),
+                "an unchecked element read of a null pointer must be reported");
+    }
+
+    /** The findings of the WIDE checker alone. */
+    private static int runWide(String src) {
+        GlobalTACStore store = storeOf(src);
+        FindingReporter reporter = new FindingReporter();
+        AnalysisEngine engine = new AnalysisEngine(store,
+                DefaultCheckerRegistry.nullPointerOnly(), reporter);
+        engine.run();
+        return reporter.size();
+    }
+
     @Test
     void defaultRegistryIncludesBothCheckers() {
         CheckerRegistry r = DefaultCheckerRegistry.all();
