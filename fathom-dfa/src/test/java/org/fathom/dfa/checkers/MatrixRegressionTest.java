@@ -48,6 +48,7 @@ import org.fathom.dfa.minicases.R321MatrixCases;
 import org.fathom.dfa.minicases.R322MatrixCases;
 import org.fathom.dfa.minicases.R323MatrixCases;
 import org.fathom.dfa.minicases.R324MatrixCases;
+import org.fathom.dfa.minicases.R325MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -129,7 +130,7 @@ class MatrixRegressionTest {
             "c476-r323-slot-chain");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 138;
+    private static final int MATRIX_CELLS = 143;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -295,6 +296,21 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the twelfth edition's merge cells are green on both halves")
+    void theTwelfthEditionCellsAreGreen() {
+        for (String cell : List.of("c78-r325-merge-switch",
+                "c78-r325-merge-if-else",
+                "c78-r325-merge-if-only",
+                "c78-r325-merge-param",
+                "c78-r325-merge-loop")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+    }
+
+    @Test
     @DisplayName("the matrix's debt is exactly the debt that is written down")
     void theDebtIsTheWrittenDownDebt() {
         Set<String> debt = new TreeSet<>();
@@ -338,6 +354,7 @@ class MatrixRegressionTest {
         out.addAll(R322MatrixCases.all());
         out.addAll(R323MatrixCases.all());
         out.addAll(R324MatrixCases.all());
+        out.addAll(R325MatrixCases.all());
         return out;
     }
 

@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=530
-as-expected=489
-known-gaps=33
+cases=540
+as-expected=501
+known-gaps=31
 known-false-positives=8
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -495,6 +495,16 @@ case=c78-r324-sink-buffer-quiet KNOWN_FALSE_POSITIVE 1
 case=c78-r324-sink-buffer-report AS_EXPECTED 1
 case=c78-r324-three-units-quiet AS_EXPECTED 0
 case=c78-r324-three-units-report KNOWN_GAP 0
+case=c78-r325-merge-if-else-quiet AS_EXPECTED 0
+case=c78-r325-merge-if-else-report AS_EXPECTED 1
+case=c78-r325-merge-if-only-quiet AS_EXPECTED 0
+case=c78-r325-merge-if-only-report AS_EXPECTED 1
+case=c78-r325-merge-loop-quiet AS_EXPECTED 0
+case=c78-r325-merge-loop-report AS_EXPECTED 1
+case=c78-r325-merge-param-quiet AS_EXPECTED 0
+case=c78-r325-merge-param-report AS_EXPECTED 1
+case=c78-r325-merge-switch-quiet AS_EXPECTED 0
+case=c78-r325-merge-switch-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
@@ -527,9 +537,9 @@ case=c78-taint-recursive-report AS_EXPECTED 3
 case=c78-taint-sanitized-quiet AS_EXPECTED 0
 case=c78-taint-sprintf-report AS_EXPECTED 1
 case=c78-taint-strcpy-report KNOWN_GAP 0
-case=c78-taint-switch-pointer KNOWN_GAP 0
+case=c78-taint-switch-pointer AS_EXPECTED 1
 case=c78-taint-switch-report AS_EXPECTED 1
-case=c78-taint-ternary-report KNOWN_GAP 0
+case=c78-taint-ternary-report AS_EXPECTED 1
 case=c78-taint-unsanitized-report AS_EXPECTED 1
 case=c78-taint-unused-quiet AS_EXPECTED 0
 case=c78-taint-write-report AS_EXPECTED 1

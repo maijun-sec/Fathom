@@ -130,12 +130,12 @@ public final class TaintMiniCases {
                 .build());
 
         // ── CWE-78: the same branch, but the WHOLE value ────────────
-        // The engine stays silent: the pointer is assigned in one arm
-        // and in the other one, and the sink reads the MERGED value -
-        // the TAC's `Phi` - and the taint does not cross a Phi.
+        // The pointer is assigned in one arm and in the other one, and
+        // the sink reads the MERGED value - the TAC's `Phi`.  R325: the
+        // taint crosses the merge, so the engine reports it.
         out.add(MiniCase.builder("c78-taint-switch-pointer", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "void f(int k) { char buf[64]; char *cmd;\n"
@@ -145,11 +145,12 @@ public final class TaintMiniCases {
                 .build());
 
         // ── CWE-78: the taint goes through a conditional expression ─
-        // The engine stays silent: the value of a conditional
-        // expression is not read as the union of its arms.
+        // The conditional expression lowers to a MERGE - the TAC's
+        // `Phi` - so R325's merge rule reaches it: the value of a
+        // conditional expression is the union of its arms.
         out.add(MiniCase.builder("c78-taint-ternary-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "void f(int k) { char buf[64]; char other[64];\n"

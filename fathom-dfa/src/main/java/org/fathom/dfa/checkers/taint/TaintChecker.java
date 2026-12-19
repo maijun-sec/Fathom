@@ -2504,7 +2504,42 @@ public class TaintChecker extends TaintedChecker {
             int before = tainted.size();
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
-                    if (ins instanceof TacInstruction.GetElementPtr gep) {
+                    if (ins instanceof TacInstruction.Phi ph
+                            && ph.target() instanceof TacOperand.TacVar phiTarget) {
+                        // R325: the merge of two SSA versions is a value
+                        // of its own, and the taint has to cross it.  The
+                        // value one arm assigned is the value the sink
+                        // reads after the join:
+                        //   cmd_1 = buf_0                (one arm)
+                        //   cmd_2 = phi(cmd_0@entry, cmd_1@if_then_1)
+                        //   system(cmd_2)                (the sink)
+                        // The taint of `cmd_1` is not a fact about
+                        // `cmd_2` - the engine's propagation is per SSA
+                        // name - so the flow died at the join and the
+                        // case looked like a branch gap when it was a
+                        // merge gap: the same assignment without the
+                        // branch reaches the sink.
+                        //
+                        // The rule is the union over the incoming
+                        // edges: the merged value holds whatever the
+                        // arms put into it, so it is dirty when ONE of
+                        // them is dirty.  This is the join a forward
+                        // dataflow analysis does at a control-flow
+                        // merge point, and it is what the gate that
+                        // opens this path already assumes: the gate
+                        // asks whether a SOURCE call can reach the
+                        // sink's block, which is true for the arm that
+                        // reads the data.
+                        for (TacInstruction.Phi.Incoming inc : ph.incoming()) {
+                            if (inc.source() instanceof TacOperand.TacVar sv
+                                    && tainted.contains(sv.toString())
+                                    && !tainted.contains(phiTarget.toString())) {
+                                tainted.add(phiTarget.toString());
+                                changed = true;
+                                break;
+                            }
+                        }
+                    } else if (ins instanceof TacInstruction.GetElementPtr gep) {
                         // Forward: base variable tainted → result tainted.
                         if (gep.base() instanceof TacOperand.TacVar baseVar
                                 && tainted.contains(baseVar.toString())

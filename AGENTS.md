@@ -1280,6 +1280,17 @@ corpus, not with ad-hoc probes.
   index, not on the granularity: an element whose position the caller
   cannot name is an unresolved index (`i:?`), and that is the one form
   that covers every element of its container.**
+- **The gate and the scan ask DIFFERENT questions, and a missing rule
+  can hide behind the other's answer.**  The gate asks "can a SOURCE
+  call reach the sink's block?" - a question about the control-flow
+  graph - and the scan asks "is the sink's argument tainted?" - a
+  question about the value.  The merge case had both answers right
+  except for one: the gate said yes (the source call sits in the arm
+  that reaches the sink) and the scan said no (the merged value
+  carried no taint).  So the missing half was the FORWARD rule, and
+  writing a second reader for the merge would have been work the
+  question did not ask for.  **When a flow is silent, ask which of the
+  two questions is wrong before adding a reader.**
 - **The value a branch assigns is read back as a MERGE, and the merge is
   a value of its own.**  The TAC's `TacInstruction.Phi` is a fresh SSA
   name: the sink reads `cmd_2 = phi(cmd_0@entry, cmd_1@if_then_1)`, and
