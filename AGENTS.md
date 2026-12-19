@@ -1610,6 +1610,44 @@ corpus, not with ad-hoc probes.
   address it names is not null - so the two readings must not be
   merged into one.
 
+- **A buffer overflow is a comparison between two numbers, and both of
+  them have to be facts.**  How much the copy writes, and how much the
+  destination can take.  "Not known" is never evidence: a size that is
+  not a constant says nothing about the destination, and a destination
+  with no known capacity makes the rule stay quiet - it never makes the
+  rule report.
+- **The capacity of a place comes from two places, and they answer
+  different questions.**  The static type - an array, a struct or a
+  union knows its own size, and a FIELD's type survives the pointer, so
+  the same number answers the stack form and the heap form - and the
+  allocation the pointer points at, which needs the definition chain
+  followed: `data = (char *)malloc(50)` lowers to a call, a cast and
+  an assignment, and all three hops have to be walked.
+- **A capacity keyed by the BARE variable name measures the wrong
+  buffer.**  `BufferSizeSummary` keys its sizes by the bare name, so
+  two allocations of the same name inside one function collide - the
+  Juliet CWE-805 struct family is exactly that shape.  A capacity
+  measured against the wrong allocation is not a missed finding, it is
+  a false positive on a correct program, so the reader keys every step
+  by `name#version` and a name with two definitions is reported as
+  unknown rather than guessed.
+- **A NULL in a PHI is not a buffer.**  The destination
+  `phi(NULL, malloc(50))` has two possible values, and the NULL one is
+  a null dereference (CWE-476), not an overflow - so it does not take
+  part in the capacity question.  The other branches have to have a
+  size, and the place is as small as the SMALLEST of them: the copy
+  overflows when it does not fit the smallest buffer the place may be.
+- **The unit of a size argument belongs to the callee.**  `memcpy` and
+  `memmove` count BYTES; `wmemcpy` counts ELEMENTS.  Comparing an
+  element count with a byte capacity invents findings that are not
+  there, so a rule that compares the two numbers has to know which
+  unit the callee uses.
+- **Two patterns of one checker can ask two different questions about
+  the same call.**  "Is the size attacker controlled?" does not need the
+  destination's capacity; "does the size fit the destination?" does.
+  A call that matches neither is not a gap - it is a shape the checker
+  has no opinion about, and the two opinions have to stay apart.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

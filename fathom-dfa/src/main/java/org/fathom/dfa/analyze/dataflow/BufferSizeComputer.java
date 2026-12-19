@@ -215,7 +215,7 @@ public final class BufferSizeComputer {
      *       n (C++ heap alloc; same shape as malloc)</li>
      * </ul>
      */
-    private static Long allocatorSizeFromCall(String calleeName,
+    public static Long allocatorSizeFromCall(String calleeName,
             List<TacOperand> args) {
         if (calleeName == null || args == null) return null;
         // Strip SSA _N suffix
@@ -307,7 +307,7 @@ public final class BufferSizeComputer {
      *       (templated container, no fixed bound)</li>
      * </ul>
      */
-    private static Long parseAllocTypeNameSize(String typeName) {
+    public static Long parseAllocTypeNameSize(String typeName) {
         if (typeName == null) return null;
         // Look for the trailing `[N]` dimension.
         int lb = typeName.lastIndexOf('[');

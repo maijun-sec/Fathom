@@ -33,6 +33,7 @@ import org.fathom.tac.ir.TacOperand;
 
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
+import org.fathom.dfa.analyze.dataflow.PlaceCapacity;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.dfa.analyze.FactKind;
@@ -99,8 +100,31 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
             "memcpy", "memmove", "wmemcpy"
     );
 
-    /** Per function: pattern+callee -> first offending instruction, for location. */
-    private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
+    /**
+     * R336: the copies whose size argument counts BYTES.
+     *
+     * <p>{@code wmemcpy} is not in this set: its size argument counts
+     * ELEMENTS ({@code wchar_t}), so comparing it with a byte count
+     * would invent findings that are not there.  The family stays in
+     * {@link #MEMCPY_FAMILY} for the attacker-controlled-size shape,
+     * where the unit does not matter.</p>
+     */
+    private static final Set<String> BYTE_COPY_FAMILY = Set.of(
+            "memcpy", "memmove"
+    );
+
+    /** Per function: pattern+callee -> the first offending shape. */
+    private final Map<TacFunction, Map<String, Hit>> firstByFunction = new LinkedHashMap<>();
+
+    /**
+     * One reported shape: where it is, what it says, and the CWE and
+     * the catalog entry it carries.
+     *
+     * <p>R336: the shape carries its own wording, because the fourth
+     * shape says something the other three do not - it names the two
+     * numbers it compared.</p>
+     */
+    private record Hit(TacInstruction ins, String describe, String cwe, String cve) { }
 
     /** Enable debug prints when env var R161_DEBUG=1. */
     private static final boolean DEBUG = "1".equals(System.getenv("R161_DEBUG"));
@@ -124,8 +148,10 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
     @Override
     public void initFunction(DfaFunctionState fs) {
         TacFunction fn = fs.function();
-        Map<String, TacInstruction> map = new LinkedHashMap<>();
+        Map<String, Hit> map = new LinkedHashMap<>();
         firstByFunction.put(fn, map);
+        // R336: how much each place of this function can hold.
+        PlaceCapacity capacity = PlaceCapacity.forFunction(fn);
 
         for (TacBasicBlock block : fn.blocks()) {
             // Pattern A + B: walk calls.
@@ -142,12 +168,27 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
                 if (STRCPY_FAMILY.contains(calleeName)) {
                     if (DEBUG) System.err.println("[R161-DEBUG]   strcpy-family candidate: " + calleeName + " matchesA=" + matchesPatternA(call));
                     if (matchesPatternA(call)) {
-                        map.putIfAbsent("A:" + calleeName, ins);
+                        map.putIfAbsent("A:" + calleeName, new Hit(ins,
+                                "strcpy/strcat/sprintf into local array without length check",
+                                "CWE-121", "CVE-2024-7795"));
                     }
                 } else if (MEMCPY_FAMILY.contains(calleeName)) {
                     if (DEBUG) System.err.println("[R161-DEBUG]   memcpy-family candidate: " + calleeName + " matchesB=" + matchesPatternB(call));
                     if (matchesPatternB(call)) {
-                        map.putIfAbsent("B:" + calleeName, ins);
+                        map.putIfAbsent("B:" + calleeName, new Hit(ins,
+                                "memcpy/memmove with attacker-controlled size",
+                                "CWE-119", "CVE-2025-11721"));
+                    } else {
+                        PlaceCapacity.Capacity cap =
+                                matchesPatternD(call, capacity);
+                        if (cap != null) {
+                            // R336: the size is a CONSTANT and it does
+                            // not fit the destination.  A separate key,
+                            // so the two shapes stay two findings.
+                            map.putIfAbsent("D:" + calleeName, new Hit(ins,
+                                    describeD(call, cap),
+                                    cap.heap() ? "CWE-122" : "CWE-121", ""));
+                        }
                     }
                 }
             }
@@ -162,21 +203,27 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
                 if (ins instanceof TacInstruction.ArrayLoad al) {
                     if (DEBUG) System.err.println("[R161-DEBUG]   ArrayLoad index=" + al.index() + " matchesC=" + matchesPatternC(al));
                     if (matchesPatternC(al)) {
-                        map.putIfAbsent("C:arrayload", al);
+                        map.putIfAbsent("C:arrayload", new Hit(al,
+                                "array access with attacker-controlled index",
+                                "CWE-119", "CVE-2024-7966"));
                         break;
                     }
                 }
                 if (ins instanceof TacInstruction.ArrayStore as) {
                     if (matchesPatternCStore(as)) {
                         if (DEBUG) System.err.println("[R161-DEBUG]   ArrayStore index=" + as.index() + " matchesCStore=true");
-                        map.putIfAbsent("C:arrayload", as);
+                        map.putIfAbsent("C:arrayload", new Hit(as,
+                                "array access with attacker-controlled index",
+                                "CWE-119", "CVE-2024-7966"));
                         break;
                     }
                 }
                 if (ins instanceof TacInstruction.GetElementPtr gep) {
                     if (DEBUG) System.err.println("[R161-DEBUG]   GEP base=" + gep.base() + " indices=" + gep.indices() + " matchesC=" + matchesPatternCGep(gep));
                     if (matchesPatternCGep(gep)) {
-                        map.putIfAbsent("C:arrayload", gep);
+                        map.putIfAbsent("C:arrayload", new Hit(gep,
+                                "array access with attacker-controlled index",
+                                "CWE-119", "CVE-2024-7966"));
                         break;
                     }
                 }
@@ -242,6 +289,60 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
         return true;
     }
 
+    /**
+     * R336: the copy whose constant size does not fit the destination.
+     *
+     * <p>Two numbers have to be comparable, and both of them have to
+     * be facts:</p>
+     *
+     * <ul>
+     *   <li>the size argument has to be a CONSTANT - a size that comes
+     *       from a call says nothing about how big the destination
+     *       is, and "not known" is not evidence;</li>
+     *   <li>the destination has to have a known capacity - the static
+     *       type of the place, or the allocation it points at.</li>
+     * </ul>
+     *
+     * <p>The Juliet {@code type_overrun_memcpy} family is the first
+     * shape: the copy takes the size of the WHOLE object and writes it
+     * into a FIELD of it, and the field's type says how big the field
+     * is.  The {@code CWE805} family is the second: the destination is
+     * a heap buffer and only the allocation says how big it is.</p>
+     */
+    private PlaceCapacity.Capacity matchesPatternD(TacInstruction.Call call,
+                                                   PlaceCapacity capacity) {
+        String callee = calleeLeafName(call);
+        if (callee == null || !BYTE_COPY_FAMILY.contains(callee)) return null;
+        var args = call.arguments();
+        if (args == null || args.size() < 3) return null;
+        Long size = asIntConst(args.get(2));
+        if (size == null || size <= 0) return null;
+        PlaceCapacity.Capacity cap = capacity.capacityOf(args.get(0));
+        if (!cap.known()) return null;
+        return size > cap.bytes() ? cap : null;
+    }
+
+    /**
+     * R336: what the copy does, in numbers.
+     */
+    private String describeD(TacInstruction.Call call,
+                             PlaceCapacity.Capacity cap) {
+        Long size = asIntConst(call.arguments().get(2));
+        return String.format(
+                "memcpy/memmove writes %d bytes into a %d-byte destination",
+                size == null ? -1 : size, cap.bytes());
+    }
+
+    /** R336: the value of an integer constant, or null. */
+    private static Long asIntConst(TacOperand op) {
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof Number n) return n.longValue();
+            if (v instanceof Character ch) return (long) (int) ch;
+        }
+        return null;
+    }
+
     private boolean matchesPatternC(TacInstruction.ArrayLoad al) {
         // ArrayLoad index must be a Call result (atoi, strtol, etc.).
         var idx = al.index();
@@ -279,37 +380,15 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
     @Override
     public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
         TacFunction fn = fs.function();
-        Map<String, TacInstruction> map = firstByFunction.get(fn);
+        Map<String, Hit> map = firstByFunction.get(fn);
         if (map == null || map.isEmpty()) return;
 
         for (var entry : map.entrySet()) {
-            String key = entry.getKey();
-            TacInstruction ins = entry.getValue();
-            String pattern = key.substring(0, 1);
-            String cwe;
-            String cve;
-            String describe;
-            switch (pattern) {
-                case "A":
-                    cwe = "CWE-121";
-                    cve = "CVE-2024-7795";
-                    describe = "strcpy/strcat/sprintf into local array without length check";
-                    break;
-                case "B":
-                    cwe = "CWE-119";
-                    cve = "CVE-2025-11721";
-                    describe = "memcpy/memmove with attacker-controlled size";
-                    break;
-                case "C":
-                    cwe = "CWE-119";
-                    cve = "CVE-2024-7966";
-                    describe = "array access with attacker-controlled index";
-                    break;
-                default:
-                    cwe = "CWE-119";
-                    cve = "";
-                    describe = key;
-            }
+            Hit hit = entry.getValue();
+            TacInstruction ins = hit.ins();
+            String cwe = hit.cwe();
+            String cve = hit.cve();
+            String describe = hit.describe();
             String msg = String.format(
                     "Buffer error (%s) [R161 narrow-whitelist, R160 catalog %s]",
                     describe, cve);

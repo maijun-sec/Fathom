@@ -177,6 +177,126 @@ class BufferBoundsNarrowCheckerTest {
     }
 
     /**
+     * Pattern D: the copy takes the size of the WHOLE object and writes
+     * it into a FIELD of it - the field is sixteen bytes, the object is
+     * twenty-four.
+     */
+    @Test
+    void patternDCopyOfWholeObjectIntoFieldFires() {
+        String src = "typedef struct { char first[16]; void *second; } holder;\n"
+                   + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                   + "void bad(void) {\n"
+                   + "    holder s;\n"
+                   + "    memcpy(s.first, \"hello\", sizeof(s));\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a copy that does "
+                + "not fit the field it writes into, got " + n);
+    }
+
+    /**
+     * Pattern D, quiet twin: the same code with the size of the FIELD.
+     * Sixteen bytes into sixteen bytes fits.
+     */
+    @Test
+    void patternDCopyOfFieldIntoFieldIsQuiet() {
+        String src = "typedef struct { char first[16]; void *second; } holder;\n"
+                   + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                   + "void ok(void) {\n"
+                   + "    holder s;\n"
+                   + "    memcpy(s.first, \"hello\", sizeof(s.first));\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected no BUFFER_BOUNDS_NARROW finding for a copy that fits "
+                + "the field it writes into, got " + n);
+    }
+
+    /**
+     * Pattern D: the copy writes more than the allocation holds.  The
+     * destination is a pointer, so its size is the size of the
+     * allocation - fifty bytes, against a copy of a hundred.
+     */
+    @Test
+    void patternDCopyBiggerThanTheAllocationFires() {
+        String src = "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                   + "extern void *malloc(unsigned long n);\n"
+                   + "void bad(void) {\n"
+                   + "    char *data = (char *)malloc(50);\n"
+                   + "    char src[100];\n"
+                   + "    memcpy(data, src, 100);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a copy that is "
+                + "bigger than the allocation it writes into, got " + n);
+    }
+
+    /**
+     * Pattern D, quiet twin: the allocation is as big as the copy.
+     */
+    @Test
+    void patternDCopyThatFitsTheAllocationIsQuiet() {
+        String src = "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                   + "extern void *malloc(unsigned long n);\n"
+                   + "void ok(void) {\n"
+                   + "    char *data = (char *)malloc(100);\n"
+                   + "    char src[100];\n"
+                   + "    memcpy(data, src, 100);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected no BUFFER_BOUNDS_NARROW finding for a copy that fits "
+                + "the allocation it writes into, got " + n);
+    }
+
+    /**
+     * Pattern D: the field of a heap object, reached through the
+     * pointer.  The field's type says how big the field is, and that
+     * type survives the pointer.
+     */
+    @Test
+    void patternDCopyOfWholeObjectIntoHeapFieldFires() {
+        String src = "typedef struct { char first[16]; void *second; } holder;\n"
+                   + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                   + "extern void *malloc(unsigned long n);\n"
+                   + "void bad(void) {\n"
+                   + "    holder *p = (holder *)malloc(sizeof(holder));\n"
+                   + "    memcpy(p->first, \"hello\", sizeof(*p));\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a copy that does "
+                + "not fit the field of a heap object, got " + n);
+    }
+
+    /**
+     * Pattern D: a size that is NOT a constant says nothing about how
+     * big the destination is, so the new shape stays quiet.
+     *
+     * <p>The copy is still reported - once - by Pattern B, whose
+     * question is "is the size attacker controlled?".  The count is
+     * therefore one: a second finding would mean the destination
+     * overflow was reported as well, and that question has no
+     * answer here.</p>
+     */
+    @Test
+    void patternDWithAVariableSizeIsNotADestinationOverflow() {
+        String src = "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                   + "extern void *malloc(unsigned long m);\n"
+                   + "void maybe(void, unsigned long n) {\n"
+                   + "    char *data = (char *)malloc(50);\n"
+                   + "    memcpy(data, \"hello\", n);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a copy whose size "
+                + "is not a constant (the attacker-controlled size), and no "
+                + "destination overflow on top of it, got " + n);
+    }
+
+    /**
      * Regression guard: a function with no calls/array access must not fire.
      */
     @Test

@@ -59,6 +59,7 @@ import org.fathom.dfa.minicases.R332MatrixCases;
 import org.fathom.dfa.minicases.R333MatrixCases;
 import org.fathom.dfa.minicases.R334MatrixCases;
 import org.fathom.dfa.minicases.R335MatrixCases;
+import org.fathom.dfa.minicases.R336MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -178,7 +179,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 190;
+    private static final int MATRIX_CELLS = 194;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -523,6 +524,20 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r335-wide-mixed-forms", 2);
     }
 
+    @Test
+    @DisplayName("the twenty-third edition's copy cells are green on both halves")
+    void theTwentyThirdEditionCellsAreGreen() {
+        // The copy writes more than the destination can hold: the size
+        // of the WHOLE object into a field of it, and more than the
+        // allocation holds.
+        for (String cell : List.of("c121-r336-copy-into-field",
+                "c121-r336-copy-into-array",
+                "c122-r336-copy-into-heap",
+                "c122-r336-copy-into-heap-field")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
     /** A cell whose reporting half has this many findings and whose
      *  quiet half has none. */
     private static void assertCellGreen(String cell, int reportCount) {
@@ -594,6 +609,7 @@ class MatrixRegressionTest {
         out.addAll(R333MatrixCases.all());
         out.addAll(R334MatrixCases.all());
         out.addAll(R335MatrixCases.all());
+        out.addAll(R336MatrixCases.all());
         return out;
     }
 
