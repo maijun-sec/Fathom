@@ -1193,6 +1193,32 @@ corpus, not with ad-hoc probes.
   of an array, a string literal, a literal null, a null in a member -
   and asking the engine about each one found three defects in one
   probe, two of them in the same place.
+- **A table that was built for one question has to be asked by the
+  others.**  The null checker's program-wide function-pointer table
+  (`NullPtrDereferenceChecker.funcPtrAssignments`) was built by R5.E.6
+  for the call-site check, and it already knew that a pointer points
+  at a null-returning function - but the *other* question in the same
+  class ("does the callee return null") never asked it and read the
+  pointer's own name off the call instead.  **After a table is built,
+  look for the readers that do not use it.**
+- **Two tables that answer the same question have to become one.**  The
+  function-pointer target was known twice: once as a program-wide table
+  (name-keyed) and once as a per-function walk
+  (`analyze/CalleeTargets`).  The program-wide one is the stronger
+  answer, and the per-function one is what the taint side uses - so
+  the two sides of one question can disagree.  **A reader per question,
+  not per checker.**
+- **A file-scope object without an initializer is the null pointer.**
+  C zero-initialises it, so `char **g_pp;` is null until another unit
+  assigns it - and a rule about "a pointer that *may* be null" then
+  fires on both `*g_pp` and `**g_pp`.  Two findings there are **two
+  true positives**, not a duplicate: the case's expectation was wrong,
+  not the engine.
+- **A name-keyed table and a name-keyed lookup must use the same key.**
+  `TacVar.name()` is the **base** name and the SSA version is a
+  separate field, so a table built with `dst.name()` has to be read
+  with `tv.name()`.  Stripping a trailing `_N` from a base name breaks
+  every variable whose source name ends in `_` + digits (`buf_1`).
 
 
 ## Hard constraints

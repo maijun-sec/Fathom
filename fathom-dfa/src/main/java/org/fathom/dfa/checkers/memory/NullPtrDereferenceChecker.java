@@ -1363,62 +1363,98 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         return false;
     }
 
+    /**
+     * R322: the names of the functions a call may go to.
+     *
+     * <p>A <b>direct</b> call names its target: the operand carries the
+     * name of the function.  A call through a <b>function pointer</b>
+     * does not - the operand is the pointer, and the pointer's target
+     * is what the program-level function-pointer table knows (R5.E.6).
+     * The table is keyed by the pointer's <em>name</em>, and the call
+     * site looks it up under the same name, so the two sides of a call
+     * name their target the same way.</p>
+     *
+     * <p>The pointer's own name is in the set as well: for a direct
+     * call it <em>is</em> the name of the function, and for an indirect
+     * call it is a name that no function carries - the lookup finds
+     * nothing and the answer comes from the table.</p>
+     */
+    private Set<String> calleeCandidates(TacOperand calleeOp) {
+        Set<String> out = new LinkedHashSet<>();
+        if (calleeOp == null) return out;
+        if (calleeOp instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String cnStr) {
+            out.add(cnStr);
+            return out;
+        }
+        if (calleeOp instanceof TacOperand.TacVar tv) {
+            // R322: the name is the BASE name - the SSA version is a
+            // field of its own - so it is the same key the table is
+            // built with.
+            out.add(tv.name());
+            Set<String> targets = funcPtrAssignments.get(tv.name());
+            if (targets != null) out.addAll(targets);
+        }
+        return out;
+    }
+
     private boolean isCalleeReturningNull(TacInstruction callOrInvoke,
                                           DfaFunctionState fs) {
         TacOperand calleeOp = callOrInvoke instanceof TacInstruction.Call c
                 ? c.function()
                 : ((TacInstruction.Invoke) callOrInvoke).function();
 
-        // Extract the function name from the callee operand.
-        // v1.2.1: the TAC builder doesn't always carry the name
-        // as a TacConst; for C-style direct calls the callee is
-        // a TacVar named after the function. We accept both
-        // TacConst("name") and TacVar("name_N").
-        String calleeName = null;
-        if (calleeOp instanceof TacOperand.TacConst cn
-                && cn.value() instanceof String cnStr) {
-            calleeName = cnStr;
-        } else if (calleeOp instanceof TacOperand.TacVar tv) {
-            // Strip SSA version suffix "_N" from the var name.
-            calleeName = stripSsaSuffix(tv.name());
-        }
-        if (calleeName == null || calleeName.isBlank()) return false;
-
-        // v2.4: well-known allocation entry points are
-        // always may-null. The cached false (below) won't be hit
-        // for these names because the cache key is the callee name
-        // and the fast-path returns before the lookup.
-        if (isAllocationEntryPoint(calleeName)) {
-            nullReturnCache.put(calleeName, Boolean.TRUE);
-            return true;
-        }
-
-        Boolean cached = nullReturnCache.get(calleeName);
-        if (cached != null) return cached;
+        // R322: the candidate names are the ones the callee operand
+        // carries and the ones a function pointer may hold.  Before this
+        // the check read ONE name off the operand, so a call through a
+        // function pointer was compared against the name of the POINTER
+        // and never found the body that returns the null.
+        Set<String> candidates = calleeCandidates(calleeOp);
+        if (candidates.isEmpty()) return false;
 
         // Resolve the callee in the store.
         GlobalTACStore store = fs.store();
-        boolean result = false;
-        for (var fid : store.allFunctionIds()) {
-            if (fid.symbol().equals(calleeName)) {
-                var calleeBody = store.function(fid).orElse(null);
-                // R5.E.3: ANY return path that returns null -?may
-                // return null. The previous isBodyReturnZero was
-                // strict (ALL returns must be null), which missed
-                // Juliet functions like
-                //   int* foo(int x) {
-                //       if (x) return NULL;
-                //       return bar();
-                //   }
-                // where the null path is conditional.
-                if (calleeBody != null && isBodyMayReturnNull(calleeBody)) {
-                    result = true;
-                    break;
+        for (String calleeName : candidates) {
+            if (calleeName == null || calleeName.isBlank()) continue;
+
+            // v2.4: well-known allocation entry points are
+            // always may-null. The cached false (below) won't be hit
+            // for these names because the cache key is the callee name
+            // and the fast-path returns before the lookup.
+            if (isAllocationEntryPoint(calleeName)) {
+                nullReturnCache.put(calleeName, Boolean.TRUE);
+                return true;
+            }
+
+            Boolean cached = nullReturnCache.get(calleeName);
+            if (cached != null) {
+                if (cached) return true;
+                continue;
+            }
+
+            boolean result = false;
+            for (var fid : store.allFunctionIds()) {
+                if (fid.symbol().equals(calleeName)) {
+                    var calleeBody = store.function(fid).orElse(null);
+                    // R5.E.3: ANY return path that returns null -?may
+                    // return null. The previous isBodyReturnZero was
+                    // strict (ALL returns must be null), which missed
+                    // Juliet functions like
+                    //   int* foo(int x) {
+                    //       if (x) return NULL;
+                    //       return bar();
+                    //   }
+                    // where the null path is conditional.
+                    if (calleeBody != null && isBodyMayReturnNull(calleeBody)) {
+                        result = true;
+                        break;
+                    }
                 }
             }
+            nullReturnCache.put(calleeName, result);
+            if (result) return true;
         }
-        nullReturnCache.put(calleeName, result);
-        return result;
+        return false;
     }
 
     /** Strip the trailing {@code _N} (SSA version) from a var
@@ -1746,7 +1782,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     // TAC lowers function references as TacVars
                     // (ExpressionTranslator.translateId). Verify
                     // against the known-function set.
-                    String candidate = stripSsaSuffix(srcTv.name());
+                    //
+                    // R322: the name is the BASE name - the SSA version
+                    // is a field of its own - so it is the same string
+                    // the store's function symbols carry.
+                    String candidate = srcTv.name();
                     if (isKnownFunctionName(candidate)) {
                         targetName = candidate;
                     }
@@ -1861,7 +1901,10 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     && cn.value() instanceof String cnStr) {
                 calleeName = cnStr;
             } else if (calleeOp instanceof TacOperand.TacVar tv) {
-                calleeName = stripSsaSuffix(tv.name());
+                // R322: the table is keyed by the pointer's BASE name -
+                // the SSA version is a field of its own - so the lookup
+                // uses the same key the table was built with.
+                calleeName = tv.name();
                 // R5.E.6: indirect call -?resolve possible targets
                 funcPtrTargets = funcPtrAssignments.get(calleeName);
             }
