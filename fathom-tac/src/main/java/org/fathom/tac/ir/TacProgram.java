@@ -148,7 +148,7 @@ public final class TacProgram implements Serializable {
      * before, so a pointer that could not be null was reported as one
      * that might be.  The version follows.</p>
      */
-    public static final String IR_VERSION = "r321";
+    public static final String IR_VERSION = "r322";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

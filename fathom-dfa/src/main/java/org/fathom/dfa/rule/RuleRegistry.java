@@ -269,6 +269,13 @@ public final class RuleRegistry {
         //    positive flood. They get a rule when the capability
         //    works, not before.
         public static final UUID INFINITE_LOOP              = UUID.fromString("50718293-a4b5-c6d7-e8f9-0a1b2c3d4e5f");
+        // R330: SIZEOF_MISMATCH (CWE-467).  The checker existed and
+        // was exercised by the Juliet drivers, but it had no rule, so
+        // the scan entry point never instantiated it - and the rule it
+        // was written for never fired at all (its comparison was
+        // against the pointer's own width, so it saw every ordinary
+        // memcpy and none of the sizeof mistakes).
+        public static final UUID SIZEOF_MISMATCH            = UUID.fromString("e6f7a8b9-c0d1-4e2f-8a3b-9c0d1e2f3a4b");
         public static final UUID ASSIGNING_INSTEAD_OF_COMPARING = UUID.fromString("83a4b5c6-d7e8-f90a-1b2c-3d4e5f607182");
 
         // R124: TAINTED_SCALAR check capability. Covers
@@ -550,6 +557,16 @@ public final class RuleRegistry {
                         "org.fathom.dfa.checkers.quality.AssigningInsteadOfComparingChecker",
                         "Assignment used as if-condition (CWE-481).",
                         Finding.Severity.MEDIUM, "cwe-481"))
+                // R330: SIZEOF_MISMATCH (CWE-467).  The rule can
+                // only be registered once the capability works: the
+                // checker now asks the IR for the fact it needs, and
+                // the Juliet CWE-467 family is made of exactly that
+                // shape.
+                .add(def(Builtins.SIZEOF_MISMATCH,
+                        "SIZEOF_MISMATCH",
+                        "org.fathom.dfa.checkers.memory.SizeofMismatchChecker",
+                        "sizeof() applied to a pointer type (CWE-467).",
+                        Finding.Severity.MEDIUM, "cwe-467"))
                 .add(def(Builtins.FREE_NON_HEAP,
                         "FREE_NON_HEAP",
                         "org.fathom.dfa.checkers.memory.FreeNonHeapChecker",

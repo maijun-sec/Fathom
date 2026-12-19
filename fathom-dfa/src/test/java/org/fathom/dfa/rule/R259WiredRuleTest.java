@@ -192,6 +192,20 @@ public class R259WiredRuleTest {
     }
 
     @Test
+    @DisplayName("R330: SIZEOF_MISMATCH rule is registered with the right class and tags")
+    void sizeofMismatchRuleIsRegistered() {
+        RuleDef def = ruleNamed("SIZEOF_MISMATCH").orElse(null);
+        assertNotNull(def, "SIZEOF_MISMATCH must be a registered rule: the "
+                + "checker has existed since R118 and it had NO rule, so the "
+                + "scan entry point never instantiated it and the rule had "
+                + "zero detections on its own family");
+        assertEquals("org.fathom.dfa.checkers.memory.SizeofMismatchChecker",
+                def.javaClass());
+        assertTrue(def.cwe().contains("cwe-467"),
+                "SIZEOF_MISMATCH must be tagged cwe-467, got " + def.cwe());
+    }
+
+    @Test
     @DisplayName("R259: a wired checker's finding resolves to a registered rule")
     void wiredCheckersProduceAttributedFindings() throws Exception {
         // One source per wired checker.
@@ -236,7 +250,23 @@ public class R259WiredRuleTest {
         //   DeadCodeChecker         CWE-561  TP   0 / FP   0 / FN   2 / TN   2
         //   NoEffectChecker         CWE-561  TP   0 / FP   0 / FN   2 / TN   2
         //   UnreachableChecker      CWE-561  TP   1 / FP   0 / FN   1 / TN   2
-        //   SizeofMismatchChecker   CWE-467  TP   0 / FP   0 / FN  54 / TN  54
+        //   SizeofMismatchChecker   CWE-467  TP  20 / FP   0 / FN   0 / TN  20
+        //                                 (R259 measured TP   0 / FP   0 /
+        //                                  FN  54 / TN  54 - the rule fired
+        //                                  on nothing at all, because it
+        //                                  compared the size ARGUMENT with
+        //                                  the WIDTH of the pointer.  R330
+        //                                  gave the rule the fact it needs -
+        //                                  the IR now says whether a sizeof
+        //                                  was taken on a POINTER - and the
+        //                                  rule fires on its own family, so
+        //                                  it earns its rule; see
+        //                                  SIZEOF_MISMATCH.  The numbers are
+        //                                  a 20-file sample of the 54-file
+        //                                  family, both sides counted per
+        //                                  SIDE - the old side of the same
+        //                                  20 files measured TP 0 / FP 0 /
+        //                                  FN 20 / TN 20.)
         //   UnboundedRecursionChecker CWE-674 TP  2 / FP   0 / FN   0 / TN   2
         //                                 (R259 measured 0 / 0 / 2 / 2; R311
         //                                  re-measured it as 2 / 0 / 0 / 2
@@ -253,7 +283,6 @@ public class R259WiredRuleTest {
                 "org.fathom.dfa.checkers.quality.UnreachableChecker",
                 "org.fathom.dfa.checkers.quality.UselessCallChecker",
                 "org.fathom.dfa.checkers.quality.NoEffectChecker",
-                "org.fathom.dfa.checkers.memory.SizeofMismatchChecker",
                 "org.fathom.dfa.checkers.memory.BadAllocStrlenChecker");
 
         List<String> registered = registry().rules().stream()

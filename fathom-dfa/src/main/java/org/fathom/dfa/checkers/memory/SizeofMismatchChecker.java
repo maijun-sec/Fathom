@@ -35,43 +35,50 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
-import org.fathom.tac.ir.TacType;
 import org.fathom.reporter.format.Severity;
 
 /**
- * R118-1: <b>SIZEOF_MISMATCH</b> — finds combinations of
- * pointers and {@code sizeof} expressions that appear to be mismatched.
+ * R118-1 / R330: <b>SIZEOF_MISMATCH</b> — {@code sizeof()} applied to
+ * a POINTER type where the size of the DATA was meant.
  *
- * <p>The reference checkers (per
- * {@code cov_checker_ref.html#static_checker_SIZEOF_MISMATCH}) flags
- * cases like {@code memcpy(&obj, ptr, sizeof(ptr))} where
- * {@code sizeof(*ptr)} was intended. The TAC builder folds
- * {@code sizeof} expressions to integer constants at the AST level
- * (e.g. {@code sizeof(ptr)} on a 64-bit platform becomes the constant
- * {@code 8}), so the original {@code sizeof} expression is no
- * longer present in the IR. This checker therefore works at the IR
- * level by comparing the literal size argument against the
- * type-derived expected size of the source and destination
- * operands.</p>
+ * <p>The shape:</p>
  *
- * <p>Patterns detected:</p>
+ * <pre>
+ *   char *p = (char *)malloc(sizeof(p));    // the size of the POINTER
+ *   char *q = (char *)malloc(sizeof(*q));   // the size of the DATA
+ * </pre>
+ *
+ * <p>The first one allocates eight bytes for a one-byte object, and
+ * the second one allocates one.  The front end folds both {@code sizeof}
+ * expressions into a plain number, so by the time the analysis sees
+ * the constant the difference is gone — {@code sizeof(p)} and
+ * {@code sizeof(*p)} are the same number whenever the element is a
+ * byte.  R330 fixed that: the constant carries the size of the data
+ * behind the pointer whose size was taken
+ * ({@code TacOperand.TacConst.pointeeSizeBytes()}), and this rule asks
+ * the constant instead of guessing.</p>
+ *
+ * <p>What the rule reports:</p>
+ *
  * <ul>
- *   <li>{@code memcpy(dst, src, N)} where {@code N} is a literal
- *       integer constant and the {@code src} / {@code dst} operand
- *       type implies a different byte width (e.g. pointer = 8 on
- *       LP64, but the literal is 4). Common bug: the developer
- *       wrote {@code sizeof(ptr)} when they meant {@code sizeof(*ptr)}.</li>
- *   <li>{@code memset(ptr, val, N)} where {@code N} is a literal
- *       integer constant and {@code ptr} is a pointer — the
- *       same size-mismatch story.</li>
- *   <li>{@code malloc(N)} where {@code N} is a literal smaller than
- *       the smallest reasonable C type (4 bytes) and the result
- *       is immediately cast to a pointer that needs 8 bytes.</li>
+ *   <li>the size argument is a constant that came from {@code sizeof}
+ *       applied to a POINTER type, and</li>
+ *   <li>the data behind that pointer is <b>smaller</b> than the
+ *       pointer itself — so the size counts the pointer, not the
+ *       data.</li>
  * </ul>
  *
- * <p>Conservative: we do not flag when the literal matches the
- * type-derived expected size, nor when any operand's type is
- * unknown (zero {@code sizeBytes}). The CWE is
+ * <p>What it does <b>not</b> report: a literal size argument
+ * ({@code malloc(8)} is eight bytes on purpose as often as not), a
+ * {@code sizeof} of the data ({@code sizeof(*q)}), and a {@code sizeof}
+ * of a pointer whose data is exactly as big as the pointer (there is
+ * no harm in counting the pointer then).</p>
+ *
+ * <p>R330 also removed the old comparison — the size argument against
+ * the width of the pointer the call operates on.  A copy length is a
+ * byte count, not a type width, so that comparison fired on ordinary
+ * code ({@code memcpy(buf, src, 4)}) and stayed silent on the shape
+ * above.  The CWE is
  * <a href="https://cwe.mitre.org/data/definitions/467.html">CWE-467</a>
  * (Use of sizeof() on a Pointer Type).</p>
  */
@@ -90,7 +97,10 @@ public final class SizeofMismatchChecker extends DfaChecker {
      */
     private static final Map<String, Integer> SIZE_ARG_POS = Map.of(
             "malloc", 0,
-            "calloc", 0,
+            // R330: calloc(count, size) - the SIZE is the second
+            // argument.  The table said 0, so the rule compared the
+            // COUNT with a type width.
+            "calloc", 1,
             "realloc", 1,
             "memcpy", 2,
             "memmove", 2,
@@ -123,25 +133,25 @@ public final class SizeofMismatchChecker extends DfaChecker {
                 java.util.List<TacOperand> args = call.arguments();
                 if (sizeIdx >= args.size()) continue;
                 TacOperand sizeArg = args.get(sizeIdx);
+                // R330: the shape the rule is about.  The size
+                // argument has to be a constant that the front end
+                // produced by applying `sizeof` to a POINTER type -
+                // the constant carries the size of the data behind
+                // that pointer.
+                if (!isSizeOfPointer(sizeArg)) continue;
                 Long literal = asIntConst(sizeArg);
                 if (literal == null) continue;
-                // Inspect what the size "should" be, based on
-                // the types of the other operands.
-                long expected = inferExpectedSize(callee, args, sizeIdx);
-                if (expected <= 0) continue;
-                if (literal == expected) continue;
-                // The literal disagrees with the type-derived size.
-                // Skip if literal is a multiple that is "reasonable"
-                // (e.g. caller is allocating an array of N pointers).
-                // Conservative: only flag when literal is a
-                // "standard scalar" (1/2/4/8/16) that does not match
-                // the expected type, AND not a multiple (which would
-                // indicate an array).
-                if (!isStandardScalar(literal)) continue;
-                if (literal != 1 && literal != 2 && literal != 4
-                        && literal != 8 && literal != 16) continue;
-                // 1 / 2 are often a small buffer (not a bug).
-                if (literal <= 2) continue;
+                // The size of the data behind the pointer.  Zero
+                // means the constant carries no pointer fact, -1 means
+                // the data's size is not known - in both cases the
+                // rule stays quiet, because "not known" is not
+                // evidence.
+                int dataSize = pointeeSizeOf(sizeArg);
+                if (dataSize <= 0) continue;
+                // The data has to be SMALLER than the pointer, or
+                // counting the pointer instead of the data costs
+                // nothing.
+                if (dataSize >= literal) continue;
                 items.add(ins);
             }
         }
@@ -192,57 +202,22 @@ public final class SizeofMismatchChecker extends DfaChecker {
     }
 
     /**
-     * Infer the size that the literal "should" be, given the
-     * surrounding operand types. For {@code memcpy(dst, src, n)},
-     * the natural size is the byte width of {@code dst} (or
-     * {@code src} if it is non-pointer). For
-     * {@code malloc(n)}, we cannot infer the size — return 0 so the
-     * check is skipped. Callers can refine with a future type
-     * solver.
+     * R330: whether the operand is a constant that the front end
+     * produced by applying {@code sizeof} to a POINTER type.
      */
-    private static long inferExpectedSize(String callee,
-                                           java.util.List<TacOperand> args,
-                                           int sizeIdx) {
-        String leaf = stripMangled(callee);
-        if (leaf.equals("memcpy") || leaf.equals("memmove")) {
-            // size should be the byte width of the source pointer
-            return operandByteWidth(args.get(1));
-        }
-        if (leaf.equals("memset")) {
-            // size should be the byte width of the destination pointer
-            return operandByteWidth(args.get(0));
-        }
-        if (leaf.equals("calloc")) {
-            // calloc(count, elemSize). Skip the first arg (count).
-            if (args.size() < 2) return 0;
-            return operandByteWidth(args.get(1));
-        }
-        if (leaf.equals("malloc") || leaf.equals("realloc")) {
-            return 0;  // no source operand to infer from
-        }
-        if (leaf.equals("memcmp")) {
-            return operandByteWidth(args.get(0));
-        }
-        return 0;
+    private static boolean isSizeOfPointer(TacOperand op) {
+        return op instanceof TacOperand.TacConst c && c.isSizeOfPointer();
     }
 
-    /** Byte width of an operand's type, or 0 if unknown. */
-    private static long operandByteWidth(TacOperand op) {
-        if (op instanceof TacOperand.TacVar v) {
-            TacType t = v.type();
-            if (t == null) return 0;
-            return t.sizeBytes();
-        }
-        if (op instanceof TacOperand.TacConst c) {
-            Object v = c.value();
-            if (v instanceof String s) return s.length();  // rough
-        }
-        return 0;
-    }
-
-    /** A "standard" scalar byte width (1, 2, 4, 8, 16). */
-    private static boolean isStandardScalar(long n) {
-        return n == 1 || n == 2 || n == 4 || n == 8 || n == 16;
+    /**
+     * R330: the size of the data behind the pointer whose size the
+     * constant is, or a value that is not a size when the constant
+     * carries no such fact.
+     */
+    private static int pointeeSizeOf(TacOperand op) {
+        return (op instanceof TacOperand.TacConst c)
+                ? c.pointeeSizeBytes()
+                : TacOperand.TacConst.NOT_A_POINTER_SIZE;
     }
 
     @Override
@@ -253,7 +228,7 @@ public final class SizeofMismatchChecker extends DfaChecker {
             reporter.report(new Finding(
                     Finding.Kind.SIZEOF_MISMATCH,
                     Finding.Severity.MEDIUM,
-                    "Size argument inconsistent with pointer type (likely sizeof(ptr) instead of sizeof(*ptr))",
+                    "Size taken from the pointer type instead of the data (sizeof(ptr) where sizeof(*ptr) was meant)",
                     fs.function(), ins, null, null,
                     // R259: this checker used to emit a null rule id.
                     // The engine's rule-id backstop has no mapping for

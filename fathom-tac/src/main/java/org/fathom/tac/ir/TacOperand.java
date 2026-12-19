@@ -175,11 +175,43 @@ public sealed interface TacOperand extends java.io.Serializable permits TacOpera
      * constant. Two {@code TacConst}s are equal iff both value and type match;
      * we treat {@code Double.NaN} as equal to itself for the benefit of
      * downstream data-flow analyses.
+     *
+     * <p>R330 adds a third component: {@code pointeeSizeBytes} says
+     * whether this constant is the size of a <b>pointer</b> type, and how
+     * big the data behind that pointer is.  {@code sizeof(p)} and
+     * {@code sizeof(*p)} are two different constants by value only when
+     * the element is bigger than a byte, and the front end folds both into
+     * a plain number - so the fact that one of them was taken on a
+     * POINTER is lost, and the analysis cannot rebuild it.  The front end
+     * records it here.</p>
+     *
+     * <p>The equality of a constant deliberately ignores this component,
+     * exactly as it ignores the type: a constant is a value, and the
+     * constant-folding and the data-flow analyses compare values.</p>
      */
-    record TacConst(Object value, TacType type) implements Serializable, TacOperand {
+    record TacConst(Object value, TacType type, int pointeeSizeBytes)
+            implements Serializable, TacOperand {
 
         /** Sentinel constant for {@code NULL}/{@code nullptr}. */
         public static final Object NULL = new Object();
+
+        /**
+         * R330: this constant is not the size of a pointer.
+         */
+        public static final int NOT_A_POINTER_SIZE = 0;
+
+        /**
+         * R330: this constant is the size of a pointer, but the size of
+         * the data behind it is not known.
+         */
+        public static final int UNKNOWN_POINTEE_SIZE = -1;
+
+        /**
+         * The constant that carries no pointer fact.
+         */
+        public TacConst(Object value, TacType type) {
+            this(value, type, NOT_A_POINTER_SIZE);
+        }
 
         /**
          * R19: sentinel constant emitted by Mem2Reg when a promotable
@@ -219,6 +251,18 @@ public sealed interface TacOperand extends java.io.Serializable permits TacOpera
             if (value instanceof Double d) h = Double.hashCode(d);
             else if (value instanceof Float f) h = Float.hashCode(f);
             return h;
+        }
+
+        /**
+         * R330: whether this constant is the size of a POINTER type.
+         *
+         * <p>{@code sizeof(p)} where {@code p} is a pointer, and
+         * {@code sizeof(int *)} - both are the size of the pointer, and
+         * both are the CWE-467 shape when the developer meant the size of
+         * the data behind it.</p>
+         */
+        public boolean isSizeOfPointer() {
+            return pointeeSizeBytes != NOT_A_POINTER_SIZE;
         }
 
         @Override

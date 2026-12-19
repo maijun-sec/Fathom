@@ -79,22 +79,89 @@ public class SizeofMismatchCheckerTest {
     class MemcpySize {
 
         @Test
-        void reportsMemcpyWithPointerSizeLiteral() {
-            // The "classic" the reference tool example: sizeof(ptr) on a 64-bit
-            // platform is 8, but the developer usually means
-            // sizeof(*ptr) (the pointed-to struct's size). Here we
-            // simulate that by passing a literal 4 (int width) where
-            // the actual source/destination type is a pointer.
+        void doesNotReportMemcpyWithALiteralByteCount() {
+            // R330: this assertion used to expect a finding, and it
+            // was wrong in the same way the rule was.  A copy length
+            // is a BYTE COUNT; the width of the pointer is a TYPE
+            // WIDTH.  Comparing the two made the rule fire here - on
+            // a perfectly ordinary copy of four bytes - and stay
+            // silent on `memcpy(buf, p, sizeof(p))`, which is the
+            // shape it was written for.  R330 compares the size
+            // argument with the SIZE OF THE POINTER'S DATA, and only
+            // when the size argument really came from a `sizeof` on a
+            // pointer type.
             String src = """
                     #include <string.h>
                     struct S { int x; int y; int z; };
                     void test(struct S *p, void *buf) {
-                        memcpy(buf, p, 4);  // BUG: should be sizeof(*p) = 12
+                        memcpy(buf, p, 4);  // four bytes - a byte count
                     }
                     """;
             List<Finding> findings = run(src, "memcpy_literal4.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "memcpy with a literal byte count should be silent, got " + findings);
+        }
+
+        @Test
+        void reportsMemcpyWithSizeofPointer() {
+            // R330: the shape the rule is about - the copy is sized
+            // after the POINTER, so it reads eight bytes out of a
+            // ONE-byte object.
+            //
+            // R330 fixup: the first version of this case used a
+            // `struct S *` with three ints - twelve bytes of data - and
+            // expected a finding there.  That was the same mistake the
+            // rule used to make, in the opposite direction: the rule
+            // reports when the data behind the pointer is SMALLER than
+            // the pointer, and twelve bytes are not smaller than eight.
+            // Counting the pointer instead of a twelve-byte object
+            // copies LESS than the object - there is no overflow, so
+            // the rule stays quiet there on purpose.
+            String src = """
+                    #include <string.h>
+                    void test(char *p, void *buf) {
+                        memcpy(buf, p, sizeof(p));  // BUG: should be sizeof(*p) = 1
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_sizeof_pointer.c");
             assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
-                    "expected SIZEOF_MISMATCH on memcpy with literal 4 (pointer width 8), got " + findings);
+                    "expected SIZEOF_MISMATCH on memcpy with sizeof(p), got " + findings);
+        }
+
+        @Test
+        void doesNotReportWhenTheDataIsNotSmallerThanThePointer() {
+            // The other half of the rule, pinned so that a later
+            // "anything with sizeof(ptr) is a bug" reading cannot slip
+            // in: when the data behind the pointer is at least as big as
+            // the pointer, taking the pointer's size copies no more than
+            // the data - there is nothing to overflow.
+            String src = """
+                    #include <string.h>
+                    struct S { int x; int y; int z; };
+                    void test(struct S *p, void *buf) {
+                        memcpy(buf, p, sizeof(p));  // eight bytes out of twelve
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_sizeof_pointer_big_data.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "memcpy with sizeof(p) over data that is not smaller "
+                    + "than the pointer should be silent, got " + findings);
+        }
+
+        @Test
+        void doesNotReportMemcpyWithSizeofData() {
+            // The correct form: the size of the data, not of the
+            // pointer.
+            String src = """
+                    #include <string.h>
+                    struct S { int x; int y; int z; };
+                    void test(struct S *p, void *buf) {
+                        memcpy(buf, p, sizeof(*p));
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_sizeof_data.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "memcpy with sizeof(*p) should be silent, got " + findings);
         }
 
         @Test
@@ -116,16 +183,21 @@ public class SizeofMismatchCheckerTest {
     class MemsetSize {
 
         @Test
-        void reportsMemsetWithMismatchedSize() {
+        void doesNotReportMemsetWithALiteralByteCount() {
+            // R330: like the memcpy case above - a memset length is a
+            // BYTE COUNT, and four bytes of an int array is a normal
+            // thing to write.  The old assertion expected a finding
+            // because the rule compared that count with the width of
+            // the pointer.
             String src = """
                     #include <string.h>
                     void test(int *p) {
-                        memset(p, 0, 4);  // BUG: pointer = 8, not 4
+                        memset(p, 0, 4);  // four bytes
                     }
                     """;
             List<Finding> findings = run(src, "memset_literal4.c");
-            assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
-                    "expected SIZEOF_MISMATCH on memset with literal 4, got " + findings);
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "memset with a literal byte count should be silent, got " + findings);
         }
     }
 
@@ -146,6 +218,51 @@ public class SizeofMismatchCheckerTest {
             List<Finding> findings = run(src, "calloc_int.c");
             assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
                     "calloc with literal 4 (= int width) should be silent, got " + findings);
+        }
+
+        @Test
+        void reportsCallocWithSizeofPointer() {
+            // R330: the element size is the size of the POINTER, so
+            // every element is eight bytes wide although the data
+            // behind it is one byte.  The size argument of calloc is
+            // the SECOND one - the rule used to look at the count.
+            String src = """
+                    #include <stdlib.h>
+                    void test(int n) {
+                        char *p = (char *)calloc(n, sizeof(p));
+                    }
+                    """;
+            List<Finding> findings = run(src, "calloc_sizeof_pointer.c");
+            assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "expected SIZEOF_MISMATCH on calloc with sizeof(p), got " + findings);
+        }
+
+        @Test
+        void reportsMallocWithSizeofPointer() {
+            // R330: the allocation is sized after the pointer.
+            String src = """
+                    #include <stdlib.h>
+                    void test(void) {
+                        char *p = (char *)malloc(sizeof(p));
+                    }
+                    """;
+            List<Finding> findings = run(src, "malloc_sizeof_pointer.c");
+            assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "expected SIZEOF_MISMATCH on malloc with sizeof(p), got " + findings);
+        }
+
+        @Test
+        void doesNotReportMallocWithSizeofData() {
+            // The correct form.
+            String src = """
+                    #include <stdlib.h>
+                    void test(void) {
+                        char *p = (char *)malloc(sizeof(*p));
+                    }
+                    """;
+            List<Finding> findings = run(src, "malloc_sizeof_data.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "malloc with sizeof(*p) should be silent, got " + findings);
         }
     }
 }

@@ -1292,9 +1292,16 @@ public final class ExpressionTranslator {
             // strncpy bound checks (`sizof(*struct)` becomes 0, the OOB
             // checker treats size<=0 as unknown and skips). Now we try
             // the inner expression type / sizeof target type size first.
-            Long sz = evaluateSizeof(inner, tacOp);
-            if (sz != null) {
-                return new TacOperand.TacConst(sz, type);
+            SizeofValue sv = evaluateSizeof(inner, tacOp);
+            if (sv != null) {
+                // R330: the constant carries the size of the DATA
+                // behind the pointer whose size was taken.  The
+                // analysis cannot rebuild that fact - by the time the
+                // constant is in the IR, `sizeof(p)` and `sizeof(*p)`
+                // are the same number whenever the element is a byte -
+                // and the CWE-467 rule needs it.
+                return new TacOperand.TacConst(sv.size(), type,
+                        sv.pointeeSizeBytes());
             }
             return new TacOperand.TacConst(0L, type);
         }
@@ -1393,8 +1400,12 @@ public final class ExpressionTranslator {
      *   <li>{@code sizeof(var)} — use {@code ctx.declaredType(var)}.</li>
      * </ul>
      */
-    private Long evaluateSizeof(IASTExpression operand, UnaryOperator op) {
+    private SizeofValue evaluateSizeof(IASTExpression operand, UnaryOperator op) {
         if (operand == null) return null;
+        // R330: only a `sizeof` carries the pointer fact.  An
+        // `alignof` is an alignment, not a size, and a `typeof` is a
+        // type - neither of them is the size of a pointer.
+        boolean isSizeof = op == UnaryOperator.SIZEOF;
         // Path 0: sizeof(<type-id>) — e.g. sizeof(int), sizeof(struct Foo),
         // sizeof(charVoid). CDT wraps the inner type in an
         // IASTTypeIdExpression. Its getExpressionType() returns the
@@ -1407,8 +1418,8 @@ public final class ExpressionTranslator {
                 org.eclipse.cdt.core.dom.ast.IType t = tid.getExpressionType();
                 if (t != null) {
                     TacType tt = typeMapper.fromCDTType(t);
-                    int sz = tt.sizeBytes();
-                    if (sz > 0) return (long) sz;
+                    SizeofValue sv = ofSize(tt, isSizeof);
+                    if (sv != null) return sv;
                 }
             } catch (Throwable ignored) { }
         }
@@ -1417,8 +1428,8 @@ public final class ExpressionTranslator {
             org.eclipse.cdt.core.dom.ast.IType t = operand.getExpressionType();
             if (t != null) {
                 TacType tt = typeMapper.fromCDTType(t);
-                int sz = tt.sizeBytes();
-                if (sz > 0) return (long) sz;
+                SizeofValue sv = ofSize(tt, isSizeof);
+                if (sv != null) return sv;
             }
         } catch (Throwable ignored) { }
         // Path 2: identifier — declared type registry
@@ -1427,8 +1438,8 @@ public final class ExpressionTranslator {
             if (name != null) {
                 TacType dt = ctx.declaredType(name);
                 if (dt != null) {
-                    int sz = dt.sizeBytes();
-                    if (sz > 0) return (long) sz;
+                    SizeofValue sv = ofSize(dt, isSizeof);
+                    if (sv != null) return sv;
                 }
             }
         }
@@ -1439,12 +1450,45 @@ public final class ExpressionTranslator {
                 org.eclipse.cdt.core.dom.ast.IType t = ue.getExpressionType();
                 if (t != null) {
                     TacType tt = typeMapper.fromCDTType(t);
-                    int sz = tt.sizeBytes();
-                    if (sz > 0) return (long) sz;
+                    SizeofValue sv = ofSize(tt, isSizeof);
+                    if (sv != null) return sv;
                 }
             } catch (Throwable ignored) { }
         }
         return null;
+    }
+
+    /**
+     * R330: the value of a {@code sizeof}, and the size of the data
+     * behind the pointer whose size was taken.
+     *
+     * @param size             the size in bytes
+     * @param pointeeSizeBytes the size of the pointed-to data; zero when
+     *                         the operand was not a pointer at all, and
+     *                         -1 when it was a pointer whose element size
+     *                         is not known
+     */
+    private record SizeofValue(long size, int pointeeSizeBytes) { }
+
+    /**
+     * R330: the size of a type, plus - when the type is a pointer - the
+     * size of the data behind it.
+     *
+     * <p>This is the fact the analysis cannot rebuild: by the time the
+     * constant is in the IR, {@code sizeof(p)} and {@code sizeof(*p)}
+     * are the same number whenever the element is a byte, and the
+     * difference between them is the whole CWE-467.</p>
+     */
+    private static SizeofValue ofSize(TacType tt, boolean isSizeof) {
+        if (tt == null) return null;
+        int sz = tt.sizeBytes();
+        if (sz <= 0) return null;
+        int pointee = 0;
+        if (isSizeof && tt instanceof TacType.Pointer p) {
+            int ps = p.pointee().sizeBytes();
+            pointee = ps > 0 ? ps : TacOperand.TacConst.UNKNOWN_POINTEE_SIZE;
+        }
+        return new SizeofValue(sz, pointee);
     }
 
     // ----------------------------------------------------------- ternary ---

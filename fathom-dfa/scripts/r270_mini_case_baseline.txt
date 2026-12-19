@@ -22,10 +22,10 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=868
-as-expected=829
-known-gaps=31
-known-false-positives=8
+cases=876
+as-expected=839
+known-gaps=30
+known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
 case=c119-memcpy-report AS_EXPECTED 1
@@ -328,8 +328,16 @@ case=c416narrow-quiet AS_EXPECTED 0
 case=c416narrow-report KNOWN_GAP 0
 case=c457-quiet AS_EXPECTED 0
 case=c457-report KNOWN_GAP 0
-case=c467-quiet KNOWN_FALSE_POSITIVE 1
-case=c467-report KNOWN_GAP 0
+case=c467-quiet AS_EXPECTED 0
+case=c467-r330-calloc-sizeof-pointer-quiet AS_EXPECTED 0
+case=c467-r330-calloc-sizeof-pointer-report AS_EXPECTED 1
+case=c467-r330-copy-sizeof-pointer-quiet AS_EXPECTED 0
+case=c467-r330-copy-sizeof-pointer-report AS_EXPECTED 1
+case=c467-r330-literal-alloc-quiet AS_EXPECTED 0
+case=c467-r330-literal-alloc-report AS_EXPECTED 1
+case=c467-r330-sizeof-pointer-alloc-quiet AS_EXPECTED 0
+case=c467-r330-sizeof-pointer-alloc-report AS_EXPECTED 1
+case=c467-report AS_EXPECTED 1
 case=c476-quiet AS_EXPECTED 0
 case=c476-r301-cross-file-quiet AS_EXPECTED 0
 case=c476-r301-cross-file-report AS_EXPECTED 1

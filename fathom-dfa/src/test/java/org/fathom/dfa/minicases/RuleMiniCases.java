@@ -395,21 +395,23 @@ public final class RuleMiniCases {
                 + "void f(void) { signal(2, handler); }\n", 1));
 
         // ── CWE-467: sizeof of a pointer instead of its target ─────
-        // The two snippets are the other way round from what the rule
-        // intends: sizeof(obj) is flagged and sizeof(p) is not. The
-        // size of the pointed-to type is not kept in the TAC, so the
-        // verdict is taken from the wrong operand. Known gap, and the
-        // false positive it produces is recorded as well.
-        out.add(MiniCase.gap("c467-report", "CWE-467",
+        // R330: the two snippets are the RIGHT way round now.  The
+        // front end records whether a sizeof was taken on a POINTER
+        // type, so `sizeof(p)` - the size of the pointer where the
+        // size of the data was meant - is caught, and `sizeof(obj)` -
+        // the size of a struct - is not.  The verdict used to be the
+        // other way round (a gap and a false positive), and R330 paid
+        // both debts.
+        out.add(MiniCase.one("c467-report", "CWE-467",
                 SizeofMismatchChecker.class,
                 "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
                 + "void f(void *p) { struct S { int a; } obj; "
                 + "memcpy(&obj, p, sizeof(p)); }\n"));
-        out.add(MiniCase.falsePositive("c467-quiet", "CWE-467",
+        out.add(MiniCase.quiet("c467-quiet", "CWE-467",
                 SizeofMismatchChecker.class,
                 "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
                 + "void f(void *p) { struct S { int a; } obj; "
-                + "memcpy(&obj, p, sizeof(obj)); }\n", 1));
+                + "memcpy(&obj, p, sizeof(obj)); }\n"));
 
         // ── CWE-674: unbounded recursion ───────────────────────────
         out.add(MiniCase.one("c674-report", "CWE-674",

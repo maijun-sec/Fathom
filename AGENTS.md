@@ -1431,6 +1431,55 @@ corpus, not with ad-hoc probes.
   families came out as a defect.  => after a reader is lifted, **grep
   for the readers that do not use it**: the shape is fixed only when
   EVERY reader of that shape reads it the same way.
+- **A constant that was folded away takes its ORIGIN with it.**  The
+  front end folds `sizeof(p)` and `sizeof(*p)` into the same number
+  whenever the element is a byte, and the fact that one of them was
+  taken on a POINTER - the whole CWE-467 - is gone by the time the
+  analysis sees the constant.  The analysis cannot rebuild it (the
+  source is not in the IR), so the rule had two bad options: guess
+  (compare the size against the pointer's width, which fires on
+  ordinary code and stays silent on the real defect) or stay quiet.
+  => **when the front end folds an expression into a constant, it has
+  to carry the half of the origin the analysis needs.**  R330 put it
+  on the constant itself (`TacConst.pointeeSizeBytes`).
+- **Two quantities can only be compared when they are the same KIND
+  of quantity.**  The size argument of a copy is a BYTE COUNT; the
+  width of the pointer it copies from is a TYPE WIDTH.  Comparing them
+  is a category error, and it behaved exactly like one: the rule fired
+  on `memcpy(buf, src, 4)` and stayed silent on
+  `memcpy(buf, src, sizeof(src))`.  => **a rule has to compare
+  quantities of the same kind**, and the "expected" side has to be
+  derivable from the program, not from a type width that does not
+  mean what the rule needs.
+- **A checker without a rule does not run, so a rule that never fires
+  is not a weak rule - it is a missing registration.**  R259 said a
+  checker gets a rule when its capability works, not before; the
+  SIZEOF_MISMATCH checker sat on that side of the line for a long
+  time, and the rule it was written for had ZERO detections on its
+  own family.  => **a rule with zero detections on its own family
+  means the capability is broken OR the rule is not registered** -
+  check the registration before concluding that the analysis is blind.
+- **The position of an argument in a table is part of the rule.**
+  `calloc(count, size)` takes the size as its SECOND argument; the
+  table said 0, so the rule compared the COUNT with a type width.
+  A table of argument positions is a fact about the FUNCTION, and it
+  has to be right in the same place the rule is.
+- **A rule's EXPECTED side has to come from the program, not from a
+  type width that happens to be nearby.**  The old SIZEOF_MISMATCH
+  compared the size argument with the width of the pointer, because
+  that number was available; the number that means what the rule
+  needs - the size of the DATA behind the pointer - was in the source
+  and had been folded away.  => **when a rule needs a fact that the
+  IR does not carry, the fix is in the IR, and the fact belongs on
+  the operand that has it** (R330 put it on the constant), not in a
+  reconstruction in the checker.
+- **A measurement recorded next to a gate has to carry its SAMPLE
+  SIZE.**  The CWE-467 family has 54 files and the protocol's budget
+  is 20, so the number written into the R259 gate is a 20-file
+  sample - and the old side's number for the SAME 20 files is what
+  makes it a measurement and not an anecdote.  => **a gate's number
+  needs its denominator**, and when the denominator is a sample, the
+  sample has to be named.
 - **"Is this side the null pointer?" and "is this value null?" are
   two questions, and they need two readers of DIFFERENT widths.**
   `p == NULL` where `p` itself holds NULL: both sides of the comparison
