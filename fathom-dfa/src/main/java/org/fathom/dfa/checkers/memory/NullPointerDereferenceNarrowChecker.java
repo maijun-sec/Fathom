@@ -36,6 +36,7 @@ import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.FactKind;
+import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.checkers.util.ParamUtil;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalFunctionId;
@@ -541,13 +542,24 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             TacInstruction condDef = findSingleDef(fn, condVar);
             if (!(condDef instanceof TacInstruction.BinaryOp bo)) continue;
             if (bo.op() != BinaryOperator.NE && bo.op() != BinaryOperator.EQ) continue;
-            TacOperand.TacVar ptr = (bo.left() instanceof TacOperand.TacVar lv) ? lv : null;
+            // R329: which side of the comparison is the NULL constant?
+            // C spells the null pointer three ways, and the TAC keeps
+            // all three: the constant zero, a cast of it (what the
+            // NULL macro expands to), and a name the program never
+            // defines.  This checker's private test knew only the
+            // first one, so `p == NULL` - the spelling every Juliet
+            // file uses - was not a guard at all, and the good side of
+            // the family was reported as a null dereference.  The
+            // shared reader knows all three.
+            TacOperand lhs = bo.left();
             TacOperand rhs = bo.right();
-            if (ptr == null || !(rhs instanceof TacOperand.TacConst)) {
-                ptr = (bo.right() instanceof TacOperand.TacVar rv) ? rv : null;
-                rhs = bo.left();
-                if (ptr == null || !(rhs instanceof TacOperand.TacConst)) continue;
+            TacOperand.TacVar ptr = null;
+            if (isNullSide(fn, rhs)) {
+                ptr = lhs instanceof TacOperand.TacVar lv ? lv : null;
+            } else if (isNullSide(fn, lhs)) {
+                ptr = rhs instanceof TacOperand.TacVar rv ? rv : null;
             }
+            if (ptr == null) continue;
             TacBasicBlock trueTarget = findBlockByLabel(fn, br.trueLabel());
             TacBasicBlock falseTarget = findBlockByLabel(fn, br.falseLabel());
             if (trueTarget != null && trueTarget != block) {
@@ -560,6 +572,20 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             }
         }
         return result;
+    }
+
+    /**
+     * R329: is this side of the comparison the null pointer?
+     *
+     * <p>The old, broad test - "the operand is a constant" - is kept:
+     * a comparison against a constant was treated as a null check
+     * before, and keeping it means this change can only REMOVE
+     * findings, never add them.  On top of it the shared reader
+     * recognises the spellings the constant test missed.</p>
+     */
+    private static boolean isNullSide(TacFunction fn, TacOperand op) {
+        if (op instanceof TacOperand.TacConst) return true;
+        return SafeVarAnalysis.isNullConstant(fn, op);
     }
 
     private static TacBasicBlock findBlockByLabel(TacFunction fn, String label) {

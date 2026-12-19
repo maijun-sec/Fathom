@@ -197,6 +197,13 @@ public final class SafeVarAnalysis {
      */
     public static boolean isNullLiteral(TacOperand op) {
         if (!(op instanceof TacOperand.TacConst c)) return false;
+        return isZeroConstant(c);
+    }
+
+    /**
+     * Whether the constant is the numeric zero - C's null pointer.
+     */
+    private static boolean isZeroConstant(TacOperand.TacConst c) {
         Object v = c.value();
         return (v instanceof Long l && l == 0L)
                 || (v instanceof Integer i && i == 0);
@@ -247,9 +254,7 @@ public final class SafeVarAnalysis {
     /** The recursive half of {@link #isNullLiteral(TacFunction, TacOperand)}. */
     private static boolean isNullLiteral(TacFunction fn, TacOperand op, int depth) {
         if (op instanceof TacOperand.TacConst c) {
-            Object v = c.value();
-            return (v instanceof Long l && l == 0L)
-                    || (v instanceof Integer i && i == 0);
+            return isZeroConstant(c);
         }
         if (op instanceof TacOperand.TacVar tv) {
             String n = tv.name();
@@ -262,6 +267,56 @@ public final class SafeVarAnalysis {
             if (def instanceof TacInstruction.Assign asg) {
                 return isNullLiteral(fn, asg.source(), depth + 1);
             }
+        }
+        return false;
+    }
+
+    /**
+     * R329: whether the operand IS the null pointer CONSTANT - the
+     * spellings C gives the null pointer in a comparison.
+     *
+     * <p>This is deliberately NARROWER than
+     * {@link #isNullLiteral(TacFunction, TacOperand)}.  The wide reader
+     * answers "does this value happen to be null?", and it follows the
+     * copy chain - so a variable that was assigned NULL answers yes.
+     * A comparison needs the other question: "is this side of the
+     * comparison the constant the programmer wrote?".  When both sides
+     * answer the wide question - {@code p == NULL} where {@code p}
+     * itself holds NULL - only the narrow one can say which side is
+     * the constant.</p>
+     *
+     * <p>The spellings:</p>
+     *
+     * <ul>
+     *   <li>{@code 0} - a {@code TacConst} holding zero;</li>
+     *   <li>{@code (void *)0} - a variable whose definition is a cast of
+     *       the constant zero.  This is what the {@code NULL} macro
+     *       expands to, and the TAC keeps the cast;</li>
+     *   <li>{@code NULL} / {@code null} - a name the program never
+     *       defines.</li>
+     * </ul>
+     *
+     * <p>A variable that was ASSIGNED the null pointer is not a
+     * constant - it is a value - and this reader says no about it.</p>
+     *
+     * @param fn the function the operand lives in, or null
+     * @param op the operand
+     * @return whether the operand is the null pointer constant
+     */
+    public static boolean isNullConstant(TacFunction fn, TacOperand op) {
+        if (op instanceof TacOperand.TacConst c) {
+            return isZeroConstant(c);
+        }
+        if (op instanceof TacOperand.TacVar tv) {
+            String n = tv.name();
+            if ("NULL".equals(n) || "null".equals(n)) return true;
+            if (fn == null) return false;
+            TacInstruction def = findSingleDef(fn, tv);
+            if (def instanceof TacInstruction.Cast ca) {
+                return ca.source() instanceof TacOperand.TacConst c
+                        && isZeroConstant(c);
+            }
+            return false;
         }
         return false;
     }

@@ -1422,6 +1422,32 @@ corpus, not with ad-hoc probes.
   byte is clean" are two different rules, and the second one needs
   element granularity to exist.**
 
+- **Lifting a reader does not fix the shape - the OTHER readers of it
+  still answer.**  R326 gave the null CHECK one reader
+  (`SafeVarAnalysis.extractNonNullFromCheck`) and the wide null-pointer
+  checker used it - but the NARROW checker kept a private one that
+  accepted only a constant, so `if (p == NULL)` was a check for one
+  checker and not for the other, and the good side of the Juliet
+  families came out as a defect.  => after a reader is lifted, **grep
+  for the readers that do not use it**: the shape is fixed only when
+  EVERY reader of that shape reads it the same way.
+- **"Is this side the null pointer?" and "is this value null?" are
+  two questions, and they need two readers of DIFFERENT widths.**
+  `p == NULL` where `p` itself holds NULL: both sides of the comparison
+  are null, and only the narrower question - "is this side the
+  constant the programmer wrote?" - can say which one is the constant.
+  A shared reader that answers only one of the two questions either
+  misses the check or guards the wrong variable.
+- **A check has to name the variable it guards.**  `NULL == q` guards
+  `q`, and a reader that attaches the check to whatever is on the left
+  of the comparison guards the wrong variable - the defect on the other
+  pointer is then silently lost.
+- **`&` does not short-circuit and `&&` does, and the IR keeps the
+  difference** (a branch against a bitwise `BinaryOp`).  A reader that
+  treats the bitwise form as a check silences a real dereference; a
+  reader that treats only the logical form as a check reports a correct
+  program.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

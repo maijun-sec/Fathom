@@ -52,6 +52,7 @@ import org.fathom.dfa.minicases.R325MatrixCases;
 import org.fathom.dfa.minicases.R326MatrixCases;
 import org.fathom.dfa.minicases.R327MatrixCases;
 import org.fathom.dfa.minicases.R328MatrixCases;
+import org.fathom.dfa.minicases.R329MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -148,10 +149,14 @@ class MatrixRegressionTest {
             "c476-r328-const-null-cast",
             "c476-r328-user-fn-null",
             "c476-r328-callee-guard",
-            "c476-r328-two-callers");
+            "c476-r328-two-callers",
+            "c476-r329-null-macro-guard",
+            "c476-r329-bitwise-and",
+            "c476-r329-null-macro-swapped",
+            "c476-r329-null-zero-spelling");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 162;
+    private static final int MATRIX_CELLS = 166;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -402,6 +407,20 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the sixteenth edition's check cells are green on both halves")
+    void theSixteenthEditionCellsAreGreen() {
+        for (String cell : List.of("c476-r329-null-macro-guard",
+                "c476-r329-bitwise-and",
+                "c476-r329-null-macro-swapped",
+                "c476-r329-null-zero-spelling")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+    }
+
+    @Test
     @DisplayName("the matrix's debt is exactly the debt that is written down")
     void theDebtIsTheWrittenDownDebt() {
         Set<String> debt = new TreeSet<>();
@@ -452,6 +471,7 @@ class MatrixRegressionTest {
         out.addAll(R326MatrixCases.all());
         out.addAll(R327MatrixCases.all());
         out.addAll(R328MatrixCases.all());
+        out.addAll(R329MatrixCases.all());
         return out;
     }
 
