@@ -491,17 +491,17 @@ public final class NullPlaces {
      */
     private boolean recordNullPlace(TacInstruction ins) {
         if (ins instanceof TacInstruction.InsertValue iv) {
-            if (!SafeVarAnalysis.isNullLiteral(iv.value())) return false;
+            if (!SafeVarAnalysis.isNullLiteral(fn, iv.value())) return false;
             Place place = fieldPlace(iv.aggregate(), iv.indices());
             return place != null && nullPlaces.add(place);
         }
         if (ins instanceof TacInstruction.Store st) {
-            if (!SafeVarAnalysis.isNullLiteral(st.value())) return false;
+            if (!SafeVarAnalysis.isNullLiteral(fn, st.value())) return false;
             Place place = placeOf(st.address());
             return place != null && nullPlaces.add(place);
         }
         if (ins instanceof TacInstruction.ArrayStore as) {
-            if (!SafeVarAnalysis.isNullLiteral(as.value())) return false;
+            if (!SafeVarAnalysis.isNullLiteral(fn, as.value())) return false;
             Place place = cellPlace(as.base(), List.of(as.index()));
             return place != null && nullPlaces.add(place);
         }

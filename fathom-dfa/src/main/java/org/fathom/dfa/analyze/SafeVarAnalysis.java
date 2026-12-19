@@ -139,17 +139,21 @@ public final class SafeVarAnalysis {
         if (bo == null) return null;
         TacOperand lhs = bo.left();
         TacOperand rhs = bo.right();
-        if (!isNullLiteral(rhs)) {
-            if (isNullLiteral(lhs)) {
+        if (!isNullLiteral(fn, rhs)) {
+            if (isNullLiteral(fn, lhs)) {
                 TacOperand tmp = lhs; lhs = rhs; rhs = tmp;
             } else {
                 return null;
             }
         }
         if (!(lhs instanceof TacOperand.TacVar v)) return null;
+        // R326: the fact is about the VALUE the check compared, so the
+        // set holds the versioned name.  A re-binding gives the same
+        // base name a new value, and the fact does not travel with the
+        // name.
         switch (bo.op()) {
-            case NE: return onTrue ? Set.of(v.name()) : null;
-            case EQ: return onTrue ? null : Set.of(v.name());
+            case NE: return onTrue ? Set.of(v.toString()) : null;
+            case EQ: return onTrue ? null : Set.of(v.toString());
             default: return null;
         }
     }
@@ -196,6 +200,70 @@ public final class SafeVarAnalysis {
         Object v = c.value();
         return (v instanceof Long l && l == 0L)
                 || (v instanceof Integer i && i == 0);
+    }
+
+    /**
+     * R326: whether the operand IS the null pointer - the constant zero,
+     * or a copy or a cast of it.
+     *
+     * <p>C spells the null pointer in three ways, and the TAC records
+     * all three differently:</p>
+     *
+     * <ul>
+     *   <li>{@code p == 0} - the operand is a {@code TacConst} holding
+     *       zero;</li>
+     *   <li>{@code p == NULL} - {@code NULL} is a macro, it expands to
+     *       {@code ((void *)0)}, and the TAC keeps the cast: the operand
+     *       is a <b>variable</b> whose definition is a cast of the
+     *       constant zero;</li>
+     *   <li>{@code p == null} - an identifier the program never
+     *       defines; the name says what it is.</li>
+     * </ul>
+     *
+     * <p>The reader that knew only the first spelling made the same
+     * check invisible when it was spelled the way C spells it - and a
+     * program that HAS the guard was reported as a null
+     * dereference.</p>
+     *
+     * <p>This is the ONE reader for the shape.  The value side of the
+     * question ("is this value null?") has its own reader -
+     * {@link NullSourceDetector} - and the two must not drift apart:
+     * a guard has to see the same null the value side sees.</p>
+     *
+     * @param fn the function the operand lives in, or null
+     * @param op the operand
+     * @return whether the operand is the null pointer
+     */
+    public static boolean isNullLiteral(TacFunction fn, TacOperand op) {
+        return isNullLiteral(fn, op, 0);
+    }
+
+    /**
+     * How far the copy chain may be walked.  A def chain is finite, but
+     * a bound keeps the reader from walking a cycle.
+     */
+    private static final int MAX_NULL_LITERAL_DEPTH = 8;
+
+    /** The recursive half of {@link #isNullLiteral(TacFunction, TacOperand)}. */
+    private static boolean isNullLiteral(TacFunction fn, TacOperand op, int depth) {
+        if (op instanceof TacOperand.TacConst c) {
+            Object v = c.value();
+            return (v instanceof Long l && l == 0L)
+                    || (v instanceof Integer i && i == 0);
+        }
+        if (op instanceof TacOperand.TacVar tv) {
+            String n = tv.name();
+            if ("NULL".equals(n) || "null".equals(n)) return true;
+            if (fn == null || depth >= MAX_NULL_LITERAL_DEPTH) return false;
+            TacInstruction def = findSingleDef(fn, tv);
+            if (def instanceof TacInstruction.Cast ca) {
+                return isNullLiteral(fn, ca.source(), depth + 1);
+            }
+            if (def instanceof TacInstruction.Assign asg) {
+                return isNullLiteral(fn, asg.source(), depth + 1);
+            }
+        }
+        return false;
     }
 
     /**

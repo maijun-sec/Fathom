@@ -1077,7 +1077,8 @@ public final class DoubleFreeChecker extends DfaChecker {
                 if (!(dst instanceof TacOperand.TacVar tv)) continue;
                 if (!tv.name().equals(v.name())) continue;
                 TacOperand source = MemoryOps.sourceOf(ins);
-                if (source != null && SafeVarAnalysis.isNullLiteral(source)) {
+                if (source != null
+                        && SafeVarAnalysis.isNullLiteral(fn, source)) {
                     return true;
                 }
             }

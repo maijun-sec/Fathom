@@ -545,9 +545,14 @@ public final class SymbolicInterpreter {
 
     /**
      * Detect {@code (var, EQ, v)} and {@code (var, NEQ, v)} for
-     * the same {@code var.name()} and {@code v} in the path
+     * the same {@code var} and {@code v} in the path
      * condition list. Such a pair is directly unsatisfiable and
      * the path is unreachable.
+     *
+     * <p>R326: the key is the <b>versioned</b> name.  Two conditions
+     * can only contradict each other when they are about the same
+     * value, and the base name does not tell two values of one
+     * variable apart.</p>
      */
     private static boolean hasDirectContradiction(
             List<SuspiciousPath.PathCondition> pcs) {
@@ -556,7 +561,7 @@ public final class SymbolicInterpreter {
         java.util.Set<String> neqNames = new java.util.HashSet<>();
         for (SuspiciousPath.PathCondition pc : pcs) {
             if (pc.lhs() == null) continue;
-            String key = pc.lhs().name() + "#" + pc.rhs();
+            String key = pc.lhs().toString() + "#" + pc.rhs();
             if (pc.op() == Condition.Operation.EQ) {
                 eqNames.add(key);
                 if (neqNames.contains(key)) return true;
@@ -582,18 +587,24 @@ public final class SymbolicInterpreter {
      * contradiction is provable from the path conditions and
      * the NPD hypothesis (sinkVar == 0). No false negatives
      * (anything we don't catch here still falls through to Z3).</p>
+     *
+     * <p>R326: the comparison is on the <b>versioned</b> name.  The
+     * contradiction needs the same VALUE on both sides: a path
+     * condition on the value a guard checked ({@code p_0}) does not
+     * contradict a hypothesis about a value the program made
+     * afterwards ({@code p_1}).</p>
      */
     private static boolean sinkVarIsNpdUnreachable(SuspiciousPath path) {
         if (path == null) return false;
         TacOperand.TacVar sink = path.sinkVar();
         if (sink == null) return false;
-        String sinkName = sink.name();
+        String sinkName = sink.toString();
         if (sinkName == null) return false;
         List<SuspiciousPath.PathCondition> pcs = path.pathConditions();
         if (pcs == null || pcs.isEmpty()) return false;
         for (SuspiciousPath.PathCondition pc : pcs) {
             if (pc.lhs() == null) continue;
-            if (!sinkName.equals(pc.lhs().name())) continue;
+            if (!sinkName.equals(pc.lhs().toString())) continue;
             if (pc.op() == Condition.Operation.NEQ && pc.rhs() == 0) {
                 return true;
             }

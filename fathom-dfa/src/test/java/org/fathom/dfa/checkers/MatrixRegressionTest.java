@@ -49,6 +49,7 @@ import org.fathom.dfa.minicases.R322MatrixCases;
 import org.fathom.dfa.minicases.R323MatrixCases;
 import org.fathom.dfa.minicases.R324MatrixCases;
 import org.fathom.dfa.minicases.R325MatrixCases;
+import org.fathom.dfa.minicases.R326MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -127,10 +128,16 @@ class MatrixRegressionTest {
             "c476-r322-slot-non-null",
             "c476-r323-slot-content",
             "c476-r323-slot-cross-file",
-            "c476-r323-slot-chain");
+            "c476-r323-slot-chain",
+            "c476-r326-guard-null",
+            "c476-r326-guard-zero",
+            "c476-r326-guard-and",
+            "c476-r326-rebind",
+            "c476-r326-guard-copy",
+            "c476-r326-call-arg");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 143;
+    private static final int MATRIX_CELLS = 149;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -311,6 +318,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirteenth edition's null-check cells are green on both halves")
+    void theThirteenthEditionCellsAreGreen() {
+        for (String cell : List.of("c476-r326-guard-null",
+                "c476-r326-guard-zero",
+                "c476-r326-guard-and",
+                "c476-r326-rebind",
+                "c476-r326-guard-copy")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+        // The debt of the round: the null pointer goes into a call that
+        // dereferences it, and the engine does not see it.
+        assertVerdict("c476-r326-call-arg-report", MiniCase.Verdict.KNOWN_GAP, 0);
+        assertVerdict("c476-r326-call-arg-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+        assertEngine("c476-r326-call-arg-report", 0);
+        assertEngine("c476-r326-call-arg-quiet", 0);
+    }
+
+    @Test
     @DisplayName("the matrix's debt is exactly the debt that is written down")
     void theDebtIsTheWrittenDownDebt() {
         Set<String> debt = new TreeSet<>();
@@ -329,9 +357,13 @@ class MatrixRegressionTest {
         // element granularity, so a loop that overwrites the buffer
         // cannot clear it, and a caller's whole-object fact does not
         // reach the element the callee names.
+        // R326 writes a third one down: a null pointer that goes into
+        // a CALL which dereferences it - the shape the Juliet CWE-690
+        // family is made of - and the engine does not see it.
         Set<String> expected = new TreeSet<>(Set.of(
                 "c78-r324-sink-buffer-quiet",
-                "c78-r324-three-units-report"));
+                "c78-r324-three-units-report",
+                "c476-r326-call-arg-report"));
         assertEquals(expected, debt,
                 "the matrix's list of gaps and false positives changed; a new one "
                         + "has to be written down on purpose");
@@ -355,6 +387,7 @@ class MatrixRegressionTest {
         out.addAll(R323MatrixCases.all());
         out.addAll(R324MatrixCases.all());
         out.addAll(R325MatrixCases.all());
+        out.addAll(R326MatrixCases.all());
         return out;
     }
 

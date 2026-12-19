@@ -426,14 +426,9 @@ public final class FileScopeReleases {
      */
     private static boolean isNullSource(TacFunction fn, TacOperand source) {
         if (source == null) return false;
-        if (SafeVarAnalysis.isNullLiteral(source)) return true;
-        if (source instanceof TacOperand.TacVar v) {
-            TacInstruction def = MemoryOps.definingInstruction(fn, v);
-            if (def instanceof TacInstruction.Cast c
-                    && SafeVarAnalysis.isNullLiteral(c.source())) {
-                return true;
-            }
-        }
+        // R326: the shared reader already sees through a cast and a
+        // copy, so the private copy of that rule goes away.
+        if (SafeVarAnalysis.isNullLiteral(fn, source)) return true;
         return false;
     }
 

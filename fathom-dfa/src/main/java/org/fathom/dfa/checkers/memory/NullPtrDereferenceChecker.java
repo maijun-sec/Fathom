@@ -434,7 +434,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 }
                 if (ins instanceof TacInstruction.BinaryOp bo
                         && bo.target() instanceof TacOperand.TacVar dst
-                        && isNullLiteral(bo.left())
+                        && isNullLiteral(fn, bo.left())
                         && bo.op() == org.fathom.tac.ir.BinaryOperator.BITAND) {
                     nulls.add(dst.name());
                 }
@@ -1088,7 +1088,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 }
                 if (ins instanceof TacInstruction.BinaryOp bo
                         && bo.target() instanceof TacOperand.TacVar dst
-                        && isNullLiteral(bo.left())
+                        && isNullLiteral(caller, bo.left())
                         && bo.op() == org.fathom.tac.ir.BinaryOperator.BITAND) {
                     nulls.add(dst.name());
                 }
@@ -1660,7 +1660,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     // void return (no value): skip
                     if (v == null) continue;
                     // Any explicit null return -?may return null
-                    if (isNullLiteral(v)) {
+                    if (isNullLiteral(callee, v)) {
                         return true;
                     }
                     // Non-null return on this path: keep scanning
@@ -1683,6 +1683,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      *  a null pointer? */
     private static boolean isNullLiteral(TacOperand op) {
         return SafeVarAnalysis.isNullLiteral(op);
+    }
+
+    /**
+     * R326: the function-aware reader - the null pointer in every
+     * spelling C uses.
+     */
+    private static boolean isNullLiteral(TacFunction fn, TacOperand op) {
+        return SafeVarAnalysis.isNullLiteral(fn, op);
     }
 
     /**
@@ -1918,7 +1926,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // Source: x = 0 -?annotate x as MaybeNull.
         if (ins instanceof TacInstruction.Assign a
                 && a.target() instanceof TacOperand.TacVar tv
-                && isNullLiteral(a.source())) {
+                && isNullLiteral(s.functionState().function(), a.source())) {
             s.annotate(maybeNullKind);
             return;
         }
@@ -2107,7 +2115,9 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // Null-check elimination: skip if the current block
             // is in a "p is non-null" path.
             Set<String> safe = safeForBlock(s.functionState().function(), s.instruction());
-            if (safe != null && safe.contains(tv.name())) return;
+            // R326: the safe set is keyed by the versioned name - the
+            // fact is about a value, not about a base name.
+            if (safe != null && safe.contains(tv.toString())) return;
 
             // R268: a null check on one name proves every name it was
             // copied to is non-null as well. `char *b = a; if (a != NULL)
@@ -2122,7 +2132,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 if (eq != null) {
                     String sig = s.functionState().function().qualifiedName();
                     for (TacOperand.TacVar alias : eq.classOf(sig, tv)) {
-                        if (safe.contains(alias.name())) return;
+                        if (safe.contains(alias.toString())) return;
                     }
                 }
             }
@@ -2160,7 +2170,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             Set<String> nulls = nullVarNames.get(s.functionState().function());
             if (nulls != null && nulls.contains(evSrc.name())) {
                 Set<String> safe = safeForBlock(s.functionState().function(), s.instruction());
-                if (safe == null || !safe.contains(evSrc.name())) {
+                if (safe == null || !safe.contains(evSrc.toString())) {
                     java.util.List<SuspiciousPath.PathCondition> pathConds =
                             collectPathConditions(s.functionState().function(), s.instruction());
                     s.addSuspiciousPath(new SuspiciousPath(
@@ -2467,15 +2477,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             boolean onTrue = br.trueLabel().equals(sinkBlock.label());
             // Pattern: Branch(NE, lhs, NULL_0) or Branch(NE, NULL_0, lhs)
             if (bo.op() == org.fathom.tac.ir.BinaryOperator.NE) {
-                if (isNullLiteral(bo.left())) {
+                if (isNullLiteral(fn, bo.left())) {
                     addEqCond(out, bo.right(), onTrue, /*eqIfTaken=*/false);
-                } else if (isNullLiteral(bo.right())) {
+                } else if (isNullLiteral(fn, bo.right())) {
                     addEqCond(out, bo.left(), onTrue, /*eqIfTaken=*/false);
                 }
             } else if (bo.op() == org.fathom.tac.ir.BinaryOperator.EQ) {
-                if (isNullLiteral(bo.left())) {
+                if (isNullLiteral(fn, bo.left())) {
                     addEqCond(out, bo.right(), onTrue, /*eqIfTaken=*/true);
-                } else if (isNullLiteral(bo.right())) {
+                } else if (isNullLiteral(fn, bo.right())) {
                     addEqCond(out, bo.left(), onTrue, /*eqIfTaken=*/true);
                 }
             }

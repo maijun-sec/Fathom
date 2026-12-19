@@ -123,7 +123,17 @@ import org.fathom.tac.ir.TacOperand;
  */
 public final class CopyEquivalence {
 
-    /** One node: a variable within one function, plus the synthetic return slot of that function. */
+    /**
+     * One node: a variable within one function, plus the synthetic
+     * return slot of that function.
+     *
+     * <p>R326: the node is keyed by the <b>versioned</b> name.  "These
+     * two names are the same reference" is a statement about values, and
+     * a re-binding gives a name a new value - {@code p = malloc(); ...;
+     * p = realloc(p, n);} leaves the two values unrelated.  With the
+     * base name as the key they were one node, and a null check on the
+     * first value silenced a dereference of the second.</p>
+     */
     private record Node(String signature, String varName) {}
 
     /**
@@ -167,12 +177,12 @@ public final class CopyEquivalence {
             Map<String, TacOperand.TacVar> vars =
                     eq.varsBySignature.computeIfAbsent(fn.qualifiedName(), k -> new LinkedHashMap<>());
             for (TacOperand.TacVar v : localsOf(fn)) {
-                eq.add(new Node(fn.qualifiedName(), v.name()));
-                vars.put(v.name(), v);
+                eq.add(new Node(fn.qualifiedName(), v.toString()));
+                vars.put(v.toString(), v);
             }
             for (TacOperand.TacVar v : fn.parameters()) {
-                eq.add(new Node(fn.qualifiedName(), v.name()));
-                vars.put(v.name(), v);
+                eq.add(new Node(fn.qualifiedName(), v.toString()));
+                vars.put(v.toString(), v);
             }
             eq.add(new Node(fn.qualifiedName(), RETURN_SLOT));
         }
@@ -197,7 +207,7 @@ public final class CopyEquivalence {
         if (ins instanceof TacInstruction.Assign a) {
             // Plumb's MOVE.
             if (a.target() instanceof TacOperand.TacVar d && a.source() instanceof TacOperand.TacVar s) {
-                union(new Node(signature, d.name()), new Node(signature, s.name()));
+                union(new Node(signature, d.toString()), new Node(signature, s.toString()));
             }
         }
         // Plumb's CALL and RETURN cases deliberately do nothing - see the class comment.
@@ -212,7 +222,8 @@ public final class CopyEquivalence {
         for (TacInstruction ins : instructionsOf(fn)) {
             TacOperand.TacVar def = definedVar(ins);
             if (def != null) {
-                out.putIfAbsent(def.name(), def);
+                // R326: one node per SSA version, not per base name.
+                out.putIfAbsent(def.toString(), def);
             }
         }
         return out.values();
@@ -353,7 +364,7 @@ public final class CopyEquivalence {
      */
     public boolean sameReference(String signature, TacOperand.TacVar a, TacOperand.TacVar b) {
         if (signature == null || a == null || b == null) return false;
-        return rootOf(new Node(signature, a.name())).equals(rootOf(new Node(signature, b.name())));
+        return rootOf(new Node(signature, a.toString())).equals(rootOf(new Node(signature, b.toString())));
     }
 
     /**
@@ -365,7 +376,7 @@ public final class CopyEquivalence {
     public Set<TacOperand.TacVar> classOf(String signature, TacOperand.TacVar seed) {
         Set<TacOperand.TacVar> out = new LinkedHashSet<>();
         if (signature == null || seed == null) return out;
-        Node root = rootOf(new Node(signature, seed.name()));
+        Node root = rootOf(new Node(signature, seed.toString()));
         for (Node n : new ArrayList<>(parent.keySet())) {
             if (!signature.equals(n.signature())) continue;
             if (!rootOf(n).equals(root)) continue;

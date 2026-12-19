@@ -281,7 +281,7 @@ public final class GlobalSlotFacts {
      */
     private static Value writtenValue(TacOperand source, TacFunction fn) {
         if (source == null) return Value.UNKNOWN;
-        if (SafeVarAnalysis.isNullLiteral(source)) return Value.NULL;
+        if (SafeVarAnalysis.isNullLiteral(fn, source)) return Value.NULL;
         if (NullSourceDetector.isNullSource(source, fn)) return Value.NULL;
         if (GlobalNullFacts.isNonNullConstant(source)) return Value.NON_NULL;
         return Value.UNKNOWN;

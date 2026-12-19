@@ -1291,6 +1291,59 @@ corpus, not with ad-hoc probes.
   writing a second reader for the merge would have been work the
   question did not ask for.  **When a flow is silent, ask which of the
   two questions is wrong before adding a reader.**
+- **The same null, two readers, and the two questions disagree.**  C
+  spells the null pointer three ways and the TAC records all three
+  differently: `p == 0` puts a CONSTANT in the comparison, `p == NULL`
+  puts a VARIABLE there (the macro expands to a cast of zero), and
+  `p == null` puts an identifier nobody defines.  The engine had two
+  readers for the shape - the VALUE side matched the NAME `NULL`, the
+  CHECK side accepted only a constant - so `char *p = NULL;` was
+  visible and `if (p == NULL)` was not.  **A correct program was
+  reported as a null dereference, and the two spellings of the same
+  check gave two different answers.**  The rule: when two questions
+  ask about the same shape ("is this value null?" and "is this a null
+  check?"), they must read the shape with the SAME reader, and the
+  reader has to see every spelling the language has.
+- **A fact about a value must be keyed by the VALUE.**  Three places
+  kept the "this pointer is not null" fact under the BASE name: the
+  safe set (`SafeVarAnalysis.computeSafeByBlock`), the copy
+  equivalence (`CopyEquivalence`), and the solver's pre-filters
+  (`SymbolicInterpreter.hasDirectContradiction` /
+  `sinkVarIsNpdUnreachable`).  A re-binding gives a name a new value,
+  so the old fact travelled to the new value: `p = malloc(); if (p ==
+  NULL) exit(1); p = realloc(p, n); *p = ...;` - the check proved
+  `p_0` not null and the dereference of `p_1` was dropped.  **A
+  RE-BINDING IS NOT A COPY**, and a fact that outlives its value is
+  a fact about the wrong thing.
+- **A rule that is only WRITTEN DOWN is not a rule - it has to be
+  enforced by the script that runs it.**  The "old side is HEAD's
+  engine" rule was already in this file, and R326 broke it anyway: the
+  old-side build listed the changed engine files **by hand** and
+  missed two of the eight (`CopyEquivalence`, `SymbolicInterpreter`),
+  so the old side was a hybrid nobody ever ran - and it **hid two of
+  the old side's eleven mismatches** (the old side looked like 9).  A
+  hybrid is worse than a wrong number, because the direction of the
+  error depends on WHICH files were left out; here the two left-out
+  files carried part of the fix, so the round looked like it had fixed
+  less than it had.  => the file list comes from `git diff --name-only`,
+  and the build **compares the two trees class by class** and refuses
+  to go on when the difference is not confined to the code under test.
+- **The snapshot and the test tree have to be the same age.**  The
+  snapshot was taken before the round's matrix cells were wired in, so
+  twelve new cases never ran - and the suite reported "zero failures on
+  both sides", which reads like a clean bill of health.  **A run that
+  says "nothing failed" is evidence only when the test tree is the one
+  you mean.**  => rebuild the snapshot from the FINAL tree, or recompile
+  the changed test classes into both sides; and read the run's case
+  COUNT, not only its failure count (the count is what showed the
+  twelve cases were missing).
+- **A pre-filter must not be coarser than the solver it stands in
+  for.**  The Z3 path built its variables as `name_version`; the
+  pre-filter in front of it compared base names, so the cheaper half
+  was the one that decided, and it decided wrongly.  **When a fast
+  path answers the same question as a precise one, the fast path has
+  to be at least as precise - otherwise it does not save time, it
+  changes the answer.**
 - **The value a branch assigns is read back as a MERGE, and the merge is
   a value of its own.**  The TAC's `TacInstruction.Phi` is a fresh SSA
   name: the sink reads `cmd_2 = phi(cmd_0@entry, cmd_1@if_then_1)`, and

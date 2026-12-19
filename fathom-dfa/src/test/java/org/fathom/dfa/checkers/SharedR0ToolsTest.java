@@ -92,17 +92,23 @@ class SharedR0ToolsTest {
     @Test
     void safeVarAnalysisRecognisesNullCheckNe() {
         // Build a minimal function: `if (p != 0) { ... }` and check
-        // that the `then` block's safe set contains "p".
+        // that the `then` block's safe set holds the guarded value.
         String src = "void good(int* p) { if (p != 0) { *p = 1; } }\n";
         var prog = new org.fathom.tac.translate.TacBuilder()
                 .build(org.fathom.tac.TacDemo.parse(src));
         var fn = prog.functions().get(0);
         var safe = SafeVarAnalysis.computeSafeByBlock(fn);
         assertNotNull(safe);
-        // At least one block should contain "p" in its safe set
-        // (the if-then block).
-        boolean anyBlock = safe.values().stream().anyMatch(s -> s.contains("p"));
-        assertTrue(anyBlock, "expected the then-block's safe set to contain 'p'");
+        // R326: the fact is about the VALUE the check compared, so the
+        // entry is the versioned SSA name ("p_1"), not the bare base
+        // name ("p").  A base-name key hands the fact to every later
+        // binding of the same name - and a later binding is a value the
+        // guard never saw.
+        boolean anyBlock = safe.values().stream()
+                .anyMatch(s -> s.stream().anyMatch(e -> isVersioned(e, "p")));
+        assertTrue(anyBlock, "expected the then-block's safe set to hold 'p'");
+        assertEquals(false, safe.values().stream().anyMatch(s -> s.contains("p")),
+                "the safe set must not hold the bare base name 'p'");
     }
 
     @Test
@@ -121,9 +127,19 @@ class SharedR0ToolsTest {
         // simple NE/EQ on a TacVar; the `&` binary lowers to
         // BinaryOp(BITAND), which doesn't match, so p should not
         // appear in any block's safe set.
-        boolean anyBlock = safe.values().stream().anyMatch(s -> s.contains("p"));
+        boolean anyBlock = safe.values().stream()
+                .anyMatch(s -> s.contains("p")
+                        || s.stream().anyMatch(e -> isVersioned(e, "p")));
         assertEquals(false, anyBlock,
                 "bitwise & must not promote p to safe in the then branch");
+    }
+
+    /**
+     * Whether {@code entry} is the versioned SSA name of {@code base}
+     * ("p" -> "p_1", or "p_1@g3" when the var is globally numbered).
+     */
+    private static boolean isVersioned(String entry, String base) {
+        return entry != null && entry.startsWith(base + "_");
     }
 
     @Test

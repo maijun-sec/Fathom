@@ -99,6 +99,7 @@ public final class MiniCases {
         out.addAll(R323MatrixCases.all());
         out.addAll(R324MatrixCases.all());
         out.addAll(R325MatrixCases.all());
+        out.addAll(R326MatrixCases.all());
         return out;
     }
 
