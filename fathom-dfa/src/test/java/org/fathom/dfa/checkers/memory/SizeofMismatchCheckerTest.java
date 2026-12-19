@@ -179,6 +179,112 @@ public class SizeofMismatchCheckerTest {
     }
 
     @Nested
+    @DisplayName("R331: the copy shape - what is being copied decides")
+    class CopyShape {
+
+        @Test
+        void doesNotReportWhenAPointerIsCopied() {
+            // R331: the size argument is eight bytes and it is RIGHT:
+            // what the copy reads is a POINTER, so one element of the
+            // copied operand is eight bytes wide.
+            //
+            // R330 reported this - it asked the size constant alone,
+            // and the constant could not say whether the copy reads a
+            // pointer or the data behind one.
+            String src = """
+                    #include <string.h>
+                    void test(char *dst, char *p) {
+                        memcpy(dst, &p, sizeof(p));  // copies one pointer
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_copy_pointer.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "copying a pointer with sizeof(p) should be silent, got " + findings);
+        }
+
+        @Test
+        void reportsWhenTheDataBehindAPointerIsCopied() {
+            // The other half: the same eight bytes, but the copy
+            // reads the DATA behind the pointer, whose element is one
+            // byte - so eight bytes is eight too many.
+            String src = """
+                    #include <string.h>
+                    void test(char *buf, char *src) {
+                        memcpy(buf, src, sizeof(src));  // BUG: should be sizeof(*src) = 1
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_copy_data.c");
+            assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "expected SIZEOF_MISMATCH on memcpy with sizeof(src), got " + findings);
+        }
+
+        @Test
+        void reportsWhenFourByteElementsAreCopied() {
+            // The element size is not always a byte - four bytes of
+            // int are still less than the eight bytes the size
+            // argument asks for.
+            String src = """
+                    #include <string.h>
+                    void test(char *buf, int *isrc) {
+                        memcpy(buf, isrc, sizeof(isrc));  // BUG: should be sizeof(*isrc) = 4
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_copy_int_data.c");
+            assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "expected SIZEOF_MISMATCH on memcpy with sizeof(isrc), got " + findings);
+        }
+
+        @Test
+        void reportsMemsetIntoTheDataBehindAPointer() {
+            // A memset writes into its DESTINATION - so the element
+            // is the destination's element, not a source's.
+            String src = """
+                    #include <string.h>
+                    void test(char *p) {
+                        memset(p, 0, sizeof(p));  // BUG: writes eight bytes into one
+                    }
+                    """;
+            List<Finding> findings = run(src, "memset_data_behind_pointer.c");
+            assertFalse(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "expected SIZEOF_MISMATCH on memset with sizeof(p), got " + findings);
+        }
+
+        @Test
+        void doesNotReportWhenTheWholeArrayIsCopied() {
+            // R331: the copy reads the WHOLE array, so the size it is
+            // measured against is the array's own size - and
+            // sizeof(arr) is exactly that.  R330 reported this shape:
+            // it asked the size constant alone, and the constant could
+            // not say that the copy reads an array.
+            String src = """
+                    #include <string.h>
+                    void test(char *buf) {
+                        char arr[8];
+                        memcpy(buf, arr, sizeof(arr));
+                    }
+                    """;
+            List<Finding> findings = run(src, "memcpy_whole_array.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "copying a whole array with sizeof(arr) should be silent, got " + findings);
+        }
+
+        @Test
+        void doesNotReportMemsetIntoAPointerSlot() {
+            // The same call with a destination that IS a pointer slot:
+            // eight bytes is exactly the slot.
+            String src = """
+                    #include <string.h>
+                    void test(char **pp) {
+                        memset(pp, 0, sizeof(pp));  // zeroes one pointer
+                    }
+                    """;
+            List<Finding> findings = run(src, "memset_pointer_slot.c");
+            assertTrue(filterByKind(findings, Finding.Kind.SIZEOF_MISMATCH).isEmpty(),
+                    "memset of a pointer slot with sizeof(pp) should be silent, got " + findings);
+        }
+    }
+
+    @Nested
     @DisplayName("memset size argument")
     class MemsetSize {
 

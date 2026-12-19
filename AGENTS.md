@@ -1480,6 +1480,30 @@ corpus, not with ad-hoc probes.
   makes it a measurement and not an anecdote.  => **a gate's number
   needs its denominator**, and when the denominator is a sample, the
   sample has to be named.
+- **A LENGTH does not say what it measures.**  The same eight bytes
+  are the right length for copying a POINTER and eight bytes too
+  many for copying the DATA behind one - and a rule that only looks
+  at the length cannot tell them apart.  => **a rule that compares a
+  length has to ask what the length is measuring**, and the answer
+  is usually the TYPE of the operand, not the value of the length.
+  The two shapes that differ here are one step apart in the type
+  (`char **` against `char *`), so the type is the discriminator.
+- **A rule that gets a fact from a CONSTANT has to check that the
+  constant is the right one for the call.**  The size constant knows
+  the size of the data behind the pointer whose `sizeof` was taken -
+  but for a COPY the thing that matters is the element the copy
+  reads, and that is a different pointer.  R330 asked the constant
+  and reported `memcpy(dst, &p, sizeof(p))` - a correct program.
+  => **when a rule compares against a fact carried by one operand,
+  check that the operand is the one the call operates on.**
+- **A change to a comparison has to leave the families that were
+  already right exactly as they were.**  R331 moved the copy family
+  to the copied operand's element size and left the allocation
+  family on the constant's fact, so the CWE-467 family did not
+  move at all - and the corpus sample came out with zero
+  displacement.  => **a change that touches one family of a rule
+  should be checked against the other families of the same rule**,
+  not only against the family it is meant for.
 - **"Is this side the null pointer?" and "is this value null?" are
   two questions, and they need two readers of DIFFERENT widths.**
   `p == NULL` where `p` itself holds NULL: both sides of the comparison

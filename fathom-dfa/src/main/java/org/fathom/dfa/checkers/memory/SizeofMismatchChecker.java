@@ -35,6 +35,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
 import org.fathom.reporter.format.Severity;
 
 /**
@@ -63,16 +64,36 @@ import org.fathom.reporter.format.Severity;
  * <ul>
  *   <li>the size argument is a constant that came from {@code sizeof}
  *       applied to a POINTER type, and</li>
- *   <li>the data behind that pointer is <b>smaller</b> than the
- *       pointer itself — so the size counts the pointer, not the
- *       data.</li>
+ *   <li>the size argument is <b>larger</b> than the size of one
+ *       element of the thing the call operates on — so the call
+ *       runs past the end of that element.</li>
+ * </ul>
+ *
+ * <p>What that element is depends on the family:</p>
+ *
+ * <ul>
+ *   <li>For an <b>allocation</b> ({@code malloc}, {@code calloc},
+ *       {@code realloc}) it is the data behind the pointer whose size
+ *       was taken: {@code malloc(sizeof(p))} makes room for a
+ *       {@code char} when {@code p} is a {@code char *}.  The size
+ *       constant carries that size, so the rule asks the constant.</li>
+ *   <li>For a <b>copy</b> ({@code memcpy}, {@code memmove},
+ *       {@code memset}, {@code memcmp}) it is the element the call
+ *       copies: the copied operand's own pointee.  This is the
+ *       discriminator R331 added: {@code memcpy(dst, &amp;p, sizeof(p))}
+ *       copies a POINTER — the copied operand has type
+ *       {@code char **}, so one element is eight bytes and the size
+ *       is right — while {@code memcpy(buf, src, sizeof(src))}
+ *       copies the DATA behind {@code src}, whose element is one byte,
+ *       so eight bytes is eight too many.</li>
  * </ul>
  *
  * <p>What it does <b>not</b> report: a literal size argument
  * ({@code malloc(8)} is eight bytes on purpose as often as not), a
- * {@code sizeof} of the data ({@code sizeof(*q)}), and a {@code sizeof}
- * of a pointer whose data is exactly as big as the pointer (there is
- * no harm in counting the pointer then).</p>
+ * {@code sizeof} of the data ({@code sizeof(*q)}), a copy whose copied
+ * operand has no known element size, and a size that does not exceed
+ * one element (counting the pointer instead of the data costs nothing
+ * when the data is at least as big).</p>
  *
  * <p>R330 also removed the old comparison — the size argument against
  * the width of the pointer the call operates on.  A copy length is a
@@ -108,6 +129,30 @@ public final class SizeofMismatchChecker extends DfaChecker {
             "memcmp", 2
     );
 
+    /**
+     * R331: the operand whose ELEMENT the call copies, and therefore
+     * the element size the size argument is compared with.
+     *
+     * <p>Position is 0-indexed.  The allocation functions are not in
+     * the table: they have no copied operand, and the size of the data
+     * they allocate is the fact the size constant already carries.</p>
+     *
+     * <ul>
+     *   <li>{@code memcpy(dst, src, n)} / {@code memmove(dst, src, n)}
+     *       &mdash; the SOURCE is argument 1.</li>
+     *   <li>{@code memset(dst, c, n)} &mdash; the DESTINATION is
+     *       argument 0: it is what the bytes are written into.</li>
+     *   <li>{@code memcmp(a, b, n)} &mdash; argument 0; the two
+     *       operands are compared against each other.</li>
+     * </ul>
+     */
+    private static final Map<String, Integer> COPIED_ELEMENT_ARG = Map.of(
+            "memcpy", 1,
+            "memmove", 1,
+            "memset", 0,
+            "memcmp", 0
+    );
+
     public SizeofMismatchChecker() {
         declareKinds(mismatchKind);
     }
@@ -128,7 +173,8 @@ public final class SizeofMismatchChecker extends DfaChecker {
                 if (!(ins instanceof TacInstruction.Call call)) continue;
                 String callee = extractCalleeName(call);
                 if (callee == null) continue;
-                Integer sizeIdx = SIZE_ARG_POS.get(stripMangled(callee));
+                String name = stripMangled(callee);
+                Integer sizeIdx = SIZE_ARG_POS.get(name);
                 if (sizeIdx == null) continue;
                 java.util.List<TacOperand> args = call.arguments();
                 if (sizeIdx >= args.size()) continue;
@@ -141,17 +187,20 @@ public final class SizeofMismatchChecker extends DfaChecker {
                 if (!isSizeOfPointer(sizeArg)) continue;
                 Long literal = asIntConst(sizeArg);
                 if (literal == null) continue;
-                // The size of the data behind the pointer.  Zero
-                // means the constant carries no pointer fact, -1 means
-                // the data's size is not known - in both cases the
-                // rule stays quiet, because "not known" is not
-                // evidence.
-                int dataSize = pointeeSizeOf(sizeArg);
-                if (dataSize <= 0) continue;
-                // The data has to be SMALLER than the pointer, or
+                // R331: the size of ONE ELEMENT of the thing the call
+                // operates on.  For a copy it is the copied operand's
+                // element; for an allocation it is the data behind the
+                // pointer whose size was taken.  Zero means "not a
+                // size", -1 means "not known" - in both cases the rule
+                // stays quiet, because "not known" is not evidence.
+                int element = elementSizeOf(name, args, sizeArg);
+                if (element <= 0) continue;
+                // The size must not exceed one element: a size that
+                // does is bigger than the thing it measures, so the
+                // call runs past its end.  A size that fits is fine -
                 // counting the pointer instead of the data costs
-                // nothing.
-                if (dataSize >= literal) continue;
+                // nothing when the data is at least as big.
+                if (literal <= element) continue;
                 items.add(ins);
             }
         }
@@ -218,6 +267,78 @@ public final class SizeofMismatchChecker extends DfaChecker {
         return (op instanceof TacOperand.TacConst c)
                 ? c.pointeeSizeBytes()
                 : TacOperand.TacConst.NOT_A_POINTER_SIZE;
+    }
+
+    /**
+     * R331: the size of ONE ELEMENT of the thing the call operates on.
+     *
+     * <p>One reader for the shape, with the two families in it:</p>
+     *
+     * <ul>
+     *   <li>A <b>copy</b> copies ELEMENTS of its copied operand, so
+     *       the element is the operand's pointee: a {@code char *} has
+     *       one-byte elements, a {@code char **} has eight-byte ones
+     *       (a pointer is copied).  This is what tells
+     *       {@code memcpy(dst, &amp;p, sizeof(p))} - a pointer is
+     *       copied, the operand is a {@code char **}, so eight bytes
+     *       is right - apart from
+     *       {@code memcpy(buf, src, sizeof(src))} - the data behind
+     *       {@code src} is copied, one byte per element, so eight
+     *       bytes is too many.</li>
+     *   <li>An <b>allocation</b> has no copied operand: the room it
+     *       makes is for the data behind the pointer whose size was
+     *       taken, and the size constant already carries that size.</li>
+     * </ul>
+     */
+    private static int elementSizeOf(String callee,
+                                      java.util.List<TacOperand> args,
+                                      TacOperand sizeArg) {
+        Integer elemIdx = COPIED_ELEMENT_ARG.get(callee);
+        if (elemIdx == null) {
+            return pointeeSizeOf(sizeArg);
+        }
+        if (elemIdx >= args.size()) {
+            return pointeeSizeOf(sizeArg);
+        }
+        int s = elementSizeOf(args.get(elemIdx));
+        if (s > 0) {
+            return s;
+        }
+        // R331: the copied operand's element size is not known - a
+        // `void *`, a type the front end could not name.  The rule
+        // falls back to the size constant's own fact, which is the
+        // question R330 asked: "not known" must not make the rule
+        // quieter than it was, it must make it ask the other
+        // question.
+        return pointeeSizeOf(sizeArg);
+    }
+
+    /**
+     * R331: the size of ONE ELEMENT of an operand.
+     *
+     * <p>An operand that is a pointer has elements of the size of its
+     * pointee.  Anything else &mdash; an array, a scalar, an unknown
+     * type &mdash; has no element size the rule can use, and the rule
+     * stays quiet rather than guessing.</p>
+     */
+    private static int elementSizeOf(TacOperand op) {
+        if (op == null) return TacOperand.TacConst.UNKNOWN_POINTEE_SIZE;
+        TacType t = op.type();
+        if (t instanceof TacType.Pointer p) {
+            // The copy reads the data behind the pointer, so one
+            // element is the pointee - and a `char **` has eight-byte
+            // elements, because what is copied there is a POINTER.
+            int s = p.pointee().sizeBytes();
+            return s > 0 ? s : TacOperand.TacConst.UNKNOWN_POINTEE_SIZE;
+        }
+        if (t instanceof TacType.Array a) {
+            // The copy reads the WHOLE array, so the size it is
+            // measured against is the array's size - not the size of
+            // one of its elements.
+            int s = a.sizeBytes();
+            return s > 0 ? s : TacOperand.TacConst.UNKNOWN_POINTEE_SIZE;
+        }
+        return TacOperand.TacConst.UNKNOWN_POINTEE_SIZE;
     }
 
     @Override
