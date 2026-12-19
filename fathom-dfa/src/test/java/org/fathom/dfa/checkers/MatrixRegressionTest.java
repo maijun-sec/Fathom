@@ -62,6 +62,7 @@ import org.fathom.dfa.minicases.R335MatrixCases;
 import org.fathom.dfa.minicases.R336MatrixCases;
 import org.fathom.dfa.minicases.R337MatrixCases;
 import org.fathom.dfa.minicases.R338MatrixCases;
+import org.fathom.dfa.minicases.R339MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -181,7 +182,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 202;
+    private static final int MATRIX_CELLS = 204;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -555,6 +556,18 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the twenty-sixth edition's offset-release cells are green on both halves")
+    void theTwentySixthEditionCellsAreGreen() {
+        // The released pointer is not at the start of the buffer: it
+        // was advanced in a loop header, or the release takes the
+        // offset expression itself.  Both are the same defect.
+        for (String cell : List.of("c761-r339-loop-pointer-advance",
+                "c761-r339-offset-argument")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the twenty-fifth edition's index-bound cells are green on both halves")
     void theTwentyFifthEditionCellsAreGreen() {
         // The index is provably inside the array: the path condition
@@ -644,6 +657,7 @@ class MatrixRegressionTest {
         out.addAll(R336MatrixCases.all());
         out.addAll(R337MatrixCases.all());
         out.addAll(R338MatrixCases.all());
+        out.addAll(R339MatrixCases.all());
         return out;
     }
 

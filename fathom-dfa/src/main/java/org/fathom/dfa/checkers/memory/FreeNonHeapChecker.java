@@ -38,6 +38,7 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.analyze.pointer.AddressCells;
+import org.fathom.dfa.analyze.pointer.AddressOfResolver;
 import org.fathom.dfa.analyze.ContainerElements;
 import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.FactKind;
@@ -406,8 +407,17 @@ public final class FreeNonHeapChecker extends DfaChecker {
      *  offset tracking would also handle cases like
      *  {@code free(data + 5)} where the arg is computed inline at
      *  the free site (the CWE-761 arg-side check in
-     *  {@link #isPointerArithmeticArg} handles that). */
+     *  {@link #offsetBase} handles that). */
     private final Map<TacFunction, Set<String>> advancedVarsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R339: the producer map of every function, so that a release site
+     * can resolve the BASE of a pointer-arithmetic expression
+     * ({@code free(p + 1)} releases a temporary, and the temporary
+     * carries no allocation kind of its own).
+     */
+    private final Map<TacFunction, Map<String, TacInstruction>>
+            producerMapsByFunction = new LinkedHashMap<>();
 
     /** R296: the store the analysed functions came from.  The scope
      *  tables below are built from it, once per analysis. */
@@ -522,30 +532,32 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // pointer this function hands back.
         List<CallResultRef> callResults = new ArrayList<>();
         String returnSource = null;
-        // First pass: build producerByName (R84 self-advance
-        // detection).
-        // R84: pre-pass to build a map from TacVar name (with SSA
-        // version) → producing instruction. We need this to detect
-        // the `p = p + k` pattern: the Assign's source is a
-        // TacVar (the result of the BinaryOp), and the BinaryOp
-        // is found by following the versioned name back to the
+        // R84: the producer of every variable, so the self-advance
+        // pattern (`p = p + k`) can be detected: the Assign's source
+        // is the TacVar a BinaryOp produced, and the BinaryOp is
+        // found by following the versioned name back to the
         // instruction that produced it.
-        Map<String, TacInstruction> producerByName = new LinkedHashMap<>();
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (ins instanceof TacInstruction.BinaryOp) {
-                    TacInstruction.BinaryOp bo = (TacInstruction.BinaryOp) ins;
-                    if (bo.target() instanceof TacOperand.TacVar) {
-                        producerByName.put(((TacOperand.TacVar) bo.target()).name(), ins);
-                    }
-                } else if (ins instanceof TacInstruction.GetElementPtr) {
-                    TacInstruction.GetElementPtr gep = (TacInstruction.GetElementPtr) ins;
-                    if (gep.target() instanceof TacOperand.TacVar) {
-                        producerByName.put(((TacOperand.TacVar) gep.target()).name(), ins);
-                    }
-                }
-            }
-        }
+        //
+        // R339 (2026-12-19): this map is the SHARED reader
+        // (`AddressOfResolver.producerMap`), not a private copy of
+        // it.  The private copy was keyed by the BASE name, and the
+        // TAC builder reuses ONE temporary name per kind of expression
+        // inside a function: the pointer increment of a
+        // `for (; *p; p++)` loop is `incdec_0` and the loop counter's
+        // increment is `incdec_1` - two different variables that share
+        // the base name `incdec`.  The map therefore held only the
+        // LAST of them, so the self-advance of the pointer was never
+        // recognised and the CWE-761 "free of a pointer that is not at
+        // the start of the buffer" family stayed silent (the Juliet
+        // flows 17 and 54, whose bad side increments the pointer in a
+        // for loop and frees it afterwards).
+        //
+        // The shared reader is keyed by `TacVar.toString()`
+        // (`name_version`), the canonical SSA identity, and the taint
+        // side already reads its producer map that way - two readers
+        // of one shape must not use two key spaces.
+        Map<String, TacInstruction> producerByName =
+                AddressOfResolver.producerMap(fn);
         // R295: the producer of every variable, so the shape of a read
         // out of a container can be recovered from the IR.  The map is
         // keyed by the versioned name: two versions of one variable are
@@ -681,7 +693,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // (when the TAC builder elides the temp). We
                     // check both shapes.
                     if (a.source() instanceof TacOperand.TacVar src) {
-                        TacInstruction producer = producerByName.get(src.name());
+                        TacInstruction producer =
+                                producerByName.get(src.toString());
                         if (producer instanceof TacInstruction.BinaryOp bo
                                 && (bo.op() == org.fathom.tac.ir.BinaryOperator.PLUS
                                     || bo.op() == org.fathom.tac.ir.BinaryOperator.MINUS)) {
@@ -861,6 +874,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
             referenceParamsByFunction.put(fn, referenceParams);
         }
         advancedVarsByFunction.put(fn, advancedVars);
+        // R339: publish the producer map, so a release site can ask
+        // what the base of a pointer-arithmetic expression is.
+        producerMapsByFunction.put(fn, producerByName);
         // R291: publish the call sites. Use a synchronized block
         // because the engine may run initFunction concurrently
         // (R171a parallel mode); the table is shared.
@@ -913,36 +929,39 @@ public final class FreeNonHeapChecker extends DfaChecker {
         Map<String, AllocKind> map = allocKindByFunction.get(fn);
         if (map == null) return;
         Set<String> advanced = advancedVarsByFunction.getOrDefault(fn, Set.of());
+        // R339: the producer map, so a release site can resolve the
+        // base of a pointer-arithmetic expression.
+        Map<String, TacInstruction> producerMap =
+                producerMapsByFunction.get(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 DeallocForm form = DeallocForm.of(ins);
                 if (form == null) continue;
                 TacOperand target = DeallocForm.operandOf(ins);
                 if (!(target instanceof TacOperand.TacVar tv)) continue;
-                AllocKind kind = map.get(tv.name());
+                // R339: a release of a pointer-arithmetic expression
+                // names a TEMPORARY (`free(p + 1)` releases `binop_0`),
+                // and the temporary carries no kind of its own - the
+                // kind belongs to the base the arithmetic started
+                // from.  R84's offset check could never run, because
+                // the lookup by the temporary's name found nothing
+                // and the release was skipped before it.
+                String base = tv.name();
+                AllocKind kind = map.get(base);
+                if (kind == null) {
+                    String offsetBase = offsetBase(target, producerMap);
+                    if (offsetBase != null) {
+                        base = offsetBase;
+                        kind = map.get(base);
+                    }
+                }
                 if (kind == null) continue;
                 String msg = mismatchMessage(kind, form, tv.name());
-                if (msg == null && kind == AllocKind.MALLOC
-                        && form == DeallocForm.FREE) {
-                    // R84: CWE-761 partial - `free(data + N)` or
-                    // `free(&data[N])` where `data` is a heap (MALLOC)
-                    // pointer, and `data++` in a for-loop. The freed
-                    // pointer is offset from the start of the buffer;
-                    // `free()` requires the exact start address.
-                    // Stripping the SSA-version suffix is needed
-                    // because `advanced` may record the var under
-                    // its base name (the Assign's LHS), while the
-                    // free site sees a versioned name like
-                    // `data_2`. `stripSuffix` handles both
-                    // directions.
-                    if (isPointerArithmeticArg(target)) {
-                        msg = "free() called on offset pointer (not at start of buffer): "
-                                + tv.name();
-                    } else if (advanced.contains(tv.name())
-                            || advanced.contains(stripSuffix(tv.name()))) {
-                        msg = "free() called on advanced pointer (not at start of buffer): "
-                                + tv.name();
-                    }
+                if (msg == null) {
+                    // R339: the offset check is ONE reader, and the
+                    // cross-function path calls it too.
+                    msg = offsetReleaseMessage(target, tv, base, kind, form,
+                            advanced, producerMap);
                 }
                 if (msg != null) {
                     reporter.report(new Finding(
@@ -1532,6 +1551,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
             TacFunction calleeFn = entry.getKey();
             Map<String, AllocKind> resolved = entry.getValue();
             if (resolved.isEmpty()) continue;
+            // R339: the producer map of the callee.
+            Map<String, TacInstruction> producerMap =
+                    producerMapsByFunction.get(calleeFn);
             Map<String, AllocKind> local = allocKindByFunction.get(calleeFn);
             if (local == null) continue;
             Map<String, AllocKind> effective =
@@ -1553,9 +1575,35 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // kind that sits at that path - see
                     // reportContainerMismatches.
                     if (readAtPath(calleeFn, tv.toString()) != null) continue;
-                    AllocKind kind = effective.get(tv.name());
+                    // R339: the same base resolution as the local
+                    // path - a release of a pointer-arithmetic
+                    // expression names a temporary.
+                    String base = tv.name();
+                    AllocKind kind = effective.get(base);
+                    if (kind == null) {
+                        String offsetBase = offsetBase(target, producerMap);
+                        if (offsetBase != null) {
+                            base = offsetBase;
+                            kind = effective.get(base);
+                        }
+                    }
                     if (kind == null || kind == AllocKind.UNKNOWN) continue;
                     String msg = mismatchMessage(kind, form, tv.name());
+                    if (msg == null) {
+                        // R339: the release is of a pointer that
+                        // ARRIVED from the caller, so the function's
+                        // own body cannot see whether it is still at
+                        // the start of the buffer - but the body does
+                        // know whether it advanced the pointer, and
+                        // that is the CWE-761 defect.  The Juliet flow
+                        // 54 (the pointer is advanced and released in
+                        // the LAST file of a four-file chain) is this
+                        // shape.
+                        msg = offsetReleaseMessage(target, tv, base, kind, form,
+                                advancedVarsByFunction.getOrDefault(
+                                        calleeFn, Set.of()),
+                                producerMap);
+                    }
                     if (msg == null) continue;
                     reporter.report(new Finding(
                             Finding.Kind.SUSPICIOUS_PATH,
@@ -1827,29 +1875,111 @@ public final class FreeNonHeapChecker extends DfaChecker {
         return dynamicClass + "::" + calleeName;
     }
 
-    /** R84: detect the CWE-761 pattern of a pointer-arithmetic
-     *  argument to free() — either {@code data + N} (a
-     *  {@link TacInstruction.BinaryOp} with op=PLUS) or
-     *  {@code &data[N]} (a {@link TacInstruction.GetElementPtr}).
-     *  These are the canonical "free-of-offset" signatures; the
-     *  simpler in-loop {@code data++} form is not handled because
-     *  loop induction tracking is out of scope.
+    /**
+     * R84 / R339: the message a release of a heap pointer carries when
+     * the released pointer is not at the start of the buffer.
      *
-     *  The argument here is a {@link TacOperand}, but the
-     *  pointer-arithmetic instructions are {@link TacInstruction}s.
-     *  The TAC builder reuses the temporary name {@code binop_N}
-     *  (and {@code gep_N}) for every pointer-arithmetic result in
-     *  a function, so a name-prefix check on the {@code TacVar} is
-     *  a sufficient proxy for "this operand was produced by a
-     *  pointer-arithmetic instruction". */
-    private static boolean isPointerArithmeticArg(TacOperand arg) {
-        if (arg == null) return false;
-        if (arg instanceof TacOperand.TacVar tv) {
-            String n = tv.name();
-            return n.startsWith("binop") || n.startsWith("gep");
+     * <p>CWE-761 is "free a pointer that is not at the start of the
+     * buffer".  Two shapes produce it:</p>
+     *
+     * <ul>
+     *   <li>the release takes the offset expression itself -
+     *       {@code free(data + N)} or {@code free(&data[N])};</li>
+     *   <li>the pointer was advanced and the release takes the
+     *       pointer - {@code data++} in a for loop, then
+     *       {@code free(data)}.</li>
+     * </ul>
+     *
+     * <p>The second shape is read from the function's own set of
+     * advanced variables, so it only holds for an advance that happened
+     * in THIS function.  A pointer that was advanced by the CALLER
+     * and handed over is a different question - the fact has to travel
+     * with the pointer, which it does not do yet (R340).</p>
+     *
+     * <p>Stripping the SSA-version suffix is needed because
+     * {@code advanced} records the variable under its base name (the
+     * Assign's LHS), while the release site sees a versioned name
+     * like {@code data_2}.</p>
+     *
+     * @param target   the released operand
+     * @param tv       the released variable
+     * @param kind     the allocation kind of the released pointer
+     * @param form     the form of the release
+     * @param advanced the variables this function advanced
+     * @return the message, or {@code null} when the release is fine
+     */
+    private static String offsetReleaseMessage(TacOperand target,
+                                               TacOperand.TacVar tv,
+                                               String base,
+                                               AllocKind kind,
+                                               DeallocForm form,
+                                               Set<String> advanced,
+                                               Map<String, TacInstruction> producers) {
+        if (kind != AllocKind.MALLOC || form != DeallocForm.FREE) return null;
+        if (offsetBase(target, producers) != null) {
+            return "free() called on offset pointer (not at start of buffer): "
+                    + base;
         }
-        return false;
+        if (advanced != null
+                && (advanced.contains(tv.name())
+                    || advanced.contains(stripSuffix(tv.name())))) {
+            return "free() called on advanced pointer (not at start of buffer): "
+                    + tv.name();
+        }
+        return null;
     }
+
+    /**
+     * R339: the base variable of a released pointer-arithmetic
+     * expression, or {@code null} when the release is not one.
+     *
+     * <p>{@code free(p + 1)} releases the temporary the arithmetic
+     * produced; the temporary carries no allocation kind of its own, so
+     * the kind has to be read from the base the arithmetic started
+     * from.</p>
+     *
+     * <p>The step has to be a KNOWN non-zero constant:
+     * {@code free(&data[0])} releases the START of the buffer and is
+     * legal, and an unknown step may well be zero - so neither is
+     * reported.</p>
+     *
+     * <p>The producer map is keyed by {@code TacVar.toString()}, the
+     * canonical SSA identity - see
+     * {@link AddressOfResolver#producerMap}.</p>
+     */
+    private static String offsetBase(TacOperand target,
+                                      Map<String, TacInstruction> producers) {
+        if (!(target instanceof TacOperand.TacVar tv)) return null;
+        if (producers == null) return null;
+        TacInstruction producer = producers.get(tv.toString());
+        if (producer instanceof TacInstruction.BinaryOp bo) {
+            if (bo.op() != org.fathom.tac.ir.BinaryOperator.PLUS
+                    && bo.op() != org.fathom.tac.ir.BinaryOperator.MINUS) {
+                return null;
+            }
+            if (!isNonZeroConstant(bo.right())) return null;
+            if (bo.left() instanceof TacOperand.TacVar lv) return lv.name();
+            return null;
+        }
+        if (producer instanceof TacInstruction.GetElementPtr gep) {
+            List<TacOperand> indices = gep.indices();
+            if (indices.isEmpty()) return null;
+            if (!isNonZeroConstant(indices.get(indices.size() - 1))) return null;
+            if (gep.base() instanceof TacOperand.TacVar bv) return bv.name();
+            return null;
+        }
+        return null;
+    }
+
+    /** R339: is this operand a constant with a non-zero value? */
+    private static boolean isNonZeroConstant(TacOperand op) {
+        if (!(op instanceof TacOperand.TacConst c)) return false;
+        Object v = c.value();
+        if (v == null) return false;
+        if (v instanceof Number n) return n.doubleValue() != 0.0;
+        return !"0".equals(String.valueOf(v));
+    }
+
 
 
     // ---------------------------------------------------------- R295

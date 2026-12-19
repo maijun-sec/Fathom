@@ -1708,6 +1708,45 @@ corpus, not with ad-hoc probes.
   One reader for that shape removed 68 findings at once; the other
   three were different shapes and stayed.
 
+- **Two readers of one shape must not use two key spaces.**  The
+  "producer map" (which instruction produced this variable) had two
+  readers: the taint side keyed it by `TacVar.toString()`
+  (`name_version`, the canonical SSA identity) and the free side keyed
+  it by `TacVar.name()` (the base name).  Same shape, two key spaces -
+  one side sees the producer and the other does not, and the side that
+  does not see it stays QUIET instead of reporting.  That is how the
+  whole CWE-761 family (the free of a pointer that is not at the start
+  of the buffer) stayed silent.  When a shape has a shared reader
+  (`analyze/pointer/AddressOfResolver#producerMap`), use it - do not
+  keep a private copy of it.
+- **A TAC temporary name is reused, so the base name is not an
+  identity.**  Inside one function every expression of the same kind
+  shares one temporary name: the pointer increment of a
+  `for (; *p; p++)` loop is `incdec_0`, the loop counter's increment
+  is `incdec_1`, and the ten `binop_N` are ten versions of `binop`.
+  A table keyed by the base name therefore holds only the LAST of them
+  and the earlier one is invisible forever.  "Has this pointer been
+  advanced?" is a question about a VARIABLE, and the variable's
+  identity is `name_version`.
+- **A census attributes per BUCKET, never per "function name ->
+  file" map.**  Every Juliet variant declares its own `bad` and its own
+  `badSink`, so a map from the function name to the file that declared
+  it keeps only the LAST file, every finding is credited to it, and
+  the other files look silent while the engine did report.  The
+  runner's shape is: one reporter per bucket, and a finding is matched
+  against the bucket's bad / good NAME SET.
+- **The kind marker is a token, not a suffix.**  The C variants name
+  the entry point `CWE401_..._01_bad`, the C++ variants put a plain
+  `bad` into a namespace, and the helpers carry the marker in the
+  MIDDLE (`..._54e_badSink`).  A rule that only recognises the marker
+  at the end reads a reported bucket as a silent one.
+- **Spread a sample over the shapes AND the flows.**  A family has
+  hundreds of shapes (one per allocation / release pair) and each
+  shape has dozens of flows (the data-flow variants).  Taking one
+  shape's flows measures one shape, not the family - and the arithmetic
+  that picks the shapes has to be checked, because a sample that
+  degenerates to "the first shape" is not a sample.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or
