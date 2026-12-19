@@ -58,6 +58,7 @@ import org.fathom.dfa.minicases.R331MatrixCases;
 import org.fathom.dfa.minicases.R332MatrixCases;
 import org.fathom.dfa.minicases.R333MatrixCases;
 import org.fathom.dfa.minicases.R334MatrixCases;
+import org.fathom.dfa.minicases.R335MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -170,10 +171,14 @@ class MatrixRegressionTest {
             "c476-r334-wide-guarded-element",
             "c476-r334-wide-guarded-malloc",
             "c476-r334-wide-null-side-element",
-            "c476-r334-wide-arithmetic");
+            "c476-r334-wide-arithmetic",
+            "c476-r335-wide-arithmetic",
+            "c476-r335-wide-arithmetic-alloc",
+            "c476-r335-wide-mixed-forms",
+            "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 186;
+    private static final int MATRIX_CELLS = 190;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -500,16 +505,22 @@ class MatrixRegressionTest {
                 "c476-r334-wide-null-side-element")) {
             assertCellGreen(cell, 1);
         }
-        // The WIDE checker does not see the pointer arithmetic form
-        // at all: `*(data + 1)` lowers to a BinaryOp, and the wide
-        // checker only recognises a GetElementPtr as a use of the
-        // pointer.  The silence is a gap, and it is written down.
-        assertVerdict("c476-r334-wide-arithmetic-report",
-                MiniCase.Verdict.KNOWN_GAP, 0);
-        assertEngine("c476-r334-wide-arithmetic-report", 0);
-        assertVerdict("c476-r334-wide-arithmetic-quiet",
-                MiniCase.Verdict.AS_EXPECTED, 0);
-        assertEngine("c476-r334-wide-arithmetic-quiet", 0);
+        // R335 PAYS this debt: the wide checker now sees the pointer
+        // arithmetic form - `*(data + 1)` lowers to a BinaryOp, and the
+        // checker resolves the base of the address for both shapes.
+        assertCellGreen("c476-r334-wide-arithmetic", 1);
+    }
+
+    @Test
+    @DisplayName("the twenty-second edition's arithmetic cells are green on both halves")
+    void theTwentySecondEditionCellsAreGreen() {
+        for (String cell : List.of("c476-r335-wide-arithmetic",
+                "c476-r335-wide-arithmetic-alloc",
+                "c476-r335-wide-arithmetic-store")) {
+            assertCellGreen(cell, 1);
+        }
+        // Both forms in one function are two dereferences.
+        assertCellGreen("c476-r335-wide-mixed-forms", 2);
     }
 
     /** A cell whose reporting half has this many findings and whose
@@ -543,13 +554,13 @@ class MatrixRegressionTest {
         // R326 writes a third one down: a null pointer that goes into
         // a CALL which dereferences it - the shape the Juliet CWE-690
         // family is made of - and the engine does not see it.
-        // R334 writes a fourth one down: the WIDE checker does not
+        // R334 wrote a fourth one down - the WIDE checker did not
         // recognise the pointer arithmetic form as a use of the
-        // pointer, so a dereference through `data + 1` is silent.
+        // pointer - and R335 PAID it: the checker resolves the base of
+        // the address for both shapes now, so the silence is gone.
         Set<String> expected = new TreeSet<>(Set.of(
                 "c78-r324-sink-buffer-quiet",
-                "c78-r324-three-units-report",
-                "c476-r334-wide-arithmetic-report"));
+                "c78-r324-three-units-report"));
         assertEquals(expected, debt,
                 "the matrix's list of gaps and false positives changed; a new one "
                         + "has to be written down on purpose");
@@ -582,6 +593,7 @@ class MatrixRegressionTest {
         out.addAll(R332MatrixCases.all());
         out.addAll(R333MatrixCases.all());
         out.addAll(R334MatrixCases.all());
+        out.addAll(R335MatrixCases.all());
         return out;
     }
 

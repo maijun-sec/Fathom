@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=908
-as-expected=870
-known-gaps=31
+cases=916
+as-expected=879
+known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -478,13 +478,21 @@ case=c476-r333-guarded-offset-report AS_EXPECTED 1
 case=c476-r333-null-side-element-quiet AS_EXPECTED 0
 case=c476-r333-null-side-element-report AS_EXPECTED 2
 case=c476-r334-wide-arithmetic-quiet AS_EXPECTED 0
-case=c476-r334-wide-arithmetic-report KNOWN_GAP 0
+case=c476-r334-wide-arithmetic-report AS_EXPECTED 1
 case=c476-r334-wide-guarded-element-quiet AS_EXPECTED 0
 case=c476-r334-wide-guarded-element-report AS_EXPECTED 1
 case=c476-r334-wide-guarded-malloc-quiet AS_EXPECTED 0
 case=c476-r334-wide-guarded-malloc-report AS_EXPECTED 1
 case=c476-r334-wide-null-side-element-quiet AS_EXPECTED 0
 case=c476-r334-wide-null-side-element-report AS_EXPECTED 1
+case=c476-r335-wide-arithmetic-alloc-quiet AS_EXPECTED 0
+case=c476-r335-wide-arithmetic-alloc-report AS_EXPECTED 1
+case=c476-r335-wide-arithmetic-quiet AS_EXPECTED 0
+case=c476-r335-wide-arithmetic-report AS_EXPECTED 1
+case=c476-r335-wide-arithmetic-store-quiet AS_EXPECTED 0
+case=c476-r335-wide-arithmetic-store-report AS_EXPECTED 1
+case=c476-r335-wide-mixed-forms-quiet AS_EXPECTED 0
+case=c476-r335-wide-mixed-forms-report AS_EXPECTED 2
 case=c476-report KNOWN_GAP 0
 case=c476narrow-quiet AS_EXPECTED 0
 case=c476narrow-report KNOWN_GAP 0

@@ -2191,6 +2191,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             if (!nullCheckPassed && places != null && places.derivedNull(tv)) {
                 nullCheckPassed = true;
             }
+            // R335: the pointer the read goes THROUGH.  `data[0]`
+            // lowers to a GetElementPtr and `*(data + 1)` lowers to a
+            // BinaryOp - both are "one step below a pointer", and the
+            // shared reader (AddressBases) knows both shapes.  The wide
+            // checker only knew the first one, so the pointer
+            // arithmetic form never reached the sink at all: the
+            // chain broke before it, and the read was invisible.
+            TacOperand through = AddressBases.pointerThrough(
+                    s.functionState().function(), tv);
             if (!nullCheckPassed) {
                 // v2.6: GEP base may be null even if gep_0 is not
                 // in nulls. The v1.2.4 initFunction pass
@@ -2203,8 +2212,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // through `p[i]`.
                 TacInstruction addrDef = SafeVarAnalysis.findSingleDef(
                         s.functionState().function(), tv);
-                if (addrDef instanceof TacInstruction.GetElementPtr gep
-                        && gep.base() instanceof TacOperand.TacVar baseVar
+                // R335: the base of the address may be null even when
+                // the address itself is not - and the base is one step
+                // down, whether the step is a GetElementPtr or the
+                // pointer arithmetic of a BinaryOp.  A pointer that is
+                // not built from a pointer is its own base, and the
+                // question about it is the one the facts above answer.
+                if (through instanceof TacOperand.TacVar baseVar
+                        && !baseVar.toString().equals(tv.toString())
                         && nulls != null
                         && nulls.contains(baseVar.name())) {
                     nullCheckPassed = true;
@@ -2288,8 +2303,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // The reader that resolves the base is shared with the
             // narrow checker (AddressBases); the question asked here is
             // the wide checker's own.
-            TacOperand through = AddressBases.pointerThrough(
-                    s.functionState().function(), tv);
+            // R335: the reader is called once, above - one shape, one
+            // reader, one answer.
             if (through instanceof TacOperand.TacVar baseVar
                     && safe != null && safe.contains(baseVar.toString())) {
                 return;

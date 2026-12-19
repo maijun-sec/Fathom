@@ -171,11 +171,11 @@ public final class R334MatrixCases {
                 1, 0, null, null));
 
         // The pointer arithmetic form: `*(data + 1)` lowers to a
-        // BinaryOp instead of a GetElementPtr, and the wide checker
-        // does not recognise it as a use of the pointer at all.  The
-        // narrow checker does - this cell pins the WIDE checker's
-        // silence as a gap, so the day the wide checker learns the
-        // shape the matrix says so on purpose.
+        // BinaryOp instead of a GetElementPtr.  R334 wrote this cell
+        // down as a GAP - the wide checker did not recognise the shape
+        // as a use of the pointer at all.  R335 pays it: the checker
+        // resolves the base of the address for both shapes, so the
+        // silence is gone and the cell is green.
         out.add(cell("c476-r334-wide-arithmetic", "CWE-476",
                 NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -184,7 +184,7 @@ public final class R334MatrixCases {
                 + "  char *data = NULL;\n"
                 + "  char c = *(data + 1);\n"
                 + "}\n"),
-                null,
+                "f",
                 unit("a.c",
                 DECL
                 + "void f(void) {\n"
@@ -193,7 +193,7 @@ public final class R334MatrixCases {
                 + "    char c = *(data + 1);\n"
                 + "  }\n"
                 + "}\n"),
-                0, 0, null, null));
+                1, 0, null, null));
 
         return out;
     }

@@ -1586,6 +1586,23 @@ corpus, not with ad-hoc probes.
   it.  The narrow checker sees it.  A gap that only one of the two
   checkers has is still a gap, and it is written down as one instead of
   being left to be rediscovered.
+- **One shape has more than one lowering, and a reader that knows one
+  of them is quiet on the other.**  `data[0]` lowers to a
+  `GetElementPtr` and `*(data + 1)` to a `BinaryOp` - the second one
+  does not even look like an address.  The two are the same shape
+  ("one step below a pointer"), so one reader resolves both, and a
+  checker that asks for the base of the address asks ONE question.
+- **A chain that breaks before the sink does not report - it is
+  ABSENT.**  When the wide checker did not recognise the arithmetic
+  form as a use of a pointer, the read never reached the sink and the
+  whole dereference disappeared.  A missing finding and a clean program
+  look the same from the outside, which is why the capability has to be
+  pinned by a case that expects the finding.
+- **Pay the debt you wrote down.**  R334 recorded the arithmetic gap as
+  a KNOWN_GAP in the matrix; R335 taught the checker the shape and the
+  cell turned green, so the debt list shrank.  A gap that stays on the
+  list after the capability is there is a lie about what the engine can
+  do.
 - **The same shape may have two readers when they ask DIFFERENT
   questions.**  The wide checker walks the GEP base to ask "is this
   ADDRESS null"; the narrow one walks it to ask "is this POINTER known

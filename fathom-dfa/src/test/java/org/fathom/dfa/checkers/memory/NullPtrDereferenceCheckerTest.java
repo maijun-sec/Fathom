@@ -261,6 +261,54 @@ class NullPtrDereferenceCheckerTest {
                 "an unchecked element read of a null pointer must be reported");
     }
 
+    /**
+     * R335: the pointer arithmetic form is a dereference of the
+     * pointer too.
+     *
+     * <p>{@code *(data + 1)} lowers to a {@code BinaryOp} instead of a
+     * {@code GetElementPtr}, and the wide checker only knew the second
+     * shape - so the read never reached the sink and the whole
+     * dereference was invisible.</p>
+     */
+    @Test
+    void arithmeticDerefIsReported() {
+        String src = "void f(void) {\n"
+                   + "    char *data = NULL;\n"
+                   + "    char c = *(data + 1);\n"
+                   + "}\n";
+        assertEquals(1, runWide(src),
+                "a dereference through `data + 1` of a null pointer must be reported");
+    }
+
+    /**
+     * R335: the fix must not lose the guard - the same program with
+     * the check is correct.
+     */
+    @Test
+    void guardedArithmeticDerefIsSilent() {
+        String src = "void f(void) {\n"
+                   + "    char *data = NULL;\n"
+                   + "    if (data != NULL) {\n"
+                   + "        char c = *(data + 1);\n"
+                   + "    }\n"
+                   + "}\n";
+        assertEquals(0, runWide(src),
+                "a read of the pointer the program guards must not be reported");
+    }
+
+    /**
+     * R335: the sink is a STORE as well as a LOAD.
+     */
+    @Test
+    void arithmeticStoreIsReported() {
+        String src = "void f(void) {\n"
+                   + "    char *data = NULL;\n"
+                   + "    *(data + 1) = 5;\n"
+                   + "}\n";
+        assertEquals(1, runWide(src),
+                "a write through `data + 1` of a null pointer must be reported");
+    }
+
     /** The findings of the WIDE checker alone. */
     private static int runWide(String src) {
         GlobalTACStore store = storeOf(src);
