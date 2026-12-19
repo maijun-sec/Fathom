@@ -1546,6 +1546,32 @@ corpus, not with ad-hoc probes.
   complexity bought nothing and was reverted.  Complexity that cannot
   be shown to change a verdict is a cost with no evidence behind it,
   and it misleads the next reader of the code.
+- **The place of a read is not the address it names.**  `data[0]`
+  lowers to a step plus a load, so the load's address is the step's
+  RESULT while the pointer the program checked is the step's BASE.
+  Asking the null question about the address loses the check, and the
+  checker reports a read the program guards.  The question belongs to
+  the pointer the read goes THROUGH.
+- **The two pointer shapes sink differently.**  `data[0]` lowers to a
+  `GetElementPtr`, `*(data + 1)` lowers to a `BinaryOp` - and a reader
+  that knows only one of them is quiet on the other.  The pointer
+  arithmetic form is the one that is easy to miss: it is not a step
+  instruction, so it does not look like an address at all.
+- **The address of an element of an OBJECT is never null.**  A local
+  array's element lives inside the object, so `arr[0]` cannot be a null
+  dereference - but the element's address is a computed value like any
+  other, and a checker that only knows "not known to be non-null"
+  reports it.
+- **A second, narrower reader of one shape drifts.**  The narrow null
+  checker carried its own `findSingleDef`, which knew three instruction
+  kinds where the shared reader knows seven.  It was replaced by the
+  shared one (`SafeVarAnalysis.findSingleDef`).
+- **The same shape may have two readers when they ask DIFFERENT
+  questions.**  The wide checker walks the GEP base to ask "is this
+  ADDRESS null"; the narrow one walks it to ask "is this POINTER known
+  to be non-null".  `data + 1` is built from a null pointer, yet the
+  address it names is not null - so the two readings must not be
+  merged into one.
 
 ## Hard constraints
 

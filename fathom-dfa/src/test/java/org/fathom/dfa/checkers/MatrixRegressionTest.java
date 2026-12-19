@@ -56,6 +56,7 @@ import org.fathom.dfa.minicases.R329MatrixCases;
 import org.fathom.dfa.minicases.R330MatrixCases;
 import org.fathom.dfa.minicases.R331MatrixCases;
 import org.fathom.dfa.minicases.R332MatrixCases;
+import org.fathom.dfa.minicases.R333MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -160,10 +161,14 @@ class MatrixRegressionTest {
             "c476-r332-null-side",
             "c476-r332-constant-left",
             "c476-r332-read-before-check",
-            "c476-r332-other-pointer");
+            "c476-r332-other-pointer",
+            "c476-r333-guarded-element",
+            "c476-r333-guarded-offset",
+            "c476-r333-element-of-object",
+            "c476-r333-null-side-element");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 178;
+    private static final int MATRIX_CELLS = 182;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -470,6 +475,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the twentieth edition's place cells are green on both halves")
+    void theTwentiethEditionCellsAreGreen() {
+        // The count of the reporting half is the cell's own: an element
+        // read is reported at the step AND at the load, so the count is
+        // two there and one where the step is not an instruction of its
+        // own.
+        assertCellGreen("c476-r333-guarded-element", 2);
+        assertCellGreen("c476-r333-guarded-offset", 1);
+        assertCellGreen("c476-r333-element-of-object", 1);
+        assertCellGreen("c476-r333-null-side-element", 2);
+    }
+
+    /** A cell whose reporting half has this many findings and whose
+     *  quiet half has none. */
+    private static void assertCellGreen(String cell, int reportCount) {
+        assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, reportCount);
+        assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+        assertEngine(cell + "-report", reportCount);
+        assertEngine(cell + "-quiet", 0);
+    }
+
+    @Test
     @DisplayName("the matrix's debt is exactly the debt that is written down")
     void theDebtIsTheWrittenDownDebt() {
         Set<String> debt = new TreeSet<>();
@@ -524,6 +551,7 @@ class MatrixRegressionTest {
         out.addAll(R330MatrixCases.all());
         out.addAll(R331MatrixCases.all());
         out.addAll(R332MatrixCases.all());
+        out.addAll(R333MatrixCases.all());
         return out;
     }
 

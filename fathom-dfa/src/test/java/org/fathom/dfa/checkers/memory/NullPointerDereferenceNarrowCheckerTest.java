@@ -278,6 +278,93 @@ class NullPointerDereferenceNarrowCheckerTest {
                 "single-param with null guard should be 0; got " + n);
     }
 
+    /**
+     * R333: an element read without a check.
+     *
+     * <p>{@code data[0]} lowers to a step plus a load, and the pointer
+     * the step is built from may be null - so the read has to be
+     * reported.</p>
+     */
+    @Test
+    void reportsElementReadWithoutAGuard() {
+        String src = "extern void *malloc(unsigned long n);\n"
+                   + "int bad(void) {\n"
+                   + "    char *data = (char *)malloc(4);\n"
+                   + "    char c = data[0];\n"
+                   + "    return c;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected a CWE_476 finding for an unchecked element read, got " + n);
+    }
+
+    /**
+     * R333: the guard is on the BASE of the step.
+     *
+     * <p>The load's address is the step's result, but the check the
+     * program wrote is on the step's base - so the read is covered and
+     * the checker has to stay quiet.</p>
+     */
+    @Test
+    void suppressesElementReadGuardedOnTheBase() {
+        String src = "extern void *malloc(unsigned long n);\n"
+                   + "int ok(void) {\n"
+                   + "    char *data = (char *)malloc(4);\n"
+                   + "    if (data != 0) {\n"
+                   + "        char c = data[0];\n"
+                   + "        return c;\n"
+                   + "    }\n"
+                   + "    return 0;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected 0 CWE_476 findings for an element read guarded on its "
+                + "base, got " + n);
+    }
+
+    /**
+     * R333: the element of a local array.
+     *
+     * <p>The address of an element of an object is inside the object,
+     * so it cannot be null.</p>
+     */
+    @Test
+    void suppressesElementReadOfALocalArray() {
+        String src = "int ok(void) {\n"
+                   + "    char arr[4];\n"
+                   + "    char c = arr[0];\n"
+                   + "    return c;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected 0 CWE_476 findings for an element of a local array, "
+                + "got " + n);
+    }
+
+    /**
+     * R333: the element read on the NULL side of the check.
+     *
+     * <p>The guard silences the side where the pointer is not null; the
+     * other side is a defect and has to survive the fix.</p>
+     */
+    @Test
+    void keepsTheElementReadOnTheNullSide() {
+        String src = "extern void *malloc(unsigned long n);\n"
+                   + "int bad(void) {\n"
+                   + "    char *data = (char *)malloc(4);\n"
+                   + "    if (data != 0) {\n"
+                   + "        char c = data[0];\n"
+                   + "        return c;\n"
+                   + "    }\n"
+                   + "    char d = data[1];\n"
+                   + "    return d;\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertTrue(n >= 1,
+                "expected a CWE_476 finding for the element read on the NULL "
+                + "side of the check, got " + n);
+    }
+
     // ───────────────────────────── 5 CVE integration tests ─────────────────────────
 
     /** CVE-2025-39703: linux kernel null-pointer-deref. R175

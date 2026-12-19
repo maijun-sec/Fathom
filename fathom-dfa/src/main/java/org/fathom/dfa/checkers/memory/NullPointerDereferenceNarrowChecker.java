@@ -87,6 +87,15 @@ import org.fathom.tac.ir.TacType;
  *       R166 candidate.</li>
  * </ul>
  *
+ * <h3>Where the read is (R333)</h3>
+ *
+ * <p>The question "is this pointer null?" is asked of the pointer the
+ * read goes <b>through</b>, not of the address it names.  {@code
+ * data[0]} lowers to a step plus a load, so the load's address is the
+ * step's result - and the check the program wrote is on the step's
+ * base.  The element of a local array goes the other way: its address
+ * is inside the object, so it cannot be null at all.</p>
+ *
  * <h3>Why a new check (R164) and not a refinement of
  * {@link NullPtrDereferenceChecker}?</h3>
  *
@@ -244,8 +253,19 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         if (!(addr instanceof TacOperand.TacVar addrVar)) {
             return false; // S0: not a TacVar, can't be a parameter.
         }
+        // R333: the question is asked of the pointer the read goes
+        // THROUGH, not of the address it names.
+        TacOperand through = pointerReadThrough(fn, addrVar);
+        // R333: the address of an element of an OBJECT is inside the
+        // object - it cannot be null.
+        if (isObjectBase(through)) {
+            return false;
+        }
+        if (!(through instanceof TacOperand.TacVar throughVar)) {
+            return false;
+        }
         // S3: same-block immediate non-null init.
-        if (hasImmediateNonNullInit(addrVar, block, fn)) {
+        if (hasImmediateNonNullInit(throughVar, block, fn)) {
             return false;
         }
         // S2: predecessor-terminator null guard.
@@ -266,7 +286,7 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         // side where the pointer IS null, and that is a defect - so
         // the guard does not count there.
         for (NullGuard g : blockGuards) {
-            if (operandsMatch(g.ptr, addrVar)
+            if (operandsMatch(g.ptr, throughVar)
                     && (g.op == BinaryOperator.NE
                         || g.op == BinaryOperator.EQ)
                     && !g.nullOnBranch()) {
@@ -302,12 +322,73 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         // is preserved while zlib's public-API entry
         // points (inflateReset(z_streamp), etc.) are
         // suppressed.
-        if (isParameter(fn, addrVar)
-                && !hasAnyNullGuardInFunction(fn, addrVar)
+        if (isParameter(fn, throughVar)
+                && !hasAnyNullGuardInFunction(fn, throughVar)
                 && isLikelyPublicApiEntry(fn)) {
             return false;
         }
         return true;
+    }
+
+    /**
+     * R333: the pointer a read goes THROUGH.
+     *
+     * <p>{@code data[0]} lowers to a step plus a load:</p>
+     *
+     * <pre>
+     *   gep_0 = gep data_0, 0
+     *   load_0 = *(gep_0)
+     * </pre>
+     *
+     * <p>The load's address is the step's RESULT; the pointer the
+     * program checked is the step's BASE.  The pointer arithmetic
+     * shape ({@code data + 1}) lowers the same way - a {@code BinaryOp}
+     * instead of a {@code GetElementPtr} - so both are followed.</p>
+     *
+     * <p>The wide checker ({@code NullPtrDereferenceChecker}) walks the
+     * same shape, but it asks a DIFFERENT question - "is this ADDRESS
+     * null" - and the two must not be merged: {@code data + 1} is
+     * built from a null pointer, yet the address it names is not
+     * null.</p>
+     */
+    private static TacOperand pointerReadThrough(TacFunction fn, TacOperand addr) {
+        TacOperand current = addr;
+        // The chain is short in practice; the bound keeps a cyclic
+        // definition from spinning.
+        for (int depth = 0; depth < 8; depth++) {
+            if (!(current instanceof TacOperand.TacVar v)) {
+                return current;
+            }
+            TacInstruction def = SafeVarAnalysis.findSingleDef(fn, v);
+            TacOperand next = null;
+            if (def instanceof TacInstruction.GetElementPtr gep) {
+                next = gep.base();
+            } else if (def instanceof TacInstruction.BinaryOp bo
+                    && bo.op() == BinaryOperator.PLUS
+                    && bo.left() instanceof TacOperand.TacVar left
+                    && left.type() instanceof TacType.Pointer) {
+                next = left;
+            }
+            if (next == null) {
+                return current;
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    /**
+     * R333: is this base an OBJECT rather than a pointer?
+     *
+     * <p>The address of an element of an object is inside the object,
+     * so it cannot be null.  A local array is the shape that shows it:
+     * {@code char arr[4]; arr[0]} reads memory that belongs to the
+     * function.</p>
+     */
+    private static boolean isObjectBase(TacOperand base) {
+        if (!(base instanceof TacOperand.TacVar v)) return false;
+        TacType t = v.type();
+        return t instanceof TacType.Array || t instanceof TacType.Struct;
     }
 
     /**
@@ -360,7 +441,7 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             for (TacInstruction ins : block.instructions()) {
                 if (!(ins instanceof TacInstruction.Branch br)) continue;
                 if (!(br.condition() instanceof TacOperand.TacVar condVar)) continue;
-                TacInstruction condDef = findSingleDef(fn, condVar);
+                TacInstruction condDef = SafeVarAnalysis.findSingleDef(fn, condVar);
                 if (!(condDef instanceof TacInstruction.BinaryOp bo)) continue;
                 if ((bo.op() == BinaryOperator.NE
                         || bo.op() == BinaryOperator.EQ)
@@ -540,7 +621,7 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             }
             if (!(term instanceof TacInstruction.Branch br)) continue;
             if (!(br.condition() instanceof TacOperand.TacVar condVar)) continue;
-            TacInstruction condDef = findSingleDef(fn, condVar);
+            TacInstruction condDef = SafeVarAnalysis.findSingleDef(fn, condVar);
             if (!(condDef instanceof TacInstruction.BinaryOp bo)) continue;
             if (bo.op() != BinaryOperator.NE && bo.op() != BinaryOperator.EQ) continue;
             // R329: which side of the comparison is the NULL constant?
@@ -619,29 +700,6 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
     }
 
     // isAllDigits moved to ParamUtil (R176 follow-up).
-
-    private static TacInstruction findSingleDef(
-            TacFunction fn, TacOperand.TacVar v) {
-        TacInstruction found = null;
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (ins instanceof TacInstruction.Assign asg
-                        && asg.target().equals(v)) {
-                    if (found != null) return null;
-                    found = asg;
-                } else if (ins instanceof TacInstruction.Cast ca
-                        && ca.target().equals(v)) {
-                    if (found != null) return null;
-                    found = ca;
-                } else if (ins instanceof TacInstruction.BinaryOp bo
-                        && bo.target().equals(v)) {
-                    if (found != null) return null;
-                    found = bo;
-                }
-            }
-        }
-        return found;
-    }
 
     /** A null-guard captured from a predecessor Branch
      *  terminator: {@code (ptr NE/EQ null)}.
