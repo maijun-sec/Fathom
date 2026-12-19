@@ -1088,8 +1088,13 @@ public final class DeclarationTranslator {
         // program runs.  A pointer variable is the only thing that can
         // hold one, so the type decides.
         if (varType instanceof TacType.Pointer) {
-            TacOperand address = ExpressionTranslator.staticAddressValue(e, varType);
+            TacOperand address = expressions.staticAddressValue(e, varType);
             if (address != null) return address;
+            // R321: a string literal is a constant value too - the
+            // literal's address is the same object for the whole run
+            // of the program, and it is never null.
+            TacOperand text = ExpressionTranslator.staticStringValue(e, varType);
+            if (text != null) return text;
         }
         return null;
     }

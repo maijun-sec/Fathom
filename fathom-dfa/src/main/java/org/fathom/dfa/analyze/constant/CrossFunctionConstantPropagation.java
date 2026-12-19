@@ -605,8 +605,21 @@ public final class CrossFunctionConstantPropagation {
             if (g == null || g.name() == null) continue;
             if (g.isVolatile()) continue;
             if (!(g.initializer() instanceof TacOperand.TacConst c)) continue;
+            // R321: only the value kinds the TAC's constant branch
+            // folding understands are resolved here - a number, a
+            // boolean or a character.  A string literal is a
+            // constant too, but it is not a value this layer can
+            // fold a comparison with, and the two layers have to agree
+            // on which arm is dead (see the R269 note above).  The
+            // string stays in the global table for the analysis that
+            // asks "is this pointer null?".
+            Object value = c.value();
+            if (!(value instanceof Number) && !(value instanceof Boolean)
+                    && !(value instanceof Character)) {
+                continue;
+            }
             ConstantPropagation.ConstantValue v =
-                    ConstantPropagation.ConstantValue.of(c.value());
+                    ConstantPropagation.ConstantValue.of(value);
             if (v != null
                     && v.kind != ConstantPropagation.ConstantValue.Kind.UNKNOWN) {
                 byName.put(g.name(), v);

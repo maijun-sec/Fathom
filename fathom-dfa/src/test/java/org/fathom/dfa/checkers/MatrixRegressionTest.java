@@ -44,6 +44,7 @@ import org.fathom.dfa.minicases.R317MatrixCases;
 import org.fathom.dfa.minicases.R318MatrixCases;
 import org.fathom.dfa.minicases.R319MatrixCases;
 import org.fathom.dfa.minicases.R320MatrixCases;
+import org.fathom.dfa.minicases.R321MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -113,10 +114,13 @@ class MatrixRegressionTest {
             "c476-r319-element-load",
             "c476-r319-slot-load",
             "c476-r320-global-init",
-            "c476-r320-global-assigned-null");
+            "c476-r320-global-assigned-null",
+            "c476-r321-array-decay",
+            "c476-r321-string-literal",
+            "c476-r321-null-literal-argument");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 124;
+    private static final int MATRIX_CELLS = 127;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -204,6 +208,19 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the eighth edition's cells are green on both halves")
+    void theEighthEditionCellsAreGreen() {
+        for (String cell : List.of("c476-r321-array-decay",
+                "c476-r321-string-literal",
+                "c476-r321-null-literal-argument")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+    }
+
+    @Test
     @DisplayName("the matrix's debt is exactly the debt that is written down")
     void theDebtIsTheWrittenDownDebt() {
         Set<String> debt = new TreeSet<>();
@@ -234,6 +251,7 @@ class MatrixRegressionTest {
         out.addAll(R318MatrixCases.all());
         out.addAll(R319MatrixCases.all());
         out.addAll(R320MatrixCases.all());
+        out.addAll(R321MatrixCases.all());
         return out;
     }
 

@@ -244,9 +244,22 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         final String calleeNameStripped;
         final List<TacOperand> args;
 
-        CallSiteEntry(String calleeNameStripped, List<TacOperand> args) {
+        /**
+         * R321: the positions of the arguments that are null <em>at this
+         * call site</em>.
+         *
+         * <p>The caller's null set is a set of NAMES, so it can answer
+         * for an argument that is a variable - but not for one that is a
+         * literal.  And a literal null argument is the most direct way
+         * to hand a null over: {@code sink(0)}.</p>
+         */
+        final Set<Integer> nullArgs;
+
+        CallSiteEntry(String calleeNameStripped, List<TacOperand> args,
+                      Set<Integer> nullArgs) {
             this.calleeNameStripped = calleeNameStripped;
             this.args = args;
+            this.nullArgs = nullArgs == null ? Set.of() : nullArgs;
         }
     }
 
@@ -821,8 +834,16 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             if (!cs.calleeNameStripped.equals(myNameStripped)) continue;
             var args = cs.args;
             for (int i = 0; i < args.size() && i < params.size(); i++) {
-                if (args.get(i) instanceof TacOperand.TacVar tv
-                        && summary.nulls.contains(tv.name())) {
+                // R321: the argument is null AT THIS CALL SITE.  The
+                // caller's null set holds NAMES, so it cannot answer
+                // for a literal argument - and `sink(0)` is the most
+                // direct way to hand a null over.  The two facts are
+                // read together: the name set knows the caller's
+                // locals (and the parameters the context says are
+                // null), the call site knows the literals.
+                if (cs.nullArgs.contains(i)
+                        || (args.get(i) instanceof TacOperand.TacVar tv
+                            && summary.nulls.contains(tv.name()))) {
                     nulls.add(params.get(i).name());
                     continue;
                 }
@@ -1051,14 +1072,45 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         rawName = stripSsaSuffix(tv.name());
                     }
                     if (rawName != null && !rawName.isEmpty()) {
+                        List<TacOperand> args = call.arguments();
                         callSites.add(new CallSiteEntry(
                                 stripFamilyAlpha(rawName),
-                                call.arguments()));
+                                args,
+                                nullArgPositions(args, caller)));
                     }
                 }
             }
         }
         return new CallerSummary(nulls, setsGlobal, callSites);
+    }
+
+    /**
+     * R321: the positions of the arguments that are null at the call
+     * site.
+     *
+     * <p>The caller's null set is a set of NAMES, so it can answer for
+     * an argument that is a variable - but not for one that is a
+     * literal, and a literal null argument ({@code sink(0)}) is the
+     * most direct way to hand a null over.  The def-use chain answers
+     * for both, and it is the same reader the null set itself is built
+     * from - so the two agree on the variables.</p>
+     *
+     * <p>Computed once per call site, when the caller's summary is
+     * built - the propagation loop must not walk the def-use chain
+     * again for every callee.</p>
+     */
+    private static Set<Integer> nullArgPositions(List<TacOperand> args,
+                                                  TacFunction caller) {
+        Set<Integer> out = new LinkedHashSet<>();
+        if (args == null) return out;
+        for (int i = 0; i < args.size(); i++) {
+            TacOperand arg = args.get(i);
+            if (arg == null) continue;
+            if (NullSourceDetector.isNullSource(arg, caller)) {
+                out.add(i);
+            }
+        }
+        return out;
     }
 
     /**

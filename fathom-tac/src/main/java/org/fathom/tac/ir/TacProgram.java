@@ -140,8 +140,15 @@ public final class TacProgram implements Serializable {
      * the only thing that tells an analysis that such a pointer is not
      * null.  The initializer's payload domain widened, so the version
      * follows.</p>
+     *
+     * <p>R321: the payload domain widened again - the initializer may
+     * also be the <em>decay of an array</em> ({@code char *g = arr;})
+     * and a <em>string literal</em> ({@code char *g = "abc";}).  Both
+     * are constant values that are not null, and both were dropped
+     * before, so a pointer that could not be null was reported as one
+     * that might be.  The version follows.</p>
      */
-    public static final String IR_VERSION = "r320";
+    public static final String IR_VERSION = "r321";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

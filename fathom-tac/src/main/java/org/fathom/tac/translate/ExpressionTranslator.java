@@ -358,22 +358,89 @@ public final class ExpressionTranslator {
      * (R607): a {@link TacOperand.TacConst} carrying a
      * {@link TacOperand.AddressOf}.</p>
      *
+     * <p>R321: the <b>decay</b> of an array is a static address too -
+     * {@code char *g = arr;} hands over the address of the array.  The
+     * local form of that statement lowers to the array's own variable
+     * ({@code p = arr}), so the global table records the address of the
+     * array object.  Only an ARRAY decays: an initializer that is
+     * another <em>pointer</em> holds whatever that pointer holds, and
+     * that is not known before the program runs.</p>
+     *
      * @param expr    the initializer expression
      * @param ptrType the type the address carries
      * @return the address operand, or {@code null} when the expression
      *         is not a static address
      */
-    public static TacOperand staticAddressValue(IASTExpression expr, TacType ptrType) {
-        if (!(expr instanceof IASTUnaryExpression u)
-                || u.getOperator() != IASTUnaryExpression.op_amper) {
-            return null;
+    public TacOperand staticAddressValue(IASTExpression expr, TacType ptrType) {
+        if (expr instanceof IASTUnaryExpression u
+                && u.getOperator() == IASTUnaryExpression.op_amper) {
+            IASTExpression inner = u.getOperand();
+            if (!isStaticLvalue(inner)) return null;
+            String base = rootIdentifier(inner);
+            if (base.isEmpty()) return null;
+            return new TacOperand.TacConst(
+                    new TacOperand.AddressOf(base, memberPath(inner)), ptrType);
         }
-        IASTExpression inner = u.getOperand();
-        if (!isStaticLvalue(inner)) return null;
-        String base = rootIdentifier(inner);
+        return decayedAddressValue(expr, ptrType);
+    }
+
+    /**
+     * R321: the address of a decayed array.
+     *
+     * <p>{@code char *g = arr;} - the array decays to its address, and
+     * the address designates the same object for the whole run of the
+     * program, so it is a constant value.</p>
+     */
+    private TacOperand decayedAddressValue(IASTExpression expr, TacType ptrType) {
+        if (!(expr instanceof IASTIdExpression id)) return null;
+        String base = rootIdentifier(expr);
         if (base.isEmpty()) return null;
+        if (!isArrayTyped(id)) return null;
         return new TacOperand.TacConst(
-                new TacOperand.AddressOf(base, memberPath(inner)), ptrType);
+                new TacOperand.AddressOf(base, memberPath(expr)), ptrType);
+    }
+
+    /**
+     * R321: whether the expression names an array.
+     *
+     * <p>The <em>declared</em> type is the reliable one: the array's
+     * size is in the declaration, and the expression's own type is
+     * what the decay already turned into a pointer.</p>
+     */
+    private boolean isArrayTyped(IASTIdExpression id) {
+        String name = rootIdentifier(id);
+        if (name.isEmpty()) return false;
+        TacType declared = ctx.declaredType(name);
+        if (declared instanceof TacType.Array) return true;
+        TacType exprType = typeMapper.fromCDTType(id.getExpressionType());
+        return exprType instanceof TacType.Array;
+    }
+
+    /**
+     * R321: the value of a <b>string literal</b>, without emitting an
+     * instruction and without needing a translator.
+     *
+     * <p>A file-scope pointer may be initialised with a string
+     * literal: {@code char *g = "abc";}.  The literal's address is a
+     * constant - it is the same object for the whole run of the
+     * program - and it is never null, so the pointer is known not to
+     * be null.</p>
+     *
+     * <p>The shape is the one the TAC already uses for a string
+     * literal: the local form of the statement lowers to
+     * {@code p = "abc"}, so the global table records the same thing.</p>
+     *
+     * @param expr    the initializer expression
+     * @param ptrType the type the pointer carries
+     * @return the literal operand, or {@code null} when the expression
+     *         is not a string literal
+     */
+    public static TacOperand staticStringValue(IASTExpression expr, TacType ptrType) {
+        if (!(expr instanceof IASTLiteralExpression lit)) return null;
+        if (lit.getKind() != IASTLiteralExpression.lk_string_literal) return null;
+        char[] raw = lit.getValue();
+        String sig = raw == null ? "" : new String(raw);
+        return new TacOperand.TacConst(stripQuotes(sig), ptrType);
     }
 
     /**

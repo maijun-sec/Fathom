@@ -1873,6 +1873,11 @@ public final class TacBuilderContext {
      * a comparison into an operand no fold understands.  The address
      * stays in the global table, where the analysis that asks "is this
      * pointer null?" looks for it.</p>
+     *
+     * <p>R321: a <em>string literal</em> initializer is not handed out
+     * either, for the same reason: the folder folds numbers, and a
+     * string is not one.  The literal stays in the global table, where
+     * the null facts read it as "not null".</p>
      */
     public TacOperand constantGlobalValue(String name) {
         if (name == null) return null;
@@ -1881,7 +1886,8 @@ public final class TacBuilderContext {
         if (g == null || !g.isConst() || g.isVolatile()) return null;
         TacOperand init = g.initializer();
         if (init instanceof TacOperand.TacConst c
-                && !(c.value() instanceof TacOperand.AddressOf)) {
+                && !(c.value() instanceof TacOperand.AddressOf)
+                && !(c.value() instanceof String)) {
             return c;
         }
         return null;

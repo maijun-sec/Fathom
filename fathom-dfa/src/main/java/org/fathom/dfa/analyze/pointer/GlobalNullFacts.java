@@ -54,8 +54,10 @@ import org.fathom.tac.ir.TacProgram;
  * object differently:</p>
  *
  * <ul>
- *   <li><b>the initializer is an address</b> - the global starts out
- *       holding the address of an object, so it is not null;</li>
+ *   <li><b>the initializer is not null</b> - the global starts out
+ *       holding the address of an object ({@code char *g = &storage;},
+ *       {@code char *g = arr;}, {@code char *g = "abc";}), so it is
+ *       not null;</li>
  *   <li><b>somewhere in the program the global is assigned null</b> -
  *       the value can change, so the first fact no longer holds.</li>
  * </ul>
@@ -77,8 +79,14 @@ public final class GlobalNullFacts {
     /** The scope keys of the globals that are assigned null somewhere. */
     private final Set<String> nullAssigned = new LinkedHashSet<>();
 
-    /** The scope keys of the globals whose initializer is an address. */
-    private final Set<String> addressInitial = new LinkedHashSet<>();
+    /**
+     * The scope keys of the globals whose initializer is a value that is
+     * not null.
+     *
+     * <p>R321: that is more than an address: a string literal is an
+     * address too, and the TAC represents it by its text.</p>
+     */
+    private final Set<String> nonNullInitial = new LinkedHashSet<>();
 
     private GlobalNullFacts() { }
 
@@ -98,7 +106,7 @@ public final class GlobalNullFacts {
     }
 
     /**
-     * The globals whose initializer is the address of an object.
+     * The globals whose initializer is a value that is not null.
      *
      * <p>The initializer lives in the unit that <em>defines</em> the
      * global, and the scope key is the one the defining unit uses - so
@@ -111,11 +119,42 @@ public final class GlobalNullFacts {
             String file = tu.sourceFile();
             for (TacProgram.GlobalVariable g : tu.program().globals()) {
                 if (g == null || g.name() == null) continue;
-                if (TacAddresses.addressOf(g.initializer()) == null) continue;
+                if (!isNonNullConstant(g.initializer())) continue;
                 String key = scopes.keyOfInFile(g.name(), file);
-                if (key != null) addressInitial.add(key);
+                if (key != null) nonNullInitial.add(key);
             }
         }
+    }
+
+    /**
+     * R321: whether the initializer is a constant that is not null.
+     *
+     * <p>Three shapes, and they are all the same fact - the pointer
+     * starts out holding something that cannot be null:</p>
+     *
+     * <ul>
+     *   <li>an <b>address</b> ({@code &storage}, or the decay of an
+     *       array) - the address of an object;</li>
+     *   <li>a <b>string literal</b> - the TAC represents it by its
+     *       text, and the literal's address is never null;</li>
+     *   <li>a <b>non-zero number</b> - a pointer that is not the null
+     *       pointer.</li>
+     * </ul>
+     *
+     * <p>The null pointer constant (0) is the one value that is NOT
+     * known not to be null, and it is the one the second fact of this
+     * class is about: a global that is initialised with a non-null
+     * value and set to null somewhere else is null at the point it is
+     * read.</p>
+     */
+    private static boolean isNonNullConstant(TacOperand init) {
+        if (init == null) return false;
+        if (TacAddresses.addressOf(init) != null) return true;
+        if (!(init instanceof TacOperand.TacConst c)) return false;
+        Object value = c.value();
+        if (value instanceof String) return true;
+        if (value instanceof Number n) return n.longValue() != 0L;
+        return false;
     }
 
     /**
@@ -149,7 +188,7 @@ public final class GlobalNullFacts {
      */
     public boolean isKnownNonNull(String scopeKey) {
         if (scopeKey == null) return false;
-        return addressInitial.contains(scopeKey)
+        return nonNullInitial.contains(scopeKey)
                 && !nullAssigned.contains(scopeKey);
     }
 
@@ -161,9 +200,9 @@ public final class GlobalNullFacts {
     }
 
     /**
-     * The scope keys of the globals whose initializer is an address.
+     * The scope keys of the globals whose initializer is not null.
      */
-    public Set<String> addressInitialGlobals() {
-        return Collections.unmodifiableSet(addressInitial);
+    public Set<String> nonNullInitialGlobals() {
+        return Collections.unmodifiableSet(nonNullInitial);
     }
 }

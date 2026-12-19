@@ -1167,6 +1167,32 @@ corpus, not with ad-hoc probes.
   that adds a cell, so a name like `R319MatrixRegressionTest` is wrong
   by the next round.  Name it for what it does (`MatrixRegressionTest`)
   and let the round add to it.
+- **The front end has two roads to the same shape, and they have to
+  agree.**  The local path lowers `char *p = arr;` to `p = arr` (the
+  array decays to its own address) and the global table's path dropped
+  it - so the *same statement* was right in a function and wrong at
+  file scope.  When a shape is missing from one road, look at the other
+  road first: what it produces there is the shape the IR should carry.
+- **A set of NAMES cannot answer a question about a LITERAL.**  The
+  null checker's caller-side propagation asks "does the caller's null
+  set contain this argument's name" - and a literal argument has no
+  name, so `sink(0)` handed a null over and nobody saw it.  The two
+  facts (the name set, and the call site's own facts) have to be read
+  **together**, and neither may replace the other.
+- **An indirect call is invisible until the pointer is resolved - and
+  the resolution usually exists already.**  A call through a function
+  pointer names a variable, so "does the callee return null" has no
+  answer; the target is in the IR as a string constant, and
+  `analyze/CalleeTargets` already knows how to follow the pointer
+  (R294 lifted it out of the memory-leak checker for exactly this
+  reason).  **Before writing a resolution, look for one.**
+- **To find defects, enumerate the WRITINGS, not the dimensions.**
+  The dimensions (cross-file, cross-proc, domain-sensitive,
+  points-to) only find the defects you already suspect.  Listing the
+  ways C can say the same thing - the address of an object, the decay
+  of an array, a string literal, a literal null, a null in a member -
+  and asking the engine about each one found three defects in one
+  probe, two of them in the same place.
 
 
 ## Hard constraints
