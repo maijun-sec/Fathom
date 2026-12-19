@@ -1,0 +1,317 @@
+/*
+ * Copyright (c) 2026 maijun
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.fathom.dfa.analyze.pointer;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+import org.fathom.dfa.analyze.NullSourceDetector;
+import org.fathom.dfa.analyze.SafeVarAnalysis;
+import org.fathom.dfa.store.GlobalFunctionId;
+import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.dfa.store.TUCatalogEntry;
+import org.fathom.tac.ir.TacAddresses;
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
+import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
+import org.fathom.tac.ir.TacType;
+
+/**
+ * R323: what the slot of a file-scope variable holds.
+ *
+ * <p>A file-scope variable is an <em>object</em> with static storage
+ * duration, and its slot is a place like any other - but the place model
+ * ({@link NullPlaces}) is per function, and it could not name a
+ * file-scope variable's slot at all.  So a read of such a slot came out
+ * as "a value from nowhere", and the only thing the null checker could do
+ * with it was the conservative report: a pointer that came out of a
+ * load was always maybe-null.</p>
+ *
+ * <p>This class is the program's answer to the two questions the place
+ * model needs:</p>
+ *
+ * <ul>
+ *   <li><b>which slot does the variable's value designate?</b>  A
+ *       file-scope pointer initialised with the address of another
+ *       file-scope variable - {@code char **g_pp = &g_null;} - holds
+ *       the <em>address</em> of that variable, so reading the slot of
+ *       {@code g_pp} reads the <em>slot of {@code g_null}</em>.  That
+ *       is an aliasing fact, and it is a property of the program;</li>
+ *   <li><b>what does that slot hold?</b>  Three states: the null
+ *       pointer, a value that is not null, or unknown.</li>
+ * </ul>
+ *
+ * <p>The second question is answered from two sources: the initializer
+ * the global table carries, and the assignments the program makes.
+ * The rules are the ones C gives:</p>
+ *
+ * <ul>
+ *   <li>an object with static storage duration and no initializer is
+ *       zero-initialised, so a file-scope <b>pointer</b> with no
+ *       initializer <em>is</em> the null pointer;</li>
+ *   <li>an initializer that is an address, a string literal or a
+ *       non-zero number is a value that is not null;</li>
+ *   <li>an assignment decides the value at the point it runs, so a
+ *       variable that is assigned something unknown is unknown, and a
+ *       variable whose only assignment writes null holds null.</li>
+ * </ul>
+ *
+ * <p>Everything is keyed by the <b>scope key</b> of the variable - the
+ * same key the taint side uses ({@link GlobalVarScopes}) - so two
+ * analyses cannot name the same object differently, and two translation
+ * units' statics of the same name are two objects.</p>
+ */
+public final class GlobalSlotFacts {
+
+    /** The three states of a slot's content. */
+    public enum Value {
+        /** The slot holds the null pointer. */
+        NULL,
+        /** The slot holds a value that is not the null pointer. */
+        NON_NULL,
+        /** Nothing is known about the slot's content. */
+        UNKNOWN
+    }
+
+    /**
+     * The scope key of the file-scope variable whose slot a variable's
+     * value designates.
+     *
+     * <p>Only the variables whose initializer is the address of another
+     * file-scope variable appear here: the address of a local, of a
+     * string literal or of a heap block designates a place the program
+     * does not name.</p>
+     */
+    private final Map<String, String> pointsTo;
+
+    /** The value of each file-scope variable's own slot. */
+    private final Map<String, Value> values;
+
+    private GlobalSlotFacts(Map<String, String> pointsTo,
+                            Map<String, Value> values) {
+        this.pointsTo = pointsTo;
+        this.values = values;
+    }
+
+    /**
+     * The slot facts of the program.
+     *
+     * @param store  the program's TAC store
+     * @param scopes the scope table of the program's file-scope variables
+     * @return the facts
+     */
+    public static GlobalSlotFacts of(GlobalTACStore store, GlobalVarScopes scopes) {
+        Map<String, String> pointsTo = new HashMap<>();
+        Map<String, Value> values = new HashMap<>();
+        // What the assignments write, per variable.  A variable whose
+        // writes disagree is unknown.
+        Map<String, Set<Value>> writes = new HashMap<>();
+        if (store == null) return new GlobalSlotFacts(pointsTo, values);
+
+        readInitializers(store, scopes, pointsTo, values);
+        readAssignments(store, scopes, writes);
+
+        for (Map.Entry<String, Set<Value>> e : writes.entrySet()) {
+            String key = e.getKey();
+            Set<Value> w = e.getValue();
+            Value init = values.getOrDefault(key, Value.UNKNOWN);
+            if (w.contains(Value.UNKNOWN)) {
+                values.put(key, Value.UNKNOWN);
+            } else if (w.size() == 1 && w.contains(Value.NULL)) {
+                // Every write is the null pointer, so the slot holds it
+                // wherever the program is.
+                values.put(key, Value.NULL);
+            } else if (w.size() == 1 && w.contains(Value.NON_NULL)
+                    && init == Value.NON_NULL) {
+                // Every write is a value that is not null, and so was
+                // the initializer - so the slot never holds null.
+                values.put(key, Value.NON_NULL);
+            } else {
+                // A write that is not null, but an initializer that may
+                // be null: the slot may be null before the write runs.
+                values.put(key, Value.UNKNOWN);
+            }
+        }
+        return new GlobalSlotFacts(pointsTo, values);
+    }
+
+    /**
+     * The initializers of the file-scope variables.
+     *
+     * <p>The initializer lives in the unit that <em>defines</em> the
+     * variable, and the scope key is the one that unit uses - so a unit
+     * that only declares the variable agrees with the unit that defines
+     * it.</p>
+     *
+     * <p>R323: a unit that only <b>declares</b> the variable says
+     * nothing about its value, and the IR does not tell a declaration
+     * from a tentative definition - both carry no initializer.  The
+     * program settles it: the unit that gives the variable a value is
+     * the one that defines it, and a variable that no unit gives a
+     * value to is zero-initialised.  Reading the declaration as
+     * "zero-initialised" would overwrite the definition's value with
+     * the null pointer, and every reading of the variable would then
+     * look like a null dereference.</p>
+     */
+    private static void readInitializers(GlobalTACStore store,
+                                          GlobalVarScopes scopes,
+                                          Map<String, String> pointsTo,
+                                          Map<String, Value> values) {
+        // The variables some unit gives a value to.
+        Set<String> withValue = new HashSet<>();
+        for (TUCatalogEntry tu : store.allTUs()) {
+            if (tu == null || tu.program() == null) continue;
+            String file = tu.sourceFile();
+            for (TacProgram.GlobalVariable g : tu.program().globals()) {
+                if (g == null || g.name() == null) continue;
+                if (!(g.type() instanceof TacType.Pointer)) continue;
+                String key = scopes.keyOfInFile(g.name(), file);
+                if (key == null) continue;
+                TacOperand init = g.initializer();
+                if (init == null) {
+                    // No initializer: this unit says nothing about the
+                    // variable's value.  It may be the unit that
+                    // defines it - a tentative definition - or a unit
+                    // that only declares it; the program decides below.
+                    continue;
+                }
+                withValue.add(key);
+                TacOperand.AddressOf addr = TacAddresses.addressOf(init);
+                if (addr != null) {
+                    if (!addr.designatesNamedObject()) {
+                        values.put(key, Value.NON_NULL);
+                        continue;
+                    }
+                    // The address of a file-scope variable of this unit:
+                    // reading the slot reads THAT variable's slot.
+                    String target = scopes.keyOfInFile(addr.baseName(), file);
+                    if (target != null) {
+                        pointsTo.put(key, target);
+                        // The slot holds an address, so it is not null.
+                        values.put(key, Value.NON_NULL);
+                    } else {
+                        // The address of something the program does not
+                        // name: it is an address, and an address is not
+                        // null.
+                        values.put(key, Value.NON_NULL);
+                    }
+                    continue;
+                }
+                if (SafeVarAnalysis.isNullLiteral(init)) {
+                    values.put(key, Value.NULL);
+                    continue;
+                }
+                if (GlobalNullFacts.isNonNullConstant(init)) {
+                    values.put(key, Value.NON_NULL);
+                    continue;
+                }
+                values.put(key, Value.UNKNOWN);
+            }
+        }
+        // The variables no unit gives a value to: an object with static
+        // storage duration and no initializer is zero-initialised, and
+        // a zero-initialised pointer is the null pointer.
+        for (TUCatalogEntry tu : store.allTUs()) {
+            if (tu == null || tu.program() == null) continue;
+            String file = tu.sourceFile();
+            for (TacProgram.GlobalVariable g : tu.program().globals()) {
+                if (g == null || g.name() == null) continue;
+                if (!(g.type() instanceof TacType.Pointer)) continue;
+                String key = scopes.keyOfInFile(g.name(), file);
+                if (key == null || withValue.contains(key)) continue;
+                values.putIfAbsent(key, Value.NULL);
+            }
+        }
+    }
+
+    /**
+     * The assignments the program makes to the file-scope variables.
+     *
+     * <p>Only the value the write carries matters: a write of the null
+     * literal, a write of a value that cannot be null, or a write whose
+     * value is not known.</p>
+     */
+    private static void readAssignments(GlobalTACStore store,
+                                        GlobalVarScopes scopes,
+                                        Map<String, Set<Value>> writes) {
+        for (GlobalFunctionId gid : store.allFunctionIds()) {
+            TacFunction fn = store.function(gid).orElse(null);
+            if (fn == null) continue;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Assign asg)) continue;
+                    if (!(asg.target() instanceof TacOperand.TacVar dst)) continue;
+                    String key = scopes.keyOfInFunction(fn.name(), dst.name());
+                    if (key == null) continue;
+                    Set<Value> set = writes.computeIfAbsent(key,
+                            k -> new HashSet<>());
+                    set.add(writtenValue(asg.source(), fn));
+                }
+            }
+        }
+    }
+
+    /**
+     * The state of a value that is written into a slot.
+     */
+    private static Value writtenValue(TacOperand source, TacFunction fn) {
+        if (source == null) return Value.UNKNOWN;
+        if (SafeVarAnalysis.isNullLiteral(source)) return Value.NULL;
+        if (NullSourceDetector.isNullSource(source, fn)) return Value.NULL;
+        if (GlobalNullFacts.isNonNullConstant(source)) return Value.NON_NULL;
+        return Value.UNKNOWN;
+    }
+
+    /**
+     * The file-scope variable whose slot the variable's value designates.
+     *
+     * @param scopeKey the scope key of the variable
+     * @return the scope key of the variable it points at, or null when
+     *     the value designates a place the program does not name
+     */
+    public String pointsToOf(String scopeKey) {
+        if (scopeKey == null) return null;
+        return pointsTo.get(scopeKey);
+    }
+
+    /**
+     * The value of the variable's own slot.
+     *
+     * @param scopeKey the scope key of the variable
+     * @return the state of the slot
+     */
+    public Value valueOf(String scopeKey) {
+        if (scopeKey == null) return Value.UNKNOWN;
+        return values.getOrDefault(scopeKey, Value.UNKNOWN);
+    }
+
+    /** The states no variable has - the set a reader can compare against. */
+    public static Set<Value> allStates() {
+        return Collections.unmodifiableSet(EnumSet.allOf(Value.class));
+    }
+}

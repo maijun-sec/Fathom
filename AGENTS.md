@@ -1221,6 +1221,34 @@ corpus, not with ad-hoc probes.
   every variable whose source name ends in `_` + digits (`buf_1`).
 
 
+- **A name is not an object - and a base SSA name is not either.**
+  `deref_0` and `deref_1` are two different pointers that the compiler
+  happened to call the same thing, so a null fact keyed by the base name
+  (`tv.name()`) puts one name into the null set *and* the non-null set at
+  once, and a sink that asks about the name reports on both values.  The
+  three levels of a file-scope slot reported twice for exactly that
+  reason.  **A conclusion about a value is keyed by the version
+  (`tv.toString()`), and a reader that asks about a value asks about
+  that value** - the name-keyed projection stays for the readers that
+  really do ask about names.
+- **Zero-initialisation is a rule about the DEFINITION, and the
+  definition is a program-level fact.**  The IR cannot tell a tentative
+  definition (`char *g;`) from a declaration (`extern char *g;`) - both
+  carry no initializer - so reading the initializer per translation unit
+  lets a declaration overwrite the definition's value with "null", and
+  every reading of the variable then looks like a null dereference.
+  **Read the initializers of the program, not of the unit: the unit that
+  gives the variable a value is the one that defines it, and a variable
+  no unit gives a value to is zero-initialised.**
+- **A place model has to be able to say what a place IS.**  The null
+  channel (`analyze/pointer/NullPlaces`) had four kinds of place -
+  variable, field, cell, and now the file-scope slot - and the file-scope
+  slot was missing, so a read of it came out as "a value from nowhere"
+  and the only thing the checker could do with it was the conservative
+  report on a correct program.  **Enumerate the places the language has
+  and check the model against the list.**  Such a place is keyed by the
+  scope key (`GlobalVarScopes`), not by the name.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

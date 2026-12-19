@@ -43,9 +43,10 @@ import org.fathom.dfa.checkers.memory.NullPtrDereferenceChecker;
  * off the call and compared it with the bodies in the store, so it never
  * found the body that returns the null.</p>
  *
- * <p>The third cell is a debt: the slot's content is not known, so the
- * engine reports the shape on both halves.  It is written down here so the
- * next round has a target.</p>
+ * <p>The third cell was a debt: the slot's content was not known, so the
+ * engine reported the shape on both halves.  R323 paid it - the tenth
+ * edition of the matrix asks the same question with the slot's content in
+ * the model.</p>
  */
 public final class R322MatrixCases {
 
@@ -134,10 +135,9 @@ public final class R322MatrixCases {
                 1, 0, null, null));
 
         // The slot behind a pointer to a pointer.  The reporting half
-        // holds a null pointer, the quiet half a real one - and the
-        // engine cannot tell the two apart, because the content of a
-        // file-scope slot is not in the model yet.  The quiet half is
-        // therefore the matrix's debt.
+        // holds a null pointer, the quiet half a real one.  R323 put the
+        // content of a file-scope slot into the place model, so the two
+        // halves differ now - this cell used to be the matrix's debt.
         out.add(cell("c476-r322-slot-non-null", "CWE-476",
                 NullPtrDereferenceChecker.class,
                 unit("a.c",
@@ -159,7 +159,7 @@ public final class R322MatrixCases {
                 "b.c",
                 "char *r322_g_real = \"abc\";\n"
                 + "char **r322_g_pp = &r322_g_real;\n"),
-                1, 1, null, MiniCase.Verdict.KNOWN_FALSE_POSITIVE));
+                1, 0, null, null));
 
         return out;
     }

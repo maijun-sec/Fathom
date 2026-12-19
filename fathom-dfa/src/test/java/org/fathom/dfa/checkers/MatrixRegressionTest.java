@@ -46,6 +46,7 @@ import org.fathom.dfa.minicases.R319MatrixCases;
 import org.fathom.dfa.minicases.R320MatrixCases;
 import org.fathom.dfa.minicases.R321MatrixCases;
 import org.fathom.dfa.minicases.R322MatrixCases;
+import org.fathom.dfa.minicases.R323MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -121,10 +122,13 @@ class MatrixRegressionTest {
             "c476-r321-null-literal-argument",
             "c476-r322-indirect-null",
             "c476-r322-indirect-global",
-            "c476-r322-slot-non-null");
+            "c476-r322-slot-non-null",
+            "c476-r323-slot-content",
+            "c476-r323-slot-cross-file",
+            "c476-r323-slot-chain");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 130;
+    private static final int MATRIX_CELLS = 133;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -225,10 +229,26 @@ class MatrixRegressionTest {
     }
 
     @Test
-    @DisplayName("the ninth edition's indirect-call cells are green on both halves")
+    @DisplayName("the ninth edition's cells are green on both halves")
     void theNinthEditionCellsAreGreen() {
+        // R323: the slot cell joins them - it was the matrix's only
+        // debt, and the tenth edition paid it.
         for (String cell : List.of("c476-r322-indirect-null",
-                "c476-r322-indirect-global")) {
+                "c476-r322-indirect-global",
+                "c476-r322-slot-non-null")) {
+            assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
+            assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
+            assertEngine(cell + "-report", 1);
+            assertEngine(cell + "-quiet", 0);
+        }
+    }
+
+    @Test
+    @DisplayName("the tenth edition's slot cells are green on both halves")
+    void theTenthEditionCellsAreGreen() {
+        for (String cell : List.of("c476-r323-slot-content",
+                "c476-r323-slot-cross-file",
+                "c476-r323-slot-chain")) {
             assertVerdict(cell + "-report", MiniCase.Verdict.AS_EXPECTED, 1);
             assertVerdict(cell + "-quiet", MiniCase.Verdict.AS_EXPECTED, 0);
             assertEngine(cell + "-report", 1);
@@ -245,11 +265,11 @@ class MatrixRegressionTest {
                 debt.add(c.id());
             }
         }
-        // R320: the matrix carried no debt.  R322 writes the first one
-        // down: the content of a file-scope slot is not in the place
-        // model yet, so the quiet half of the slot cell still fires.
-        Set<String> expected = new TreeSet<>(Set.of(
-                "c476-r322-slot-non-null-quiet"));
+        // R320: the matrix carried no debt.  R322 wrote the first one
+        // down - the content of a file-scope slot was not in the place
+        // model yet - and R323 paid it: the slot's content is a fact
+        // about the program, and the program-wide table has it.
+        Set<String> expected = new TreeSet<>();
         assertEquals(expected, debt,
                 "the matrix's list of gaps and false positives changed; a new one "
                         + "has to be written down on purpose");
@@ -270,6 +290,7 @@ class MatrixRegressionTest {
         out.addAll(R320MatrixCases.all());
         out.addAll(R321MatrixCases.all());
         out.addAll(R322MatrixCases.all());
+        out.addAll(R323MatrixCases.all());
         return out;
     }
 

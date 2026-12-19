@@ -106,7 +106,15 @@ public final class NullPlaces {
         /** A field of an aggregate - Plumb's {@code nullFields}. */
         FIELD,
         /** An element of an array - Plumb's {@code nullArrayCells}. */
-        CELL
+        CELL,
+        /**
+         * R323: the slot of a file-scope variable.
+         *
+         * <p>The object is the variable's <b>scope key</b>, not its name:
+         * a name is not an object, and two translation units' statics of
+         * the same name are two objects.</p>
+         */
+        GLOBAL
     }
 
     /**
@@ -128,6 +136,20 @@ public final class NullPlaces {
     private static final int MAX_ROUNDS = 8;
 
     private final TacFunction fn;
+
+    /**
+     * R323: the scope table of the program's file-scope variables.
+     *
+     * <p>It is what tells a file-scope variable from a local one, and
+     * the key it hands out is the key the program-wide facts are keyed
+     * by - so the two sides name the same object.</p>
+     */
+    private final GlobalVarScopes scopes;
+
+    /**
+     * R323: what the slot of each file-scope variable holds.
+     */
+    private final GlobalSlotFacts slots;
 
     /** The producer map: who defined which variable. */
     private final Map<String, TacInstruction> producers;
@@ -175,6 +197,20 @@ public final class NullPlaces {
     private final Set<String> derived = new LinkedHashSet<>();
 
     /**
+     * R323: the <b>values</b> this model derived to be null, keyed by
+     * the versioned name.
+     *
+     * <p>{@link #derived} is keyed by the base name, and a base name is
+     * not an object: two SSA values of one function can share it -
+     * {@code deref_0} and {@code deref_1} are two different pointers
+     * that the compiler happened to call the same thing.  The rules
+     * inside this model reason about names, so they keep using names;
+     * but a <em>caller</em> asks about a value, and this set is the
+     * answer to that question.</p>
+     */
+    private final Set<String> derivedValues = new LinkedHashSet<>();
+
+    /**
      * R319: the places that hold a value that is <em>not</em> null.
      *
      * <p>The null channel is one direction of a three-valued fact: a
@@ -203,8 +239,21 @@ public final class NullPlaces {
      */
     private final Set<String> nonNullVars = new LinkedHashSet<>();
 
-    private NullPlaces(TacFunction fn, Collection<String> seed) {
+    /**
+     * R323: the <b>values</b> this model knows to hold a value that is
+     * not null, keyed by the versioned name.
+     *
+     * <p>The same distinction as {@link #derivedValues}: a name is not
+     * an object, and a caller that asks about a value deserves an
+     * answer about that value.</p>
+     */
+    private final Set<String> nonNullValues = new LinkedHashSet<>();
+
+    private NullPlaces(TacFunction fn, Collection<String> seed,
+                       GlobalVarScopes scopes, GlobalSlotFacts slots) {
         this.fn = fn;
+        this.scopes = scopes;
+        this.slots = slots;
         this.producers = producerMap(fn);
         if (seed != null) nullVars.addAll(seed);
     }
@@ -216,7 +265,7 @@ public final class NullPlaces {
      * @return the model
      */
     public static NullPlaces of(TacFunction fn) {
-        return of(fn, Set.of());
+        return of(fn, Set.of(), null, null);
     }
 
     /**
@@ -235,7 +284,26 @@ public final class NullPlaces {
      * @return the model
      */
     public static NullPlaces of(TacFunction fn, Collection<String> seedNullVars) {
-        NullPlaces places = new NullPlaces(fn, seedNullVars);
+        return of(fn, seedNullVars, null, null);
+    }
+
+    /**
+     * The model of {@code fn}, with the program's file-scope tables.
+     *
+     * <p>R323: the file-scope variables' slots are places too, and the
+     * facts about them are properties of the <em>program</em> - so they
+     * come from the program-wide tables and not from this function.</p>
+     *
+     * @param fn           the function
+     * @param seedNullVars the names that are already known to be null
+     * @param scopes       the scope table, or null when the program has
+     *                     none
+     * @param slots        what the file-scope slots hold, or null
+     * @return the model
+     */
+    public static NullPlaces of(TacFunction fn, Collection<String> seedNullVars,
+                                GlobalVarScopes scopes, GlobalSlotFacts slots) {
+        NullPlaces places = new NullPlaces(fn, seedNullVars, scopes, slots);
         places.solve();
         return places;
     }
@@ -276,6 +344,33 @@ public final class NullPlaces {
      */
     public Set<String> nonNullVarNames() {
         return Collections.unmodifiableSet(nonNullVars);
+    }
+
+    /**
+     * R323: does the model know that this exact value is null?
+     *
+     * <p>The question a caller asks about a <em>value</em>, and the
+     * answer the name-keyed sets cannot give: two SSA values of one
+     * function can share a name, and only one of them may be null.</p>
+     *
+     * @param op the operand
+     * @return true when the model derived this value to be null
+     */
+    public boolean derivedNull(TacOperand op) {
+        return op instanceof TacOperand.TacVar tv
+                && derivedValues.contains(tv.toString());
+    }
+
+    /**
+     * R323: does the model know that this exact value holds a value
+     * that is not null?
+     *
+     * @param op the operand
+     * @return true when the model derived this value to be not null
+     */
+    public boolean derivedNonNull(TacOperand op) {
+        return op instanceof TacOperand.TacVar tv
+                && nonNullValues.contains(tv.toString());
     }
 
     /**
@@ -371,8 +466,20 @@ public final class NullPlaces {
         }
         if (!(target instanceof TacOperand.TacVar tv)) return false;
         if (!(source instanceof TacOperand.TacVar sv)) return false;
-        if (!derived.contains(sv.name())) return false;
-        return derived.add(tv.name());
+        boolean changed = false;
+        // R323: the exact chain.  The value the assignment copies is
+        // null by THIS version, so the copy is null by this version -
+        // and the versioned answer is the one a caller can use.
+        if (derivedValues.contains(sv.toString())) {
+            changed |= derivedValues.add(tv.toString());
+        }
+        // The name-keyed chain is the model's own imprecision - two
+        // values of one function can share a name - and it stays, for
+        // the rules that reason about names.
+        if (derived.contains(sv.name())) {
+            changed |= derived.add(tv.name());
+        }
+        return changed;
     }
 
     /**
@@ -455,7 +562,9 @@ public final class NullPlaces {
      */
     private boolean addDerived(TacOperand target) {
         if (!(target instanceof TacOperand.TacVar tv)) return false;
-        return derived.add(tv.name());
+        boolean changed = derived.add(tv.name());
+        changed |= derivedValues.add(tv.toString());
+        return changed;
     }
 
     /**
@@ -472,6 +581,14 @@ public final class NullPlaces {
         if (place.kind() == Kind.VARIABLE) {
             return nullVars.contains(place.object())
                     || derived.contains(place.object());
+        }
+        if (place.kind() == Kind.GLOBAL) {
+            // R323: the program-wide answer about the file-scope slot.
+            // The slot of a file-scope pointer that is initialised with
+            // the address of another variable holds that address, and
+            // the slot of the variable it points at holds the value.
+            return slots != null
+                    && slots.valueOf(place.object()) == GlobalSlotFacts.Value.NULL;
         }
         if (nullPlaces.contains(place)) return true;
         if (place.kind() == Kind.CELL && !ANY_INDEX.equals(place.step())) {
@@ -567,7 +684,10 @@ public final class NullPlaces {
         if (op == null) return false;
         if (isAddress(op, 0)) return true;
         if (op instanceof TacOperand.TacVar tv) {
-            return nonNullVars.contains(tv.name());
+            // R323: the versioned answer first - it is the exact one -
+            // and the name-keyed set after it.
+            return nonNullValues.contains(tv.toString())
+                    || nonNullVars.contains(tv.name());
         }
         return false;
     }
@@ -650,7 +770,9 @@ public final class NullPlaces {
      */
     private boolean addNonNull(TacOperand target) {
         if (!(target instanceof TacOperand.TacVar tv)) return false;
-        return nonNullVars.add(tv.name());
+        boolean changed = nonNullVars.add(tv.name());
+        changed |= nonNullValues.add(tv.toString());
+        return changed;
     }
 
     /**
@@ -666,6 +788,11 @@ public final class NullPlaces {
         if (place == null) return false;
         if (place.kind() == Kind.VARIABLE) {
             return nonNullVars.contains(place.object());
+        }
+        if (place.kind() == Kind.GLOBAL) {
+            // R323: the program-wide answer about the file-scope slot.
+            return slots != null
+                    && slots.valueOf(place.object()) == GlobalSlotFacts.Value.NON_NULL;
         }
         if (!nonNullPlaces.contains(place)) return false;
         if (place.kind() == Kind.CELL
@@ -716,9 +843,25 @@ public final class NullPlaces {
         }
         if (!(op instanceof TacOperand.TacVar tv)) return null;
         TacInstruction producer = producers.get(tv.toString());
-        if (producer == null) return null;
+        if (producer == null) {
+            // R323: a variable with no definition in this function is
+            // either a local that was never assigned, a parameter, or a
+            // file-scope variable read from outside.  The program-wide
+            // tables tell the last one apart - and a file-scope
+            // variable's value designates the slot of the variable it
+            // points at.
+            return fileScopePlace(tv);
+        }
         if (producer instanceof TacInstruction.Assign asg) {
             return placeOf(asg.source());
+        }
+        if (producer instanceof TacInstruction.Load ld) {
+            // R323: the value is what the load read, so the place it
+            // designates is the place that content designates.  A load
+            // out of a file-scope slot is how a chain of slots is
+            // walked: `**g_pp` reads the slot of `g_pp`, whose content
+            // is the address of another variable.
+            return designatedBy(placeOf(ld.address()));
         }
         if (producer instanceof TacInstruction.Cast c) {
             return placeOf(c.source());
@@ -727,6 +870,60 @@ public final class NullPlaces {
             return cellPlace(gep.base(), gep.indices());
         }
         return null;
+    }
+
+    /**
+     * R323: the place a file-scope variable's value designates.
+     *
+     * <p>A file-scope pointer that is initialised with the address of
+     * another file-scope variable - {@code char **g_pp = &g_null;} -
+     * holds that address, so reading through it reads the <em>other</em>
+     * variable's slot.  The program-wide table knows the alias, and it
+     * is keyed by the scope key, so the two sides name the same
+     * object.</p>
+     *
+     * <p>A variable that is a parameter of this function is not a
+     * file-scope variable: its value comes from the caller, and the
+     * caller's side is what decides it.</p>
+     *
+     * @param tv the variable
+     * @return the place, or null when the variable is not a file-scope
+     *     one, or when its value designates a place the program does
+     *     not name
+     */
+    private Place fileScopePlace(TacOperand.TacVar tv) {
+        if (scopes == null || slots == null || fn == null) return null;
+        for (TacOperand p : fn.parameters()) {
+            if (p instanceof TacOperand.TacVar pv
+                    && pv.name().equals(tv.name())) {
+                return null;
+            }
+        }
+        String key = scopes.keyOfInFunction(fn.name(), tv.name());
+        if (key == null) return null;
+        return designatedBy(new Place(Kind.GLOBAL, key, ""));
+    }
+
+    /**
+     * R323: the place that the <em>content</em> of a place designates.
+     *
+     * <p>The content of a file-scope pointer's slot is, when the
+     * pointer was initialised with the address of another file-scope
+     * variable, the address of that variable - so the place it
+     * designates is that variable's slot.  A content the program does
+     * not name (the address of a local, of a string literal, of a heap
+     * block) designates a place this model cannot speak about.</p>
+     *
+     * @param place the place whose content is asked about
+     * @return the place, or null when the content designates nothing
+     *     the program names
+     */
+    private Place designatedBy(Place place) {
+        if (place == null || slots == null) return null;
+        if (place.kind() != Kind.GLOBAL) return null;
+        String target = slots.pointsToOf(place.object());
+        if (target == null) return null;
+        return new Place(Kind.GLOBAL, target, "");
     }
 
     /**
@@ -790,6 +987,14 @@ public final class NullPlaces {
     /**
      * The producer map of {@code fn}: the shared reader's map, plus the
      * aggregate kinds this model needs to walk.
+     *
+     * <p>R323: a <b>load</b> produces a value too, and the model has to
+     * know where the value came from - a chain of slots is walked
+     * through loads ({@code **g_pp} reads the slot of {@code g_pp},
+     * whose content is the address of another variable).  The shared
+     * reader is left alone: it answers "which object does this pointer
+     * designate", and following a load there would lose true positives
+     * for no gain.</p>
      */
     private static Map<String, TacInstruction> producerMap(TacFunction fn) {
         Map<String, TacInstruction> out =
@@ -804,6 +1009,11 @@ public final class NullPlaces {
                 // of the storage, and that address is never null.
                 if (ins instanceof TacInstruction.Alloca al) {
                     out.put(al.target().toString(), al);
+                }
+                // R323: the target of a load holds what the place held.
+                if (ins instanceof TacInstruction.Load ld
+                        && ld.target() instanceof TacOperand.TacVar ltv) {
+                    out.put(ltv.toString(), ld);
                 }
             }
         }

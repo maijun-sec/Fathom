@@ -146,8 +146,12 @@ public final class GlobalNullFacts {
      * class is about: a global that is initialised with a non-null
      * value and set to null somewhere else is null at the point it is
      * read.</p>
+     *
+     * <p>R323: the test is shared with {@link GlobalSlotFacts}, which
+     * asks the same question about the same initializers - one reader
+     * for one shape.</p>
      */
-    private static boolean isNonNullConstant(TacOperand init) {
+    static boolean isNonNullConstant(TacOperand init) {
         if (init == null) return false;
         if (TacAddresses.addressOf(init) != null) return true;
         if (!(init instanceof TacOperand.TacConst c)) return false;

@@ -109,6 +109,29 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private final Map<TacFunction, Set<String>> nonNullVarNames = new LinkedHashMap<>();
 
     /**
+     * R323: per-function, the names the checker itself concluded to be
+     * null - the ones that came from its own scans, not from the place
+     * model.
+     *
+     * <p>The two are kept apart because they are keyed differently: the
+     * checker's own facts are about a <em>name</em>, and the place
+     * model's conclusions are about a <em>value</em>.  Two SSA values
+     * of one function can share a name - {@code deref_0} and
+     * {@code deref_1} - and only one of them may be null, so a sink
+     * that asked about the name would report on both.</p>
+     */
+    private final Map<TacFunction, Set<String>> ownNullNames = new LinkedHashMap<>();
+
+    /**
+     * R323: per-function, the place model of that function.
+     *
+     * <p>The sink asks it about the exact value it is looking at, and
+     * the answer it gives is exact.</p>
+     */
+    private final Map<TacFunction, NullPlaces> placesByFunction =
+            new LinkedHashMap<>();
+
+    /**
      * R268: per-function copy equivalence, used to transfer a null check
      * from one name to the names it was copied to.
      */
@@ -601,7 +624,21 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // It runs BEFORE the loop handling below, so a name the model
         // derived is subject to the same "assigned in a loop" rule as
         // every other name.
-        NullPlaces places = NullPlaces.of(fn, nulls);
+        // R323: the file-scope variables' slots are places too, and
+        // what they hold is a property of the PROGRAM - so the model
+        // asks the program-wide tables for it.  Without them a read of
+        // a file-scope pointer came out as a value from nowhere, and
+        // the only thing the checker could do with it was the
+        // conservative report.
+        org.fathom.dfa.analyze.pointer.ProgramTables tables =
+                fs.context().programTables();
+        NullPlaces places = NullPlaces.of(fn, nulls,
+                tables.scopes(), tables.globalSlotFacts());
+        // R323: the model's conclusions are about a VALUE, and the
+        // projection of them onto names is lossy - two values of one
+        // function can share a name.  The checker's own facts are kept
+        // apart, and the sink asks the model about the exact value.
+        Set<String> own = new HashSet<>(nulls);
         nulls.addAll(places.derivedNullNames());
 
         // v1.2.3: loop-modified pointer handling. A var that is
@@ -640,8 +677,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             }
         }
         nulls.removeAll(loopAssigned);
+        own.removeAll(loopAssigned);
 
         nullVarNames.put(fn, nulls);
+        ownNullNames.put(fn, own);
+        placesByFunction.put(fn, places);
         // R319: the names that hold a value that is not null - the
         // third state of the tri-valued fact.
         nonNullVarNames.put(fn, places.nonNullVarNames());
@@ -1969,8 +2009,18 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         }
         if (addr instanceof TacOperand.TacVar tv) {
             s.annotate(pointerUseKind);
+            // R323: the checker's own facts are about a name, the place
+            // model's conclusions are about a value.  The sink asks
+            // about the value it is looking at, so the model's answer
+            // is the one that counts - a name-keyed question would
+            // report on every value that shares the name.
             Set<String> nulls = nullVarNames.get(s.functionState().function());
-            boolean nullCheckPassed = nulls != null && nulls.contains(tv.name());
+            Set<String> own = ownNullNames.get(s.functionState().function());
+            NullPlaces places = placesByFunction.get(s.functionState().function());
+            boolean nullCheckPassed = own != null && own.contains(tv.name());
+            if (!nullCheckPassed && places != null && places.derivedNull(tv)) {
+                nullCheckPassed = true;
+            }
             if (!nullCheckPassed) {
                 // v2.6: GEP base may be null even if gep_0 is not
                 // in nulls. The v1.2.4 initFunction pass
@@ -2025,6 +2075,12 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     Set<String> nonNulls =
                             nonNullVarNames.get(s.functionState().function());
                     if (nonNulls != null && nonNulls.contains(tv.name())) {
+                        return;
+                    }
+                    // R323: the model's answer about THIS value - two
+                    // values of one function can share a name, and only
+                    // one of them may be the non-null one.
+                    if (places != null && places.derivedNonNull(tv)) {
                         return;
                     }
                     // R320: a file-scope variable whose initializer is

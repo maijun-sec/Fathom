@@ -74,6 +74,7 @@ public final class ProgramTables {
     private PointsToEngine pointsTo;
     private HeapModel heap;
     private GlobalNullFacts globalNullFacts;
+    private GlobalSlotFacts globalSlotFacts;
 
     /**
      * The tables of one program.
@@ -104,6 +105,18 @@ public final class ProgramTables {
             globalNullFacts = GlobalNullFacts.of(store, scopes());
         }
         return globalNullFacts;
+    }
+
+    /**
+     * R323: what the slot of each file-scope variable holds.
+     *
+     * <p>The table needs the scope table, so it is built after it.</p>
+     */
+    public synchronized GlobalSlotFacts globalSlotFacts() {
+        if (globalSlotFacts == null) {
+            globalSlotFacts = GlobalSlotFacts.of(store, scopes());
+        }
+        return globalSlotFacts;
     }
 
     /**
