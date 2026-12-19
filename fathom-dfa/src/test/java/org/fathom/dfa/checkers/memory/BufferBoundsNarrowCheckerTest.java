@@ -297,6 +297,114 @@ class BufferBoundsNarrowCheckerTest {
     }
 
     /**
+     * R337: the strcpy shape now compares the LENGTH of the source's
+     * string with the CAPACITY of the destination.  A string of
+     * ninety-nine characters is a hundred bytes with its terminator,
+     * and the destination holds fifty.
+     */
+    @Test
+    void patternAStrcpyLongerThanTheDestinationFires() {
+        String src = "extern char *strcpy(char *d, const char *s);\n"
+                   + "extern void *memset(void *d, int c, unsigned long n);\n"
+                   + "extern void *malloc(unsigned long n);\n"
+                   + "void bad(void) {\n"
+                   + "    char *data = (char *)malloc(50);\n"
+                   + "    char source[100];\n"
+                   + "    memset(source, 'C', 99);\n"
+                   + "    source[99] = '\\0';\n"
+                   + "    strcpy(data, source);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a strcpy whose "
+                + "string does not fit the destination, got " + n);
+    }
+
+    /**
+     * R337, quiet twin: the destination holds the string.
+     */
+    @Test
+    void patternAStrcpyThatFitsTheDestinationIsQuiet() {
+        String src = "extern char *strcpy(char *d, const char *s);\n"
+                   + "extern void *memset(void *d, int c, unsigned long n);\n"
+                   + "extern void *malloc(unsigned long n);\n"
+                   + "void ok(void) {\n"
+                   + "    char *data = (char *)malloc(100);\n"
+                   + "    char source[100];\n"
+                   + "    memset(source, 'C', 99);\n"
+                   + "    source[99] = '\\0';\n"
+                   + "    strcpy(data, source);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected no BUFFER_BOUNDS_NARROW finding for a strcpy whose "
+                + "string fits the destination, got " + n);
+    }
+
+    /**
+     * R337: a string whose length is NOT known says nothing about the
+     * destination, so the old shape applies - the capability is not
+     * lost when the new question cannot be answered.
+     */
+    @Test
+    void patternAStrcpyWithAnUnknownLengthStillFires() {
+        String src = "extern char *strcpy(char *d, const char *s);\n"
+                   + "extern void *malloc(unsigned long n);\n"
+                   + "void maybe(void) {\n"
+                   + "    char *data = (char *)malloc(50);\n"
+                   + "    char *source = (char *)malloc(100);\n"
+                   + "    strcpy(data, source);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a strcpy whose "
+                + "source length is unknown, got " + n);
+    }
+
+    /**
+     * R337: the destination is a FIELD of a struct, and the field is
+     * too small.
+     */
+    @Test
+    void patternAStrcpyIntoAFieldThatIsTooSmallFires() {
+        String src = "typedef struct { char first[50]; void *second; } holder;\n"
+                   + "extern char *strcpy(char *d, const char *s);\n"
+                   + "extern void *memset(void *d, int c, unsigned long n);\n"
+                   + "void bad(void) {\n"
+                   + "    holder s;\n"
+                   + "    char source[100];\n"
+                   + "    memset(source, 'C', 99);\n"
+                   + "    source[99] = '\\0';\n"
+                   + "    strcpy(s.first, source);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(1, n,
+                "expected one BUFFER_BOUNDS_NARROW finding for a strcpy into a "
+                + "field that is too small, got " + n);
+    }
+
+    /**
+     * R337, quiet twin: the field is big enough.
+     */
+    @Test
+    void patternAStrcpyIntoAFieldThatFitsIsQuiet() {
+        String src = "typedef struct { char first[100]; void *second; } holder;\n"
+                   + "extern char *strcpy(char *d, const char *s);\n"
+                   + "extern void *memset(void *d, int c, unsigned long n);\n"
+                   + "void ok(void) {\n"
+                   + "    holder s;\n"
+                   + "    char source[100];\n"
+                   + "    memset(source, 'C', 99);\n"
+                   + "    source[99] = '\\0';\n"
+                   + "    strcpy(s.first, source);\n"
+                   + "}\n";
+        int n = runAndCount(src);
+        assertEquals(0, n,
+                "expected no BUFFER_BOUNDS_NARROW finding for a strcpy into a "
+                + "field that is big enough, got " + n);
+    }
+
+    /**
      * Regression guard: a function with no calls/array access must not fire.
      */
     @Test

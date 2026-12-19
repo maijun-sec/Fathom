@@ -101,6 +101,18 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
     );
 
     /**
+     * R337: the copies that write exactly the source's string.
+     *
+     * <p>{@code strcpy} writes {@code strlen(src) + 1} bytes - the
+     * string and its terminator.  {@code strcat} appends to the
+     * destination, {@code sprintf} formats, and {@code wcscpy} counts
+     * ELEMENTS, so none of them writes that.</p>
+     */
+    private static final Set<String> EXACT_COPY_FAMILY = Set.of(
+            "strcpy"
+    );
+
+    /**
      * R336: the copies whose size argument counts BYTES.
      *
      * <p>{@code wmemcpy} is not in this set: its size argument counts
@@ -152,6 +164,8 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
         firstByFunction.put(fn, map);
         // R336: how much each place of this function can hold.
         PlaceCapacity capacity = PlaceCapacity.forFunction(fn);
+        // R337: how long the strings of this function are.
+        StringBoundTracker strings = StringBoundTracker.forFunction(fn);
 
         for (TacBasicBlock block : fn.blocks()) {
             // Pattern A + B: walk calls.
@@ -166,11 +180,10 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
                 }
 
                 if (STRCPY_FAMILY.contains(calleeName)) {
-                    if (DEBUG) System.err.println("[R161-DEBUG]   strcpy-family candidate: " + calleeName + " matchesA=" + matchesPatternA(call));
-                    if (matchesPatternA(call)) {
-                        map.putIfAbsent("A:" + calleeName, new Hit(ins,
-                                "strcpy/strcat/sprintf into local array without length check",
-                                "CWE-121", "CVE-2024-7795"));
+                    Hit hit = patternA(call, capacity, strings);
+                    if (DEBUG) System.err.println("[R161-DEBUG]   strcpy-family candidate: " + calleeName + " matchesA=" + (hit != null));
+                    if (hit != null) {
+                        map.putIfAbsent("A:" + calleeName, hit);
                     }
                 } else if (MEMCPY_FAMILY.contains(calleeName)) {
                     if (DEBUG) System.err.println("[R161-DEBUG]   memcpy-family candidate: " + calleeName + " matchesB=" + matchesPatternB(call));
@@ -265,19 +278,62 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
         return null;
     }
 
-    private boolean matchesPatternA(TacInstruction.Call call) {
+    /**
+     * Pattern A: the strcpy family, with the size of the destination.
+     *
+     * <p>The old shape asked "is the destination a variable and the
+     * source not a literal?"  That question says nothing about SIZE,
+     * so a heap buffer of fifty bytes and a heap buffer of a hundred
+     * bytes both answered yes - and the good side of the Juliet
+     * CWE-122 families was reported too.</p>
+     *
+     * <p>R337: when the LENGTH of the source's string and the CAPACITY
+     * of the destination are both known, the comparison answers the
+     * question, and the wording names the two numbers.  When either
+     * one is unknown, the old shape applies - "not known" is not
+     * evidence.</p>
+     */
+    private Hit patternA(TacInstruction.Call call, PlaceCapacity capacity,
+                         StringBoundTracker strings) {
         var args = call.arguments();
-        if (args == null || args.size() < 2) return false;
+        if (args == null || args.size() < 2) return null;
         TacOperand dst = args.get(0);
         TacOperand src = args.get(1);
         // dst must be a TacVar (local pointer / array) — TacConst would mean
         // direct char* from .rodata which doesn't apply to "fixed-size local".
-        if (!(dst instanceof TacOperand.TacVar)) return false;
+        if (!(dst instanceof TacOperand.TacVar)) return null;
         // src must NOT be a string literal constant.
         if (src instanceof TacOperand.TacConst) {
-            return false;
+            return null;
         }
-        return true;
+        if (EXACT_COPY_FAMILY.contains(calleeLeafName(call))) {
+            PlaceCapacity.Capacity cap = capacity.capacityOf(dst);
+            if (cap.known()) {
+                long bound = strings.strlenBoundOf(src);
+                PlaceCapacity.Capacity from = capacity.capacityOf(src);
+                // A length bound is only a LENGTH when the string and
+                // its terminator fit inside the source buffer: a
+                // zero-filling memset over a whole buffer leaves the
+                // tracker with a bound of n, and the string in there
+                // is empty.  The guard keeps that case out, so the
+                // comparison below can be the exact one.
+                if (bound != StringBoundTracker.UNKNOWN_BOUND
+                        && from.known() && bound + 1 <= from.bytes()) {
+                    // The copy writes the string and its terminator.
+                    long written = bound + 1;
+                    if (written <= cap.bytes()) {
+                        return null;
+                    }
+                    return new Hit(call, String.format(
+                            "strcpy writes at most %d bytes into a %d-byte destination",
+                            written, cap.bytes()),
+                            cap.heap() ? "CWE-122" : "CWE-121", "");
+                }
+            }
+        }
+        return new Hit(call,
+                "strcpy/strcat/sprintf into local array without length check",
+                "CWE-121", "CVE-2024-7795");
     }
 
     private boolean matchesPatternB(TacInstruction.Call call) {

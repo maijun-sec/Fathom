@@ -1648,6 +1648,28 @@ corpus, not with ad-hoc probes.
   A call that matches neither is not a gap - it is a shape the checker
   has no opinion about, and the two opinions have to stay apart.
 
+- **How much the copy writes and how much the destination takes are
+  TWO numbers, and a rule needs both.**  `strcpy` writes
+  `strlen(src) + 1` bytes, so the question needs the LENGTH of the
+  string in the source and the CAPACITY of the destination.  A rule
+  that only asks "is the destination a variable and the source not a
+  literal?" says nothing about size, so a heap buffer of fifty bytes
+  and one of a hundred bytes answer the same - and the good side of a
+  family is reported too.  When one of the two numbers is unknown,
+  the old shape applies: "not known" is not evidence, but it is also
+  not a reason to lose a capability.
+- **A length bound is only a LENGTH when the string and its
+  terminator fit inside the source buffer.**  `memset(p, 0, n)` over a
+  whole buffer leaves the tracker with a bound of n that is far too
+  large - the string in there is empty.  A comparison against that
+  number reports an overflow that is not there, so the bound has to
+  be checked against the source's capacity before it is used.
+- **The SIZE of the source buffer is not the LENGTH of the string in
+  it.**  Two Juliet CWE-122 variants differ in the length of the
+  string and not in the size of the buffer, so a comparison of the
+  two buffers' sizes cannot tell their two sides apart - only the
+  length can.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

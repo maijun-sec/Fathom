@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=924
-as-expected=887
+cases=932
+as-expected=895
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -92,12 +92,20 @@ case=c121-r336-copy-into-array-quiet AS_EXPECTED 0
 case=c121-r336-copy-into-array-report AS_EXPECTED 1
 case=c121-r336-copy-into-field-quiet AS_EXPECTED 0
 case=c121-r336-copy-into-field-report AS_EXPECTED 1
+case=c121-r337-strcpy-longer-field-quiet AS_EXPECTED 0
+case=c121-r337-strcpy-longer-field-report AS_EXPECTED 1
+case=c121-r337-strcpy-longer-local-quiet AS_EXPECTED 0
+case=c121-r337-strcpy-longer-local-report AS_EXPECTED 1
 case=c121loop-quiet KNOWN_FALSE_POSITIVE 1
 case=c121loop-report AS_EXPECTED 1
 case=c122-r336-copy-into-heap-field-quiet AS_EXPECTED 0
 case=c122-r336-copy-into-heap-field-report AS_EXPECTED 1
 case=c122-r336-copy-into-heap-quiet AS_EXPECTED 0
 case=c122-r336-copy-into-heap-report AS_EXPECTED 1
+case=c122-r337-strcpy-longer-heap-quiet AS_EXPECTED 0
+case=c122-r337-strcpy-longer-heap-report AS_EXPECTED 1
+case=c122-r337-strcpy-longer-heap-source-quiet AS_EXPECTED 0
+case=c122-r337-strcpy-longer-heap-source-report AS_EXPECTED 1
 case=c125-complex-struct-member-report AS_EXPECTED 2
 case=c125-constant-index-out-of-scope AS_EXPECTED 0
 case=c125-heap-read-report AS_EXPECTED 2
