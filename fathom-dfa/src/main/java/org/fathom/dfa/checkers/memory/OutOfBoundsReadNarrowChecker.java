@@ -21,7 +21,6 @@
  */
 package org.fathom.dfa.checkers.memory;
 
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +30,6 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
-import org.fathom.tac.ir.TacType;
 import org.fathom.tac.ir.BinaryOperator;
 
 import org.fathom.dfa.analyze.Condition;
@@ -39,6 +37,7 @@ import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SuspiciousPath;
+import org.fathom.dfa.analyze.dataflow.IndexBounds;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.reporter.format.Severity;
@@ -165,6 +164,9 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Map<String, TacInstruction> map = new LinkedHashMap<>();
         firstByFunction.put(fn, map);
+        // R338: the reader that answers "is this index inside the
+        // array?" - the run's shared copy.
+        IndexBounds indexBounds = fs.context().programTables().indexBounds(fn);
         if (DEBUG) System.err.println("[R162-DEBUG] initFunction: " + fn.name());
 
         // Pre-compute, for every block, the set of (idx, op, N) bounds
@@ -181,7 +183,8 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
             // Pattern A: ArrayLoad with non-const index (after FP suppression).
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.ArrayLoad al) {
-                    if (isOobRead(al.index(), al.base(), block, fn, blockGuards)) {
+                    if (isOobRead(al.index(), al.base(), block, fn, blockGuards,
+                            indexBounds)) {
                         if (DEBUG) System.err.println("[R162-DEBUG]   ArrayLoad OOB: " + al);
                         map.putIfAbsent("A:arrayload:" + al.base(), al);
                         // R228: emit SuspiciousPath so the R188a
@@ -191,27 +194,32 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
                         // conditions). Without this, the OOB
                         // checker's sourceName-based suppression
                         // (R209/R210/R212) is never invoked.
-                        emitOobSuspiciousPath(fs, al.index(), al.base(), block, fn);
+                        emitOobSuspiciousPath(fs, al.index(), al.base(), block, fn,
+                                indexBounds);
                         break;
                     }
                 } else if (ins instanceof TacInstruction.ArrayStore as) {
-                    if (isOobRead(as.index(), as.base(), block, fn, blockGuards)) {
+                    if (isOobRead(as.index(), as.base(), block, fn, blockGuards,
+                            indexBounds)) {
                         if (DEBUG) System.err.println("[R162-DEBUG]   ArrayStore OOB: " + as);
                         map.putIfAbsent("B:arraystore:" + as.base(), as);
                         // R228: same as above for the write path.
-                        emitOobSuspiciousPath(fs, as.index(), as.base(), block, fn);
+                        emitOobSuspiciousPath(fs, as.index(), as.base(), block, fn,
+                                indexBounds);
                         break;
                     }
                 } else if (ins instanceof TacInstruction.GetElementPtr gep) {
                     if (gep.indices() != null && !gep.indices().isEmpty()
-                            && isOobRead(gep.indices().get(0), gep.base(), block, fn, blockGuards)) {
+                            && isOobRead(gep.indices().get(0), gep.base(), block, fn,
+                                blockGuards, indexBounds)) {
                         if (DEBUG) System.err.println("[R162-DEBUG]   GEP OOB: " + gep);
                         map.putIfAbsent("A:gep:" + gep.base(), gep);
                         // R228: GEP uses the first index as the
                         // OOB candidate (multi-dim arrays get
                         // the inner-most index here; out of scope
                         // for this round).
-                        emitOobSuspiciousPath(fs, gep.indices().get(0), gep.base(), block, fn);
+                        emitOobSuspiciousPath(fs, gep.indices().get(0), gep.base(), block,
+                                fn, indexBounds);
                         break;
                     }
                 }
@@ -250,8 +258,8 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
      */
     private void emitOobSuspiciousPath(
             DfaFunctionState fs, TacOperand idx, TacOperand base,
-            TacBasicBlock block, TacFunction fn) {
-        String sourceName = buildOobSourceName(idx, base, block, fn);
+            TacBasicBlock block, TacFunction fn, IndexBounds indexBounds) {
+        String sourceName = buildOobSourceName(idx, base, block, fn, indexBounds);
         fs.addSuspiciousPath(new SuspiciousPath(
                 this,
                 arrayAccessKind,
@@ -273,7 +281,7 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
      */
     private String buildOobSourceName(
             TacOperand idx, TacOperand base,
-            TacBasicBlock block, TacFunction fn) {
+            TacBasicBlock block, TacFunction fn, IndexBounds indexBounds) {
         if (idx instanceof TacOperand.TacVar idxVar) {
             // R210: try constant-fold the index. If it's a
             // literal const, format as "constant-index=N" and
@@ -281,7 +289,7 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
             TacOperand.TacConst idxConst = resolveConstSameBlock(idxVar, block, fn);
             if (idxConst != null) {
                 long n = constAsLong(idxConst);
-                Long size = lookupAllocaArraySize(base, fn);
+                Long size = indexBounds.elementCount(base);
                 if (size != null) {
                     return "constant-index=" + n + " base-size=" + size;
                 }
@@ -404,9 +412,15 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
      *                    (see {@link #collectGuardsByBlock}).
      */
     private boolean isOobRead(TacOperand idx, TacOperand base, TacBasicBlock block, TacFunction fn,
-                              List<BoundsGuard> blockGuards) {
+                              List<BoundsGuard> blockGuards, IndexBounds indexBounds) {
         if (!(idx instanceof TacOperand.TacVar idxVar)) {
             return false; // S0: not a TacVar, can't be attacker-controlled.
+        }
+        // R338: the index is provably inside the array - the path
+        // condition bounds it, or its value is a constant that fits.
+        if (indexBounds.provenInBounds(idx, base, block)) {
+            if (DEBUG) System.err.println("[R338-DEBUG]   suppressed: provably in bounds");
+            return false;
         }
         if (DEBUG) System.err.println("[R162-DEBUG]   isOobRead idx=" + idx
                 + " block=" + block.label()
@@ -428,7 +442,7 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
         boolean s15Considered = false;
         TacOperand.TacConst s15Const = resolveConstSameBlock(idxVar, block, fn);
         if (s15Const != null) {
-            Long s15Size = lookupAllocaArraySize(base, fn);
+            Long s15Size = indexBounds.elementCount(base);
             if (s15Size != null) {
                 long n = constAsLong(s15Const);
                 if (n >= 0 && n < s15Size) {
@@ -768,92 +782,6 @@ public final class OutOfBoundsReadNarrowChecker extends DfaChecker {
         // lands, this method will delegate to
         // OobReverseValidate.isProvablyInBounds(path.sourceName()).
         return !OobReverseValidate.isProvablyInBounds(path.sourceName());
-    }
-
-    /**
-     * R210: look up the array length associated with {@code base}.
-     * Walks the def chain (cross-block, bounded) to find an
-     * {@link TacInstruction.Alloca} whose {@code target} equals
-     * {@code base}, and reads {@code allocatedType} for an
-     * {@link TacType.Array} length. Returns {@code null} when:
-     * <ul>
-     *   <li>{@code base} is a function parameter (no Alloca in scope);</li>
-     *   <li>The Alloca's type isn't a fixed-length {@code Array}
-     *       (e.g. {@code char *}, dynamic VLA, struct field);</li>
-     *   <li>The def chain exceeds the 16-hop bound (defensive).</li>
-     * </ul>
-     *
-     * <p>The 16-hop bound matches {@code resolveConstSameBlock}'s
-     * narrow-whitelist philosophy: most real-world C code has 0-3
-     * hops between an array use and its Alloca; chains longer
-     * than that are almost always through struct fields or
-     * pointer-to-pointer, which we want to bail out of (the
-     * conservative direction is to keep the finding).</p>
-     */
-    static Long lookupAllocaArraySize(TacOperand base, TacFunction fn) {
-        if (base == null || fn == null) return null;
-        if (!(base instanceof TacOperand.TacVar bv)) return null;
-        Set<String> seen = new HashSet<>();
-        TacOperand.TacVar cur = bv;
-        for (int hop = 0; hop < 16; hop++) {
-            String key = cur.name() + "#" + cur.version();
-            if (!seen.add(key)) return null;
-            // R210: scan the function directly for an Alloca
-            // defining {@code cur}. {@code findSingleDef} doesn't
-            // include Alloca in its checked-instruction list
-            // (it's an older helper that only follows Assign /
-            // Cast / BinaryOp). Allocas are stack allocations
-            // that produce a pointer target — the natural start
-            // of the def chain for an array base.
-            TacInstruction allocaDef = findAllocaDef(fn, cur);
-            if (allocaDef instanceof TacInstruction.Alloca al) {
-                TacType t = al.allocatedType();
-                if (t instanceof TacType.Array arr && arr.length() > 0) {
-                    return arr.length();
-                }
-                return null;
-            }
-            // Otherwise walk through Assign / Cast.
-            TacInstruction def = findSingleDef(fn, cur);
-            if (def == null) return null;
-            if (def instanceof TacInstruction.Assign asg
-                    && asg.source() instanceof TacOperand.TacVar src) {
-                cur = src;
-                continue;
-            }
-            if (def instanceof TacInstruction.Cast ca
-                    && ca.source() instanceof TacOperand.TacVar src) {
-                cur = src;
-                continue;
-            }
-            return null;
-        }
-        return null;
-    }
-
-    /** R210: scan {@code fn} for the {@link TacInstruction.Alloca}
-     * whose {@code target} matches {@code v}. Returns the
-     * instruction, or {@code null} if no (or multiple) Alloca
-     * defs are present. The "multiple" case is treated as
-     * "ambiguous" and the helper returns null — we don't want
-     * to commit to a single Alloca's size when two compete. */
-    private static TacInstruction findAllocaDef(TacFunction fn, TacOperand.TacVar v) {
-        TacInstruction found = null;
-        for (TacBasicBlock b : fn.blocks()) {
-            for (TacInstruction ins : b.instructions()) {
-                if (ins instanceof TacInstruction.Alloca) {
-                    TacInstruction.Alloca al = (TacInstruction.Alloca) ins;
-                    TacOperand.TacVar at = al.target();
-                    if (at != null
-                            && at.name().equals(v.name())
-                            && at.version() == v.version()) {
-                        if (found != null) return null;
-                        found = ins;
-                    }
-                }
-            }
-        }
-        return found;
     }
 
     /** R210: convert a {@link TacOperand.TacConst} to a long

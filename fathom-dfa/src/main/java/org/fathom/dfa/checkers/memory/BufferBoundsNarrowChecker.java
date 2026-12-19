@@ -33,6 +33,7 @@ import org.fathom.tac.ir.TacOperand;
 
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
+import org.fathom.dfa.analyze.dataflow.IndexBounds;
 import org.fathom.dfa.analyze.dataflow.PlaceCapacity;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
@@ -166,6 +167,10 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
         PlaceCapacity capacity = PlaceCapacity.forFunction(fn);
         // R337: how long the strings of this function are.
         StringBoundTracker strings = StringBoundTracker.forFunction(fn);
+        // R338: is this array index provably inside the array?  The
+        // reader belongs to the run, so the three rules that ask it
+        // share one copy.
+        IndexBounds indexBounds = fs.context().programTables().indexBounds(fn);
 
         for (TacBasicBlock block : fn.blocks()) {
             // Pattern A + B: walk calls.
@@ -214,8 +219,8 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
             //     most common form when the access is followed by Load/Store)
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.ArrayLoad al) {
-                    if (DEBUG) System.err.println("[R161-DEBUG]   ArrayLoad index=" + al.index() + " matchesC=" + matchesPatternC(al));
-                    if (matchesPatternC(al)) {
+                    if (DEBUG) System.err.println("[R161-DEBUG]   ArrayLoad index=" + al.index() + " matchesC=" + matchesPatternC(al, block, indexBounds));
+                    if (matchesPatternC(al, block, indexBounds)) {
                         map.putIfAbsent("C:arrayload", new Hit(al,
                                 "array access with attacker-controlled index",
                                 "CWE-119", "CVE-2024-7966"));
@@ -223,7 +228,7 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
                     }
                 }
                 if (ins instanceof TacInstruction.ArrayStore as) {
-                    if (matchesPatternCStore(as)) {
+                    if (matchesPatternCStore(as, block, indexBounds)) {
                         if (DEBUG) System.err.println("[R161-DEBUG]   ArrayStore index=" + as.index() + " matchesCStore=true");
                         map.putIfAbsent("C:arrayload", new Hit(as,
                                 "array access with attacker-controlled index",
@@ -232,8 +237,8 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
                     }
                 }
                 if (ins instanceof TacInstruction.GetElementPtr gep) {
-                    if (DEBUG) System.err.println("[R161-DEBUG]   GEP base=" + gep.base() + " indices=" + gep.indices() + " matchesC=" + matchesPatternCGep(gep));
-                    if (matchesPatternCGep(gep)) {
+                    if (DEBUG) System.err.println("[R161-DEBUG]   GEP base=" + gep.base() + " indices=" + gep.indices() + " matchesC=" + matchesPatternCGep(gep, block, indexBounds));
+                    if (matchesPatternCGep(gep, block, indexBounds)) {
                         map.putIfAbsent("C:arrayload", new Hit(gep,
                                 "array access with attacker-controlled index",
                                 "CWE-119", "CVE-2024-7966"));
@@ -399,17 +404,29 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
         return null;
     }
 
-    private boolean matchesPatternC(TacInstruction.ArrayLoad al) {
+    private boolean matchesPatternC(TacInstruction.ArrayLoad al, TacBasicBlock block,
+                                    IndexBounds indexBounds) {
         // ArrayLoad index must be a Call result (atoi, strtol, etc.).
         var idx = al.index();
-        return idx instanceof TacOperand.TacVar;
+        if (!(idx instanceof TacOperand.TacVar)) {
+            return false;
+        }
+        // R338: an index that is provably inside the array is not
+        // a buffer error - the path condition (or the index's own
+        // constant value) says so.
+        return !indexBounds.provenInBounds(idx, al.base(), block);
     }
 
     /** Pattern C-store: ArrayStore of attacker-controlled index into a buffer
      *  (CVE-2025-11721 heap-OOB variant — for-loop body equivalent). */
-    private boolean matchesPatternCStore(TacInstruction.ArrayStore as) {
+    private boolean matchesPatternCStore(TacInstruction.ArrayStore as, TacBasicBlock block,
+                                         IndexBounds indexBounds) {
         var idx = as.index();
-        return idx instanceof TacOperand.TacVar;
+        if (!(idx instanceof TacOperand.TacVar)) {
+            return false;
+        }
+        // R338: see matchesPatternC.
+        return !indexBounds.provenInBounds(idx, as.base(), block);
     }
 
     /**
@@ -419,14 +436,21 @@ public final class BufferBoundsNarrowChecker extends DfaChecker {
      * whose index list contains a non-const {@code TacVar} as a
      * potential external-index access.
      */
-    private boolean matchesPatternCGep(TacInstruction.GetElementPtr gep) {
+    private boolean matchesPatternCGep(TacInstruction.GetElementPtr gep, TacBasicBlock block,
+                                       IndexBounds indexBounds) {
         var indices = gep.indices();
         if (indices == null || indices.isEmpty()) return false;
         // First index is the array element offset; later indices are
         // struct field / nested-array offsets. Any one of them being
         // a TacVar is suspicious for CWE-119.
-        for (TacOperand idx : indices) {
+        for (int i = 0; i < indices.size(); i++) {
+            TacOperand idx = indices.get(i);
             if (idx instanceof TacOperand.TacVar) {
+                // R338: the element offset that is provably inside
+                // the array is not a buffer error.
+                if (i == 0 && indexBounds.provenInBounds(idx, gep.base(), block)) {
+                    continue;
+                }
                 return true;
             }
         }

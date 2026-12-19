@@ -21,9 +21,13 @@
  */
 package org.fathom.dfa.analyze.pointer;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.fathom.dfa.analyze.dataflow.IndexBounds;
 import org.fathom.dfa.store.GlobalTACStore;
+import org.fathom.tac.ir.TacFunction;
 
 /**
  * R318: the program-wide tables, built once per run.
@@ -75,6 +79,7 @@ public final class ProgramTables {
     private HeapModel heap;
     private GlobalNullFacts globalNullFacts;
     private GlobalSlotFacts globalSlotFacts;
+    private final Map<TacFunction, IndexBounds> indexBounds = new HashMap<>();
 
     /**
      * The tables of one program.
@@ -83,6 +88,22 @@ public final class ProgramTables {
      */
     public ProgramTables(GlobalTACStore store) {
         this.store = store;
+    }
+
+    /**
+     * R338: the reader that answers "is this array index provably
+     * inside the array?" for one function.
+     *
+     * <p>The reader is a property of the function, and the three
+     * narrow out-of-bounds rules all ask it - so it is built once
+     * here and shared, like the scope table and the points-to
+     * analysis.</p>
+     */
+    public synchronized IndexBounds indexBounds(TacFunction fn) {
+        if (fn == null) {
+            return null;
+        }
+        return indexBounds.computeIfAbsent(fn, IndexBounds::forFunction);
     }
 
     /**

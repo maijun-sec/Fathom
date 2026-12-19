@@ -1670,6 +1670,44 @@ corpus, not with ad-hoc probes.
   two buffers' sizes cannot tell their two sides apart - only the
   length can.
 
+- **Three rules asked the same question, and each had its own copy of
+  the answer.**  The buffer error rule (CWE-119), the out-of-bounds read
+  rule (CWE-125) and the out-of-bounds write rule (CWE-787) all ask
+  "is this array index inside the array?", and each of them carried a
+  private copy of the machinery that answers it - which is why a correct
+  program that bounds its index was reported by all three.  One reader
+  (`analyze/dataflow/IndexBounds`) now answers it for all three.
+- **Merging readers is not deleting code: the copies did not agree.**
+  The read side applied a guard to the true branch only, the write side
+  applied it to both branches, and only one of them understood a
+  composed condition.  Unifying them means unifying their VERDICTS
+  first; deleting a copy before that changes what the rules say.
+- **A path condition is computed in ONE round.**  The facts on an edge
+  depend on the block facts of the round, and a phi's facts depend on
+  the edge facts of its predecessor - so a round that reads the edge
+  table of the PREVIOUS round converges one round early, and the bound
+  that arrives late is a bound that never arrives.  Every fact of a
+  round has to come from that round's own block facts.
+- **The short-circuit `&&` reaches the IR as a phi, and the phi says
+  which side was taken.**  `a >= 0 && a < 10` lowers to a branch, a
+  comparison, and a phi whose incoming carries the PREDECESSOR's label.
+  On the true edge the phi's value is true, so the incoming that was
+  taken is one of the candidates that can be true - when exactly one
+  candidate can be true, the reader knows which edge the function came
+  in on, and with it the facts of that edge.
+- **A constant is a value, not a name - and the name has to be
+  resolved across blocks.**  `i = 7;` in an earlier block is still the
+  index's value at the access; a reader that only looks inside the
+  access's own block cannot see it and reports a correct program.  The
+  SSA version makes the resolution unambiguous - and a version with two
+  definitions carries no fact at all.
+- **Count the families per side before choosing the round's target.**
+  A census over the whole registry, counted per side, showed that the
+  good side of the CWE-126 and CWE-127 families was reported by SIX
+  rules - and that three of them were the same shape asked three times.
+  One reader for that shape removed 68 findings at once; the other
+  three were different shapes and stayed.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

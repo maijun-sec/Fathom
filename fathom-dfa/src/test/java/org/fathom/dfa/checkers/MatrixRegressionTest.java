@@ -61,6 +61,7 @@ import org.fathom.dfa.minicases.R334MatrixCases;
 import org.fathom.dfa.minicases.R335MatrixCases;
 import org.fathom.dfa.minicases.R336MatrixCases;
 import org.fathom.dfa.minicases.R337MatrixCases;
+import org.fathom.dfa.minicases.R338MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -180,7 +181,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 198;
+    private static final int MATRIX_CELLS = 202;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -553,6 +554,22 @@ class MatrixRegressionTest {
         }
     }
 
+    @Test
+    @DisplayName("the twenty-fifth edition's index-bound cells are green on both halves")
+    void theTwentyFifthEditionCellsAreGreen() {
+        // The index is provably inside the array: the path condition
+        // bounds it from above, or its value is a constant that fits.
+        // The read and the write rule emit TWO findings for one
+        // access - the access itself and the path the reverse
+        // validation walks - so their reporting halves pin two.
+        for (String cell : List.of("c125-r338-guard-upper-bound",
+                "c125-r338-constant-index",
+                "c787-r338-guard-upper-bound")) {
+            assertCellGreen(cell, 2);
+        }
+        assertCellGreen("c119-r338-guard-upper-bound", 1);
+    }
+
     /** A cell whose reporting half has this many findings and whose
      *  quiet half has none. */
     private static void assertCellGreen(String cell, int reportCount) {
@@ -626,6 +643,7 @@ class MatrixRegressionTest {
         out.addAll(R335MatrixCases.all());
         out.addAll(R336MatrixCases.all());
         out.addAll(R337MatrixCases.all());
+        out.addAll(R338MatrixCases.all());
         return out;
     }
 

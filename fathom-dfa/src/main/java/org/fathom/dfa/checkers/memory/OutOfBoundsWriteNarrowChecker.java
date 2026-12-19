@@ -37,6 +37,7 @@ import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SuspiciousPath;
+import org.fathom.dfa.analyze.dataflow.IndexBounds;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.reporter.format.Severity;
@@ -151,6 +152,9 @@ public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Map<String, TacInstruction> map = new LinkedHashMap<>();
         firstByFunction.put(fn, map);
+        // R338: the reader that answers "is this index inside the
+        // array?" - the run's shared copy.
+        IndexBounds indexBounds = fs.context().programTables().indexBounds(fn);
 
         // Pre-compute predecessor-Branch bounds guards (R162 pipeline).
         Map<TacBasicBlock, List<BoundsGuard>> guardsByBlock =
@@ -161,23 +165,27 @@ public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
                     guardsByBlock.getOrDefault(block, List.of());
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.ArrayStore as) {
-                    if (isOobWrite(as.index(), as.base(), block, fn, blockGuards)) {
+                    if (isOobWrite(as.index(), as.base(), block, fn, blockGuards,
+                            indexBounds)) {
                         map.putIfAbsent("A:arraystore:" + as.base(), as);
                         // R228: emit SuspiciousPath so the R188a
                         // post-pass can call reverseValidatePath
                         // and drop the finding when the access is
                         // provably in-bounds.
-                        emitOobSuspiciousPath(fs, as.index(), as.base(), block, fn);
+                        emitOobSuspiciousPath(fs, as.index(), as.base(), block, fn,
+                                indexBounds);
                     }
                 } else if (ins instanceof TacInstruction.GetElementPtr gep) {
                     // GEP+Store: a GEP whose result is then stored
                     // into. We approximate by checking the GEP's
                     // first index.
                     if (gep.indices() != null && !gep.indices().isEmpty()
-                            && isOobWrite(gep.indices().get(0), gep.base(), block, fn, blockGuards)) {
+                            && isOobWrite(gep.indices().get(0), gep.base(), block, fn,
+                                blockGuards, indexBounds)) {
                         map.putIfAbsent("A:gep:" + gep.base(), gep);
                         // R228: same for GEP+Store.
-                        emitOobSuspiciousPath(fs, gep.indices().get(0), gep.base(), block, fn);
+                        emitOobSuspiciousPath(fs, gep.indices().get(0), gep.base(), block,
+                                fn, indexBounds);
                     }
                 }
             }
@@ -193,8 +201,8 @@ public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
      */
     private void emitOobSuspiciousPath(
             DfaFunctionState fs, TacOperand idx, TacOperand base,
-            TacBasicBlock block, TacFunction fn) {
-        String sourceName = buildOobSourceName(idx, base, block, fn);
+            TacBasicBlock block, TacFunction fn, IndexBounds indexBounds) {
+        String sourceName = buildOobSourceName(idx, base, block, fn, indexBounds);
         fs.addSuspiciousPath(new SuspiciousPath(
                 this,
                 arrayAccessKind,
@@ -216,14 +224,13 @@ public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
      */
     private String buildOobSourceName(
             TacOperand idx, TacOperand base,
-            TacBasicBlock block, TacFunction fn) {
+            TacBasicBlock block, TacFunction fn, IndexBounds indexBounds) {
         if (idx instanceof TacOperand.TacVar idxVar) {
             TacOperand.TacConst idxConst = resolveConstSameBlock(idxVar, block, fn);
             if (idxConst != null) {
                 long n = constAsLong(idxConst);
-                // R228: reuse Cwe125's package-private helper for
-                // Alloca array-size lookup (same IR walk logic).
-                Long size = OutOfBoundsReadNarrowChecker.lookupAllocaArraySize(base, fn);
+                // R338: the shared reader knows the array's length.
+                Long size = indexBounds.elementCount(base);
                 if (size != null) {
                     return "constant-index=" + n + " base-size=" + size;
                 }
@@ -241,9 +248,14 @@ public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
      */
     private boolean isOobWrite(TacOperand idx, TacOperand base, TacBasicBlock block,
                                 TacFunction fn,
-                                List<BoundsGuard> blockGuards) {
+                                List<BoundsGuard> blockGuards, IndexBounds indexBounds) {
         if (!(idx instanceof TacOperand.TacVar idxVar)) {
             return false; // S0: not a TacVar, can't be attacker-controlled.
+        }
+        // R338: the index is provably inside the array - the path
+        // condition bounds it, or its value is a constant that fits.
+        if (indexBounds.provenInBounds(idx, base, block)) {
+            return false;
         }
         // R210: S1.5 — see Cwe125 for full rationale. Tightens
         // S1 with Alloca size lookup: if 0 <= N < M, suppress
@@ -255,7 +267,7 @@ public final class OutOfBoundsWriteNarrowChecker extends DfaChecker {
         boolean s15Considered = false;
         TacOperand.TacConst s15Const = resolveConstSameBlock(idxVar, block, fn);
         if (s15Const != null) {
-            Long s15Size = OutOfBoundsReadNarrowChecker.lookupAllocaArraySize(base, fn);
+            Long s15Size = indexBounds.elementCount(base);
             if (s15Size != null) {
                 long n = constAsLong(s15Const);
                 if (n >= 0 && n < s15Size) {
