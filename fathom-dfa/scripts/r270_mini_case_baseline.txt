@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=978
-as-expected=941
+cases=984
+as-expected=947
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -582,6 +582,12 @@ case=c761-r345-advanced-pointer-in-a-loop-quiet AS_EXPECTED 0
 case=c761-r345-advanced-pointer-in-a-loop-report AS_EXPECTED 1
 case=c761-r345-advanced-pointer-read-from-parameter-quiet AS_EXPECTED 0
 case=c761-r345-advanced-pointer-read-from-parameter-report AS_EXPECTED 1
+case=c761-r346-global-pointer-advanced-cross-file-quiet AS_EXPECTED 0
+case=c761-r346-global-pointer-advanced-cross-file-report AS_EXPECTED 1
+case=c761-r346-global-pointer-advanced-quiet AS_EXPECTED 0
+case=c761-r346-global-pointer-advanced-report AS_EXPECTED 1
+case=c761-r346-global-pointer-walked-with-an-index-quiet AS_EXPECTED 0
+case=c761-r346-global-pointer-walked-with-an-index-report AS_EXPECTED 1
 case=c762-r291-delete-array-on-array-new-quiet AS_EXPECTED 0
 case=c762-r291-delete-array-on-scalar-new-report AS_EXPECTED 1
 case=c762-r291-delete-on-array-new-report AS_EXPECTED 1

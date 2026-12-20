@@ -69,6 +69,7 @@ import org.fathom.dfa.minicases.R342MatrixCases;
 import org.fathom.dfa.minicases.R343MatrixCases;
 import org.fathom.dfa.minicases.R344MatrixCases;
 import org.fathom.dfa.minicases.R345MatrixCases;
+import org.fathom.dfa.minicases.R346MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -188,7 +189,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 221;
+    private static final int MATRIX_CELLS = 224;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -599,6 +600,23 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-third edition's file-scope pointer cells are green on both halves")
+    void theThirtyThirdEditionCellsAreGreen() {
+        // A pointer that travelled through a FILE-SCOPE variable: the
+        // writer puts a heap block into it, the sink reads the pointer
+        // out, advances it, and releases it - so the block is released
+        // at an offset.  The second cell's quiet twin is the same, with
+        // the writer in another translation unit, and the third cell's
+        // quiet twin walks the buffer with an INDEX, so the pointer is
+        // still at the start.
+        for (String cell : List.of("c761-r346-global-pointer-advanced",
+                "c761-r346-global-pointer-advanced-cross-file",
+                "c761-r346-global-pointer-walked-with-an-index")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-second edition's offset-release cells are green on both halves")
     void theThirtySecondEditionCellsAreGreen() {
         // A callee that advances the pointer it read out of a parameter
@@ -760,6 +778,7 @@ class MatrixRegressionTest {
         out.addAll(R343MatrixCases.all());
         out.addAll(R344MatrixCases.all());
         out.addAll(R345MatrixCases.all());
+        out.addAll(R346MatrixCases.all());
         return out;
     }
 

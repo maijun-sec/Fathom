@@ -1876,6 +1876,17 @@ corpus, not with ad-hoc probes.
   safe side.  The two constants are read by two readers of one shape:
   `isNonZeroConstant` and `isZeroConstant`.
 
+- **A rule's question belongs to the RULE, not to the path that
+  asked it first.**  The release of a pointer can reach the same rule
+  by several carriers - out of a PARAMETER, out of a FILE-SCOPE
+  VARIABLE, out of a RETURNED pointer - and each carrier has its own
+  place in the checker.  R345 asked the offset question on the
+  parameter path, and the file-scope path still asked only the kind
+  question, so the same defect was reported for one journey of the
+  pointer and silent for another.  => **when a rule starts asking a
+  second question, grep for every path that reaches that rule** and
+  make each one ask it; a rule that asks one question on one path and
+  another on the next is two rules wearing one name.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

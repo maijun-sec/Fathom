@@ -1289,7 +1289,29 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         }
                         msg = m;
                     }
-                    if (!allMismatch || msg == null) continue;
+                    if (!allMismatch || msg == null) {
+                        // R346: the kind is RIGHT, and the release is
+                        // still a defect: the pointer is not at the
+                        // start of the buffer.  The function advanced
+                        // what it read out of the file-scope variable,
+                        // so the release gives back an OFFSET of the
+                        // block the variable holds - CWE-761.
+                        //
+                        // The kind question and the offset question
+                        // are two questions: the first one did not
+                        // fire, and that is no reason for the second
+                        // one not to be asked.
+                        msg = null;
+                        for (AllocKind k : possible) {
+                            msg = offsetReleaseMessage(target, tv,
+                                    baseNameOf(tv.name()), k, form,
+                                    advancedVarsByFunction.getOrDefault(
+                                            fn, Set.of()),
+                                    producerMapsByFunction.get(fn));
+                            if (msg != null) break;
+                        }
+                    }
+                    if (msg == null) continue;
                     reporter.report(new Finding(
                             Finding.Kind.SUSPICIOUS_PATH,
                             defaultSeverity(),
