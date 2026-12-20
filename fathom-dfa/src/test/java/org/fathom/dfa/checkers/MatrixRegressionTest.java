@@ -70,6 +70,7 @@ import org.fathom.dfa.minicases.R343MatrixCases;
 import org.fathom.dfa.minicases.R344MatrixCases;
 import org.fathom.dfa.minicases.R345MatrixCases;
 import org.fathom.dfa.minicases.R346MatrixCases;
+import org.fathom.dfa.minicases.R347MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -189,7 +190,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 224;
+    private static final int MATRIX_CELLS = 228;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -600,6 +601,30 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-fourth edition's member-call cells are green on both halves")
+    void theThirtyFourthEditionCellsAreGreen() {
+        // A member call the front end lowered through a member READ:
+        // the method's name and the receiver are one step further back,
+        // in the ExtractValue the call goes through.  The second cell
+        // is the R88A-1 lowering, which has to keep its verdict, and
+        // the third cell's caller sits in a translation unit of its
+        // own.  The fourth cell is a different rule: the ALLOCATION
+        // KIND of the argument has to cross the member call, because a
+        // method that deletes a malloc block cannot know the kind
+        // unless the call site hands it over.  Every quiet half is the
+        // twin of its reporting half - the OTHER class, whose override
+        // walks the buffer with an index, or the MATCHING allocation -
+        // and it is also the guard against a dispatch that reaches every
+        // override.
+        for (String cell : List.of("c761-r347-member-call-default-lowering",
+                "c761-r347-member-call-r88a1-lowering",
+                "c761-r347-member-call-cross-file",
+                "c762-r347-member-call-kind-crosses")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-third edition's file-scope pointer cells are green on both halves")
     void theThirtyThirdEditionCellsAreGreen() {
         // A pointer that travelled through a FILE-SCOPE variable: the
@@ -779,6 +804,7 @@ class MatrixRegressionTest {
         out.addAll(R344MatrixCases.all());
         out.addAll(R345MatrixCases.all());
         out.addAll(R346MatrixCases.all());
+        out.addAll(R347MatrixCases.all());
         return out;
     }
 

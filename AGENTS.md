@@ -1887,6 +1887,37 @@ corpus, not with ad-hoc probes.
   second question, grep for every path that reaches that rule** and
   make each one ask it; a rule that asks one question on one path and
   another on the next is two rules wearing one name.
+- **The bucket of a measurement has to be the RUNNER's bucket.**  The
+  Juliet runner groups the files of a family by the STEM - the category
+  and the flow number - and the variant spelling (`a`, `_bad`,
+  `_goodB2G`) is optional, so every spelling of one flow is ONE bucket
+  and ONE store.  A census that derives the bucket from the file name
+  with its own rules SPLITS the C++ class flows: the caller lands in
+  one bucket and the sink in another, the cross-file fact never
+  materialises, and the flow looks silent for a reason that has
+  nothing to do with the engine.  => **before reading "the family is
+  silent", check the grouping**: a silence that a bucket split can
+  explain is a measurement artefact, not a capability.
+- **A shape with two lowerings has to be read in both.**  The TAC
+  lowers a member call two ways: the R88A-1 one keeps the METHOD NAME
+  as the callee and records the object as the receiver, and the older
+  one keeps the member READ and calls through it - so the name and the
+  object are one step further back, in the ExtractValue the call goes
+  through.  The free side read only the first, so a call site was
+  recorded under the name of the TEMPORARY it calls through, reached
+  no function, and the kind of the argument never arrived.  The shared
+  reader `MemberCalls` knows both lowerings - **use it instead of
+  reading one of them again.**
+- **A shape with two lowerings: WHICH one the program gets is a
+  measurement fact, and the test harness and the product can differ.**
+  The Juliet runner turns the R88A-1 member-call lowering on for every
+  test (`AbstractJulietTestRunner`), while the product's own entry
+  point does not (`TacDemo` builds a `MacroAugmentedParser` whose
+  `preserveMemberCallName` defaults to `false`).  => **a gap that only
+  the other lowering has is invisible to every corpus number.**  When a
+  round claims "the engine cannot do X", say which lowering the
+  measurement exercised, and measure the product's lowering too when
+  the two differ.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

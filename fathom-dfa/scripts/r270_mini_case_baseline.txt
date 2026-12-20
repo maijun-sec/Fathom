@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=984
-as-expected=947
+cases=992
+as-expected=955
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -588,6 +588,12 @@ case=c761-r346-global-pointer-advanced-quiet AS_EXPECTED 0
 case=c761-r346-global-pointer-advanced-report AS_EXPECTED 1
 case=c761-r346-global-pointer-walked-with-an-index-quiet AS_EXPECTED 0
 case=c761-r346-global-pointer-walked-with-an-index-report AS_EXPECTED 1
+case=c761-r347-member-call-cross-file-quiet AS_EXPECTED 0
+case=c761-r347-member-call-cross-file-report AS_EXPECTED 1
+case=c761-r347-member-call-default-lowering-quiet AS_EXPECTED 0
+case=c761-r347-member-call-default-lowering-report AS_EXPECTED 1
+case=c761-r347-member-call-r88a1-lowering-quiet AS_EXPECTED 0
+case=c761-r347-member-call-r88a1-lowering-report AS_EXPECTED 1
 case=c762-r291-delete-array-on-array-new-quiet AS_EXPECTED 0
 case=c762-r291-delete-array-on-scalar-new-report AS_EXPECTED 1
 case=c762-r291-delete-on-array-new-report AS_EXPECTED 1
@@ -663,6 +669,8 @@ case=c762-r299-member-dispatch-inherited-method-report AS_EXPECTED 1
 case=c762-r299-member-dispatch-pointer-report AS_EXPECTED 1
 case=c762-r299-member-dispatch-two-callers-report AS_EXPECTED 1
 case=c762-r299-member-dispatch-unknown-receiver-report AS_EXPECTED 1
+case=c762-r347-member-call-kind-crosses-quiet AS_EXPECTED 0
+case=c762-r347-member-call-kind-crosses-report AS_EXPECTED 1
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1

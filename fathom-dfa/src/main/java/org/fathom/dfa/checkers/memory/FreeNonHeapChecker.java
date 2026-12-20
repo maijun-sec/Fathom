@@ -793,9 +793,29 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // receiver says which class the object really is,
                     // so the call site is recorded under the qualified
                     // name of the override it reaches.
-                    String dynamicClass = memberCalleeClass(cc, receiverClasses);
-                    for (String calleeNameStr
-                            : CalleeTargets.resolveCalleeNames(cc, fn)) {
+                    // R347: a member call carries its name and the
+                    // object it is made on in the IR - but only in ONE
+                    // of the two lowerings is that the call itself: the
+                    // R88A-1 one puts the name in the callee and the
+                    // object in the receiver, and the older one keeps
+                    // the member READ and calls through it, so the name
+                    // is one step further back - the ExtractValue that
+                    // names the member and the aggregate it was read
+                    // from.
+                    //
+                    // The shared reader knows both lowerings, and the
+                    // call site has to be recorded under the METHOD's
+                    // name and the receiver's CLASS.  Under the name of
+                    // the temporary the call site reaches no function at
+                    // all, so the kind of the argument never arrives -
+                    // and the callee that releases the pointer has
+                    // nothing to judge it against.
+                    MemberCalls.MemberCall member = MemberCalls.of(cc, producerOf);
+                    String dynamicClass = memberCalleeClass(member, receiverClasses);
+                    Set<String> calleeNames = member == null
+                            ? CalleeTargets.resolveCalleeNames(cc, fn)
+                            : Set.of(member.memberName());
+                    for (String calleeNameStr : calleeNames) {
                         for (int ai = 0;
                                 ai < cc.arguments().size(); ai++) {
                             // R295: the argument may be the address of
@@ -1965,11 +1985,16 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * classes, leaves the call reaching every override the static type
      * allows.  Guessing a class would report a defect against a method
      * the program never runs.</p>
+     *
+     * <p>R347: the receiver comes from the shared member-call reader,
+     * which knows both lowerings - so a call the front end lowered
+     * through a member READ names its receiver just as well as one it
+     * lowered with the name in the callee.</p>
      */
-    private String memberCalleeClass(TacInstruction.Call call,
+    private String memberCalleeClass(MemberCalls.MemberCall member,
                                      Map<String, Set<String>> receiverClasses) {
-        TacOperand receiver = call.receiver();
-        if (!(receiver instanceof TacOperand.TacVar rv)) return null;
+        if (member == null) return null;
+        if (!(member.aggregate() instanceof TacOperand.TacVar rv)) return null;
         Set<String> classes = receiverClasses.get(rv.name());
         if (classes == null || classes.size() != 1) return null;
         return classes.iterator().next();
