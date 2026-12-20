@@ -21,6 +21,7 @@
  */
 package org.fathom.dfa.checkers.memory;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,11 +33,13 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.cg.CallSite;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.DfaChecker;
@@ -117,11 +120,51 @@ import org.fathom.reporter.format.Severity;
  *   <li>Empty / blank variable names (such as {@code free(0)})
  *       are ignored.</li>
  * </ul>
+ *
+ * <h3>R343 - the implicit copy constructor</h3>
+ *
+ * <p>When a class declares no copy constructor, the compiler supplies
+ * one, and it copies the members one by one.  A member that is a
+ * POINTER is copied by value, so the copy and the original own the
+ * same block - and the destructor releases it twice.  The Juliet
+ * CWE-415 {@code no_copy_const} family is exactly that shape: the bad
+ * class has one constructor (the value one) and the good class has a
+ * second one that takes the class by reference and copies the
+ * CONTENTS.</p>
+ *
+ * <p>Everything the rule needs is already in the TAC:</p>
+ *
+ * <ul>
+ *   <li>the copy construction is a {@link TacInstruction.Call} whose
+ *       callee is the string constant with the class name and whose
+ *       single argument is an object of that class;</li>
+ *   <li>the class's methods carry the class in
+ *       {@link TacFunction#enclosingClass()}, and the destructor is
+ *       the one named {@code ~<class>};</li>
+ *   <li>the class's type - the one the local object has - carries the
+ *       NAMES of its members;</li>
+ *   <li>a user-declared copy constructor is a method whose name is
+ *       the class name and whose first parameter is the class
+ *       itself.</li>
+ * </ul>
  */
 public final class DoubleFreeChecker extends DfaChecker {
 
     private final FactKind freedKind = CommonKinds.FREED;
     private final FactKind freeSinkKind = CommonKinds.FREE_SINK;
+
+    /**
+     * R343: the functions of the whole program.
+     *
+     * <p>A class spans the functions of its translation unit, and the
+     * question "does this class declare a copy constructor" cannot be
+     * answered from one function's body - so the program is kept, and
+     * the question is asked over all of it.</p>
+     */
+    private final List<TacFunction> programFunctions = new ArrayList<>();
+
+    /** R343: the store the program functions came from. */
+    private org.fathom.dfa.store.GlobalTACStore programStore;
 
     /**
      * R273: {@code TacFunction -> { var-name -> the free sites of that
@@ -276,6 +319,30 @@ public final class DoubleFreeChecker extends DfaChecker {
         insnIdxByFunction.put(fn, indexInstructions(fn));
         producersByFunction.put(fn, ParamReads.producerMap(fn));
         freeSitesByFunction.put(fn, buildFreeSites(fn));
+        // R343: the program, once per run - the class question spans
+        // the functions of a translation unit.
+        collectProgram(fs);
+    }
+
+    /**
+     * R343: the program's functions, gathered once per store.
+     */
+    private void collectProgram(DfaFunctionState fs) {
+        org.fathom.dfa.store.GlobalTACStore store = fs.store();
+        if (store == null || store == programStore) return;
+        programStore = store;
+        programFunctions.clear();
+        // The functions come from the CATALOG, not from the store's
+        // function index: that index is keyed by the LEAF name, so
+        // two constructors of one class share one id and only the
+        // first is reachable.  The copy constructor is the second
+        // one - and it is exactly the function this rule has to see.
+        for (org.fathom.dfa.store.TUCatalogEntry entry
+                : store.catalog().distinctEntries()) {
+            for (TacFunction f : entry.program().functions()) {
+                programFunctions.add(f);
+            }
+        }
     }
 
     /**
@@ -1082,6 +1149,177 @@ public final class DoubleFreeChecker extends DfaChecker {
                     return true;
                 }
             }
+        }
+        return false;
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // R343: the implicit copy constructor of a class.
+    // ─────────────────────────────────────────────────────────────────
+
+    /**
+     * R343: a class without a copy constructor shares its members.
+     *
+     * <p>The copy construction is visible in the TAC as a call to the
+     * class name whose single argument is an object of that class.
+     * When the class declares no copy constructor of its own, the
+     * compiler's one copies the members one by one - and a member
+     * that is a pointer is copied by value.  The copy and the
+     * original own the same block, and the destructor releases it
+     * twice.</p>
+     *
+     * <p>The finding sits on the copy construction: that is where the
+     * sharing happens, and it is where the reader of the code sees
+     * it.</p>
+     */
+    @Override
+    public void postPass(FindingReporter reporter) {
+        reportImplicitCopyDoubleFrees(reporter);
+    }
+
+    /**
+     * R343: the copy constructions whose class shares its members.
+     */
+    private void reportImplicitCopyDoubleFrees(FindingReporter reporter) {
+        if (programFunctions.isEmpty()) return;
+        Map<String, List<TacFunction>> byClass = new LinkedHashMap<>();
+        for (TacFunction fn : programFunctions) {
+            String cls = fn.enclosingClass();
+            if (cls == null || cls.isEmpty()) continue;
+            byClass.computeIfAbsent(cls, k -> new java.util.ArrayList<>())
+                    .add(fn);
+        }
+        for (TacFunction fn : programFunctions) {
+            Map<String, TacType.Struct> objects = localObjects(fn);
+            if (objects.isEmpty()) continue;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call c)) continue;
+                    String ctor = calleeNameOf(c);
+                    if (ctor == null) continue;
+                    if (c.arguments().size() != 1) continue;
+                    if (!(c.arguments().get(0) instanceof TacOperand.TacVar src)) {
+                        continue;
+                    }
+                    TacType.Struct source = objects.get(src.name());
+                    if (source == null) continue;
+                    if (!source.name().equals(ctor)) continue;
+                    // A copy construction: the call names the class
+                    // and the argument is an object of that class.
+                    List<TacFunction> methods = byClass.get(ctor);
+                    if (methods == null) continue;
+                    // A class that declares a copy constructor of its
+                    // own does not share its members.
+                    if (declaresCopyConstructor(methods, ctor)) continue;
+                    String member = releasedMember(methods, source);
+                    if (member == null) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.DOUBLE_FREE,
+                            defaultSeverity(),
+                            "double free: class " + ctor
+                                    + " declares no copy constructor, so the copy"
+                                    + " shares the member '" + member
+                                    + "' and the destructor releases it twice",
+                            fn, c, null, null));
+                }
+            }
+        }
+    }
+
+    /**
+     * R343: the local objects of a function, by variable name.
+     */
+    private static Map<String, TacType.Struct> localObjects(TacFunction fn) {
+        Map<String, TacType.Struct> out = new LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Alloca a)) continue;
+                if (!(a.allocatedType() instanceof TacType.Struct s)) continue;
+                out.put(a.target().name(), s);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R343: the name of the callee, when the call carries it as a
+     * string constant.
+     */
+    private static String calleeNameOf(TacInstruction.Call c) {
+        if (c.function() instanceof TacOperand.TacConst k
+                && k.value() instanceof String s) {
+            return s;
+        }
+        return null;
+    }
+
+    /**
+     * R343: does the class declare a copy constructor?
+     *
+     * <p>A copy constructor is a constructor - a method whose name is
+     * the class name - whose first parameter is the class itself, by
+     * value or by reference.  The value constructor takes something
+     * else (a {@code char *} in the Juliet shape).</p>
+     */
+    private static boolean declaresCopyConstructor(List<TacFunction> methods,
+                                                   String className) {
+        for (TacFunction m : methods) {
+            if (!m.name().equals(className)) continue;
+            List<TacOperand.TacVar> params = m.parameters();
+            if (params.isEmpty()) continue;
+            if (namesTheClass(params.get(0).type(), className)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R343: does the type name the class - directly, or through a
+     * reference?
+     */
+    private static boolean namesTheClass(TacType type, String className) {
+        if (type == null) return false;
+        if (type instanceof TacType.Struct s) return className.equals(s.name());
+        if (type instanceof TacType.Reference r) {
+            return namesTheClass(r.referent(), className);
+        }
+        return false;
+    }
+
+    /**
+     * R343: the member the class's destructor releases.
+     *
+     * <p>The destructor releases the member by name - the TAC names the
+     * member's variable after the member - so the member of the
+     * class's type that the release names is the one it gives back.
+     * A member that is not a pointer is not a block and is not
+     * released, so it does not count.</p>
+     */
+    private static String releasedMember(List<TacFunction> methods,
+                                         TacType.Struct type) {
+        List<String> names = type.fieldNames();
+        for (TacFunction m : methods) {
+            if (!m.name().equals("~" + type.name())) continue;
+            for (TacBasicBlock block : m.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Free f)) continue;
+                    if (!(f.operand() instanceof TacOperand.TacVar tv)) continue;
+                    if (!names.contains(tv.name())) continue;
+                    if (!isPointer(tv.type())) continue;
+                    return tv.name();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R343: is the type a pointer (or a reference to one)?
+     */
+    private static boolean isPointer(TacType type) {
+        if (type == null) return false;
+        if (type instanceof TacType.Pointer) return true;
+        if (type instanceof TacType.Reference r) {
+            return isPointer(r.referent());
         }
         return false;
     }

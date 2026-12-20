@@ -1814,6 +1814,25 @@ corpus, not with ad-hoc probes.
   normalised name IS one of the names); a prefix matcher is for
   families that really are prefixes (`CreateFile` / `CreateFileA` /
   `CreateFileW`).
+- **A fact about a CLASS is not a fact about a FUNCTION.**  "Does this
+  class declare a copy constructor?" is answered by the class, and a
+  class spans the functions of its translation unit: the value
+  constructor and the copy constructor are two functions of one class.
+  A rule that asks a class-level question has to look at the CLASS, and
+  not at the body of the function it happens to be in.
+- **The store's function index is keyed by the LEAF name, so two
+  functions of one class can share one id - and only the first one is
+  reachable.**  `GlobalFunctionId` is built from
+  `new GlobalFunctionId("file:" + sourceFile, fn.name())`, and the
+  leaf name of a constructor IS the class name: the value constructor
+  `Holder(const char *)` and the copy constructor `Holder(Holder &)`
+  are both `Holder`.  `store.function(id)` then returns the first
+  match, and the second constructor is invisible to every rule that
+  reads the program through the store.  When a rule needs a function
+  the index cannot address, read the program from the CATALOG
+  (`store.catalog().distinctEntries()` -> `entry.program().functions()`)
+  - a translation unit's program holds EVERY function the translator
+  produced.
 
 ## Hard constraints
 

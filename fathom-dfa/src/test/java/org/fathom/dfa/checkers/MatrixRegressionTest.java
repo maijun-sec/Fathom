@@ -66,6 +66,7 @@ import org.fathom.dfa.minicases.R339MatrixCases;
 import org.fathom.dfa.minicases.R340MatrixCases;
 import org.fathom.dfa.minicases.R341MatrixCases;
 import org.fathom.dfa.minicases.R342MatrixCases;
+import org.fathom.dfa.minicases.R343MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -185,7 +186,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 211;
+    private static final int MATRIX_CELLS = 213;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -596,6 +597,19 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirtieth edition's implicit-copy cells are green on both halves")
+    void theThirtiethEditionCellsAreGreen() {
+        // A class that declares no copy constructor: the copy shares
+        // the member, and the destructor releases it twice.  The
+        // second cell's quiet twin has a destructor that releases no
+        // member - there is no block to release twice.
+        for (String cell : List.of("c415-r343-implicit-copy-constructor",
+                "c415-r343-destructor-without-member-release")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the twenty-ninth edition's file-kind cells are green on both halves")
     void theTwentyNinthEditionCellsAreGreen() {
         // A descriptor closed with the stream closer, a stream closed
@@ -705,6 +719,7 @@ class MatrixRegressionTest {
         out.addAll(R340MatrixCases.all());
         out.addAll(R341MatrixCases.all());
         out.addAll(R342MatrixCases.all());
+        out.addAll(R343MatrixCases.all());
         return out;
     }
 
