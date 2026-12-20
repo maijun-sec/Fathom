@@ -1969,6 +1969,14 @@ corpus, not with ad-hoc probes.
   => the summary is the UNION over the overrides the receiver can
   reach, and the answer must not depend on which class the analysis
   happens to see first.
+- **A name-keyed lookup is a lottery - and the order it depends on can
+  be a HASH.**  When the receiver's class is not known (it arrived as
+  a parameter), the call can reach ANY override of the method, so the
+  summary has to cover all of them.  Reading the name-keyed entry
+  instead makes the verdict depend on which override was analysed last
+  - and that order depends on the unit names, so the SAME program
+  reported the finding under one arrangement of file names and lost it
+  under another.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

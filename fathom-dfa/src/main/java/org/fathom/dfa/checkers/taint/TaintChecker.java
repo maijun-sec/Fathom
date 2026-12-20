@@ -706,6 +706,13 @@ public class TaintChecker extends TaintedChecker {
     private static final Map<String, TacFunction> memberByQualifiedName =
             new java.util.HashMap<>();
     /**
+     * R351: every member function of the program, by the METHOD name
+     * it defines - so a call whose receiver's class is not known can
+     * still be judged against every definition it can reach.
+     */
+    private static final Map<String, java.util.List<TacFunction>>
+            overridesByName = new java.util.LinkedHashMap<>();
+    /**
      * R263: the classes that have at least one member function in the
      * program, keyed by the class name alone.
      *
@@ -1206,6 +1213,7 @@ public class TaintChecker extends TaintedChecker {
                 exposureByName.clear();
                 exposureByFunction.clear();
                 memberByQualifiedName.clear();
+                overridesByName.clear();
                 memberClassNames.clear();
                 deferredCandidates.clear();
                 taintedByTacFunction.clear();
@@ -1270,6 +1278,15 @@ public class TaintChecker extends TaintedChecker {
                                     // temporary bound to a reference
                                     // gets a class at all.
                                     memberClassNames.add(owner);
+                                    // R351: the overrides of this method
+                                    // name - a call whose receiver's class
+                                    // is not known can reach any of them.
+                                    if (fn.name() != null) {
+                                        overridesByName
+                                                .computeIfAbsent(fn.name(),
+                                                        k -> new java.util.ArrayList<>())
+                                                .add(fn);
+                                    }
                                     int ownerColon = owner.lastIndexOf("::");
                                     if (ownerColon > 0) {
                                         memberClassNames.add(
@@ -1604,6 +1621,7 @@ public class TaintChecker extends TaintedChecker {
             exposureByName.clear();
             exposureByFunction.clear();
             memberByQualifiedName.clear();
+            overridesByName.clear();
             memberClassNames.clear();
             deferredCandidates.clear();
             taintedByTacFunction.clear();
@@ -6037,19 +6055,20 @@ public class TaintChecker extends TaintedChecker {
                                                       String calleeName) {
         java.util.List<SinkExposure> byName = exposureByName.get(calleeName);
         if (call == null) return byName;
+        // R351: the member call is recognised in BOTH lowerings - the
+        // R88A-1 one carries the object on the call, the older one
+        // keeps the member READ - so the read happens either way;
+        // only the receiver has to be looked up in the older one.
+        MemberCall member = memberCallOf(call,
+                elementProducerByFunction.get(callerFn));
         TacOperand receiver = call.receiver();
-        // R348: the R88A-1 lowering records the object the call is
-        // made on as the call's receiver; the older one keeps the
-        // member READ, so the object is the aggregate the read was
-        // taken from.  Without it the summary is read by NAME - and
-        // every override of the method shares that name, so the
+        // R348: without the receiver the summary is read by NAME -
+        // and every override of the method shares that name, so the
         // summary of whichever override was analysed last wins, and
         // the call is judged against a definition the program does
         // not run.
-        if (receiver == null) {
-            MemberCall member = memberCallOf(call,
-                    elementProducerByFunction.get(callerFn));
-            if (member != null) receiver = member.aggregate();
+        if (receiver == null && member != null) {
+            receiver = member.aggregate();
         }
         if (!(receiver instanceof TacOperand.TacVar)) return byName;
         // R349: the receiver that was just computed, not the one
@@ -6061,6 +6080,16 @@ public class TaintChecker extends TaintedChecker {
         // depends on the order the program happened to be walked.
         java.util.List<TacFunction> callees =
                 receiverCallees(callerFn, receiver, calleeName);
+        if (callees.isEmpty() && member != null) {
+            // R351: the receiver's class is not known - it came in
+            // as a parameter, or the program does not name it.  The
+            // call can then reach ANY override of the method, so the
+            // answer is every one of them.  Falling back to the
+            // name-keyed entry would read whichever override was
+            // analysed last, and the verdict would follow the order
+            // the program happened to be walked.
+            callees = overridesOf(calleeName);
+        }
         if (callees.isEmpty()) return byName;
         // The definitions the call can reach are known, so their own
         // exposures are the answer. Falling back to the name-keyed
@@ -6381,6 +6410,18 @@ public class TaintChecker extends TaintedChecker {
             if (f != null && !out.contains(f)) out.add(f);
         }
         return out;
+    }
+
+    /**
+     * R351: every override of the method with that name.
+     *
+     * <p>Used when the receiver's class is not known: the call can
+     * then reach any of them, so the summary has to cover all of
+     * them.</p>
+     */
+    private static java.util.List<TacFunction> overridesOf(String name) {
+        java.util.List<TacFunction> out = overridesByName.get(name);
+        return out == null ? java.util.List.of() : out;
     }
 
     /**
