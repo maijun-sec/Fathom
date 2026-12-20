@@ -126,6 +126,22 @@ import org.fathom.tac.ir.TacProgram;
  * reported when it passes an alloc to a callee that closes it
  * with a matching free family. The matching family is correctly
  * recognised as "freed".</p>
+ *
+ * <h3>R342 - the file family has two kinds</h3>
+ *
+ * <p>A file resource is not one thing.  A POSIX <em>descriptor</em>
+ * (an {@code int}) comes from {@code open()} and goes back through
+ * {@code close()}; a C <em>stream</em> (a {@code FILE*}) comes from
+ * {@code fopen()} and goes back through {@code fclose()}.  Handing
+ * one kind to the other's closer is undefined behaviour, and the
+ * Juliet CWE-404 {@code open_fclose} / {@code fopen_w32_close} /
+ * {@code freopen_w32_close} families are exactly that shape.
+ *
+ * <p>Until R342 both kinds carried the family {@code file}, so the
+ * mismatched closer looked like a matching one and the whole shape
+ * was silent.  The kinds are now {@code file.fd} and
+ * {@code file.stream}, and the reader asks the finer families
+ * first.</p>
  */
 public final class MemoryLeakChecker extends DfaChecker {
 
@@ -146,6 +162,20 @@ public final class MemoryLeakChecker extends DfaChecker {
     public static final String FAMILY_FILE = "file";
     public static final String FAMILY_HANDLE = "handle";
     public static final String FAMILY_SOCKET = "socket";
+    /** R342: the file family carries TWO kinds, and they are closed
+     *  by DIFFERENT functions.  A POSIX descriptor (an {@code int})
+     *  comes from {@code open()} and goes back through
+     *  {@code close()}; a C stream (a {@code FILE*}) comes from
+     *  {@code fopen()} and goes back through {@code fclose()}.
+     *  Handing a descriptor to {@code fclose()} - or a stream to
+     *  {@code close()} - is undefined behaviour, and the Juliet
+     *  CWE-404 {@code open_fclose} / {@code fopen_w32_close} /
+     *  {@code freopen_w32_close} families are exactly that shape.
+     *  Before R342 both kinds were one family, so a mismatched
+     *  closer looked like a matching one and the whole shape was
+     *  silent. */
+    public static final String FAMILY_FILE_FD = "file.fd";
+    public static final String FAMILY_FILE_STREAM = "file.stream";
     /** R119-1: pthread_mutex / pthread_rwlock / critical
      *  section family. The matching free is a
      *  {@code pthread_mutex_unlock} /
@@ -275,36 +305,10 @@ public final class MemoryLeakChecker extends DfaChecker {
                 .family("no-free-needed");
         Map<String, AllocInfo> myAllocs = new LinkedHashMap<>();
         Map<String, Set<String>> myFreed = new LinkedHashMap<>();
-        // R69: the family-tagged free families. Each free
-        // call's callee name is checked against these in
-        // order; the first match wins. The v1 `free` /
-        // `delete` set and the v1 `resource.free` set are
-        // kept as fallbacks for any function name not
-        // covered by a tagged family.
-        Set<String> freeHeap = SinkFamilyRegistry.defaults()
-                .family("heap.free");
-        Set<String> freeFile = SinkFamilyRegistry.defaults()
-                .family("file.free");
-        Set<String> freeHandle = SinkFamilyRegistry.defaults()
-                .family("handle.free");
-        Set<String> freeSocket = SinkFamilyRegistry.defaults()
-                .family("socket.free");
-        // R119-1: the resource.free set is the catch-all
-        // for OS-level mutex / critical-section / lock
-        // resources. R118-3 added pthread_mutex_lock /
-        // pthread_mutex_trylock / EnterCriticalSection /
-        // tmpfile64 / ... to resource.alloc; the matching
-        // pthread_mutex_unlock / pthread_rwlock_unlock /
-        // LeaveCriticalSection entries are in resource.free.
-        // Until R119-1, freeFamilyForCall only consulted
-        // the four hard-coded families (heap / file /
-        // handle / socket) and silently ignored the
-        // resource.free set, so a matched
-        // pthread_mutex_lock + pthread_mutex_unlock pair
-        // was still reported as a leak. R119-1 fixes this
-        // by adding resource.free to the consulted sets.
-        Set<String> freeResource = SinkFamilyRegistry.defaults()
-                .family("resource.free");
+        // R342: the free families are read in ONE place - the
+        // reader ({@link #freeFamilyForCall}) asks the registry
+        // itself, so a family that lands in the properties file
+        // is picked up by every caller of the reader at once.
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Alloca a) {
@@ -355,8 +359,7 @@ public final class MemoryLeakChecker extends DfaChecker {
                 } else if (ins instanceof TacInstruction.Call c
                         && !c.arguments().isEmpty()) {
                     String freeFam = freeFamilyForCall(c,
-                            freeHeap, freeFile, freeHandle, freeSocket,
-                            freeResource);
+                            SinkFamilyRegistry.defaults());
                     if (freeFam != null) {
                         TacOperand first = c.arguments().get(0);
                         if (first instanceof TacOperand.TacVar fv) {
@@ -593,8 +596,7 @@ public final class MemoryLeakChecker extends DfaChecker {
                     } else if (ins instanceof TacInstruction.Call c
                             && !c.arguments().isEmpty()) {
                         String freeFam = freeFamilyForCall(c,
-                                freeHeap, freeFile, freeHandle, freeSocket,
-                                freeResource);
+                                SinkFamilyRegistry.defaults());
                         if (freeFam == null) continue;
                         TacOperand first = c.arguments().get(0);
                         if (first instanceof TacOperand.TacVar fv
@@ -679,6 +681,17 @@ public final class MemoryLeakChecker extends DfaChecker {
         if (name == null) return FAMILY_NONE;
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         while (lower.startsWith("_")) lower = lower.substring(1);
+        // R342: the file family has two kinds, and the finer ones
+        // are asked FIRST: a descriptor and a stream are closed by
+        // different functions, so the closer's kind has to be
+        // available here.
+        //
+        // The two kinds are matched by NAME and not by prefix: the
+        // prefix matcher would read `creat` as a prefix of
+        // `CreateFile` and `open` as a prefix of `OpenSCManagerA`,
+        // and both of those are Windows handles.
+        if (matchesKind(name, reg.family("file.fd.alloc"))) return FAMILY_FILE_FD;
+        if (matchesKind(name, reg.family("file.stream.alloc"))) return FAMILY_FILE_STREAM;
         if (matchesPrefix(lower, reg.family("file.alloc"))) return FAMILY_FILE;
         if (matchesPrefix(lower, reg.family("handle.alloc"))) return FAMILY_HANDLE;
         if (matchesPrefix(lower, reg.family("socket.alloc"))) return FAMILY_SOCKET;
@@ -706,10 +719,7 @@ public final class MemoryLeakChecker extends DfaChecker {
      * be reachable from outside the class.
      */
     static String freeFamilyOfCall(TacInstruction.Call c) {
-        SinkFamilyRegistry reg = SinkFamilyRegistry.defaults();
-        return freeFamilyForCall(c, reg.family("heap.free"),
-                reg.family("file.free"), reg.family("handle.free"),
-                reg.family("socket.free"), reg.family("resource.free"));
+        return freeFamilyForCall(c, SinkFamilyRegistry.defaults());
     }
 
     /**
@@ -726,15 +736,22 @@ public final class MemoryLeakChecker extends DfaChecker {
      * handle-family free).
      */
     private static String freeFamilyForCall(TacInstruction.Call c,
-            Set<String> heap, Set<String> file,
-            Set<String> handle, Set<String> socket,
-            Set<String> resource) {
+            SinkFamilyRegistry reg) {
         String name = calleeOperandName(c.function());
         if (name == null) return null;
-        if (matchesExactOrSuffix(name, heap)) return FAMILY_HEAP;
-        if (matchesExactOrSuffix(name, file)) return FAMILY_FILE;
-        if (matchesExactOrSuffix(name, handle)) return FAMILY_HANDLE;
-        if (matchesExactOrSuffix(name, socket)) return FAMILY_SOCKET;
+        if (matchesExactOrSuffix(name, reg.family("heap.free"))) return FAMILY_HEAP;
+        // R342: the two file kinds come BEFORE the coarse file
+        // family, so a descriptor closed with fclose() - or a stream
+        // closed with close() - is a mismatch and not a match.
+        if (matchesExactOrSuffix(name, reg.family("file.fd.free"))) {
+            return FAMILY_FILE_FD;
+        }
+        if (matchesExactOrSuffix(name, reg.family("file.stream.free"))) {
+            return FAMILY_FILE_STREAM;
+        }
+        if (matchesExactOrSuffix(name, reg.family("file.free"))) return FAMILY_FILE;
+        if (matchesExactOrSuffix(name, reg.family("handle.free"))) return FAMILY_HANDLE;
+        if (matchesExactOrSuffix(name, reg.family("socket.free"))) return FAMILY_SOCKET;
         // R119-1: the resource.free set is the catch-all for
         // OS-level mutex / critical-section / lock resources.
         // Until R119-1, this was silently ignored and a
@@ -744,7 +761,9 @@ public final class MemoryLeakChecker extends DfaChecker {
         // `close`, `unlink`) are also in the more specific
         // file/handle families — the first match wins to
         // preserve the existing family attribution.
-        if (matchesExactOrSuffix(name, resource)) return FAMILY_RESOURCE;
+        if (matchesExactOrSuffix(name, reg.family("resource.free"))) {
+            return FAMILY_RESOURCE;
+        }
         return null;
     }
 
@@ -761,6 +780,30 @@ public final class MemoryLeakChecker extends DfaChecker {
             String p = prefix.toLowerCase(java.util.Locale.ROOT);
             while (p.startsWith("_")) p = p.substring(1);
             if (lowerName.startsWith(p)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R342: the normalised name IS one of the family's names.
+     *
+     * <p>The leading underscore is dropped on both sides ({@code
+     * _open} is the POSIX {@code open}), the case is dropped, and
+     * nothing else.  A prefix match is too loose for the file
+     * kinds: {@code creat} is a prefix of {@code CreateFile} and
+     * {@code open} is a prefix of {@code OpenSCManagerA}, and both
+     * of those are Windows handles - a prefix match turned them
+     * into file descriptors and made the GOOD side of the CWE-404
+     * {@code w32CreateFile_*} families report a mismatch.</p>
+     */
+    private static boolean matchesKind(String name, Set<String> family) {
+        if (family == null) return false;
+        String norm = name.toLowerCase(java.util.Locale.ROOT);
+        while (norm.startsWith("_")) norm = norm.substring(1);
+        for (String f : family) {
+            String p = f.toLowerCase(java.util.Locale.ROOT);
+            while (p.startsWith("_")) p = p.substring(1);
+            if (norm.equals(p)) return true;
         }
         return false;
     }
@@ -1166,11 +1209,7 @@ public final class MemoryLeakChecker extends DfaChecker {
                 } else if (ins instanceof TacInstruction.Call c
                         && !c.arguments().isEmpty()) {
                     String freeFam = freeFamilyForCall(c,
-                            SinkFamilyRegistry.defaults().family("heap.free"),
-                            SinkFamilyRegistry.defaults().family("file.free"),
-                            SinkFamilyRegistry.defaults().family("handle.free"),
-                            SinkFamilyRegistry.defaults().family("socket.free"),
-                            SinkFamilyRegistry.defaults().family("resource.free"));
+                            SinkFamilyRegistry.defaults());
                     if (freeFam == null) continue;
                     TacOperand first = c.arguments().get(0);
                     if (first instanceof TacOperand.TacVar v) {

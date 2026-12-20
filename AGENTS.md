@@ -1794,6 +1794,26 @@ corpus, not with ad-hoc probes.
   releases, and only one of them is the CWE-761 shape.  When a reader
   is asked a second question, give it a second answer in the SAME
   place, so the two cannot drift apart.
+- **A family can carry KINDS, and a kind is what the release
+  depends on.**  "file" was one family, so a POSIX descriptor and a C
+  stream were the same thing - and they are released by DIFFERENT
+  functions (`close` against `fclose`).  A resource that is opened one
+  way and closed another way is a defect (the Juliet CWE-404
+  `open_fclose` / `fopen_w32_close` / `freopen_w32_close` families are
+  exactly that shape), and the whole shape was silent because both
+  sides of the comparison carried one name.  Before asking "is the
+  closer in the same family as the acquirer", ask "is it the SAME
+  KIND" - and give the kinds their own names, so the comparison has
+  something to compare.
+- **A PREFIX match reads a member of one family as a member of
+  another.**  `creat` is a prefix of `CreateFile`, and `open` is a
+  prefix of `OpenSCManagerA` - both of those are Windows handles, and
+  a prefix match turned them into file descriptors, which made the
+  GOOD side of the CWE-404 `w32CreateFile_*` families report a
+  mismatch.  When a family lists exact names, match them EXACTLY (the
+  normalised name IS one of the names); a prefix matcher is for
+  families that really are prefixes (`CreateFile` / `CreateFileA` /
+  `CreateFileW`).
 
 ## Hard constraints
 

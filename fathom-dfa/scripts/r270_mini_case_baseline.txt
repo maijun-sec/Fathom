@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=952
-as-expected=915
+cases=958
+as-expected=921
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -252,6 +252,12 @@ case=c401-xproc-uaf-callee-quiet AS_EXPECTED 0
 case=c401-xtu-report AS_EXPECTED 1
 case=c401narrow-quiet AS_EXPECTED 0
 case=c401narrow-report AS_EXPECTED 1
+case=c404-r342-descriptor-closed-with-stream-close-quiet AS_EXPECTED 0
+case=c404-r342-descriptor-closed-with-stream-close-report AS_EXPECTED 3
+case=c404-r342-handle-closed-with-descriptor-close-quiet AS_EXPECTED 0
+case=c404-r342-handle-closed-with-descriptor-close-report AS_EXPECTED 3
+case=c404-r342-stream-closed-with-descriptor-close-quiet AS_EXPECTED 0
+case=c404-r342-stream-closed-with-descriptor-close-report AS_EXPECTED 3
 case=c415-complex-callee-and-caller-report AS_EXPECTED 1
 case=c415-complex-realloc-quiet AS_EXPECTED 0
 case=c415-quiet AS_EXPECTED 0

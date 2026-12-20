@@ -65,6 +65,7 @@ import org.fathom.dfa.minicases.R338MatrixCases;
 import org.fathom.dfa.minicases.R339MatrixCases;
 import org.fathom.dfa.minicases.R340MatrixCases;
 import org.fathom.dfa.minicases.R341MatrixCases;
+import org.fathom.dfa.minicases.R342MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -184,7 +185,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 208;
+    private static final int MATRIX_CELLS = 211;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -595,6 +596,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the twenty-ninth edition's file-kind cells are green on both halves")
+    void theTwentyNinthEditionCellsAreGreen() {
+        // A descriptor closed with the stream closer, a stream closed
+        // with the descriptor closer, and a Windows handle closed with
+        // the descriptor closer.  The third cell is the guard for the
+        // matcher: a prefix match read `creat` as a prefix of
+        // `CreateFile` and turned the handles into descriptors, and
+        // its quiet half went red.
+        for (String cell : List.of("c404-r342-descriptor-closed-with-stream-close",
+                "c404-r342-stream-closed-with-descriptor-close",
+                "c404-r342-handle-closed-with-descriptor-close")) {
+            assertCellGreen(cell, 3);
+        }
+    }
+
+    @Test
     @DisplayName("the twenty-fifth edition's index-bound cells are green on both halves")
     void theTwentyFifthEditionCellsAreGreen() {
         // The index is provably inside the array: the path condition
@@ -687,6 +704,7 @@ class MatrixRegressionTest {
         out.addAll(R339MatrixCases.all());
         out.addAll(R340MatrixCases.all());
         out.addAll(R341MatrixCases.all());
+        out.addAll(R342MatrixCases.all());
         return out;
     }
 
