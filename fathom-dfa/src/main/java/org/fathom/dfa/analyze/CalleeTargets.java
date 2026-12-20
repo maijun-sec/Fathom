@@ -22,6 +22,7 @@
 package org.fathom.dfa.analyze;
 
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import org.fathom.tac.ir.TacBasicBlock;
@@ -193,6 +194,32 @@ public static String sinkOperandName(TacOperand calleeOp) {
             return tv.name().startsWith("_") ? tv.name().substring(1) : tv.name();
         }
         return null;
+    }
+
+    /**
+     * R348: the name the call site writes.
+     *
+     * <p>The TAC lowers a C++ member call two ways - the R88A-1 one
+     * keeps the method name as the callee, the older one keeps the
+     * member READ and calls through it, so the callee operand is a
+     * placeholder variable whose name ("field") names no function.
+     * The member READ names the method, so that is the name the call
+     * site writes.</p>
+     *
+     * <p>One reader for the shape: a summary looked up by this name
+     * has to be found under the same name on both lowerings.</p>
+     *
+     * @param call      the call
+     * @param producers what produced each variable of the caller, by
+     *                 its versioned name; may be {@code null}
+     * @return the name, or {@code null} when the call has none
+     */
+    public static String callSiteName(TacInstruction.Call call,
+                                       Map<String, TacInstruction> producers) {
+        if (call == null) return null;
+        MemberCalls.MemberCall member = MemberCalls.of(call, producers);
+        if (member != null) return member.memberName();
+        return sinkOperandName(call.function());
     }
 
 public static String resolveFunctionPointer(TacFunction fn, TacOperand.TacVar start) {

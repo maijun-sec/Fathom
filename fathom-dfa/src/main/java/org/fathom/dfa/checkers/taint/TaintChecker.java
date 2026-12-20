@@ -3502,7 +3502,15 @@ public class TaintChecker extends TaintedChecker {
         }
         synchronized (deferredCandidates) {
             for (TacInstruction.Call cc : sinkCallsInFn) {
-                String calleeName = calleeOperandName(cc.function());
+                // R348: the name the call site writes.  A member
+                // call the front end lowered through a member READ
+                // calls through a placeholder variable ("field"), so
+                // the name names no function and the exposure summary
+                // is never found - the cross-function chain dies at
+                // the C++ virtual dispatch boundary.  The member READ
+                // names the method.
+                String calleeName = CalleeTargets.callSiteName(
+                        cc, elementProducerByName);
                 if (calleeName == null) continue;
                 // Skip direct sink calls (handled by the existing
                 // checkFunction logic) and skip calls known to be
@@ -6030,6 +6038,19 @@ public class TaintChecker extends TaintedChecker {
         java.util.List<SinkExposure> byName = exposureByName.get(calleeName);
         if (call == null) return byName;
         TacOperand receiver = call.receiver();
+        // R348: the R88A-1 lowering records the object the call is
+        // made on as the call's receiver; the older one keeps the
+        // member READ, so the object is the aggregate the read was
+        // taken from.  Without it the summary is read by NAME - and
+        // every override of the method shares that name, so the
+        // summary of whichever override was analysed last wins, and
+        // the call is judged against a definition the program does
+        // not run.
+        if (receiver == null) {
+            MemberCall member = memberCallOf(call,
+                    elementProducerByFunction.get(callerFn));
+            if (member != null) receiver = member.aggregate();
+        }
         if (!(receiver instanceof TacOperand.TacVar)) return byName;
         TacFunction callee = receiverCallee(callerFn, call, calleeName);
         if (callee == null) return byName;
@@ -6412,7 +6433,12 @@ public class TaintChecker extends TaintedChecker {
         for (TacInstruction.Call c : exposed) {
             if (alreadyEmitted.contains(c)) continue;
             alreadyEmitted.add(c);
-            String calleeName = calleeOperandName(c.function());
+            // R348: the same name the candidate was recorded under.
+            // The two have to agree, or the summary is found when the
+            // candidate is recorded and lost when the finding is
+            // emitted.
+            String calleeName = CalleeTargets.callSiteName(
+                    c, elementProducerByFunction.get(fn));
             if (calleeName == null) continue;
             java.util.List<SinkExposure> exps =
                     exposuresFor(fn, c, calleeName);

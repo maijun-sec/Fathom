@@ -1918,6 +1918,30 @@ corpus, not with ad-hoc probes.
   round claims "the engine cannot do X", say which lowering the
   measurement exercised, and measure the product's lowering too when
   the two differ.
+- **A call through a placeholder variable names no function.**  In
+  the older member-call lowering the callee operand is a TEMPORARY
+  (the front end's own name for the member read), so the call site
+  has to be named by the READ that produced it - not by the
+  operand's own name.  Four places name a call site (the call
+  graph, the candidate list, the exposure lookup, the emission) and
+  they have to use ONE reader (`CalleeTargets.callSiteName`), or the
+  summary is found when the candidate is recorded and lost when the
+  finding is emitted.
+- **A summary read by NAME has to be pinned to the receiver.**  Every
+  override of a method shares the method's name, so the summary of
+  whichever override was analysed last wins - and the call is then
+  judged against a definition the program does not run.
+- **The quiet twin of a taint cell may have to differ in the SOURCE,
+  not in the override.**  The fallback exposure registers EVERY
+  parameter of a function that contains a sink call, so an override
+  that passes a literal to the sink exposes its parameter too - and a
+  tainted caller that reaches it is reported.  A quiet half that
+  "calls the other class" is therefore NOT quiet; the twin has to
+  hand over a literal, which is also the corpus's own shape.
+- **A matrix cell that repeats another cell pins nothing.**  The
+  same-file cell and the cross-file cell have to be DIFFERENT
+  programs; a cell that only copies another one inflates the cell
+  count and pins no shape.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

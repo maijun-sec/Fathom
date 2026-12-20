@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=992
-as-expected=955
+cases=998
+as-expected=961
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -955,6 +955,12 @@ case=c78-r325-merge-param-quiet AS_EXPECTED 0
 case=c78-r325-merge-param-report AS_EXPECTED 1
 case=c78-r325-merge-switch-quiet AS_EXPECTED 0
 case=c78-r325-merge-switch-report AS_EXPECTED 1
+case=c78-r348-member-call-cross-file-quiet AS_EXPECTED 0
+case=c78-r348-member-call-cross-file-report AS_EXPECTED 1
+case=c78-r348-member-call-taint-crosses-quiet AS_EXPECTED 0
+case=c78-r348-member-call-taint-crosses-r88a1-quiet AS_EXPECTED 0
+case=c78-r348-member-call-taint-crosses-r88a1-report AS_EXPECTED 1
+case=c78-r348-member-call-taint-crosses-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1

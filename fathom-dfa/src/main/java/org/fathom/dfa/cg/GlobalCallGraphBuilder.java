@@ -35,6 +35,9 @@ import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacType;
 
+import org.fathom.dfa.analyze.MemberCalls;
+import org.fathom.dfa.analyze.ParamReads;
+
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
 
@@ -277,21 +280,28 @@ public final class GlobalCallGraphBuilder {
         for (GlobalFunctionId caller : store.allFunctionIds()) {
             TacFunction fn = store.function(caller).orElse(null);
             if (fn == null) continue;
+            // R348: what produced each variable of this function, so
+            // a member call that goes through a member READ can be
+            // named.  The map is per function - two functions can
+            // share a variable name and define it differently.
+            Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (ins instanceof TacInstruction.Call c) {
-                        addCallSite(caller, c.function(), ins, nodeSet, nameIndex,
+                        addCallSite(caller, c.function(), ins,
+                                MemberCalls.of(c, producers),
+                                nodeSet, nameIndex,
                                 hierarchy, out);
                         if (ins instanceof TacInstruction.Call cc) {
                             addMangledNameFallback(caller, cc, nodeSet,
                                     mangledIndex, nameIndex, hierarchy, out);
                         }
                     } else if (ins instanceof TacInstruction.Invoke iv) {
-                        addCallSite(caller, iv.function(), ins, nodeSet, nameIndex,
-                                hierarchy, out);
+                        addCallSite(caller, iv.function(), ins, null,
+                                nodeSet, nameIndex, hierarchy, out);
                     } else if (ins instanceof TacInstruction.VariadicCall vc) {
-                        addCallSite(caller, vc.function(), ins, nodeSet, nameIndex,
-                                hierarchy, out);
+                        addCallSite(caller, vc.function(), ins, null,
+                                nodeSet, nameIndex, hierarchy, out);
                     }
                 }
             }
@@ -439,6 +449,7 @@ public final class GlobalCallGraphBuilder {
     private void addCallSite(GlobalFunctionId caller,
                              TacOperand calleeOp,
                              TacInstruction callInsn,
+                             MemberCalls.MemberCall member,
                              Set<GlobalFunctionId> nodeSet,
                              java.util.Map<String, java.util.List<GlobalFunctionId>> nameIndex,
                              ClassHierarchyIndex hierarchy,
@@ -472,6 +483,19 @@ public final class GlobalCallGraphBuilder {
             // have. If a real function with that name exists, the
             // call is direct; otherwise we keep the indirect id.
             String calleeName = v.name();
+            // R348: a member call that the front end lowered through
+            // a member READ calls through a placeholder variable, so
+            // the variable's own name ("field") names no function and
+            // the edge reaches nothing - the C++ virtual dispatch
+            // boundary breaks the cross-function chain.  The member
+            // READ names the method, so the call is named by it.
+            //
+            // The R88A-1 lowering has the method name as the callee
+            // already, and it takes the TacConst branch above - so
+            // this only changes the older lowering.
+            if (member != null) {
+                calleeName = member.memberName();
+            }
             // R87B: a function-pointer operand whose name happens
             // to match a library function is a real library call.
             if (libraryClassificationEnabled

@@ -71,6 +71,7 @@ import org.fathom.dfa.minicases.R344MatrixCases;
 import org.fathom.dfa.minicases.R345MatrixCases;
 import org.fathom.dfa.minicases.R346MatrixCases;
 import org.fathom.dfa.minicases.R347MatrixCases;
+import org.fathom.dfa.minicases.R348MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -190,7 +191,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 228;
+    private static final int MATRIX_CELLS = 231;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -601,6 +602,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-fifth edition's member-call taint cells are green on both halves")
+    void theThirtyFifthEditionCellsAreGreen() {
+        // The taint chain across a C++ virtual dispatch boundary.
+        // The first cell is the older member-call lowering - the one
+        // the product's own entry point produces; the second is the
+        // R88A-1 one, which has to keep its verdict; the third puts
+        // the caller in a translation unit of its own.  Every quiet
+        // half is the TWIN of its reporting half: the caller hands
+        // over a LITERAL instead of the tainted buffer, so no taint
+        // crosses the member call.
+        for (String cell : List.of("c78-r348-member-call-taint-crosses",
+                "c78-r348-member-call-taint-crosses-r88a1",
+                "c78-r348-member-call-cross-file")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-fourth edition's member-call cells are green on both halves")
     void theThirtyFourthEditionCellsAreGreen() {
         // A member call the front end lowered through a member READ:
@@ -805,6 +824,7 @@ class MatrixRegressionTest {
         out.addAll(R345MatrixCases.all());
         out.addAll(R346MatrixCases.all());
         out.addAll(R347MatrixCases.all());
+        out.addAll(R348MatrixCases.all());
         return out;
     }
 
