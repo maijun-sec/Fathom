@@ -63,6 +63,7 @@ import org.fathom.dfa.minicases.R336MatrixCases;
 import org.fathom.dfa.minicases.R337MatrixCases;
 import org.fathom.dfa.minicases.R338MatrixCases;
 import org.fathom.dfa.minicases.R339MatrixCases;
+import org.fathom.dfa.minicases.R340MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -182,7 +183,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 204;
+    private static final int MATRIX_CELLS = 206;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -568,6 +569,18 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the twenty-seventh edition's release-position cells are green on both halves")
+    void theTwentySeventhEditionCellsAreGreen() {
+        // The same pointer released twice - the C++ `delete` shape.
+        // The second cell is one block under two names, released twice:
+        // it needs the heap model, not the name.
+        for (String cell : List.of("c415-r340-delete-same-pointer",
+                "c415-r340-delete-copy-of-new")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the twenty-fifth edition's index-bound cells are green on both halves")
     void theTwentyFifthEditionCellsAreGreen() {
         // The index is provably inside the array: the path condition
@@ -658,6 +671,7 @@ class MatrixRegressionTest {
         out.addAll(R337MatrixCases.all());
         out.addAll(R338MatrixCases.all());
         out.addAll(R339MatrixCases.all());
+        out.addAll(R340MatrixCases.all());
         return out;
     }
 

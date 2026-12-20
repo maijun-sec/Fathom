@@ -113,6 +113,52 @@ public final class MiniCases {
         out.addAll(R337MatrixCases.all());
         out.addAll(R338MatrixCases.all());
         out.addAll(R339MatrixCases.all());
+        out.addAll(R340MatrixCases.all());
+        return out;
+    }
+
+    /**
+     * The matrix's own cases - the cells, two halves each.
+     *
+     * <p>R340: the matrix is the instrument that says which shape the
+     * engine can judge.  The regression test reads it through a loop
+     * that stops at the first red cell, so it cannot say how many
+     * cells moved; a measurement has to read one cell at a time, on
+     * both sides of a change.</p>
+     */
+    public static List<MiniCase> matrixCases() {
+        List<MiniCase> out = new ArrayList<>();
+        out.addAll(R301CapabilityMatrixCases.all());
+        out.addAll(R302PointsToCases.all());
+        out.addAll(R303DoubleFreeCases.all());
+        out.addAll(R313MatrixCases.all());
+        out.addAll(R314MatrixCases.all());
+        out.addAll(R315MatrixCases.all());
+        out.addAll(R316MatrixCases.all());
+        out.addAll(R317MatrixCases.all());
+        out.addAll(R318MatrixCases.all());
+        out.addAll(R319MatrixCases.all());
+        out.addAll(R320MatrixCases.all());
+        out.addAll(R321MatrixCases.all());
+        out.addAll(R322MatrixCases.all());
+        out.addAll(R323MatrixCases.all());
+        out.addAll(R324MatrixCases.all());
+        out.addAll(R325MatrixCases.all());
+        out.addAll(R326MatrixCases.all());
+        out.addAll(R327MatrixCases.all());
+        out.addAll(R328MatrixCases.all());
+        out.addAll(R329MatrixCases.all());
+        out.addAll(R330MatrixCases.all());
+        out.addAll(R331MatrixCases.all());
+        out.addAll(R332MatrixCases.all());
+        out.addAll(R333MatrixCases.all());
+        out.addAll(R334MatrixCases.all());
+        out.addAll(R335MatrixCases.all());
+        out.addAll(R336MatrixCases.all());
+        out.addAll(R337MatrixCases.all());
+        out.addAll(R338MatrixCases.all());
+        out.addAll(R339MatrixCases.all());
+        out.addAll(R340MatrixCases.all());
         return out;
     }
 

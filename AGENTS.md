@@ -1746,6 +1746,35 @@ corpus, not with ad-hoc probes.
   shape's flows measures one shape, not the family - and the arithmetic
   that picks the shapes has to be checked, because a sample that
   degenerates to "the first shape" is not a sample.
+- **A state belongs to a POSITION, not to a value.**  The TAC
+  instructions are records, so two instructions that print the same are
+  EQUAL - and a map keyed by the instruction merged two positions of
+  the function into ONE state.  The checker that asks "which
+  instruction am I at?" was told the first one every time, so the
+  second `delete p` was never a second release and the C++ double free
+  was invisible.  The C shape escaped by accident: two `free(p)` calls
+  differ in their target temporary (`call_3` against `call_4`), so they
+  were two values.  Key the per-instruction state by IDENTITY
+  (`DfaFunctionState.states`), and ask, for every place that compares
+  two instructions or reads `s.instruction()`, whether the two
+  positions can be the same value.
+- **A shape that works in C and not in C++ is a lowering gap, not a
+  language gap.**  Compare the two TACs before blaming the rule: the
+  C++ `delete` is a `Free` instruction and the C `free` is a `Call`,
+  and the two differ in exactly the property the analysis needs.
+- **A C++ `new` is an INSTRUCTION, not a call.**  The builder lowers
+  `p = new T` to an `Alloc` plus an assignment, so every reader that
+  asks "did this value come from an allocation?" or "which object does
+  this pointer hold?" has to know the `Alloc` - the points-to engine
+  and the release readers did not, and a `new`-ed pointer was unknown
+  to the whole release side.
+- **Two readers of one shape must answer it the SAME way.**  R340
+  found `ParamReads.targetOf` (nine instruction kinds) and
+  `MemoryOps.targetOf` (three) answering "which variable does this
+  instruction define?" - and the `Alloc` was in the first and not in
+  the second, so the free side could not find the definition of an
+  allocated variable at all.  When a shape grows a new form, GREP for
+  every reader of it and make them delegate to one.
 
 ## Hard constraints
 

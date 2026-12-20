@@ -393,6 +393,9 @@ public final class PointsToEngine {
         if (ins instanceof TacInstruction.Cast c) return asVar(c.target());
         if (ins instanceof TacInstruction.Load l) return asVar(l.target());
         if (ins instanceof TacInstruction.Invoke i) return asVar(i.target());
+        // R340: a C++ `new` is an instruction of its own, and it
+        // defines the variable that holds the fresh object.
+        if (ins instanceof TacInstruction.Alloc a) return asVar(a.target());
         return null;
     }
 
@@ -431,6 +434,21 @@ public final class PointsToEngine {
                     if (ps != null && !ps.isEmpty()) pointSet(dst).addAll(ps);
                 }
             }
+            return;
+        }
+        // R340: p = new T() -> pts(p) = { new alloc }.
+        //
+        // The TAC builder lowers `p = new T` to an Alloc and an
+        // assignment, so the allocation is an instruction and not a
+        // call - and the points-to engine did not know it.  Every
+        // `new`-ed pointer was therefore unknown to the heap model,
+        // and a pointer that the model cannot place is a pointer the
+        // release side has to treat as "not known to be a heap
+        // block".
+        if (ins instanceof TacInstruction.Alloc a
+                && a.target() instanceof TacOperand.TacVar dst) {
+            pointSet(dst).clear();
+            pointSet(dst).add(AbstractLoc.allocSite(currentScope, index, ins));
             return;
         }
         // p = malloc(): pts(p) = { new alloc }

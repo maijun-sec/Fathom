@@ -23,7 +23,7 @@ package org.fathom.dfa.analyze;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -60,8 +60,24 @@ public class DfaFunctionState {
     // them without CME. Pre-R171b these were single-threaded LinkedHashMap
     // / ArrayList; post-R171b, multiple checkers may write concurrently
     // (e.g. addSuspiciousPath propagates from DfaState.addSuspiciousPath).
+    //
+    // R340: the map is an IDENTITY map.  The key used to be the
+    // instruction's VALUE, and the instructions are records - so two
+    // instructions that print the same were one key, and two positions
+    // in the function shared ONE state.  Two `delete p` in one
+    // function are exactly that: `Free(p, false)` twice, equal by
+    // value.  A checker that asks "which instruction am I at?" was
+    // told the FIRST one every time, so the second release was never
+    // seen as a second release and a C++ double free was invisible.
+    // The C shape escaped by accident: two `free(p)` calls differ in
+    // their target (`call_3` against `call_4`), so they were two
+    // records and two states.
+    //
+    // The state belongs to a POSITION, not to a value.  The only
+    // caller of stateFor is the engine's walk over the instructions of
+    // the function, and that walk is over positions.
     private final Map<TacInstruction, DfaState> states =
-            Collections.synchronizedMap(new LinkedHashMap<>());
+            Collections.synchronizedMap(new IdentityHashMap<>());
     private final List<SuspiciousPath> suspiciousPaths =
             Collections.synchronizedList(new ArrayList<>());
     /** R33: per-function constant-propagation facts, computed lazily. */
@@ -124,9 +140,17 @@ public class DfaFunctionState {
         return states.computeIfAbsent(ins, k -> new DfaState(k, this));
     }
 
-    /** Read-only view of every per-instruction state created so far. */
+    /**
+     * Read-only view of every per-instruction state created so far.
+     *
+     * <p>R340: a snapshot, taken under the map's lock.  The map is an
+     * identity map, and the snapshot keeps that: two equal
+     * instructions at two positions are two entries.</p>
+     */
     public Map<TacInstruction, DfaState> states() {
-        return Collections.unmodifiableMap(states);
+        synchronized (states) {
+            return Collections.unmodifiableMap(new IdentityHashMap<>(states));
+        }
     }
 
     /** Add a suspicious path produced by a checker. */

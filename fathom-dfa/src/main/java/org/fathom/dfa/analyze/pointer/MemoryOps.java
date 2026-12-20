@@ -271,12 +271,23 @@ public final class MemoryOps {
 
     /**
      * The variable an instruction defines, or null.
+     *
+     * <p>R340: the reader is {@link ParamReads#targetOf}, the shared
+     * one.  This method used to know three instruction kinds of its
+     * own - Assign, Cast and Call - and the C++ {@code new} was not
+     * among them: the TAC builder lowers {@code p = new T} to an
+     * {@code Alloc} and an assignment, so a reader that does not know
+     * the {@code Alloc} cannot find the definition of the variable the
+     * allocation produced.</p>
+     *
+     * <p>Two readers of one shape with two answers is how "the
+     * variable was re-allocated between the two releases" came to be
+     * answered "no" for a {@code new} - and a {@code new} between two
+     * {@code delete}s is a new generation, not a second release of
+     * the first one.</p>
      */
     public static TacOperand targetOf(TacInstruction ins) {
-        if (ins instanceof TacInstruction.Assign a) return a.target();
-        if (ins instanceof TacInstruction.Cast c) return c.target();
-        if (ins instanceof TacInstruction.Call c) return c.target();
-        return null;
+        return ParamReads.targetOf(ins);
     }
 
     /**
@@ -323,6 +334,15 @@ public final class MemoryOps {
      * directly ({@code p = malloc(n)}) or one cast away - {@code p =
      * (char *)malloc(n)} lowers to a call, a cast and an assignment,
      * so the assignment's source is the cast.</p>
+     *
+     * <p>R340: a C++ {@code new} is an allocation too, and it is not
+     * a call.  The TAC builder lowers {@code p = new T} to an
+     * {@link TacInstruction.Alloc} and an assignment, so the
+     * assignment's source is the allocation's result.  Without this
+     * the reader knew {@code malloc} and not {@code new}, and the
+     * question "was the variable re-allocated between the two
+     * releases?" was answered "no" for a {@code new} between two
+     * {@code delete}s.</p>
      */
     public static boolean isAllocationSource(TacFunction fn, TacOperand source,
             Set<String> alloc) {
@@ -332,11 +352,18 @@ public final class MemoryOps {
                 && isAllocCall(call, alloc)) {
             return true;
         }
+        // R340: the C++ `new` form.
+        if (def instanceof TacInstruction.Alloc) {
+            return true;
+        }
         if (def instanceof TacInstruction.Cast ca
                 && ca.source() instanceof TacOperand.TacVar v2) {
             TacInstruction def2 = definingInstruction(fn, v2);
             if (def2 instanceof TacInstruction.Call call2
                     && isAllocCall(call2, alloc)) {
+                return true;
+            }
+            if (def2 instanceof TacInstruction.Alloc) {
                 return true;
             }
         }
