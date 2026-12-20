@@ -1855,6 +1855,27 @@ corpus, not with ad-hoc probes.
   recognises constructors and destructors - so a class table built from
   `enclosingClass()` alone does not see a user's out-of-line
   `operator=` and reports a class that has one.
+- **The kind question and the offset question are two questions.**  A
+  release of a value the callee read out of a parameter was judged for
+  its ALLOCATOR and never for its POSITION inside the buffer, so a
+  callee that advanced the pointer and released it stayed silent
+  (the Juliet CWE-761 flows 63, 64, 66, 67, 72, 73 and 74).  "The kind
+  did not fire" is not a reason not to ask the offset question - the
+  two are independent, and the release is wrong when either of them is.
+- **Pointer arithmetic keeps the ORIGIN; the offset is a fact of its
+  own.**  `p + 1` leaves a temporary behind, and a reader of "where did
+  this value come from" that stops before the arithmetic gives that
+  temporary no origin - and then the value that took it has none either,
+  so the READ and the RELEASE never meet.  The path inside the parameter
+  does not change when the pointer moves: the pointer is still the one
+  the caller handed over, only further into the same buffer.
+- **An advance by a KNOWN zero is not an advance.**  The pointer is still
+  at the start of the buffer, so its release is legal, and calling it a
+  release at an offset is a false positive.  An UNKNOWN step IS an
+  advance - the pointer may have moved, and the rule has to stay on the
+  safe side.  The two constants are read by two readers of one shape:
+  `isNonZeroConstant` and `isZeroConstant`.
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

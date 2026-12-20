@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=970
-as-expected=933
+cases=978
+as-expected=941
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -574,6 +574,14 @@ case=c761-r341-advanced-pointer-hands-over-quiet AS_EXPECTED 0
 case=c761-r341-advanced-pointer-hands-over-report AS_EXPECTED 1
 case=c761-r341-advanced-pointer-one-caller-of-two-quiet AS_EXPECTED 0
 case=c761-r341-advanced-pointer-one-caller-of-two-report AS_EXPECTED 1
+case=c761-r345-advance-by-zero-quiet AS_EXPECTED 0
+case=c761-r345-advance-by-zero-report AS_EXPECTED 1
+case=c761-r345-advanced-pointer-cross-file-quiet AS_EXPECTED 0
+case=c761-r345-advanced-pointer-cross-file-report AS_EXPECTED 1
+case=c761-r345-advanced-pointer-in-a-loop-quiet AS_EXPECTED 0
+case=c761-r345-advanced-pointer-in-a-loop-report AS_EXPECTED 1
+case=c761-r345-advanced-pointer-read-from-parameter-quiet AS_EXPECTED 0
+case=c761-r345-advanced-pointer-read-from-parameter-report AS_EXPECTED 1
 case=c762-r291-delete-array-on-array-new-quiet AS_EXPECTED 0
 case=c762-r291-delete-array-on-scalar-new-report AS_EXPECTED 1
 case=c762-r291-delete-on-array-new-report AS_EXPECTED 1

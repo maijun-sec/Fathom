@@ -707,12 +707,35 @@ public final class FreeNonHeapChecker extends DfaChecker {
                             boolean rightMatch = bo.right() instanceof TacOperand.TacVar rv
                                     && stripSuffix(rv.name()).equals(baseName);
                             if (leftMatch || rightMatch) {
-                                advancedVars.add(baseName);
+                                // R345: an advance by a KNOWN zero is
+                                // not an advance.  `p = p + 0` leaves
+                                // the pointer where it was - at the
+                                // start of the buffer - so a release
+                                // of it is legal, and calling it a
+                                // release at an offset is a false
+                                // positive.
+                                //
+                                // An UNKNOWN step is still an advance:
+                                // the pointer may have moved, and the
+                                // rule has to stay on the safe side.
+                                TacOperand step = leftMatch ? bo.right() : bo.left();
+                                if (!isZeroConstant(step)) {
+                                    advancedVars.add(baseName);
+                                }
                             }
                         } else if (producer instanceof TacInstruction.GetElementPtr gep
                                 && gep.base() instanceof TacOperand.TacVar bv
                                 && stripSuffix(bv.name()).equals(stripSuffix(dst.name()))) {
-                            advancedVars.add(stripSuffix(dst.name()));
+                            // R345: the same rule for the element
+                            // form: `&data[0]` is the START of the
+                            // buffer, so it is not an advance.
+                            List<TacOperand> indices = gep.indices();
+                            boolean zeroStep = !indices.isEmpty()
+                                    && isZeroConstant(
+                                            indices.get(indices.size() - 1));
+                            if (!zeroStep) {
+                                advancedVars.add(stripSuffix(dst.name()));
+                            }
                         }
                     }
                 } else if (ins instanceof TacInstruction.Cast c
@@ -2055,6 +2078,22 @@ public final class FreeNonHeapChecker extends DfaChecker {
         return !"0".equals(String.valueOf(v));
     }
 
+    /**
+     * R345: is this operand a constant with a ZERO value?
+     *
+     * <p>The counterpart of {@link #isNonZeroConstant}, and the two
+     * together are what "the step moved the pointer" rests on: a
+     * KNOWN zero is not a move, and an unknown step is a move that
+     * may or may not have happened.</p>
+     */
+    private static boolean isZeroConstant(TacOperand op) {
+        if (!(op instanceof TacOperand.TacConst c)) return false;
+        Object v = c.value();
+        if (v == null) return false;
+        if (v instanceof Number n) return n.doubleValue() == 0.0;
+        return "0".equals(String.valueOf(v));
+    }
+
 
 
     // ---------------------------------------------------------- R295
@@ -2329,6 +2368,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                 .getOrDefault(varName, List.of())) {
                             DeallocForm form = DeallocForm.of(ins);
                             if (form == null) continue;
+                            TacOperand target = DeallocForm.operandOf(ins);
+                            if (!(target instanceof TacOperand.TacVar tv)) continue;
                             // R295: the callers do not all say the same
                             // thing, so the parameter has no single
                             // kind - but a release that contradicts one
@@ -2340,6 +2381,29 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                 msg = mismatchMessage(k, form,
                                         baseNameOf(varName));
                                 if (msg != null) break;
+                            }
+                            if (msg == null) {
+                                // R345: the kind is RIGHT, and the
+                                // release is still a defect: the
+                                // pointer is not at the start of the
+                                // buffer.  The callee advanced what it
+                                // read out of the parameter, so the
+                                // release gives back an offset of the
+                                // block the caller owns - CWE-761.
+                                //
+                                // The kind question and the offset
+                                // question are two questions: the
+                                // first one did not fire, and that is
+                                // no reason for the second one not to
+                                // be asked.
+                                for (AllocKind k : kinds) {
+                                    msg = offsetReleaseMessage(target, tv,
+                                            baseNameOf(varName), k, form,
+                                            advancedVarsByFunction.getOrDefault(
+                                                    calleeFn, Set.of()),
+                                            producerMapsByFunction.get(calleeFn));
+                                    if (msg != null) break;
+                                }
                             }
                             if (msg == null) continue;
                             reporter.report(new Finding(

@@ -574,6 +574,28 @@ public final class ParamReads {
             if (!(a.source() instanceof TacOperand.TacVar sv)) return null;
             return reads.get(sv.toString());
         }
+        if (ins instanceof TacInstruction.BinaryOp bo) {
+            // R345: pointer arithmetic keeps the ORIGIN.  `p + 1` is
+            // a value that came from `p`, one step further into the
+            // same buffer - and the step itself is a SEPARATE fact
+            // (the offset), so the path inside the parameter does not
+            // change.
+            //
+            // Without this the advanced version of a variable had no
+            // origin at all: `data = *dataPtr; data++; free(data);`
+            // put the read at `data_0` and the release at `data_1`,
+            // and the two never met - so a callee that released a
+            // pointer it read out of a parameter, at an offset, was
+            // invisible (the Juliet CWE-761 flows 63 and 64).
+            if (bo.op() != org.fathom.tac.ir.BinaryOperator.PLUS
+                    && bo.op() != org.fathom.tac.ir.BinaryOperator.MINUS) {
+                return null;
+            }
+            if (!(bo.target() instanceof TacOperand.TacVar tv)) return null;
+            if (!isPointerType(tv.type())) return null;
+            if (!(bo.left() instanceof TacOperand.TacVar lv)) return null;
+            return reads.get(lv.toString());
+        }
         if (ins instanceof TacInstruction.Cast c) {
             if (!(c.source() instanceof TacOperand.TacVar sv)) return null;
             return reads.get(sv.toString());
@@ -638,6 +660,15 @@ public final class ParamReads {
         if (ins instanceof TacInstruction.Alloca a) return a.target();
         if (ins instanceof TacInstruction.Alloc a) return a.target();
         if (ins instanceof TacInstruction.Call c) return c.target();
+        // R345: a binary operation produces a variable too - it is the
+        // TEMPORARY a pointer arithmetic leaves behind (`data + 1`).
+        // The list used to stop before it, so the origin walk never
+        // saw the arithmetic: the variable the arithmetic produced had
+        // no origin, and the variable that took it had none either.
+        //
+        // A unary operation is not here: it produces a value, not a
+        // pointer, and no reader of this table asks about one.
+        if (ins instanceof TacInstruction.BinaryOp b) return b.target();
         return null;
     }
 

@@ -68,6 +68,7 @@ import org.fathom.dfa.minicases.R341MatrixCases;
 import org.fathom.dfa.minicases.R342MatrixCases;
 import org.fathom.dfa.minicases.R343MatrixCases;
 import org.fathom.dfa.minicases.R344MatrixCases;
+import org.fathom.dfa.minicases.R345MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -187,7 +188,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 217;
+    private static final int MATRIX_CELLS = 221;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -598,6 +599,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-second edition's offset-release cells are green on both halves")
+    void theThirtySecondEditionCellsAreGreen() {
+        // A callee that advances the pointer it read out of a parameter
+        // and releases it: the block is released at an offset - CWE-761.
+        // The second cell's quiet twin is the same, with the callee in
+        // another translation unit; the third cell's quiet twin walks
+        // the buffer with an INDEX instead of with the pointer; and the
+        // fourth cell's quiet twin advances the pointer by a KNOWN zero,
+        // which is not an advance at all.
+        for (String cell : List.of("c761-r345-advanced-pointer-read-from-parameter",
+                "c761-r345-advanced-pointer-cross-file",
+                "c761-r345-advanced-pointer-in-a-loop",
+                "c761-r345-advance-by-zero")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-first edition's implicit-assignment cells are green on both halves")
     void theThirtyFirstEditionCellsAreGreen() {
         // A class that declares no assignment operator: the assignment
@@ -740,6 +759,7 @@ class MatrixRegressionTest {
         out.addAll(R342MatrixCases.all());
         out.addAll(R343MatrixCases.all());
         out.addAll(R344MatrixCases.all());
+        out.addAll(R345MatrixCases.all());
         return out;
     }
 
