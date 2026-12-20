@@ -220,6 +220,35 @@ public final class MemoryOps {
      */
     public static Map<Integer, ParamPath> freedParamsOf(TacFunction callee) {
         Map<Integer, ParamPath> freed = new LinkedHashMap<>();
+        for (FreedParam f : freedParamSitesOf(callee).values()) {
+            freed.put(f.paramIndex(), f.path());
+        }
+        return freed;
+    }
+
+    /**
+     * R341: one release of one of the callee's parameters.
+     *
+     * @param paramIndex the parameter's index
+     * @param path       the path inside the parameter the release gives back
+     * @param at         the release instruction
+     */
+    public record FreedParam(int paramIndex, ParamPath path,
+                             TacInstruction at) { }
+
+    /**
+     * R341: the parameters a callee releases, with the release SITE.
+     *
+     * <p>The same walk as {@link #freedParamsOf}, and it keeps the
+     * instruction.  A caller that binds its own argument to the
+     * callee's statement has to know HOW the callee released it: a
+     * {@code free} and a {@code delete} are different releases, and
+     * only one of them is the CWE-761 shape.</p>
+     *
+     * <p>The walk lives here, so the two answers cannot drift apart.</p>
+     */
+    public static Map<Integer, FreedParam> freedParamSitesOf(TacFunction callee) {
+        Map<Integer, FreedParam> freed = new LinkedHashMap<>();
         List<TacOperand.TacVar> params = callee.parameters();
         if (params == null || params.isEmpty()) return freed;
         Map<String, TacInstruction> producers = ParamReads.producerMap(callee);
@@ -232,7 +261,7 @@ public final class MemoryOps {
                 if (place == null) continue;
                 Integer pi = paramIndex(params, place.root());
                 if (pi == null) continue;
-                freed.putIfAbsent(pi, place.path());
+                freed.putIfAbsent(pi, new FreedParam(pi, place.path(), ins));
             }
         }
         return freed;

@@ -47,6 +47,7 @@ import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.MemberCalls;
+import org.fathom.dfa.analyze.pointer.MemoryOps;
 import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
@@ -310,7 +311,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
      *  mixing them would put the caller's allocation kind on the
      *  callee's pointer-to-pointer.</p> */
     private record CallArgRef(String calleeName, int argIndex, String argVarName,
-                              ArgForm form) {}
+                              ArgForm form, TacInstruction callIns) {}
 
     /** R295: how a call argument carries the caller's value. */
     private enum ArgForm {
@@ -783,7 +784,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
                             if (at == null) continue;
                             callArgs.add(new CallArgRef(
                                     calleeKey(dynamicClass, calleeNameStr),
-                                    ai, at.varName(), at.form()));
+                                    ai, at.varName(), at.form(), cc));
                         }
                     }
                 }
@@ -988,6 +989,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // back, and the caller releases it.
         Map<TacFunction, Map<String, AllocKind>> extraKinds = resolveKinds();
         reportCrossFunctionMismatches(reporter, extraKinds);
+        // R341: the "advanced" fact travels with the pointer.
+        reportAdvancedCrossFunctionReleases(reporter);
         // R295: the releases of a value the function read out of its
         // parameter at a path.
         reportContainerMismatches(reporter);
@@ -1537,6 +1540,77 @@ public final class FreeNonHeapChecker extends DfaChecker {
     }
 
     /**
+     * R341: a pointer that the CALLER advanced and handed over.
+     *
+     * <p>The local rule reads the advance out of the function's own set
+     * of advanced variables, so it holds only for an advance that
+     * happened in that function.  A pointer the caller advanced is a
+     * different question: the fact lives in the caller's body, and the
+     * callee cannot see it.</p>
+     *
+     * <p>So the fact travels the way the allocation kind travels, and
+     * the judgement stays where the knowledge is: the CALLER binds its
+     * own argument against the callee's statement ("I release my
+     * parameter"), and the finding lands on the caller.  Two callers
+     * of one helper - one that advanced the pointer and one that did
+     * not - get two different verdicts, and only the wrong one is
+     * reported.  A shared helper that is called both ways does not
+     * report on itself.</p>
+     *
+     * <p>The callee's statement is read with the shared reader
+     * ({@link MemoryOps#freedParamSitesOf}), so the two sides spell
+     * the release the same way, and the release SITE comes with it: a
+     * {@code free} and a {@code delete} are different releases, and
+     * only the first one is the CWE-761 shape.</p>
+     */
+    private void reportAdvancedCrossFunctionReleases(FindingReporter reporter) {
+        Map<String, List<TacFunction>> byName = indexByName();
+        Map<String, List<TacFunction>> byQualifiedName =
+                indexByQualifiedName();
+        Map<TacFunction, Map<Integer, MemoryOps.FreedParam>> freedSites =
+                new LinkedHashMap<>();
+        for (var entry : callArgsByFunction.entrySet()) {
+            TacFunction caller = entry.getKey();
+            Set<String> advanced =
+                    advancedVarsByFunction.getOrDefault(caller, Set.of());
+            if (advanced.isEmpty()) continue;
+            Map<String, AllocKind> local = allocKindByFunction.get(caller);
+            if (local == null) continue;
+            for (CallArgRef ref : entry.getValue()) {
+                // R295: the argument is the address of the caller's
+                // variable, so the callee receives a pointer TO the
+                // pointer - the advanced fact is not about it.
+                if (ref.form() != ArgForm.BY_VALUE) continue;
+                if (ref.callIns() == null) continue;
+                if (!advanced.contains(ref.argVarName())) continue;
+                // The local rule only judges a heap block of the C
+                // allocator; the same discipline here keeps the two
+                // rules from reporting one defect twice.
+                if (local.get(ref.argVarName()) != AllocKind.MALLOC) continue;
+                for (TacFunction callee : calleesOf(ref.calleeName(),
+                                byName, byQualifiedName)) {
+                    Map<Integer, MemoryOps.FreedParam> sites =
+                            freedSites.computeIfAbsent(callee,
+                                    k -> MemoryOps.freedParamSitesOf(k));
+                    MemoryOps.FreedParam site = sites.get(ref.argIndex());
+                    if (site == null) continue;
+                    // The callee releases the parameter itself, not a
+                    // value inside it.
+                    if (!site.path().isWhole()) continue;
+                    if (DeallocForm.of(site.at()) != DeallocForm.FREE) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            "free() called on advanced pointer (not at start of buffer): "
+                                    + ref.argVarName(),
+                            caller, ref.callIns(), null, null));
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
      * R291/R293: report the mismatches a function could not see on its
      * own.
      *
@@ -1894,7 +1968,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * advanced variables, so it only holds for an advance that happened
      * in THIS function.  A pointer that was advanced by the CALLER
      * and handed over is a different question - the fact has to travel
-     * with the pointer, which it does not do yet (R340).</p>
+     * with the pointer, and it does since R341 (see
+     * {@link #reportAdvancedCrossFunctionReleases}).</p>
      *
      * <p>Stripping the SSA-version suffix is needed because
      * {@code advanced} records the variable under its base name (the

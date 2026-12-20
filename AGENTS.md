@@ -1775,6 +1775,25 @@ corpus, not with ad-hoc probes.
   the second, so the free side could not find the definition of an
   allocated variable at all.  When a shape grows a new form, GREP for
   every reader of it and make them delegate to one.
+- **A fact that lives in the CALLER's body has to travel, and the
+  judgement stays where the knowledge is.**  Two facts cross a call
+  boundary in the free side, and they are bound in OPPOSITE
+  directions: the allocation kind travels INTO the callee (the callee
+  judges the release - "I give back a block that was made by
+  malloc"), while the "the pointer was advanced" fact is judged BY
+  THE CALLER (the caller owns the buffer - "I hand over a pointer
+  that is no longer at the start").  Putting both into the callee's
+  parameter table merges two callers' knowledge into one, and a shared
+  helper that is called one right way and one wrong way reports on
+  itself.  For every fact that crosses a call, ask who KNOWS it and
+  who JUDGES it, and keep the two apart.
+- **A shared reader that answers "which" should also answer "how", or
+  the caller cannot bind.**  The release side reads "which parameters
+  does the callee release"; a binding also needs to know HOW the
+  callee released them - a `free` and a `delete` are different
+  releases, and only one of them is the CWE-761 shape.  When a reader
+  is asked a second question, give it a second answer in the SAME
+  place, so the two cannot drift apart.
 
 ## Hard constraints
 

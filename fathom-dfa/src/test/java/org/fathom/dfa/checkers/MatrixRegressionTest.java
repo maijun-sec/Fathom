@@ -64,6 +64,7 @@ import org.fathom.dfa.minicases.R337MatrixCases;
 import org.fathom.dfa.minicases.R338MatrixCases;
 import org.fathom.dfa.minicases.R339MatrixCases;
 import org.fathom.dfa.minicases.R340MatrixCases;
+import org.fathom.dfa.minicases.R341MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -183,7 +184,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 206;
+    private static final int MATRIX_CELLS = 208;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -581,6 +582,19 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the twenty-eighth edition's travelling-fact cells are green on both halves")
+    void theTwentyEighthEditionCellsAreGreen() {
+        // The pointer was advanced by the CALLER and handed to a helper
+        // that frees it.  The second cell has two callers of one
+        // helper, and only one of them advances the pointer - so the
+        // finding has to sit on that one.
+        for (String cell : List.of("c761-r341-advanced-pointer-hands-over",
+                "c761-r341-advanced-pointer-one-caller-of-two")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the twenty-fifth edition's index-bound cells are green on both halves")
     void theTwentyFifthEditionCellsAreGreen() {
         // The index is provably inside the array: the path condition
@@ -672,6 +686,7 @@ class MatrixRegressionTest {
         out.addAll(R338MatrixCases.all());
         out.addAll(R339MatrixCases.all());
         out.addAll(R340MatrixCases.all());
+        out.addAll(R341MatrixCases.all());
         return out;
     }
 
