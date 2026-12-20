@@ -1960,6 +1960,15 @@ corpus, not with ad-hoc probes.
   makes no difference there - that family can prove "no regression",
   never the fix.  => a shape that DISCRIMINATES has to be written by
   hand: the two overrides have to differ.
+- **A receiver whose class is not certain reaches EVERY override it
+  can.**  The class set can hold more than one element - a variable
+  assigned two different classes in two branches - and a lookup that
+  takes the FIRST class with an override loses the other one.  The call
+  is then judged against a definition the program may not run, and when
+  the one that was taken is the harmless one the finding is lost.
+  => the summary is the UNION over the overrides the receiver can
+  reach, and the answer must not depend on which class the analysis
+  happens to see first.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

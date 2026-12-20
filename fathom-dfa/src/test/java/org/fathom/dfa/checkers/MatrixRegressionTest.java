@@ -73,6 +73,7 @@ import org.fathom.dfa.minicases.R346MatrixCases;
 import org.fathom.dfa.minicases.R347MatrixCases;
 import org.fathom.dfa.minicases.R348MatrixCases;
 import org.fathom.dfa.minicases.R349MatrixCases;
+import org.fathom.dfa.minicases.R350MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -192,7 +193,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 234;
+    private static final int MATRIX_CELLS = 237;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -603,6 +604,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
+    void theThirtySeventhEditionCellsAreGreen() {
+        // The receiver's class is not certain: the pointer is
+        // assigned one of two classes in two branches, so the call
+        // can reach either override and the summary has to cover
+        // both.  The first cell is the older member-call lowering;
+        // the second is the same shape with the branches swapped,
+        // which pins that the verdict does not depend on which
+        // class the analysis sees first; the third is the R88A-1
+        // one, which has the same gap.
+        for (String cell : List.of("c78-r350-receiver-class-uncertain",
+                "c78-r350-receiver-class-uncertain-order",
+                "c78-r350-receiver-class-uncertain-r88a1")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-sixth edition's receiver cells are green on both halves")
     void theThirtySixthEditionCellsAreGreen() {
         // The exposure summary has to follow the RECEIVER's class:
@@ -845,6 +864,7 @@ class MatrixRegressionTest {
         out.addAll(R347MatrixCases.all());
         out.addAll(R348MatrixCases.all());
         out.addAll(R349MatrixCases.all());
+        out.addAll(R350MatrixCases.all());
         return out;
     }
 

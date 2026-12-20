@@ -6059,15 +6059,27 @@ public class TaintChecker extends TaintedChecker {
         // method shares the name, so the summary of whichever
         // override was analysed last won.  Which one that is
         // depends on the order the program happened to be walked.
-        TacFunction callee = receiverCallee(callerFn, receiver, calleeName);
-        if (callee == null) return byName;
-        // The definition the call reaches is known, so its own
+        java.util.List<TacFunction> callees =
+                receiverCallees(callerFn, receiver, calleeName);
+        if (callees.isEmpty()) return byName;
+        // The definitions the call can reach are known, so their own
         // exposures are the answer. Falling back to the name-keyed
         // entry here would read whichever same-named function was
         // analysed last - which is exactly the override the program
         // does not run.
-        java.util.List<SinkExposure> byFn = exposureByFunction.get(callee);
-        return byFn == null ? java.util.List.of() : byFn;
+        //
+        // R350: the receiver's class is not always certain - a
+        // variable assigned two different classes in two branches
+        // has two.  The call can reach either override, so the
+        // answer is the UNION of their exposures: taking one of
+        // them loses the other, and the call is then judged
+        // against a definition the program may not run.
+        java.util.List<SinkExposure> out = new java.util.ArrayList<>();
+        for (TacFunction callee : callees) {
+            java.util.List<SinkExposure> byFn = exposureByFunction.get(callee);
+            if (byFn != null) out.addAll(byFn);
+        }
+        return out;
     }
 
     /**
@@ -6337,6 +6349,13 @@ public class TaintChecker extends TaintedChecker {
      * ancestors, when the class inherits the method) is the one the
      * call runs.</p>
      *
+     * <p>R350: the allocation can name MORE than one class - a
+     * variable assigned two different classes in two branches - and
+     * then the call can reach either definition.  The answer is
+     * therefore a LIST, not one function: taking the first one
+     * loses the other, and the call is judged against a definition
+     * the program may not run.</p>
+     *
      * <p>R349: the receiver is a PARAMETER, not something the call
      * carries.  The R88A-1 member-call lowering records the object
      * on the call, the older one keeps the member READ - so the
@@ -6345,18 +6364,23 @@ public class TaintChecker extends TaintedChecker {
      * off the call therefore made the lookup fall back to the
      * NAME, and every override of a method shares the name.</p>
      */
-    private TacFunction receiverCallee(TacFunction callerFn,
-                                       TacOperand receiver,
-                                       String calleeName) {
-        if (callerFn == null || calleeName == null) return null;
+    private java.util.List<TacFunction> receiverCallees(TacFunction callerFn,
+                                        TacOperand receiver,
+                                        String calleeName) {
+        java.util.List<TacFunction> out = new java.util.ArrayList<>();
+        if (callerFn == null || calleeName == null) return out;
         java.util.Set<String> classes = ReceiverAllocation.allocatedClasses(
                 callerFn, receiver, memberClassNames::contains);
-        if (classes.isEmpty()) return null;
+        if (classes.isEmpty()) return out;
+        // R350: every class the receiver can be, not the first one
+        // that has an override.  A receiver whose class is not
+        // certain can reach either override, so the summary has to
+        // cover both.
         for (String cls : classes) {
             TacFunction f = memberByQualifiedName.get(cls + "::" + calleeName);
-            if (f != null) return f;
+            if (f != null && !out.contains(f)) out.add(f);
         }
-        return null;
+        return out;
     }
 
     /**

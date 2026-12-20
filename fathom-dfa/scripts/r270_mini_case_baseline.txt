@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1004
-as-expected=967
+cases=1010
+as-expected=973
 known-gaps=30
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -967,6 +967,12 @@ case=c78-r349-receiver-pins-summary-r88a1-report AS_EXPECTED 1
 case=c78-r349-receiver-pins-summary-report AS_EXPECTED 1
 case=c78-r349-receiver-pins-summary-same-file-quiet AS_EXPECTED 0
 case=c78-r349-receiver-pins-summary-same-file-report AS_EXPECTED 1
+case=c78-r350-receiver-class-uncertain-order-quiet AS_EXPECTED 0
+case=c78-r350-receiver-class-uncertain-order-report AS_EXPECTED 1
+case=c78-r350-receiver-class-uncertain-quiet AS_EXPECTED 0
+case=c78-r350-receiver-class-uncertain-r88a1-quiet AS_EXPECTED 0
+case=c78-r350-receiver-class-uncertain-r88a1-report AS_EXPECTED 1
+case=c78-r350-receiver-class-uncertain-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
