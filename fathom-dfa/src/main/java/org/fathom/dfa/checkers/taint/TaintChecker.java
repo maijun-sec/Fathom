@@ -6052,7 +6052,14 @@ public class TaintChecker extends TaintedChecker {
             if (member != null) receiver = member.aggregate();
         }
         if (!(receiver instanceof TacOperand.TacVar)) return byName;
-        TacFunction callee = receiverCallee(callerFn, call, calleeName);
+        // R349: the receiver that was just computed, not the one
+        // the call carries.  The older member-call lowering has no
+        // receiver on the call, so reading it there made the
+        // lookup fall back to the NAME - and every override of a
+        // method shares the name, so the summary of whichever
+        // override was analysed last won.  Which one that is
+        // depends on the order the program happened to be walked.
+        TacFunction callee = receiverCallee(callerFn, receiver, calleeName);
         if (callee == null) return byName;
         // The definition the call reaches is known, so its own
         // exposures are the answer. Falling back to the name-keyed
@@ -6329,13 +6336,21 @@ public class TaintChecker extends TaintedChecker {
      * definition of the method in that class (or in one of its
      * ancestors, when the class inherits the method) is the one the
      * call runs.</p>
+     *
+     * <p>R349: the receiver is a PARAMETER, not something the call
+     * carries.  The R88A-1 member-call lowering records the object
+     * on the call, the older one keeps the member READ - so the
+     * object is the aggregate the read was taken from, and the
+     * call itself has no receiver at all.  Reading the receiver
+     * off the call therefore made the lookup fall back to the
+     * NAME, and every override of a method shares the name.</p>
      */
     private TacFunction receiverCallee(TacFunction callerFn,
-                                       TacInstruction.Call call,
+                                       TacOperand receiver,
                                        String calleeName) {
         if (callerFn == null || calleeName == null) return null;
         java.util.Set<String> classes = ReceiverAllocation.allocatedClasses(
-                callerFn, call.receiver(), memberClassNames::contains);
+                callerFn, receiver, memberClassNames::contains);
         if (classes.isEmpty()) return null;
         for (String cls : classes) {
             TacFunction f = memberByQualifiedName.get(cls + "::" + calleeName);

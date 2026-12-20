@@ -1942,6 +1942,24 @@ corpus, not with ad-hoc probes.
   same-file cell and the cross-file cell have to be DIFFERENT
   programs; a cell that only copies another one inflates the cell
   count and pins no shape.
+- **A summary read by NAME is a lottery.**  Every override of a method
+  shares the method's name, so a name-keyed lookup returns the summary
+  of whichever override was analysed LAST - and which one that is
+  depends on the order the program happened to be walked.  A verdict that
+  depends on the walk order is a defect, not a heuristic: the same
+  program can report on the quiet caller and stay silent on the bad one.
+  => pin the summary to the RECEIVER's class.
+- **The value a helper already computed must be the value it uses.**  The
+  receiver of a member call is on the CALL in one lowering and on the
+  member READ in the other, so the caller computes it and has to HAND
+  it over; a helper that re-reads it from the call gets nothing there
+  and the lookup falls back to something coarser.
+- **A corpus whose two overrides have the SAME body cannot see a
+  dispatch bug.**  The Juliet CWE-78 flow-81 family gives the bad and
+  the good class the same override body, so which one the call reaches
+  makes no difference there - that family can prove "no regression",
+  never the fix.  => a shape that DISCRIMINATES has to be written by
+  hand: the two overrides have to differ.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or
