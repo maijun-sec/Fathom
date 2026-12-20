@@ -1977,6 +1977,18 @@ corpus, not with ad-hoc probes.
   - and that order depends on the unit names, so the SAME program
   reported the finding under one arrangement of file names and lost it
   under another.
+- **「推进过」不是「在偏移处」—— 释放的规则问的是位置，不是历史。**
+  CWE-761 问的是「这个指针在缓冲区的**开头**吗」，而引擎记的却是
+  「**推进过**」。一个推进过又退回来的指针**回到**了开头，释放它是
+  合法的 —— 引擎照样报。
+  => 规则要问**净偏移**（从分配点算起的净值），不是「有没有发生过推进」；
+  推进的**历史**证明不了释放的**位置**。
+- **偏移要按版本算，循环里的写入没有偏移可言。**  偏移是 SSA **版本**
+  的属性（`data_0` 与 `data_1` 是两个地方）。一个版本被写了**两次**
+  （循环的 phi 把入口块写的同一个版本又写了一遍）⇒ 它**没有单一的
+  偏移**；一个版本写在**循环里** ⇒ 它可能被写了任意多次 ⇒ 偏移
+  **不是一个数**。这两种情况都答「不知道」，而「不知道」**永远不等于
+  0** —— 把「不知道」当成「在开头」，就是把真阳性放跑。
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

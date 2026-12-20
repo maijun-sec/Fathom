@@ -48,6 +48,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.MemberCalls;
 import org.fathom.dfa.analyze.pointer.MemoryOps;
+import org.fathom.dfa.analyze.pointer.PointerOffsets;
 import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
@@ -410,6 +411,16 @@ public final class FreeNonHeapChecker extends DfaChecker {
      *  the free site (the CWE-761 arg-side check in
      *  {@link #offsetBase} handles that). */
     private final Map<TacFunction, Set<String>> advancedVarsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R352: the net offset of the pointers of each function.
+     *
+     * <p>The release rule asks "is this pointer at the start of its
+     * buffer?", and the offset is the answer - see
+     * {@link org.fathom.dfa.analyze.pointer.PointerOffsets}.</p>
+     */
+    private final Map<TacFunction, PointerOffsets> pointerOffsetsByFunction =
+            new LinkedHashMap<>();
 
     /**
      * R339: the producer map of every function, so that a release site
@@ -918,6 +929,15 @@ public final class FreeNonHeapChecker extends DfaChecker {
             referenceParamsByFunction.put(fn, referenceParams);
         }
         advancedVarsByFunction.put(fn, advancedVars);
+        // R352: the NET offset of the pointers of this function.  The
+        // set of advanced variables answers "was this pointer advanced?",
+        // and a pointer that was advanced and then moved back is at the
+        // start of its buffer again - so the release of it is legal and
+        // the rule has to ask for the offset, not for the advance.
+        pointerOffsetsByFunction.put(fn, PointerOffsets.of(fn, call -> {
+            String name = calleeName(call.function());
+            return name != null && matchesAny(alloc, name);
+        }));
         // R339: publish the producer map, so a release site can ask
         // what the base of a pointer-arithmetic expression is.
         producerMapsByFunction.put(fn, producerByName);
@@ -1005,7 +1025,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // R339: the offset check is ONE reader, and the
                     // cross-function path calls it too.
                     msg = offsetReleaseMessage(target, tv, base, kind, form,
-                            advanced, producerMap);
+                            advanced, producerMap,
+                            pointerOffsetsByFunction.get(fn));
                 }
                 if (msg != null) {
                     reporter.report(new Finding(
@@ -1327,7 +1348,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                     baseNameOf(tv.name()), k, form,
                                     advancedVarsByFunction.getOrDefault(
                                             fn, Set.of()),
-                                    producerMapsByFunction.get(fn));
+                                    producerMapsByFunction.get(fn),
+                                    pointerOffsetsByFunction.get(fn));
                             if (msg != null) break;
                         }
                     }
@@ -1741,7 +1763,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         msg = offsetReleaseMessage(target, tv, base, kind, form,
                                 advancedVarsByFunction.getOrDefault(
                                         calleeFn, Set.of()),
-                                producerMap);
+                                producerMap,
+                                pointerOffsetsByFunction.get(calleeFn));
                     }
                     if (msg == null) continue;
                     reporter.report(new Finding(
@@ -2048,9 +2071,12 @@ public final class FreeNonHeapChecker extends DfaChecker {
      *
      * @param target   the released operand
      * @param tv       the released variable
+     * @param base     the base name of the released pointer
      * @param kind     the allocation kind of the released pointer
      * @param form     the form of the release
      * @param advanced the variables this function advanced
+     * @param producers the producer map of the function
+     * @param offsets  the net offsets of the function's pointers
      * @return the message, or {@code null} when the release is fine
      */
     private static String offsetReleaseMessage(TacOperand target,
@@ -2059,7 +2085,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                                AllocKind kind,
                                                DeallocForm form,
                                                Set<String> advanced,
-                                               Map<String, TacInstruction> producers) {
+                                               Map<String, TacInstruction> producers,
+                                               PointerOffsets offsets) {
         if (kind != AllocKind.MALLOC || form != DeallocForm.FREE) return null;
         if (offsetBase(target, producers) != null) {
             return "free() called on offset pointer (not at start of buffer): "
@@ -2068,6 +2095,13 @@ public final class FreeNonHeapChecker extends DfaChecker {
         if (advanced != null
                 && (advanced.contains(tv.name())
                     || advanced.contains(stripSuffix(tv.name())))) {
+            // R352: "was advanced" is not "is at an offset".  A pointer
+            // that was advanced and then moved back is at the start of
+            // its buffer again, and releasing it is legal.  The offset
+            // reader answers that question, and it only says "at the
+            // start" when it can PROVE it - a pointer whose offset it
+            // cannot establish stays a finding.
+            if (offsets != null && offsets.isAtStart(tv.toString())) return null;
             return "free() called on advanced pointer (not at start of buffer): "
                     + tv.name();
         }
@@ -2448,7 +2482,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                             baseNameOf(varName), k, form,
                                             advancedVarsByFunction.getOrDefault(
                                                     calleeFn, Set.of()),
-                                            producerMapsByFunction.get(calleeFn));
+                                            producerMapsByFunction.get(calleeFn),
+                                            pointerOffsetsByFunction.get(calleeFn));
                                     if (msg != null) break;
                                 }
                             }

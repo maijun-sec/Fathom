@@ -75,6 +75,7 @@ import org.fathom.dfa.minicases.R348MatrixCases;
 import org.fathom.dfa.minicases.R349MatrixCases;
 import org.fathom.dfa.minicases.R350MatrixCases;
 import org.fathom.dfa.minicases.R351MatrixCases;
+import org.fathom.dfa.minicases.R352MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -194,7 +195,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 240;
+    private static final int MATRIX_CELLS = 243;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -623,6 +624,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-ninth edition's net-offset cells are green on both halves")
+    void theThirtyNinthEditionCellsAreGreen() {
+        // CWE-761 asks whether the released pointer is at the START of
+        // its buffer.  The first cell is the pointer that was advanced
+        // and moved back: the release gives the buffer back at its
+        // start, so it is legal.  The second cell is the advance inside
+        // a loop - how far the pointer moved is not a number, so the
+        // release stays a defect - and its twin walks the buffer with an
+        // index, so the pointer never moves.  The third cell is the
+        // advance on a COPY of the pointer: the copy carries the offset.
+        for (String cell : List.of("c761-r352-net-offset",
+                "c761-r352-net-offset-loop",
+                "c761-r352-net-offset-copy")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -885,6 +904,7 @@ class MatrixRegressionTest {
         out.addAll(R349MatrixCases.all());
         out.addAll(R350MatrixCases.all());
         out.addAll(R351MatrixCases.all());
+        out.addAll(R352MatrixCases.all());
         return out;
     }
 
