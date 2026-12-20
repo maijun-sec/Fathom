@@ -67,6 +67,7 @@ import org.fathom.dfa.minicases.R340MatrixCases;
 import org.fathom.dfa.minicases.R341MatrixCases;
 import org.fathom.dfa.minicases.R342MatrixCases;
 import org.fathom.dfa.minicases.R343MatrixCases;
+import org.fathom.dfa.minicases.R344MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -186,7 +187,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 213;
+    private static final int MATRIX_CELLS = 217;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -597,6 +598,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the thirty-first edition's implicit-assignment cells are green on both halves")
+    void theThirtyFirstEditionCellsAreGreen() {
+        // A class that declares no assignment operator: the assignment
+        // shares the member, and the destructor releases it twice.  The
+        // second cell's quiet twin assigns an object onto itself, the
+        // third cell's quiet twin has a destructor that releases no
+        // member - there is no block to release twice - and the fourth
+        // cell's quiet twin declares its assignment operator OUT OF
+        // LINE, where the front end leaves the enclosing class empty.
+        for (String cell : List.of("c415-r344-implicit-assignment-operator",
+                "c415-r344-self-assignment",
+                "c415-r344-destructor-without-member-release",
+                "c415-r344-out-of-line-assignment-operator")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirtieth edition's implicit-copy cells are green on both halves")
     void theThirtiethEditionCellsAreGreen() {
         // A class that declares no copy constructor: the copy shares
@@ -720,6 +739,7 @@ class MatrixRegressionTest {
         out.addAll(R341MatrixCases.all());
         out.addAll(R342MatrixCases.all());
         out.addAll(R343MatrixCases.all());
+        out.addAll(R344MatrixCases.all());
         return out;
     }
 

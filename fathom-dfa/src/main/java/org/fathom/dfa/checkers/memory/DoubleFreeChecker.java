@@ -147,6 +147,24 @@ import org.fathom.reporter.format.Severity;
  *       the class name and whose first parameter is the class
  *       itself.</li>
  * </ul>
+ *
+ * <h3>R344 - the implicit assignment operator</h3>
+ *
+ * <p>The copy constructor has a twin: when a class declares no
+ * assignment operator, the compiler supplies one, and it copies the
+ * members one by one.  A member that is a POINTER is copied by value,
+ * so after {@code b = a;} the two objects own the same block - and
+ * the destructor releases it twice.  The Juliet CWE-415
+ * {@code no_assignment_op} family is that shape: the bad class has a
+ * copy constructor but no {@code operator=}, and the good class has
+ * one that copies the CONTENTS.</p>
+ *
+ * <p>The assignment itself is a {@link TacInstruction.Assign} of two
+ * objects of the same class.  The TAC does not say whether the
+ * assignment operator is the compiler's or the user's - the two
+ * differ only in whether the class declares one - so the class's own
+ * methods are the discriminator, and they are the class's own methods
+ * and not the file's.</p>
  */
 public final class DoubleFreeChecker extends DfaChecker {
 
@@ -1175,6 +1193,7 @@ public final class DoubleFreeChecker extends DfaChecker {
     @Override
     public void postPass(FindingReporter reporter) {
         reportImplicitCopyDoubleFrees(reporter);
+        reportImplicitAssignmentDoubleFrees(reporter);
     }
 
     /**
@@ -1182,13 +1201,7 @@ public final class DoubleFreeChecker extends DfaChecker {
      */
     private void reportImplicitCopyDoubleFrees(FindingReporter reporter) {
         if (programFunctions.isEmpty()) return;
-        Map<String, List<TacFunction>> byClass = new LinkedHashMap<>();
-        for (TacFunction fn : programFunctions) {
-            String cls = fn.enclosingClass();
-            if (cls == null || cls.isEmpty()) continue;
-            byClass.computeIfAbsent(cls, k -> new java.util.ArrayList<>())
-                    .add(fn);
-        }
+        Map<String, List<TacFunction>> byClass = methodsByClass();
         for (TacFunction fn : programFunctions) {
             Map<String, TacType.Struct> objects = localObjects(fn);
             if (objects.isEmpty()) continue;
@@ -1226,16 +1239,165 @@ public final class DoubleFreeChecker extends DfaChecker {
         }
     }
 
+    // ─────────────────────────────────────────────────────────────────
+    // R344: the implicit assignment operator of a class.
+    // ─────────────────────────────────────────────────────────────────
+
     /**
-     * R343: the local objects of a function, by variable name.
+     * R344: an assignment that shares a pointer member.
+     *
+     * <p>When a class declares no assignment operator, the compiler
+     * supplies one, and it copies the members one by one - so a member
+     * that is a POINTER is copied by value and the two objects own the
+     * same block.  The destructor releases the member, so the block is
+     * released twice.  The Juliet CWE-415 {@code no_assignment_op}
+     * family is exactly that shape: the bad class has a copy
+     * constructor but no {@code operator=}, and the good class has one
+     * that copies the CONTENTS.</p>
+     *
+     * <p>The assignment is visible in the TAC as a
+     * {@link TacInstruction.Assign} whose target and source are two
+     * objects of the same class.  The TAC does not say whether the
+     * assignment operator is the compiler's or the user's - the two
+     * differ only in whether the class declares one - so the class's
+     * own methods are the discriminator, and they are the class's own
+     * methods and not the file's.</p>
+     *
+     * <p>The finding sits on the assignment: that is where the sharing
+     * happens, and it is where the reader of the code sees it.</p>
+     */
+    private void reportImplicitAssignmentDoubleFrees(FindingReporter reporter) {
+        if (programFunctions.isEmpty()) return;
+        Map<String, List<TacFunction>> byClass = methodsByClass();
+        for (TacFunction fn : programFunctions) {
+            Map<String, TacType.Struct> objects = localObjects(fn);
+            if (objects.isEmpty()) continue;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Assign a)) continue;
+                    if (!(a.target() instanceof TacOperand.TacVar target)) continue;
+                    if (!(a.source() instanceof TacOperand.TacVar source)) continue;
+                    TacType.Struct targetType = objects.get(target.name());
+                    TacType.Struct sourceType = objects.get(source.name());
+                    if (targetType == null || sourceType == null) continue;
+                    if (!targetType.name().equals(sourceType.name())) continue;
+                    // A self-assignment copies onto itself, and the
+                    // compiler's operator leaves it alone.
+                    if (target.name().equals(source.name())) continue;
+                    String className = targetType.name();
+                    List<TacFunction> methods = byClass.get(className);
+                    if (methods == null) continue;
+                    // A class that declares an assignment operator of
+                    // its own does not share its members.
+                    if (declaresAssignmentOperator(methods)) continue;
+                    String member = releasedMember(methods, targetType);
+                    if (member == null) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.DOUBLE_FREE,
+                            defaultSeverity(),
+                            "double free: class " + className
+                                    + " declares no assignment operator, so the"
+                                    + " assignment shares the member '" + member
+                                    + "' and the destructor releases it twice",
+                            fn, a, null, null));
+                }
+            }
+        }
+    }
+
+    /**
+     * R343/R344: the methods of each class.
+     *
+     * <p>A method defined inside its class body carries the class in
+     * {@link TacFunction#enclosingClass()}; a method defined OUT OF
+     * LINE carries it in the qualified name instead, and the front end
+     * leaves the enclosing class null for it - an assignment operator
+     * is neither a constructor nor a destructor, so the front end's
+     * out-of-line fallback does not recognise it.  Without this the
+     * rule would not see the user's {@code operator=} and would report
+     * a class that has one.</p>
+     */
+    private Map<String, List<TacFunction>> methodsByClass() {
+        Map<String, List<TacFunction>> out = new LinkedHashMap<>();
+        for (TacFunction fn : programFunctions) {
+            String cls = fn.enclosingClass();
+            if ((cls == null || cls.isEmpty()) && isOperatorName(fn.name())) {
+                cls = classOfQualifiedName(fn);
+            }
+            if (cls == null || cls.isEmpty()) continue;
+            out.computeIfAbsent(cls, k -> new java.util.ArrayList<>()).add(fn);
+        }
+        return out;
+    }
+
+    /**
+     * R344: is this the name of an operator function?
+     */
+    private static boolean isOperatorName(String name) {
+        return name != null && name.startsWith("operator");
+    }
+
+    /**
+     * R344: the class an out-of-line member function belongs to.
+     *
+     * <p>The qualified name of an out-of-line definition is
+     * {@code ns::Class::method}, so the class is the last segment
+     * before the method.</p>
+     */
+    private static String classOfQualifiedName(TacFunction fn) {
+        String q = fn.qualifiedName();
+        if (q == null) return null;
+        int last = q.lastIndexOf("::");
+        if (last <= 0) return null;
+        String prefix = q.substring(0, last);
+        int second = prefix.lastIndexOf("::");
+        String cls = second < 0 ? prefix : prefix.substring(second + 2);
+        return cls.isEmpty() ? null : cls;
+    }
+
+    /**
+     * R344: does the class declare an assignment operator?
+     *
+     * <p>An assignment operator is the member named {@code operator=}.
+     * A class that declares one owns what its assignment does - the
+     * compiler's implicit one runs only when the class declares
+     * none.</p>
+     *
+     * <p>The list is the class's own method list, so the name is
+     * enough: a method defined inside the class body and a method
+     * defined out of line are both in it, and the front end spells
+     * them the same way.</p>
+     */
+    private static boolean declaresAssignmentOperator(List<TacFunction> methods) {
+        for (TacFunction m : methods) {
+            if (m.name().equals("operator=")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R343/R344: the class objects a function declares, by variable name.
+     *
+     * <p>R344: the Alloca is <em>not</em> the list of the function's
+     * objects.  The front end emits an Alloca for the FIRST local of a
+     * class type and lets the constructor call define the rest - so a
+     * table built from the AllocAs misses every object but the first,
+     * and the object a rule is about is often the second one.  What
+     * says "this function declares it" is the DEFINITION, and the
+     * shared reader {@link ParamReads#declaredNames(TacFunction)}
+     * answers that.</p>
      */
     private static Map<String, TacType.Struct> localObjects(TacFunction fn) {
         Map<String, TacType.Struct> out = new LinkedHashMap<>();
+        Set<String> declared = ParamReads.declaredNames(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
-                if (!(ins instanceof TacInstruction.Alloca a)) continue;
-                if (!(a.allocatedType() instanceof TacType.Struct s)) continue;
-                out.put(a.target().name(), s);
+                TacOperand target = ParamReads.targetOf(ins);
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
+                if (!declared.contains(tv.name())) continue;
+                if (out.containsKey(tv.name())) continue;
+                if (!(tv.type() instanceof TacType.Struct s)) continue;
+                out.put(tv.name(), s);
             }
         }
         return out;

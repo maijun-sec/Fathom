@@ -1834,6 +1834,27 @@ corpus, not with ad-hoc probes.
   - a translation unit's program holds EVERY function the translator
   produced.
 
+- **The Alloca is not the list of a function's objects.**  The front end
+  emits an Alloca for the FIRST local of a class type and lets the
+  constructor call define the rest, so a table built from the AllocAs
+  misses every object but the first - and the object a rule is about is
+  often the second one (`Holder a("one"); Holder b("two"); b = a;`).
+  What says "this function declares it" is the DEFINITION: a variable
+  some instruction of the function defines.  Read it through the shared
+  reader `ParamReads.declaredNames(TacFunction)`, which uses the BASE
+  name (`b_0` and `b_1` are the one object `b`) and leaves the formal
+  parameters out - the function did not create them, and two references
+  may well be two names for ONE object, so an assignment between two
+  parameters is not an assignment between two objects.
+- **The compiler's assignment operator and the user's look the same in
+  the TAC.**  Both are a plain `Assign` of two objects of the same
+  class; what differs is only whether the class declares one, and the
+  leaf name of that member is `operator=`.  A member function defined
+  OUT OF LINE carries its class in the QUALIFIED name and not in
+  `enclosingClass()` - the front end's out-of-line fallback only
+  recognises constructors and destructors - so a class table built from
+  `enclosingClass()` alone does not see a user's out-of-line
+  `operator=` and reports a class that has one.
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

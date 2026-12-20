@@ -24,8 +24,10 @@ package org.fathom.dfa.analyze;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
@@ -637,6 +639,44 @@ public final class ParamReads {
         if (ins instanceof TacInstruction.Alloc a) return a.target();
         if (ins instanceof TacInstruction.Call c) return c.target();
         return null;
+    }
+
+    /**
+     * The BASE names of the variables a function declares.
+     *
+     * <p>R344: the Alloca is <em>not</em> the list of a function's
+     * objects.  The front end emits an Alloca for the FIRST local of a
+     * class type and lets the constructor call define the rest, so a
+     * table built from the AllocAs misses every object but the first -
+     * and the object a rule is about is often the second one.  What
+     * says "this function declares it" is the DEFINITION: a variable
+     * some instruction of the function defines.</p>
+     *
+     * <p>A formal parameter is not one: the function did not create it,
+     * and two references may well be two names for one object - so an
+     * assignment between two parameters is not an assignment between
+     * two objects.</p>
+     *
+     * <p>The names are the BASE names, not the versioned ones: the
+     * constructor call defines {@code b_0} and the assignment later
+     * defines {@code b_1}, and both are the one object {@code b}.</p>
+     */
+    public static Set<String> declaredNames(TacFunction fn) {
+        Set<String> out = new LinkedHashSet<>();
+        if (fn == null) return out;
+        Set<String> params = new LinkedHashSet<>();
+        for (TacOperand.TacVar p : fn.parameters()) {
+            params.add(p.name());
+        }
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand target = targetOf(ins);
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
+                out.add(tv.name());
+            }
+        }
+        out.removeAll(params);
+        return out;
     }
 
     /**
