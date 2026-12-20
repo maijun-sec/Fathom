@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1022
-as-expected=985
-known-gaps=30
+cases=1025
+as-expected=989
+known-gaps=29
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -622,7 +622,6 @@ case=c762-r294-funcptr-new-array-delete-array-quiet AS_EXPECTED 0
 case=c762-r294-reference-delete-array-report AS_EXPECTED 1
 case=c762-r294-reference-malloc-free-quiet AS_EXPECTED 0
 case=c762-r294-reference-new-array-delete-array-quiet AS_EXPECTED 0
-case=c762-r294-reference-two-hops-gap KNOWN_GAP 0
 case=c762-r295-address-delete-array-report AS_EXPECTED 1
 case=c762-r295-address-free-quiet AS_EXPECTED 0
 case=c762-r295-address-new-array-delete-array-quiet AS_EXPECTED 0
@@ -677,6 +676,10 @@ case=c762-r299-member-dispatch-two-callers-report AS_EXPECTED 1
 case=c762-r299-member-dispatch-unknown-receiver-report AS_EXPECTED 1
 case=c762-r347-member-call-kind-crosses-quiet AS_EXPECTED 0
 case=c762-r347-member-call-kind-crosses-report AS_EXPECTED 1
+case=c762-r353-reference-three-hops-quiet AS_EXPECTED 0
+case=c762-r353-reference-three-hops-report AS_EXPECTED 1
+case=c762-r353-reference-two-hops-quiet AS_EXPECTED 0
+case=c762-r353-reference-two-hops-report AS_EXPECTED 1
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1

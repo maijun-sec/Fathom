@@ -172,28 +172,10 @@ public final class R294IndirectCallReferenceCases {
                         + "}\n")
                 .build());
 
-        // -- H: the write-back does not travel through a second
-        //    reference yet.  A middle function that passes its own
-        //    reference parameter on to a helper does not rebind it
-        //    itself, so the caller's variable stays unknown.
-        out.add(MiniCase.builder("c762-r294-reference-two-hops-gap",
-                        "CWE-762", FreeNonHeapChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
-                .file("r294.cpp",
-                        "extern void *calloc(unsigned long n, unsigned long s);\n"
-                        + "static void r294_source(char * &data) {\n"
-                        + "  data = (char *)calloc(100, 1);\n"
-                        + "}\n"
-                        + "static void r294_middle(char * &data) {\n"
-                        + "  r294_source(data);\n"
-                        + "}\n"
-                        + "void r294_bad() {\n"
-                        + "  char *data = 0;\n"
-                        + "  r294_middle(data);\n"
-                        + "  delete [] data;\n"
-                        + "}\n")
-                .build());
+        // -- H: the write-back through a second reference parameter.
+        //    R353 PAYS this debt: the case moved to the matrix
+        //    (R353MatrixCases, "c762-r353-reference-two-hops"), because
+        //    the gap was not in this file's shape but in the chain.
 
         return out;
     }

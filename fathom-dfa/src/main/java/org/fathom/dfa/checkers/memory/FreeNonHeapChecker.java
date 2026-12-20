@@ -402,6 +402,24 @@ public final class FreeNonHeapChecker extends DfaChecker {
         final Map<Integer, String> reboundFrom = new LinkedHashMap<>();
     }
 
+    /**
+     * R353: the index of the reference parameter with that base name, or
+     * -1 when the function has no such reference parameter.
+     *
+     * <p>The base name is the identity here: a parameter and a local of
+     * one function cannot share a name, so a match is the same
+     * variable.</p>
+     */
+    private static int indexOfReferenceParam(ReferenceParams refs,
+                                              String varName) {
+        if (refs == null || varName == null) return -1;
+        String base = stripSuffix(varName);
+        for (var e : refs.baseByIndex.entrySet()) {
+            if (e.getValue().equals(base)) return e.getKey();
+        }
+        return -1;
+    }
+
     /** R84: set of vars per function whose value has been modified
      *  by pointer arithmetic since allocation (e.g. via
      *  {@code data++} in a for-loop). Freeing such a var is the
@@ -1520,6 +1538,45 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     if (current == null || current == AllocKind.UNKNOWN) {
                         writes.put(e.getKey(), kind);
                         changed = true;
+                    }
+                }
+            }
+            // R353: the reference parameter is PASSED ON.  The caller hands
+            // its own reference parameter to a callee's reference
+            // parameter, so the callee's write lands in the caller's
+            // reference parameter - and the caller's caller has to
+            // learn it from there.
+            //
+            // The argument has to BE one of the caller's reference
+            // parameters: a local handed over by address is a
+            // different thing, and the write that lands in it stays
+            // there.
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                ReferenceParams callerRefs =
+                        referenceParamsByFunction.get(caller);
+                if (callerRefs == null || callerRefs.baseByIndex.isEmpty()) {
+                    continue;
+                }
+                for (CallArgRef ref : entry.getValue()) {
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
+                        Map<Integer, AllocKind> writes =
+                                referenceWrites.get(callee);
+                        if (writes == null) continue;
+                        AllocKind kind = writes.get(ref.argIndex());
+                        if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                        int callerIndex = indexOfReferenceParam(callerRefs,
+                                ref.argVarName());
+                        if (callerIndex < 0) continue;
+                        Map<Integer, AllocKind> own = referenceWrites
+                                .computeIfAbsent(caller,
+                                        k -> new LinkedHashMap<>());
+                        AllocKind current = own.get(callerIndex);
+                        if (current == null || current == AllocKind.UNKNOWN) {
+                            own.put(callerIndex, kind);
+                            changed = true;
+                        }
                     }
                 }
             }

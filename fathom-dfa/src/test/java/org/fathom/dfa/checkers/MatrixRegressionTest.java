@@ -76,6 +76,7 @@ import org.fathom.dfa.minicases.R349MatrixCases;
 import org.fathom.dfa.minicases.R350MatrixCases;
 import org.fathom.dfa.minicases.R351MatrixCases;
 import org.fathom.dfa.minicases.R352MatrixCases;
+import org.fathom.dfa.minicases.R353MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -195,7 +196,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 243;
+    private static final int MATRIX_CELLS = 245;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -642,6 +643,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the fortieth edition's reference-chain cells are green on both halves")
+    void theFortiethEditionCellsAreGreen() {
+        // The reference parameter is PASSED ON: the caller hands its
+        // own reference parameter to a callee's reference parameter, so
+        // the write has to travel that chain as well.  The first cell
+        // is two hops, the second three - the fixed point has to
+        // reach the caller.  The quiet twin of each hands a LOCAL on
+        // instead, so the write stops and the caller's variable keeps
+        // the value it had.
+        for (String cell : List.of("c762-r353-reference-two-hops",
+                "c762-r353-reference-three-hops")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -905,6 +922,7 @@ class MatrixRegressionTest {
         out.addAll(R350MatrixCases.all());
         out.addAll(R351MatrixCases.all());
         out.addAll(R352MatrixCases.all());
+        out.addAll(R353MatrixCases.all());
         return out;
     }
 
