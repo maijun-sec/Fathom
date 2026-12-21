@@ -54,6 +54,9 @@ import org.fathom.dfa.analyze.ConstantReturnValues;
 import org.fathom.dfa.analyze.GuardedRelease;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
+import org.fathom.dfa.analyze.pointer.LostAllocations;
+import org.fathom.dfa.analyze.pointer.LostAllocations.LostAllocation;
+import org.fathom.dfa.analyze.pointer.MemoryOps;
 import org.fathom.reporter.format.Severity;
 import org.fathom.tac.ir.TacProgram;
 
@@ -254,6 +257,11 @@ public final class MemoryLeakChecker extends DfaChecker {
      *  still suppresses the Cwe401 leak but raises a
      *  Cwe404 wrong-free finding. */
     private final Map<TacFunction, Map<String, Set<FreeSite>>> freedByFunction = new LinkedHashMap<>();
+    /** R388: the allocations of a function whose value is lost before
+     *  it is released.  Computed on demand - a function whose names are
+     *  all freed never needs the answer. */
+    private final Map<TacFunction, List<LostAllocation>> lostByFunction =
+            new HashMap<>();
     private final Map<TacFunction, Set<String>> returnedByFunction = new LinkedHashMap<>();
     /** R273: the blocks that arrive from a callee and that the caller
      *  never lets go of.  The allocation point of such a block sits in
@@ -324,13 +332,7 @@ public final class MemoryLeakChecker extends DfaChecker {
         // handle.alloc, socket.alloc) carry the per-call
         // family info; the union is used to detect "is
         // this call an alloc".
-        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
-        Set<String> resourceAlloc = SinkFamilyRegistry.defaults()
-                .family("resource.alloc");
-        if (resourceAlloc != null && !resourceAlloc.isEmpty()) {
-            alloc = new HashSet<>(alloc);
-            alloc.addAll(resourceAlloc);
-        }
+        Set<String> alloc = allocFamilySet();
         // R33: stack-allocator family. Calls to alloca /
         // __builtin_alloca / ALLOCA return stack-bound memory
         // that is reclaimed when the function returns. We
@@ -884,6 +886,11 @@ public final class MemoryLeakChecker extends DfaChecker {
         // from is reported on its own.  The class documentation has
         // promised this exclusion since R69; the code did not do it.
         Set<String> globalNames = globalsForFn(fs, fn);
+        // R388: the allocations that are already reported as lost.  One
+        // allocation is registered under several names - the call result,
+        // the cast, the variable - and the report belongs to the
+        // allocation, not to the name.
+        Set<TacInstruction> reportedLosts = new HashSet<>();
         for (Map.Entry<String, AllocInfo> e : myAllocs.entrySet()) {
             String name = e.getKey();
             AllocInfo info = e.getValue();
@@ -956,7 +963,16 @@ public final class MemoryLeakChecker extends DfaChecker {
                 // allocation to the exit.  A free that happens on one
                 // arm only leaves the block alive on the other one,
                 // and that is the Juliet CWE-401 flow 12 family.
+                //
+                // R388: a name is not a value.  The name may be freed
+                // and the block still leak, when the free releases
+                // another value of the same name - the handle that was
+                // allocated first and then overwritten by a second
+                // allocation.  That is the Juliet CWE-773 flow 11
+                // family.
                 if (!leaksOnSomePath(fn, info.ins(), localFreeSites)) {
+                    reportLostAllocations(fn, reporter, info, allocFamily,
+                            reportedLosts);
                     continue;
                 }
                 reporter.report(new Finding(
@@ -1016,6 +1032,88 @@ public final class MemoryLeakChecker extends DfaChecker {
                     msg,
                     fn, leak.ins(), null, null));
         }
+    }
+
+    /**
+     * R388: the allocations of a function whose value is lost before it
+     * is released.
+     *
+     * <p>The answer is computed once per function and kept: the reader
+     * walks the whole function, and the checker asks the question only
+     * for the names that are freed.</p>
+     *
+     * @param fn the function
+     * @return the lost allocations
+     */
+    private List<LostAllocation> lostAllocations(TacFunction fn) {
+        List<LostAllocation> cached = lostByFunction.get(fn);
+        if (cached != null) return cached;
+        Set<String> alloc = allocFamilySet();
+        Set<String> noFreeNeeded = SinkFamilyRegistry.defaults()
+                .family("no-free-needed");
+        List<LostAllocation> computed = LostAllocations.lostAllocations(fn,
+                c -> isAllocNeedingFree(c, alloc, noFreeNeeded),
+                c -> freeFamilyForCall(c, SinkFamilyRegistry.defaults()) != null);
+        lostByFunction.put(fn, computed);
+        return computed;
+    }
+
+    /**
+     * R388: reports an allocation whose value was overwritten before it
+     * was released.
+     *
+     * <p>The report is only made when the NAME was freed: a name that
+     * was never freed is a leak the checker reports on its own, and
+     * saying it twice would be noise.  The finding belongs to the
+     * allocation, so an allocation that is registered under several
+     * names is reported once.</p>
+     *
+     * @param fn           the function
+     * @param reporter     the reporter
+     * @param info         the allocation the name was registered for
+     * @param allocFamily  the family of the allocation
+     * @param reportedLosts the allocations that are already reported
+     */
+    private void reportLostAllocations(TacFunction fn,
+                                       FindingReporter reporter,
+                                       AllocInfo info,
+                                       String allocFamily,
+                                       Set<TacInstruction> reportedLosts) {
+        for (LostAllocation lost : lostAllocations(fn)) {
+            if (reportedLosts.contains(lost.alloc())) continue;
+            if (!isAllocationOf(lost, info.ins())) continue;
+            reportedLosts.add(lost.alloc());
+            reporter.report(new Finding(
+                    Finding.Kind.MEMORY_LEAK,
+                    Finding.Severity.MEDIUM,
+                    "Local allocation " + lost.name()
+                            + " in " + fn.name()
+                            + " is overwritten before it is released"
+                            + " (alloc family: " + allocFamily
+                            + "); the block is lost",
+                    fn, lost.alloc(), null, null));
+        }
+    }
+
+    /**
+     * R388: whether a registered allocation is the one that was lost.
+     *
+     * <p>An allocation is registered under the name of its result
+     * variable and under every name the value is copied to.  The
+     * registration carries the instruction that introduced the name -
+     * the allocation itself for the first one, the copy for the
+     * others - and both point at the same allocation.</p>
+     *
+     * @param lost the lost allocation
+     * @param ins  the instruction the name was registered for
+     * @return whether they are the same allocation
+     */
+    private static boolean isAllocationOf(LostAllocation lost,
+                                          TacInstruction ins) {
+        if (lost.alloc() == ins) return true;
+        TacOperand source = MemoryOps.sourceOf(ins);
+        return source instanceof TacOperand.TacVar v
+                && v.toString().equals(lost.value().toString());
     }
 
     /**
@@ -1739,6 +1837,28 @@ public final class MemoryLeakChecker extends DfaChecker {
                                       Set<String> alloc,
                                       Set<String> noFreeNeeded) {
         return isAllocCall(c, alloc) && !isNoFreeNeededCall(c, noFreeNeeded);
+    }
+
+    /**
+     * R388: the calls that allocate a block that has to be released.
+     *
+     * <p>The union of the {@code alloc} family with the
+     * {@code resource.alloc} family: the family-tagged sub-families
+     * ({@code file.alloc}, {@code handle.alloc}, {@code socket.alloc})
+     * carry the per-call family info, and the union is what answers
+     * "is this call an allocation".</p>
+     *
+     * @return the names of the allocating calls
+     */
+    private static Set<String> allocFamilySet() {
+        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        Set<String> resourceAlloc = SinkFamilyRegistry.defaults()
+                .family("resource.alloc");
+        if (resourceAlloc != null && !resourceAlloc.isEmpty()) {
+            alloc = new HashSet<>(alloc);
+            alloc.addAll(resourceAlloc);
+        }
+        return alloc;
     }
 
     static boolean isAllocCall(TacInstruction.Call c, Set<String> alloc) {

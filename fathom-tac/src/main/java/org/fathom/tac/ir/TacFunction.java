@@ -660,6 +660,63 @@ public final class TacFunction implements Serializable {
     }
 
     /**
+     * R388: the variables a DECLARATION introduces, and the name they
+     * shadow.
+     *
+     * <p>A declaration that shadows an outer variable introduces a
+     * DIFFERENT variable that happens to carry the same source name:</p>
+     *
+     * <pre>{@code
+     * int *data = malloc(100);   // data_2
+     * {
+     *     int *data = dataRef;   // data_3 - a NEW variable
+     * }
+     * }</pre>
+     *
+     * <p>The SSA name alone cannot tell the two apart: both are
+     * "data", and the inner one is the later version.  A reader that
+     * only knows the name therefore reads the inner declaration as an
+     * assignment to the outer variable - and the outer variable's value
+     * looks lost, while it is still there.</p>
+     *
+     * <p>The key is the variable's {@code name_version} form, the value
+     * the source name it shadows.</p>
+     */
+    private final Map<String, String> shadowings = new LinkedHashMap<>();
+
+    /**
+     * R388: record that a declaration introduces a new variable that
+     * shadows the visible variable of the same name.
+     *
+     * @param var   the variable the declaration introduces
+     * @param name  the source name it shadows
+     */
+    public void recordShadowing(TacOperand.TacVar var, String name) {
+        if (var == null || name == null || name.isEmpty()) return;
+        shadowings.putIfAbsent(var.toString(), name);
+    }
+
+    /**
+     * R388: whether a variable is a declaration that shadows an outer
+     * variable of the same name.
+     *
+     * @param var the variable
+     * @return whether the declaration introduces a new variable
+     */
+    public boolean isShadowing(TacOperand.TacVar var) {
+        return var != null && shadowings.containsKey(var.toString());
+    }
+
+    /**
+     * R388: read-only view of the shadowing declarations of this
+     * function.  The key is the variable's {@code name_version} form,
+     * the value the source name it shadows.
+     */
+    public Map<String, String> shadowings() {
+        return Collections.unmodifiableMap(shadowings);
+    }
+
+    /**
      * R134: read the full set of enum names a var has been tagged
      * with in this function (deduplicated, no {@code MIXED:}
      * sentinel). Returns an empty set if the var has no enum

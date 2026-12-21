@@ -1572,8 +1572,9 @@ public final class TacBuilderContext {
     public TacOperand.TacVar declareVariable(String name, TacType type) {
         noteLocalName(name);
         Scope s = scopes.peek();
+        TacOperand.TacVar visible = null;
         if (s != null) {
-            TacOperand.TacVar visible = currentDefs.get(name);
+            visible = currentDefs.get(name);
             if (visible != null) {
                 // Save the OUTER binding only once per name: a second
                 // shadowing declaration inside the same scope must
@@ -1581,7 +1582,20 @@ public final class TacBuilderContext {
                 s.shadowedBindings.putIfAbsent(name, visible);
             }
         }
-        return freshVersion(name, type);
+        TacOperand.TacVar fresh = freshVersion(name, type);
+        // R388: a declaration that shadows a visible variable introduces
+        // a DIFFERENT variable that carries the same source name.  The
+        // SSA name alone cannot tell the two apart - both are "data",
+        // and the inner one is the later version - so the fact goes
+        // into the IR: a reader that only knows the name reads the
+        // inner declaration as an assignment to the outer variable, and
+        // the outer variable's value looks lost while it is still
+        // there.
+        if (visible != null) {
+            org.fathom.tac.ir.TacFunction fn = currentFunction();
+            if (fn != null) fn.recordShadowing(fresh, name);
+        }
+        return fresh;
     }
 
     public void exitScope() {

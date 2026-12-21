@@ -107,6 +107,7 @@ import org.fathom.dfa.minicases.R383MatrixCases;
 import org.fathom.dfa.minicases.R384MatrixCases;
 import org.fathom.dfa.minicases.R385MatrixCases;
 import org.fathom.dfa.minicases.R386MatrixCases;
+import org.fathom.dfa.minicases.R388MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -268,8 +269,9 @@ class MatrixRegressionTest {
      *  released value, so a copy of a load still reaches the
      *  parameter.
      *  R385: four more - the leak of a block a callee handed back.
-     *  R386: four more - a leak is a path, not a name. */
-    private static final int MATRIX_CELLS = 337;
+     *  R386: four more - a leak is a path, not a name.
+     *  R388: four more - a name is not a value. */
+    private static final int MATRIX_CELLS = 341;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -720,6 +722,26 @@ class MatrixRegressionTest {
                 "c401-r386-release-in-loop-body",
                 "c401-r386-free-in-the-other-arm")) {
             assertCellGreen(cell, 3);
+        }
+    }
+
+    @Test
+    @DisplayName("the seventy-fourth edition's value cells are green on both halves")
+    void theSeventyFourthEditionCellsAreGreen() {
+        // A name is not a value.  The variable can be freed and the
+        // block still leak, when the release frees ANOTHER value of the
+        // same name: the handle that was allocated first and then
+        // overwritten by a second allocation.
+        //
+        // The third cell is the guard: the value is still held by a
+        // copy, so the block is not lost - and the cell pins the COUNT,
+        // because a reader that lost the value anyway would report the
+        // same block twice.
+        for (String cell : List.of("c401-r388-overwritten-value",
+                "c401-r388-overwritten-in-live-arm",
+                "c401-r388-new-overwritten",
+                "c401-r388-value-kept-in-a-copy")) {
+            assertCellGreen(cell, 1);
         }
     }
 
@@ -1656,6 +1678,7 @@ class MatrixRegressionTest {
         out.addAll(R384MatrixCases.all());
         out.addAll(R385MatrixCases.all());
         out.addAll(R386MatrixCases.all());
+        out.addAll(R388MatrixCases.all());
         return out;
     }
 
