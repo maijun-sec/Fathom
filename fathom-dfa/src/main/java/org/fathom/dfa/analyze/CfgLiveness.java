@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.LoopInfo;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
@@ -100,6 +101,12 @@ public final class CfgLiveness {
 
     /** Lazily computed: the blocks reachable from the function entry. */
     private Set<String> reachableLabels;
+
+    /**
+     * R389: the lazily computed trip counts of this function's loops.
+     * They do not depend on the walk, so they are computed once.
+     */
+    private LoopTripCount tripCounts;
 
     public CfgLiveness(TacFunction function) {
         this.function = function;
@@ -347,6 +354,19 @@ public final class CfgLiveness {
      * allocation ends the question there, because every path through
      * that block frees the block.</p>
      *
+     * <p><b>R389: a loop that runs at least once is a passage.</b>  A
+     * canonical loop whose condition holds at its first evaluation runs
+     * its body before it can be left, so the loop's exit is reachable
+     * only THROUGH the body.  The CFG does not say that - it has an
+     * edge from the header straight to the exit, the arm on which the
+     * condition is false - and a walk that takes that edge reads a
+     * path that skips the body.  When the body cannot be traversed
+     * without passing a blocked block, the body always runs, so the
+     * edge is dropped: the walk then finds no path to the exit, and
+     * the question "can the block survive to the exit?" is answered
+     * "no" - which is the truth for a program that releases the block
+     * inside a loop that always runs.</p>
+     *
      * <p>When the CFG does not say where some block goes, the walk
      * cannot answer the question and reports every block - the
      * conservative answer, because a block nobody can prove
@@ -365,6 +385,7 @@ public final class CfgLiveness {
             }
             return all;
         }
+        Map<String, String> closedExits = closedLoopExits(blocked);
         Deque<String> work = new ArrayDeque<>();
         Set<String> seen = new LinkedHashSet<>();
         work.add(from);
@@ -375,11 +396,107 @@ public final class CfgLiveness {
             all.add(cur);
             TacBasicBlock b = blocksByLabel.get(cur);
             if (b == null) continue;
+            String closed = closedExits.get(cur);
             for (String succ : liveSuccessors(b)) {
+                // R389: the edge that leaves a loop whose body always
+                // runs is only taken AFTER the body ran, and the walk
+                // cannot have got there without the body.
+                if (closed != null && closed.equals(succ)) continue;
                 work.add(succ);
             }
         }
         return all;
+    }
+
+    /**
+     * R389: the edges that a loop which always runs does not offer.
+     *
+     * <p>The result maps a loop's header label to the label of the
+     * successor that leaves the loop without running the body.  Only a
+     * loop whose body cannot be traversed without passing a blocked
+     * block is in the map: that loop always runs its body, so the edge
+     * that skips it is not a path the program can take.</p>
+     *
+     * @param blocked the blocks the walk must not pass
+     * @return the header label -&gt; the edge the walk may not take
+     */
+    private Map<String, String> closedLoopExits(Set<String> blocked) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (function == null) return out;
+        Map<String, LoopInfo> infos = function.loopInfos();
+        if (infos == null || infos.isEmpty()) return out;
+        LoopTripCount trips = tripCounts();
+        for (Map.Entry<String, LoopInfo> e : infos.entrySet()) {
+            String header = e.getKey();
+            LoopInfo info = e.getValue();
+            if (info == null) continue;
+            if (!trips.runsAtLeastOnce(header)) continue;
+            String body = info.bodyLabel();
+            String exit = info.exitLabel();
+            if (body == null || exit == null || body.equals(exit)) continue;
+            TacBasicBlock headerBlock = blocksByLabel.get(header);
+            if (headerBlock == null) continue;
+            // The edge has to be one the header really offers.
+            if (!liveSuccessors(headerBlock).contains(exit)) continue;
+            if (bodyTraversable(header, body, info.stepLabel(), blocked)) continue;
+            out.put(header, exit);
+        }
+        return out;
+    }
+
+    /**
+     * R389: whether the loop's body can be walked from its entry to the
+     * block that ends the iteration, without passing a blocked block.
+     *
+     * <p>A body that cannot be walked that way always runs: every path
+     * through it passes a blocked block, and the blocked blocks are the
+     * ones the walk may not pass either.  The two questions agree by
+     * construction, so the walk and this test never disagree about
+     * whether the loop can be left without the blocked block.</p>
+     *
+     * @param header  the loop's header label
+     * @param body    the loop's body label
+     * @param step    the label of the block that ends the iteration
+     * @param blocked the blocks the walk must not pass
+     * @return true when the body can be walked through
+     */
+    private boolean bodyTraversable(String header, String body, String step,
+                                    Set<String> blocked) {
+        if (body == null || step == null) return true;
+        if (!blocksByLabel.containsKey(body)) return true;
+        // The block that ends the iteration is not in the CFG: the
+        // question cannot be answered, and the conservative answer keeps
+        // the edge.
+        if (!blocksByLabel.containsKey(step)) return true;
+        Deque<String> work = new ArrayDeque<>();
+        Set<String> seen = new LinkedHashSet<>();
+        work.add(body);
+        while (!work.isEmpty()) {
+            String cur = work.poll();
+            if (!seen.add(cur)) continue;
+            if (blocked != null && blocked.contains(cur)) continue;
+            if (cur.equals(step)) return true;
+            // The header starts the next iteration: it is not part of
+            // this one, and walking through it would let the walk find
+            // the step block through the loop's own back edge.
+            if (cur.equals(header)) continue;
+            TacBasicBlock b = blocksByLabel.get(cur);
+            if (b == null) continue;
+            for (String succ : liveSuccessors(b)) {
+                work.add(succ);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R389: the trip counts of this function's loops, computed once.
+     */
+    private LoopTripCount tripCounts() {
+        if (tripCounts == null) {
+            tripCounts = LoopTripCount.of(function);
+        }
+        return tripCounts;
     }
 
     /**

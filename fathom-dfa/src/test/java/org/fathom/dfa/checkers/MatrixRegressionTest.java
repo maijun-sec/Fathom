@@ -108,6 +108,7 @@ import org.fathom.dfa.minicases.R384MatrixCases;
 import org.fathom.dfa.minicases.R385MatrixCases;
 import org.fathom.dfa.minicases.R386MatrixCases;
 import org.fathom.dfa.minicases.R388MatrixCases;
+import org.fathom.dfa.minicases.R389MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -271,7 +272,7 @@ class MatrixRegressionTest {
      *  R385: four more - the leak of a block a callee handed back.
      *  R386: four more - a leak is a path, not a name.
      *  R388: four more - a name is not a value. */
-    private static final int MATRIX_CELLS = 341;
+    private static final int MATRIX_CELLS = 345;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -743,6 +744,31 @@ class MatrixRegressionTest {
                 "c401-r388-value-kept-in-a-copy")) {
             assertCellGreen(cell, 1);
         }
+    }
+
+    @Test
+    @DisplayName("the seventy-fifth edition's loop cells are green on both halves")
+    void theSeventyFifthEditionCellsAreGreen() {
+        // A loop that runs at least once is a PASSAGE: the loop's exit
+        // is reachable only through its body, so a release inside the
+        // body happens on every path.  The CFG has an edge from the
+        // header straight to the exit - the arm on which the condition
+        // is false - and a walk that takes that edge reads a path that
+        // skips the release.
+        //
+        // The second cell is the guard: the trip count is a NUMBER, and
+        // that number is zero - the loop never runs, so the release
+        // never happens and the leak is real.
+        //
+        // The third cell is the other guard: the body always runs, but
+        // the release sits under a test of something else, so the
+        // release does not.
+        for (String cell : List.of("c401-r389-loop-runs-once",
+                "c401-r389-loop-runs-zero-times",
+                "c401-r389-free-under-a-test")) {
+            assertCellGreen(cell, 3);
+        }
+        assertCellGreen("c401-r389-new-in-a-loop", 2);
     }
 
     @Test
@@ -1679,6 +1705,7 @@ class MatrixRegressionTest {
         out.addAll(R385MatrixCases.all());
         out.addAll(R386MatrixCases.all());
         out.addAll(R388MatrixCases.all());
+        out.addAll(R389MatrixCases.all());
         return out;
     }
 
