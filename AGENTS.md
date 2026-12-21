@@ -2646,6 +2646,43 @@ corpus, not with ad-hoc probes.
     「安静半边红了 4 条」这句话是凭印象写的，实测是 3 格 / 6 条 finding /
     8 个桶。
 
+- **★★stub 头是语料 support 文件的替身 ⇒ 它必须带上语料声明过的事实。**
+    `checkers/juliet/JulietSupport.C_HEADER` 替的是 `testcasesupport/io.c`。
+    R269 已经为语料的 **const 全局量** 补上了它们的值
+    （`GLOBAL_CONST_TRUE`、`globalTrue`……），
+    **函数版本的那一份一直漏着** ⇒ 引擎在一个**已知**的常量上做判断。
+    ⇒ 改 stub 之前先读 `testcasesupport/io.c`：它定义了什么、注释里承诺了什么。
+- **★★「补上定义」之前先问：会不会杀掉一个真阳性？**
+    补上 `globalReturnsFalse()` 的定义 ⇒ 它的**真臂**变成不可达
+    ⇒ 如果**坏侧**的缺陷在那条臂下面，折叠就会杀掉一个真阳性。
+    ⇒ 判据＝**语料自己的约定**：坏侧用 `globalReturnsTrue()`（恒真，缺陷可达），
+    好侧的惰性分支用 `globalReturnsFalse()`（恒假，语料自己写「never run」）。
+    ⇒ 扫一遍坏侧函数：**0 个**调用 `globalReturnsFalse()`
+    （110 个家族、1603 个文件）。
+- **★★扫语料要先剥掉注释。**
+    语料的注释里**提到**那些函数名
+    （「change the second globalReturnsTrue() to globalReturnsFalse()」）
+    ⇒ 不剥注释会得出「1567 个坏侧函数调用它」的错误结论
+    ⇒ 真相是 **0**。
+- **★★「用哪个注册表跑」决定了那个数字是不是那个家族的真相。**
+    用 `leak` 注册表跑 110 个家族 ⇒ 那些家族的真阳性是**幻影**
+    （它们本来不跑泄漏检查器）
+    ⇒ 「−106 真阳性」里有 105 条是泄漏检查器在**别人家族**上的**误报**
+    （它基于一条**不可能**的路径报出来的）。
+    ⇒ **正确的仪器是 `all`**（所有检查器的**并集**）：
+    1603 个桶里只动了 **1** 个 ⇒ **并集不变 ⇒ 子集不变**
+    ⇒ 任何家族用它自己的注册表（`all` 的子集）都几乎不动
+    ⇒ **一次 `all` 扫描回答了「有没有家族动了」**。
+- **★一个编译期常量会被 javac 内联进引用它的类。**
+    `JulietSupport.C_HEADER` 是 `static final String` 的字面量拼接
+    ⇒ **直接读字段的测试比较的是它自己** ⇒ 在任何一侧都绿
+    ⇒ 契约测试必须走**运行时的方法**（`headerFor`），
+    否则它钉不住任何东西。
+- **★套件排除整个包 ⇒ 放在那个包里的测试永远不会跑。**
+    模块套件排除 `checkers.juliet`（那里是扫语料的跑批类）
+    ⇒ 契约测试放在那里就**一次都不会跑**
+    ⇒ 放在父包 `checkers` 里。
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

@@ -190,7 +190,44 @@ public final class JulietSupport {
             + "const int GLOBAL_CONST_FIVE = 5;\n"
             + "int globalTrue = 1;\n"
             + "int globalFalse = 0;\n"
-            + "int globalFive = 5;\n";
+            + "int globalFive = 5;\n"
+            // R387: the corpus' constant FUNCTIONS.
+            //
+            // Juliet's std_testcase_io.h declares
+            //   int globalReturnsTrue();
+            //   int globalReturnsFalse();
+            //   int globalReturnsTrueOrFalse();
+            // and defines the first two in the support file io.c:
+            //   int globalReturnsTrue()  { return 1; }
+            //   int globalReturnsFalse() { return 0; }
+            //   int globalReturnsTrueOrFalse() { return (rand() % 2); }
+            //
+            // The support file states the intent explicitly: "The two
+            // functions always return 1 or 0, so a tool should be able to
+            // identify that uses of these functions will always return
+            // these values".
+            //
+            // The stub header stood in for io.c and carried NEITHER the
+            // declarations nor the two constant bodies, so a branch on
+            // one of them was a branch on an unknown value: the engine
+            // had to keep both arms live, and a release that the corpus
+            // proves to run on every path looked like a release on one
+            // path only.  That is the Juliet CWE-401 flows 11 and 17.
+            //
+            // The third one is deliberately declared WITHOUT a body: it
+            // returns rand() % 2, so it is NOT constant and the branch on
+            // it has to stay open - that is the Juliet CWE-401 flow 12,
+            // whose leak is real.
+            //
+            // The same argument as the const objects above applies: the
+            // analysed program in the runner IS the testcase plus this
+            // stub, so a definition that sits in this stub is a
+            // definition the engine may read.
+            + "int globalReturnsTrue();\n"
+            + "int globalReturnsFalse();\n"
+            + "int globalReturnsTrueOrFalse();\n"
+            + "int globalReturnsTrue() { return 1; }\n"
+            + "int globalReturnsFalse() { return 0; }\n";
 
     /** The C++-side stub header (Juliet's C++ test cases use the
      *  same basic types but pull in extra overloads). */
