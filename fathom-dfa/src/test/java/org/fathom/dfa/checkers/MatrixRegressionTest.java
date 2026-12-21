@@ -106,6 +106,7 @@ import org.fathom.dfa.minicases.R382MatrixCases;
 import org.fathom.dfa.minicases.R383MatrixCases;
 import org.fathom.dfa.minicases.R384MatrixCases;
 import org.fathom.dfa.minicases.R385MatrixCases;
+import org.fathom.dfa.minicases.R386MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -266,8 +267,9 @@ class MatrixRegressionTest {
      *  container.
      *  released value, so a copy of a load still reaches the
      *  parameter.
-     *  R385: four more - the leak of a block a callee handed back. */
-    private static final int MATRIX_CELLS = 333;
+     *  R385: four more - the leak of a block a callee handed back.
+     *  R386: four more - a leak is a path, not a name. */
+    private static final int MATRIX_CELLS = 337;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -698,6 +700,26 @@ class MatrixRegressionTest {
                 "c401-r385-returned-block-cross-file",
                 "c401-r385-returned-block-two-callers")) {
             assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the seventy-third edition's path cells are green on both halves")
+    void theSeventyThirdEditionCellsAreGreen() {
+        // A leak is a PATH: a block that is released on one arm of a
+        // branch and not on the other one leaks on the other arm, and
+        // the engine used to stop at "this variable is freed
+        // somewhere".
+        //
+        // And a release that runs under a test of the value it
+        // releases leaves nothing behind on the other side of that
+        // test - that side is the side on which the acquisition never
+        // produced anything.
+        for (String cell : List.of("c401-r386-free-on-one-arm",
+                "c401-r386-release-under-test",
+                "c401-r386-release-in-loop-body",
+                "c401-r386-free-in-the-other-arm")) {
+            assertCellGreen(cell, 3);
         }
     }
 
@@ -1633,6 +1655,7 @@ class MatrixRegressionTest {
         out.addAll(R383MatrixCases.all());
         out.addAll(R384MatrixCases.all());
         out.addAll(R385MatrixCases.all());
+        out.addAll(R386MatrixCases.all());
         return out;
     }
 

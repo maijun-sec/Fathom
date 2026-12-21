@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1198
-as-expected=1165
+cases=1206
+as-expected=1173
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -256,6 +256,14 @@ case=c401-r385-returned-block-two-callers-quiet AS_EXPECTED 0
 case=c401-r385-returned-block-two-callers-report AS_EXPECTED 1
 case=c401-r385-returned-stack-block-quiet AS_EXPECTED 0
 case=c401-r385-returned-stack-block-report AS_EXPECTED 1
+case=c401-r386-free-in-the-other-arm-quiet AS_EXPECTED 0
+case=c401-r386-free-in-the-other-arm-report AS_EXPECTED 3
+case=c401-r386-free-on-one-arm-quiet AS_EXPECTED 0
+case=c401-r386-free-on-one-arm-report AS_EXPECTED 3
+case=c401-r386-release-in-loop-body-quiet AS_EXPECTED 0
+case=c401-r386-release-in-loop-body-report AS_EXPECTED 3
+case=c401-r386-release-under-test-quiet AS_EXPECTED 0
+case=c401-r386-release-under-test-report AS_EXPECTED 3
 case=c401-report AS_EXPECTED 2
 case=c401-xproc-cached-quiet AS_EXPECTED 0
 case=c401-xproc-dropped-report AS_EXPECTED 1

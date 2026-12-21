@@ -334,6 +334,55 @@ public final class CfgLiveness {
     }
 
     /**
+     * R386: the blocks control flow can reach from a block WITHOUT
+     * passing through one of the blocked blocks.
+     *
+     * <p>This is the question a leak asks: "is there a path from the
+     * allocation to the exit that does not pass a free of the block".
+     * The plain {@link #reachableFrom} cannot answer it - it walks
+     * through the free as well.</p>
+     *
+     * <p>The block the walk starts at is part of the answer, unless it
+     * is blocked itself: a free in the very block that holds the
+     * allocation ends the question there, because every path through
+     * that block frees the block.</p>
+     *
+     * <p>When the CFG does not say where some block goes, the walk
+     * cannot answer the question and reports every block - the
+     * conservative answer, because a block nobody can prove
+     * unreachable may still run.</p>
+     *
+     * @param from    the block the walk starts at
+     * @param blocked the blocks the walk must not pass
+     * @return the blocks the walk reached
+     */
+    public Set<String> reachableAvoiding(String from, Set<String> blocked) {
+        Set<String> all = new LinkedHashSet<>();
+        if (function == null || from == null) return all;
+        if (!cfgClosed()) {
+            for (TacBasicBlock b : blocksByLabel.values()) {
+                if (b != null) all.add(b.label());
+            }
+            return all;
+        }
+        Deque<String> work = new ArrayDeque<>();
+        Set<String> seen = new LinkedHashSet<>();
+        work.add(from);
+        while (!work.isEmpty()) {
+            String cur = work.poll();
+            if (!seen.add(cur)) continue;
+            if (blocked != null && blocked.contains(cur)) continue;
+            all.add(cur);
+            TacBasicBlock b = blocksByLabel.get(cur);
+            if (b == null) continue;
+            for (String succ : liveSuccessors(b)) {
+                work.add(succ);
+            }
+        }
+        return all;
+    }
+
+    /**
      * R314: whether control flow can go from one block to another.
      *
      * <p>An unknown answer is a "yes": the question decides whether a

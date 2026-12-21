@@ -48,7 +48,11 @@ import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.dfa.analyze.CalleeTargets;
+import org.fathom.dfa.analyze.CfgLiveness;
 import org.fathom.dfa.analyze.CommonKinds;
+import org.fathom.dfa.analyze.ConstantReturnValues;
+import org.fathom.dfa.analyze.GuardedRelease;
+import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.reporter.format.Severity;
 import org.fathom.tac.ir.TacProgram;
@@ -210,13 +214,46 @@ public final class MemoryLeakChecker extends DfaChecker {
         AllocInfo(TacInstruction ins, String family) { this(ins, family, false); }
     }
 
+    /**
+     * R386: a free of a variable - the family it used and the
+     * instruction it happened at.
+     *
+     * <p>The instruction is part of the fact because the leak question
+     * is about PATHS: a free that happens on one path only leaves the
+     * block alive on the others, and the path is what says where the
+     * free happened.</p>
+     *
+     * <p>The class has IDENTITY equality on purpose: the instructions
+     * are records, so two equal instructions are two different frees,
+     * and a set that merged them would lose one of the two blocks.</p>
+     */
+    private static final class FreeSite {
+        private final String family;
+        private final TacInstruction at;
+        /** R386: the base name of the value this site releases.  The
+         *  release is "under a test of the value" when a branch on
+         *  that value decides whether it runs, so the name is part of
+         *  the fact. */
+        private final String releasedName;
+
+        FreeSite(String family, TacInstruction at, String releasedName) {
+            this.family = family;
+            this.at = at;
+            this.releasedName = releasedName;
+        }
+
+        String family() { return family; }
+        TacInstruction at() { return at; }
+        String releasedName() { return releasedName; }
+    }
+
     private final Map<TacFunction, Map<String, AllocInfo>> allocByFunction = new LinkedHashMap<>();
     /** var name → set of free families called on the var in
      *  this function. R69: a free of the matching family
      *  suppresses the report; a free of any other family
      *  still suppresses the Cwe401 leak but raises a
      *  Cwe404 wrong-free finding. */
-    private final Map<TacFunction, Map<String, Set<String>>> freedByFunction = new LinkedHashMap<>();
+    private final Map<TacFunction, Map<String, Set<FreeSite>>> freedByFunction = new LinkedHashMap<>();
     private final Map<TacFunction, Set<String>> returnedByFunction = new LinkedHashMap<>();
     /** R273: the blocks that arrive from a callee and that the caller
      *  never lets go of.  The allocation point of such a block sits in
@@ -304,7 +341,7 @@ public final class MemoryLeakChecker extends DfaChecker {
         Set<String> noFreeNeeded = SinkFamilyRegistry.defaults()
                 .family("no-free-needed");
         Map<String, AllocInfo> myAllocs = new LinkedHashMap<>();
-        Map<String, Set<String>> myFreed = new LinkedHashMap<>();
+        Map<String, Set<FreeSite>> myFreed = new LinkedHashMap<>();
         // R342: the free families are read in ONE place - the
         // reader ({@link #freeFamilyForCall}) asks the registry
         // itself, so a family that lands in the properties file
@@ -354,7 +391,7 @@ public final class MemoryLeakChecker extends DfaChecker {
                 } else if (ins instanceof TacInstruction.Free f
                         && f.operand() instanceof TacOperand.TacVar fv) {
                     myFreed.computeIfAbsent(fv.name(), k -> new HashSet<>())
-                            .add(FAMILY_HEAP);
+                            .add(new FreeSite(FAMILY_HEAP, ins, fv.name()));
                 } else if (ins instanceof TacInstruction.Call c
                         && !c.arguments().isEmpty()) {
                     String freeFam = freeFamilyForCall(c,
@@ -363,7 +400,7 @@ public final class MemoryLeakChecker extends DfaChecker {
                         TacOperand first = c.arguments().get(0);
                         if (first instanceof TacOperand.TacVar fv) {
                             myFreed.computeIfAbsent(fv.name(), k -> new HashSet<>())
-                                    .add(freeFam);
+                                    .add(new FreeSite(freeFam, c, fv.name()));
                         }
                     }
                 }
@@ -490,7 +527,7 @@ public final class MemoryLeakChecker extends DfaChecker {
         // "freed" for lifetime purposes. R69 also
         // propagates the family set so a wrong-free alias
         // still counts as wrong-free.
-        Map<String, Set<String>> freedAliases =
+        Map<String, Set<FreeSite>> freedAliases =
                 closeFreedUnderAlias(fn, myFreed);
         allocByFunction.put(fn, myAllocs);
         freedByFunction.put(fn, freedAliases);
@@ -823,7 +860,7 @@ public final class MemoryLeakChecker extends DfaChecker {
     public void checkFunction(DfaFunctionState fs, FindingReporter reporter) {
         TacFunction fn = fs.function();
         Map<String, AllocInfo> myAllocs = allocByFunction.get(fn);
-        Map<String, Set<String>> myFreed = freedByFunction.get(fn);
+        Map<String, Set<FreeSite>> myFreed = freedByFunction.get(fn);
         Set<String> returned = returnedByFunction.get(fn);
         if (myAllocs == null) return;
         // R23: the returned set is closed forward under the
@@ -882,7 +919,8 @@ public final class MemoryLeakChecker extends DfaChecker {
             // R69: distinguish "right free" (matching
             // family), "wrong free" (mismatched family,
             // Cwe404), and "no free" (Cwe401).
-            Set<String> localFreeFamilies = myFreed.get(name);
+            Set<FreeSite> localFreeSites = myFreed.get(name);
+            Set<String> localFreeFamilies = familiesOf(localFreeSites);
             Set<String> calleeFreeFamilies =
                     passedToCalleeThatFreesParamFamilies(fn, name);
             // R76: also union the cross-function free
@@ -913,6 +951,22 @@ public final class MemoryLeakChecker extends DfaChecker {
             }
             if (allFreeFamilies.contains(allocFamily)) {
                 // Right free: alloc + matching-family free observed.
+                //
+                // R386: but the free has to be on EVERY path from the
+                // allocation to the exit.  A free that happens on one
+                // arm only leaves the block alive on the other one,
+                // and that is the Juliet CWE-401 flow 12 family.
+                if (!leaksOnSomePath(fn, info.ins(), localFreeSites)) {
+                    continue;
+                }
+                reporter.report(new Finding(
+                        Finding.Kind.MEMORY_LEAK,
+                        Finding.Severity.MEDIUM,
+                        "Local allocation " + name
+                                + " in " + fn.name()
+                                + " is not freed on every path to the exit"
+                                + " (alloc family: " + allocFamily + ")",
+                        fn, info.ins(), null, null));
                 continue;
             }
             // Cwe404: wrong-free observed (free exists, but
@@ -964,6 +1018,153 @@ public final class MemoryLeakChecker extends DfaChecker {
         }
     }
 
+    /**
+     * R386: the arms of the function's branches that cannot run.
+     *
+     * <p>A branch whose condition is a call to a function of the
+     * analysed program that hands back a constant has one dead arm.
+     * The Juliet helpers {@code staticReturnsTrue()} and
+     * {@code staticReturnsFalse()} are exactly that shape: they live
+     * in the file under test, and their body is a single
+     * {@code return 0;} / {@code return 1;}.  The CFG keeps both arms
+     * live - the condition is a variable and not a literal - so a path
+     * judgement that walks it reports a leak that never happens.</p>
+     *
+     * <p>The callee is looked up in the caller's own translation unit
+     * first: two translation units of the corpus may each define a
+     * helper of the same name, and the caller's own one is the one
+     * the call reaches.</p>
+     *
+     * @param fn the function
+     * @return the labels of the blocks that cannot run
+     */
+    private Set<String> deadArms(TacFunction fn) {
+        Set<String> dead = new HashSet<>();
+        if (fn == null) return dead;
+        for (TacBasicBlock block : fn.blocks()) {
+            if (block == null) continue;
+            TacInstruction term = CfgLiveness.terminatorOf(block);
+            if (!(term instanceof TacInstruction.Branch br)) continue;
+            TacOperand cond = br.condition();
+            if (!(cond instanceof TacOperand.TacVar cv)) continue;
+            TacInstruction def = SafeVarAnalysis.findSingleDef(fn, cv);
+            if (!(def instanceof TacInstruction.Call call)) continue;
+            for (String name : CalleeTargets.resolveCalleeNames(call, fn)) {
+                TacFunction callee = findCallee(fn, name);
+                if (callee == null) continue;
+                Long value = ConstantReturnValues.constantReturnValue(callee);
+                if (value == null) continue;
+                dead.add(value != 0L ? br.falseLabel() : br.trueLabel());
+                break;
+            }
+        }
+        return dead;
+    }
+
+    /**
+     * The function the caller reaches under this name.
+     *
+     * <p>The caller's own translation unit is asked first: the corpus
+     * has files that each define a helper of the same name, and the
+     * caller's own one is the one the call reaches.</p>
+     *
+     * @param caller the calling function
+     * @param name   the callee's name
+     * @return the callee, or null
+     */
+    private TacFunction findCallee(TacFunction caller, String name) {
+        if (caller == null || name == null) return null;
+        org.fathom.tac.ir.TacProgram owner = fnProgram.get(caller);
+        if (owner != null) {
+            for (TacFunction f : owner.functions()) {
+                if (name.equals(f.name())) return f;
+            }
+            return null;
+        }
+        return findFunctionByName(caller, name);
+    }
+
+    /**
+     * R386: the families of a set of free sites.
+     *
+     * @param sites the free sites, or null
+     * @return the families, or null when there is no free at all
+     */
+    private static Set<String> familiesOf(Set<FreeSite> sites) {
+        if (sites == null || sites.isEmpty()) return null;
+        Set<String> out = new HashSet<>();
+        for (FreeSite s : sites) out.add(s.family());
+        return out;
+    }
+
+    /**
+     * R386: is there a path from the allocation to the exit of the
+     * function that does NOT free the block?
+     *
+     * <p>The question is asked on the CFG: the walk starts at the
+     * block of the allocation and must not pass a block that frees
+     * the block.  When it reaches a block that ends the function, the
+     * block was alive on that path.</p>
+     *
+     * <p>An incomplete CFG cannot answer the question, and an
+     * incomplete CFG used to suppress the report - so the answer
+     * stays "no" there, and the verdict does not change.</p>
+     *
+     * @param fn        the function
+     * @param allocIns  the allocation
+     * @param freeSites the local free sites of the variable
+     * @return true when the block leaks on some path
+     */
+    private boolean leaksOnSomePath(TacFunction fn,
+                                     TacInstruction allocIns,
+                                     Set<FreeSite> freeSites) {
+        if (freeSites == null || freeSites.isEmpty()) return false;
+        CfgLiveness cfg = CfgLiveness.of(fn);
+        if (!cfg.cfgClosed()) return false;
+        String allocBlock = cfg.blockOf(allocIns);
+        if (allocBlock == null) return false;
+        Set<String> blocking = new HashSet<>();
+        Map<String, Set<String>> releaseBlocksByName = new LinkedHashMap<>();
+        for (FreeSite s : freeSites) {
+            String b = cfg.blockOf(s.at());
+            if (b == null) continue;
+            blocking.add(b);
+            releaseBlocksByName
+                    .computeIfAbsent(s.releasedName(),
+                            k -> new HashSet<>())
+                    .add(b);
+        }
+        if (blocking.isEmpty()) return false;
+        // R386: a release that runs only under a test of the value it
+        // releases leaves nothing behind on the other side of that
+        // test - that side is the side on which the acquisition never
+        // produced anything.  The blocks on that side are blocked here
+        // as well, so the walk does not mistake them for a leaking
+        // path.
+        for (Map.Entry<String, Set<String>> e : releaseBlocksByName.entrySet()) {
+            if (e.getKey() == null) continue;
+            blocking.addAll(GuardedRelease.unacquiredBlocks(
+                    fn, e.getKey(), e.getValue()));
+        }
+        // R386: the arm of a branch whose condition is a call to a
+        // function that hands back a constant cannot run - and the CFG
+        // does not know it, because the condition is a variable and not
+        // a literal.  A walk that takes that arm reports a leak that
+        // never happens.
+        blocking.addAll(deadArms(fn));
+        Set<String> avoiding = cfg.reachableAvoiding(allocBlock, blocking);
+        for (String label : avoiding) {
+            TacBasicBlock b = cfg.blockByLabel(label);
+            if (b == null) continue;
+            TacInstruction term = CfgLiveness.terminatorOf(b);
+            if (term instanceof TacInstruction.Return
+                    || term instanceof TacInstruction.Resume) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Set<String> union(Set<String> a, Set<String> b) {
         if (a == null || a.isEmpty()) return b;
         if (b == null || b.isEmpty()) return a;
@@ -991,10 +1192,10 @@ public final class MemoryLeakChecker extends DfaChecker {
      * The closure is fixed-point via backward propagation
      * through the alias graph.</p>
      */
-    private static Map<String, Set<String>> closeFreedUnderAlias(
-            TacFunction fn, Map<String, Set<String>> freed) {
-        Map<String, Set<String>> closed = new HashMap<>();
-        for (Map.Entry<String, Set<String>> e : freed.entrySet()) {
+    private static Map<String, Set<FreeSite>> closeFreedUnderAlias(
+            TacFunction fn, Map<String, Set<FreeSite>> freed) {
+        Map<String, Set<FreeSite>> closed = new HashMap<>();
+        for (Map.Entry<String, Set<FreeSite>> e : freed.entrySet()) {
             closed.put(e.getKey(), new HashSet<>(e.getValue()));
         }
         boolean changed = true;
