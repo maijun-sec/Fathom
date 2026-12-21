@@ -503,4 +503,160 @@ public final class MemoryOps {
         }
         return false;
     }
+
+    /**
+     * R382: a release of the CONTENT of a file-scope object.
+     *
+     * <p>A file-scope object is a place like any other, and a release
+     * of the value it holds is a release of that value - not of the
+     * object.  The object is named by its source name, because the two
+     * sides of a call may live in two translation units and only the
+     * name is common to both.</p>
+     *
+     * @param globalName the source name of the file-scope variable
+     * @param released   the variable the release releases
+     */
+    public record GlobalRelease(String globalName,
+                                TacOperand.TacVar released) { }
+
+    /**
+     * R382: a file-scope object the function put a RELEASED value into.
+     *
+     * @param globalName the source name of the file-scope variable
+     * @param stored     the value that was stored - the released pointer
+     * @param store      the instruction that stored it
+     * @param release    the instruction that released it
+     */
+    public record ReleasedGlobalStore(String globalName,
+                                      TacOperand.TacVar stored,
+                                      TacInstruction store,
+                                      TacInstruction release) { }
+
+    /**
+     * R382: the file-scope objects whose content the function releases.
+     *
+     * <p>The value a release gives back comes from a file-scope object
+     * when the value was read out of one: {@code char *d = g; free(d);}
+     * releases what {@code g} holds.  The reader follows the copy back
+     * to the object, through the casts the front end puts between the
+     * read and the release.</p>
+     *
+     * @param fn the function
+     * @return the releases of the content of a file-scope object
+     */
+    public static List<GlobalRelease> releasedGlobalsOf(TacFunction fn) {
+        List<GlobalRelease> out = new java.util.ArrayList<>();
+        if (fn == null) return out;
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar v = freeOperandOf(ins);
+                if (v == null) continue;
+                String gname = globalNameOfOrigin(fn, v, producers);
+                if (gname == null) continue;
+                out.add(new GlobalRelease(gname, v));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R382: the file-scope objects the function put a released value into.
+     *
+     * <p>The statement is the function's own: it released the value and
+     * then stored it, so the object holds a pointer to a block that was
+     * given back already.  Only the <em>same</em> variable counts - a
+     * variable that was reallocated after the release holds another
+     * block, and that one was not given back.</p>
+     *
+     * @param fn the function
+     * @return the stores of a released value into a file-scope object
+     */
+    public static List<ReleasedGlobalStore> releasedGlobalStores(
+            TacFunction fn) {
+        List<ReleasedGlobalStore> out = new java.util.ArrayList<>();
+        if (fn == null) return out;
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+        Map<String, TacInstruction> releasedAt = new LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar v = freeOperandOf(ins);
+                if (v != null) {
+                    releasedAt.putIfAbsent(v.toString(), ins);
+                    continue;
+                }
+                if (!(ins instanceof TacInstruction.Assign a)) continue;
+                TacOperand target = a.target();
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
+                String gname = fn.globalRefOf(tv);
+                if (gname == null) continue;
+                TacOperand source = a.source();
+                if (!(source instanceof TacOperand.TacVar sv)) continue;
+                TacOperand.TacVar origin = releasedOriginOf(sv, releasedAt, producers);
+                if (origin == null) continue;
+                TacInstruction release = releasedAt.get(origin.toString());
+                out.add(new ReleasedGlobalStore(gname, origin, ins, release));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R382: the released variable a stored value came from.
+     *
+     * <p>The value that goes into the object may be a COPY of the
+     * released one - {@code char *e = d; g = e;} - and the copy carries
+     * what the source carried.  The walk follows the copies back to the
+     * variable that was released.</p>
+     */
+    private static TacOperand.TacVar releasedOriginOf(TacOperand.TacVar v,
+            Map<String, TacInstruction> releasedAt,
+            Map<String, TacInstruction> producers) {
+        TacOperand current = v;
+        for (int depth = 0; depth < 8; depth++) {
+            if (!(current instanceof TacOperand.TacVar tv)) return null;
+            if (releasedAt.containsKey(tv.toString())) return tv;
+            TacInstruction producer = producers.get(tv.toString());
+            if (producer == null) return null;
+            if (producer instanceof TacInstruction.Assign a) {
+                current = a.source();
+                continue;
+            }
+            if (producer instanceof TacInstruction.Cast c) {
+                current = c.source();
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /**
+     * R382: the file-scope object a released value came out of.
+     *
+     * <p>The walk follows the copies of the value back to the object it
+     * was read from; a value that came from anywhere else names
+     * nothing.</p>
+     */
+    private static String globalNameOfOrigin(TacFunction fn,
+            TacOperand.TacVar v, Map<String, TacInstruction> producers) {
+        TacOperand current = v;
+        for (int depth = 0; depth < 8; depth++) {
+            if (!(current instanceof TacOperand.TacVar tv)) return null;
+            String g = fn.globalRefOf(tv);
+            if (g != null) return g;
+            TacInstruction producer = producers.get(tv.toString());
+            if (producer == null) return null;
+            if (producer instanceof TacInstruction.Assign a) {
+                current = a.source();
+                continue;
+            }
+            if (producer instanceof TacInstruction.Cast c) {
+                current = c.source();
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
 }

@@ -265,6 +265,24 @@ public final class DoubleFreeChecker extends DfaChecker {
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
+     * R382: the file-scope objects each callee releases the content of,
+     * memoised.
+     *
+     * <p>The callee's statement about itself, asked once per callee.</p>
+     */
+    private final Map<TacFunction, List<MemoryOps.GlobalRelease>>
+    calleeReleasedGlobals = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * R382: the file-scope objects each function put a released value
+     * into, memoised.
+     *
+     * <p>The caller's statement about itself, asked once per function.</p>
+     */
+    private final Map<TacFunction, List<MemoryOps.ReleasedGlobalStore>>
+    callerGlobalStores = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * R376: whether a callee releases the value it returns, memoised.
      */
     private final Map<TacFunction, Boolean> releasesReturnedMemo =
@@ -665,6 +683,24 @@ public final class DoubleFreeChecker extends DfaChecker {
                     out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
                             .add(bound);
                 }
+                // (c) the callee releases the CONTENT of a file-scope
+                //     object, and the caller put a RELEASED value into
+                //     that object: the callee's release gives the block
+                //     back a second time.
+                //
+                //     The Juliet CWE-415 flow 45 family is that shape:
+                //     the caller frees the block, stores the freed
+                //     pointer into a file-scope variable and calls a
+                //     helper that reads the variable back and frees it
+                //     again.  Flow 68 is the same shape with the
+                //     variable shared by two translation units.
+                //
+                //     The helper is a method of its own because a
+                //     `continue` here would skip the branches below -
+                //     and skipping them is silent: the multi-hop chains
+                //     (the flow 52 family) just stop being seen.
+                addGlobalContentReleases(out, fn, callee, callIns, producers);
+
                 // (b) the callee hands a parameter on to a function that
                 //     releases it: the release is further down the chain,
                 //     and it is this call's release too.
@@ -691,6 +727,68 @@ public final class DoubleFreeChecker extends DfaChecker {
         }
         boundReleasesMemo.put(fn, out);
         return out;
+    }
+
+    /**
+     * R382: the releases a call site carries because the callee releases
+     * the CONTENT of a file-scope object.
+     *
+     * <p>The two statements have to meet, and each side owns one of
+     * them:</p>
+     *
+     * <ul>
+     *   <li>the <b>callee</b> says "I release the content of that
+     *       file-scope object" - the value it releases was read out of
+     *       the object;</li>
+     *   <li>the <b>caller</b> says "I put a released value into that
+     *       file-scope object" - it released the value and then stored
+     *       it.</li>
+     * </ul>
+     *
+     * <p>When the two meet, the block the caller released is given back
+     * a second time.  The bound release names the caller's own released
+     * variable, so the caller's earlier release of it is the FIRST
+     * release of that block and this call is the SECOND - and the
+     * finding lands on the caller, which owns the block.</p>
+     *
+     * <p>The store has to happen <em>before</em> the call: a sink that
+     * is called before the store reads the old content, and the two
+     * releases then give back two different blocks.</p>
+     *
+     * @param out       the releases of the call sites, to add to
+     * @param fn        the calling function
+     * @param callee    the called function
+     * @param callIns   the call instruction
+     * @param producers the producer map of the calling function
+     */
+    private void addGlobalContentReleases(
+            Map<TacInstruction, List<BoundRelease>> out, TacFunction fn,
+            TacFunction callee, TacInstruction callIns,
+            Map<String, TacInstruction> producers) {
+        List<MemoryOps.GlobalRelease> calleeGlobals =
+                calleeReleasedGlobals.computeIfAbsent(callee,
+                        k -> MemoryOps.releasedGlobalsOf(k));
+        if (calleeGlobals.isEmpty()) return;
+        List<MemoryOps.ReleasedGlobalStore> stores =
+                callerGlobalStores.computeIfAbsent(fn,
+                        k -> MemoryOps.releasedGlobalStores(k));
+        if (stores.isEmpty()) return;
+        Map<TacInstruction, Integer> callIdx = indexInstructions(fn);
+        for (MemoryOps.ReleasedGlobalStore store : stores) {
+            boolean same = false;
+            for (MemoryOps.GlobalRelease g : calleeGlobals) {
+                if (g.globalName().equals(store.globalName())) {
+                    same = true;
+                    break;
+                }
+            }
+            if (!same) continue;
+            if (!isEarlier(store.store(), callIns, callIdx)) continue;
+            BoundRelease bound = new BoundRelease(store.stored(),
+                    ParamReads.placeOf(store.stored(), fn, producers, 0));
+            out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
+                    .add(bound);
+        }
     }
 
     /**
