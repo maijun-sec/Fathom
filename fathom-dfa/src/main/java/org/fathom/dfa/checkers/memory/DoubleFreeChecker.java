@@ -201,6 +201,10 @@ public final class DoubleFreeChecker extends DfaChecker {
     private final Set<String> programClassNames =
             new java.util.LinkedHashSet<>();
 
+    /** R374: the overrides the member calls reach, by function. */
+    private final Map<TacFunction, Map<TacInstruction, TacFunction>>
+            memberOverridesMemo = new java.util.concurrent.ConcurrentHashMap<>();
+
     /**
      * R273: {@code TacFunction -> { var-name -> the free sites of that
      *  variable, in the order they happen }}.
@@ -251,6 +255,15 @@ public final class DoubleFreeChecker extends DfaChecker {
      */
     private record BoundRelease(TacOperand.TacVar freed,
                                 ParamReads.Place place) { }
+
+    /**
+     * R375: the releases a function's call sites carry, memoised.
+     *
+     * <p>The walk of the chain asks for the same function's releases
+     * again and again - once per caller - so the answer is kept.</p>
+     */
+    private final Map<TacFunction, Map<TacInstruction, List<BoundRelease>>>
+            boundReleasesMemo = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * R273: {@code TacFunction -> { call instruction -> the caller's
@@ -442,8 +455,13 @@ public final class DoubleFreeChecker extends DfaChecker {
      * @return the call instruction to the override it reaches
      */
     private Map<TacInstruction, TacFunction> memberOverrides(TacFunction fn) {
+        Map<TacInstruction, TacFunction> memo = memberOverridesMemo.get(fn);
+        if (memo != null) return memo;
         Map<TacInstruction, TacFunction> out = new java.util.IdentityHashMap<>();
-        if (qualifiedIndex.isEmpty()) return out;
+        if (qualifiedIndex.isEmpty()) {
+            memberOverridesMemo.put(fn, out);
+            return out;
+        }
         Map<String, TacInstruction> producers = producersByFunction.get(fn);
         if (producers == null) producers = ParamReads.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
@@ -455,6 +473,7 @@ public final class DoubleFreeChecker extends DfaChecker {
                 if (defs.size() == 1) out.put(c, defs.get(0));
             }
         }
+        memberOverridesMemo.put(fn, out);
         return out;
     }
 
@@ -482,39 +501,95 @@ public final class DoubleFreeChecker extends DfaChecker {
      */
     private Map<TacInstruction, List<BoundRelease>> buildCalleeFreedArgsMap(
             TacFunction fn, DfaFunctionState fs) {
+        return boundReleasesOf(fn, fs.functionId(), fs,
+                new java.util.LinkedHashSet<>());
+    }
+
+    /**
+     * R375: the releases a function's own call sites carry, computed
+     * through the WHOLE chain.
+     *
+     * <p>A callee that releases one of its parameters is a release of
+     * the caller's argument.  A callee that only PASSES the parameter on
+     * to a function that releases it is just as much a release - and
+     * the summary of one hop cannot see it, because the callee's own
+     * body holds no release.  The Juliet CWE-415 flow 52 family is made
+     * of that shape: the release crosses two, three and four call
+     * edges, and the chain is the whole family.</p>
+     *
+     * <p>The walk follows the call graph, and it is memoised: the
+     * releases of one function are computed once.  A cycle stops the
+     * walk instead of running forever.</p>
+     *
+     * @param fn       the function whose call sites are read
+     * @param fnId     the function's id in the program
+     * @param fs       the state the store and the call graph come from
+     * @param visiting the functions the walk is inside of
+     * @return the call instruction to the releases it carries
+     */
+    private Map<TacInstruction, List<BoundRelease>> boundReleasesOf(
+            TacFunction fn, GlobalFunctionId fnId, DfaFunctionState fs,
+            Set<TacFunction> visiting) {
+        Map<TacInstruction, List<BoundRelease>> memo =
+                boundReleasesMemo.get(fn);
+        if (memo != null) return memo;
         Map<TacInstruction, List<BoundRelease>> out = new LinkedHashMap<>();
         GlobalCallGraph cg = fs.callGraph();
-        if (cg == null || fs.functionId() == null) return out;
-        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
-        Map<TacInstruction, TacFunction> overrides = memberOverrides(fn);
-        for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
-            TacInstruction callIns = cs.callInstruction();
-            if (callIns == null) continue;   // synthetic call site
-            TacFunction callee = fs.store().function(cs.callee()).orElse(null);
-            if (callee == null || callee == fn) continue;
-            // R374: a member call names the METHOD, so the call graph
-            // reaches every override that shares the name - and only
-            // one of them runs: the one the receiver's class owns.
-            // The others are the good side of the same test case, and
-            // their releases are not this call's releases.
-            TacFunction override = overrides.get(callIns);
-            if (override != null) callee = override;
-            Map<Integer, ParamPath> freedParams =
-                    calleeFreesParamByFunction.computeIfAbsent(callee,
-                            k -> MemoryOps.freedParamsOf(k));
-            if (freedParams.isEmpty()) continue;
-            List<TacOperand> args = MemoryOps.argumentsOf(callIns);
-            List<TacOperand.TacVar> params = callee.parameters();
-            for (int i = 0; i < params.size() && i < args.size(); i++) {
-                ParamPath path = freedParams.get(i);
-                if (path == null) continue;
-                BoundRelease bound = bindRelease(fn, callIns, args.get(i),
-                        path, producers);
-                if (bound == null) continue;
-                out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
-                        .add(bound);
+        if (cg == null || fnId == null) return out;
+        if (!visiting.add(fn)) return out;   // a cycle: stop here
+        try {
+            Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+            Map<TacInstruction, TacFunction> overrides = memberOverrides(fn);
+            for (CallSite cs : cg.callSitesFrom(fnId)) {
+                TacInstruction callIns = cs.callInstruction();
+                if (callIns == null) continue;   // synthetic call site
+                TacFunction callee = fs.store().function(cs.callee()).orElse(null);
+                if (callee == null || callee == fn) continue;
+                // R374: a member call names the METHOD, so the call graph
+                // reaches every override that shares the name - and only
+                // one of them runs: the one the receiver's class owns.
+                // The others are the good side of the same test case, and
+                // their releases are not this call's releases.
+                TacFunction override = overrides.get(callIns);
+                if (override != null) callee = override;
+                List<TacOperand> args = MemoryOps.argumentsOf(callIns);
+                // (a) the callee releases a parameter of its own
+                Map<Integer, ParamPath> freedParams =
+                        calleeFreesParamByFunction.computeIfAbsent(callee,
+                                k -> MemoryOps.freedParamsOf(k));
+                for (int i = 0; i < args.size(); i++) {
+                    ParamPath path = freedParams.get(i);
+                    if (path == null) continue;
+                    BoundRelease bound = bindRelease(fn, callIns, args.get(i),
+                            path, producers);
+                    if (bound == null) continue;
+                    out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
+                            .add(bound);
+                }
+                // (b) the callee hands a parameter on to a function that
+                //     releases it: the release is further down the chain,
+                //     and it is this call's release too.
+                Map<TacInstruction, List<BoundRelease>> deeper =
+                        boundReleasesOf(callee, cs.callee(), fs, visiting);
+                if (deeper.isEmpty()) continue;
+                List<TacOperand.TacVar> calleeParams = callee.parameters();
+                for (List<BoundRelease> rel : deeper.values()) {
+                    for (BoundRelease d : rel) {
+                        Integer k = MemoryOps.paramIndex(calleeParams,
+                                d.place().root());
+                        if (k == null || k >= args.size()) continue;
+                        BoundRelease bound = bindRelease(fn, callIns, args.get(k),
+                                d.place().path(), producers);
+                        if (bound == null) continue;
+                        out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
+                                .add(bound);
+                    }
+                }
             }
+        } finally {
+            visiting.remove(fn);
         }
+        boundReleasesMemo.put(fn, out);
         return out;
     }
 

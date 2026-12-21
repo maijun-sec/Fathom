@@ -95,6 +95,7 @@ import org.fathom.dfa.minicases.R371MatrixCases;
 import org.fathom.dfa.minicases.R372MatrixCases;
 import org.fathom.dfa.minicases.R373MatrixCases;
 import org.fathom.dfa.minicases.R374MatrixCases;
+import org.fathom.dfa.minicases.R375MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -233,8 +234,10 @@ class MatrixRegressionTest {
      *  R373: three more - a call argument that carries an address is
      *  read in two ways, and the type says which.
      *  R374: three more - a member call reaches the override the
-     *  receiver's class owns, and only that one. */
-    private static final int MATRIX_CELLS = 292;
+     *  receiver's class owns, and only that one.
+     *  R375: three more - the release summary crosses the whole chain,
+     *  so a release that is further down the chain reaches the caller. */
+    private static final int MATRIX_CELLS = 295;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -490,6 +493,28 @@ class MatrixRegressionTest {
         for (String cell : List.of("c415-r374-virtual-method-reference",
                 "c415-r374-virtual-method-pointer",
                 "c415-r374-virtual-method-class-uncertain")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-second edition's chain cells are green on both halves")
+    void theSixtySecondEditionCellsAreGreen() {
+        // A callee that releases one of its parameters releases the
+        // CALLER's argument - and a callee that only PASSES its parameter
+        // on to a function that releases it releases the caller's
+        // argument just the same.  Before this round the summary read
+        // the callee's OWN body only, so a chain of two or three call
+        // edges was silent, and the Juliet CWE-415 flow 52 family is
+        // made of that shape.
+        //
+        // The third cell pins the POSITION: the released parameter is
+        // the second one, so a mapping that went by the name would
+        // answer the first parameter - and the caller's first argument
+        // is a different block.
+        for (String cell : List.of("c415-r375-chain-two-hops",
+                "c415-r375-chain-cross-file",
+                "c415-r375-chain-second-parameter")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1372,6 +1397,7 @@ class MatrixRegressionTest {
         out.addAll(R372MatrixCases.all());
         out.addAll(R373MatrixCases.all());
         out.addAll(R374MatrixCases.all());
+        out.addAll(R375MatrixCases.all());
         return out;
     }
 
