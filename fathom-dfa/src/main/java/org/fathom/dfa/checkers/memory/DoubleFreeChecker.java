@@ -870,6 +870,19 @@ public final class DoubleFreeChecker extends DfaChecker {
         }
         ParamReads.Place place = new ParamReads.Place(variable, bound);
         TacOperand.TacVar freed = bound.isWhole() ? variable : null;
+        // R380: the callee releases a value that sits INSIDE the
+        // argument - an element of it, or a member of it.  The caller
+        // put a value in that place, and that value is what the callee
+        // releases: so the release names the caller's own variable, and
+        // the caller's own release of that variable is the second
+        // release of one block.  The PLACE stays as well - a release of
+        // the place is a release of it too, and the two sides of a call
+        // may meet on the place (R316's element, R317's member).
+        TacOperand held = ParamReads.valueAtPlace(fn, variable, bound,
+                producers, callIns);
+        if (held instanceof TacOperand.TacVar hv) {
+            freed = hv;
+        }
         return new BoundRelease(freed, place);
     }
 

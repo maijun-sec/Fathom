@@ -100,6 +100,7 @@ import org.fathom.dfa.minicases.R376MatrixCases;
 import org.fathom.dfa.minicases.R377MatrixCases;
 import org.fathom.dfa.minicases.R378MatrixCases;
 import org.fathom.dfa.minicases.R379MatrixCases;
+import org.fathom.dfa.minicases.R380MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -248,9 +249,11 @@ class MatrixRegressionTest {
      *  R378: three more - an indirect call reaches the function its
      *  pointer holds.
      *  R379: four more - the release summary reads the ORIGIN of the
+     *  R380: four more - the caller's own store names the variable
+     *  the callee releases.
      *  released value, so a copy of a load still reaches the
      *  parameter. */
-    private static final int MATRIX_CELLS = 308;
+    private static final int MATRIX_CELLS = 312;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -604,6 +607,27 @@ class MatrixRegressionTest {
                 "c415-r379-void-pointer",
                 "c415-r379-cross-file",
                 "c415-r379-parameter-copy")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-seventh edition's place cells are green on both halves")
+    void theSixtySeventhEditionCellsAreGreen() {
+        // The caller puts the block into a PLACE - an element of
+        // an array, a member of a struct - and hands the container
+        // over; the callee reads the place out and releases it.
+        // The two sides of the call agree on the PLACE, and the
+        // caller's own store says what the place holds - so the
+        // release is the caller's own variable.
+        //
+        // The first cell pins the TWIN: the caller puts another
+        // block into the element, and the callee releases that
+        // one - the caller's own release is not a second release.
+        for (String cell : List.of("c415-r380-array-element",
+                "c415-r380-struct-member",
+                "c415-r380-cross-file",
+                "c415-r380-second-parameter")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1491,6 +1515,7 @@ class MatrixRegressionTest {
         out.addAll(R377MatrixCases.all());
         out.addAll(R378MatrixCases.all());
         out.addAll(R379MatrixCases.all());
+        out.addAll(R380MatrixCases.all());
         return out;
     }
 

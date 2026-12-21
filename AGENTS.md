@@ -2430,6 +2430,22 @@ corpus, not with ad-hoc probes.
   `MemoryOps.freedParamSitesOf` 有三个使用者：double free、free-non-heap
   （CWE-761）、文件作用域释放表 ⇒ A/B 必须带上 CWE-761，
   否则测的是「只改了一处」的世界。
+- **「地方 → 值」这一步只有写的人知道。** `placeOf` 问「这个值住在哪」，
+    `valueAtPlace` 问「这个地方装的是什么」——**互为逆**。
+    ⇒ 两侧**对上了地方**，还不等于**对上了缺陷**：
+    两次释放要碰上，得**按变量身份**碰上（R380 的 CWE-415 流 66/67/74）。
+    ⇒ 跨函数的绑定要用**调用方自己那次写**（`array[2] = data`），
+    **不要猜**那个地方装的是什么。
+- **新读法要「叠加」，不要「替换」。** 一个地方可以有两种读法
+    （**地方本身**、**装着它的值**），两次释放可能靠**任意一种**对上。
+    ⇒ 把绑定**换成**那个变量，会让「两次释放说的就是同一个地方」的旧格变红
+    （R380 第一版：R316 的元素格、R317 的成员格同时变红）。
+    ⇒ 修法：地方**留着**，变量**补上**。
+- **只读「一步」的地方**：元素的元素、元素的成员**是另一个地方**，
+    走不到就**不报**（少报优于误报）。
+- **Java 17：`instanceof` 的「非无条件模式」要 Java 21。**
+    `InsertValue.target()` 已经是 `TacVar`（record ⇒ final），
+    再写一遍 `instanceof TacVar` 会被判成**有条件模式** ⇒ 直接当 `TacVar` 用。
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

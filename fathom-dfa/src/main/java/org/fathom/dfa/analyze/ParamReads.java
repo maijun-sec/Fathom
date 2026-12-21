@@ -473,6 +473,97 @@ public final class ParamReads {
     }
 
     /**
+     * R380: the value a place holds - the one that was written into it.
+     *
+     * <p>The inverse of {@link #placeOf}: that one asks where a value
+     * sits, this one asks what a place holds.  A place is a variable
+     * and a path inside it, and the value in it is the one the last
+     * write into that place put there.</p>
+     *
+     * <p>Two shapes write into a place:</p>
+     * <ul>
+     *   <li>an element: the indexed store of an array
+     *       ({@code array[i] = value}) and the store through the
+     *       address of the element ({@code *(p + i) = value});</li>
+     *   <li>a member: the aggregate built with the member filled in
+     *       ({@code insertvalue}).</li>
+     * </ul>
+     *
+     * <p>Only a place with ONE step is read: an element of an element,
+     * or a member of an element, is a place of its own, and the walk
+     * does not go there.</p>
+     *
+     * @param fn        the function
+     * @param root      the object the place sits in
+     * @param path      the path inside the object
+     * @param producers the instruction that defined each variable
+     * @param before    the write has to be before this instruction
+     * @return the value the place holds, or null when it is unknown
+     */
+    public static TacOperand valueAtPlace(TacFunction fn,
+            TacOperand.TacVar root, ParamPath path,
+            Map<String, TacInstruction> producers,
+            TacInstruction before) {
+        if (fn == null || root == null || path == null) return null;
+        List<String> steps = path.steps();
+        if (steps.size() != 1) return null;
+        if (!path.isMember() && !path.hasIndexStep()) return null;
+        String step = steps.get(0);
+        TacOperand found = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == before) return found;
+                TacOperand value = valueWrittenInto(ins, root, step, producers);
+                if (value != null) found = value;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * R380: the value one instruction writes into the place, or null.
+     */
+    private static TacOperand valueWrittenInto(TacInstruction ins,
+            TacOperand.TacVar root, String step,
+            Map<String, TacInstruction> producers) {
+        if (ins instanceof TacInstruction.InsertValue iv) {
+            // The target of an insertvalue is already a variable, so
+            // there is no pattern to match (and a conditional pattern
+            // does not compile on Java 17).
+            TacOperand.TacVar tv = iv.target();
+            if (!tv.name().equals(root.name())) return null;
+            if (iv.indices().isEmpty()) return null;
+            if (!ParamPath.memberStep(iv.indices().get(0)).equals(step)) {
+                return null;
+            }
+            return iv.value();
+        }
+        if (ins instanceof TacInstruction.ArrayStore as) {
+            if (!(as.base() instanceof TacOperand.TacVar bv)) return null;
+            if (!bv.name().equals(root.name())) return null;
+            if (!ParamPath.indexStep(as.index().toString()).equals(step)) {
+                return null;
+            }
+            return as.value();
+        }
+        if (ins instanceof TacInstruction.Store st) {
+            if (!(st.address() instanceof TacOperand.TacVar av)) return null;
+            TacInstruction producer =
+                    producers == null ? null : producers.get(av.toString());
+            if (!(producer instanceof TacInstruction.GetElementPtr gep)) {
+                return null;
+            }
+            if (!(gep.base() instanceof TacOperand.TacVar bv)) return null;
+            if (!bv.name().equals(root.name())) return null;
+            for (String s : elementPath(gep, producers).steps()) {
+                if (s.equals(step)) return st.value();
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /**
      * The formal parameter a variable is, or -1 when it is not one.
      *
      * <p>The name and the SSA suffix: the parameter {@code data} and
