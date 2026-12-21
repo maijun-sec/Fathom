@@ -100,6 +100,37 @@ public final class PointerOffsets {
     /** The memoized offsets: the offset of a version, or null when unknown. */
     private final Map<String, Integer> offsets = new HashMap<>();
 
+    /**
+     * R354: the memoized MOVEMENTS - the offset of a version counted
+     * from the value its parameter arrived with.
+     */
+    private final Map<String, Integer> movements = new HashMap<>();
+
+    /**
+     * R354: the versioned names of the function's parameters.
+     *
+     * <p>A movement is counted from the value a parameter arrived with,
+     * so the chain has to stop there: the parameter's own version is the
+     * base of the movement, and what lies behind it (where the value
+     * came from) is not this reader's business.</p>
+     */
+    private final Set<String> parameterVersions = new LinkedHashSet<>();
+
+    /**
+     * R354: the version a parameter arrived with, by base name.
+     */
+    private final Map<String, String> parameterVersionByBase = new LinkedHashMap<>();
+
+    /**
+     * R354: the last version each variable was written with, by base
+     * name.
+     *
+     * <p>The movement of a parameter is the movement of the version the
+     * function left it at - so the reader has to know which version that
+     * is.</p>
+     */
+    private final Map<String, String> lastVersionByBase = new LinkedHashMap<>();
+
     /** The CFG, for the question "is this write inside a loop?". */
     private final CfgLiveness cfg;
 
@@ -113,11 +144,16 @@ public final class PointerOffsets {
         if (fn == null) return;
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
-                String target = definedTarget(ins);
+                TacOperand.TacVar target = definedVar(ins);
                 if (target == null) continue;
-                definitions.computeIfAbsent(target, k -> new ArrayList<>())
+                definitions.computeIfAbsent(target.toString(), k -> new ArrayList<>())
                         .add(ins);
+                lastVersionByBase.put(target.name(), target.toString());
             }
+        }
+        for (TacOperand.TacVar p : fn.parameters()) {
+            parameterVersions.add(p.toString());
+            parameterVersionByBase.put(p.name(), p.toString());
         }
     }
 
@@ -143,8 +179,40 @@ public final class PointerOffsets {
     public Integer offsetOf(String version) {
         if (version == null) return null;
         if (offsets.containsKey(version)) return offsets.get(version);
-        Integer out = compute(version, new LinkedHashSet<>());
+        Integer out = compute(version, new LinkedHashSet<>(), false);
         offsets.put(version, out);
+        return out;
+    }
+
+    /**
+     * R354: the net movement this function applied to the parameter with
+     * that base name, counted from the value the parameter arrived with.
+     *
+     * <p>The release rule asks "is this pointer at the start of its
+     * buffer?".  A function that holds a pointer BY REFERENCE holds the
+     * caller's variable, so a movement of that parameter is a movement of
+     * the caller's pointer - and the caller's release is then at an
+     * offset.  The movement has to be counted, not merely noticed: the
+     * same discipline the offset itself obeys, so a parameter that was
+     * moved out and back is at the start again.</p>
+     *
+     * @param baseName the base name of the parameter
+     * @return the movement in elements, or null when it cannot be
+     *         established
+     */
+    public Integer movementOfParameter(String baseName) {
+        if (baseName == null) return null;
+        String version = lastVersionByBase.get(baseName);
+        if (version == null) {
+            // The parameter was never written: it still holds the value
+            // it arrived with, so it was not moved.
+            version = parameterVersionByBase.get(baseName);
+            if (version == null) return null;
+            return Integer.valueOf(0);
+        }
+        if (movements.containsKey(version)) return movements.get(version);
+        Integer out = compute(version, new LinkedHashSet<>(), true);
+        movements.put(version, out);
         return out;
     }
 
@@ -172,7 +240,7 @@ public final class PointerOffsets {
      * same version the entry block wrote, and which of the two wins must
      * not decide the answer.</p>
      */
-    private static String definedTarget(TacInstruction ins) {
+    private static TacOperand.TacVar definedVar(TacInstruction ins) {
         TacOperand target = ParamReads.targetOf(ins);
         if (target == null && ins instanceof TacInstruction.Phi phi) {
             target = phi.target();
@@ -180,7 +248,7 @@ public final class PointerOffsets {
         if (target == null && ins instanceof TacInstruction.LoopPhi loopPhi) {
             target = loopPhi.target();
         }
-        if (target instanceof TacOperand.TacVar tv) return tv.toString();
+        if (target instanceof TacOperand.TacVar tv) return tv;
         return null;
     }
 
@@ -191,20 +259,36 @@ public final class PointerOffsets {
         return defs.get(0);
     }
 
-    /** The offset of a version, walking the chain that produced it. */
-    private Integer compute(String version, Set<String> visiting) {
+    /**
+     * The offset of a version, walking the chain that produced it.
+     *
+     * @param relative R354: count from the value the parameter arrived
+     *                  with instead of from the allocation
+     */
+    private Integer compute(String version, Set<String> visiting,
+                            boolean relative) {
         TacInstruction def = definer(version);
-        if (def == null) return null;
+        if (def == null) {
+            // The chain ends here.  When it ends at a PARAMETER, the
+            // value it arrived with is the base of the movement - what
+            // lies behind it is not this reader's business.  When it
+            // ends anywhere else, the movement is not known.
+            if (relative && parameterVersions.contains(version)) {
+                return Integer.valueOf(0);
+            }
+            return null;
+        }
         if (!visiting.add(version)) return null;
         try {
-            return valueOf(def, visiting);
+            return valueOf(def, visiting, relative);
         } finally {
             visiting.remove(version);
         }
     }
 
     /** The offset a definition gives the variable it defines. */
-    private Integer valueOf(TacInstruction def, Set<String> visiting) {
+    private Integer valueOf(TacInstruction def, Set<String> visiting,
+                            boolean relative) {
         // R352: a version written inside a loop may have been written
         // any number of times, so its offset is not a number.
         if (loopWritten(def)) return null;
@@ -212,26 +296,33 @@ public final class PointerOffsets {
             if (!(assign.source() instanceof TacOperand.TacVar src)) return null;
             TacInstruction producer = definer(src.toString());
             if (producer instanceof TacInstruction.BinaryOp bo) {
-                return arithmetic(bo, visiting);
+                return arithmetic(bo, visiting, relative);
             }
             // A copy: the value keeps the offset of the value it was
             // copied from.
-            return compute(src.toString(), visiting);
+            return compute(src.toString(), visiting, relative);
         }
         if (def instanceof TacInstruction.Cast cast) {
             if (cast.source() instanceof TacOperand.TacVar src) {
-                return compute(src.toString(), visiting);
+                return compute(src.toString(), visiting, relative);
             }
             return null;
         }
         if (def instanceof TacInstruction.Call call) {
+            if (relative) {
+                // R354: the value is not the one the parameter arrived
+                // with, so the movement from it is not a number this
+                // reader knows.
+                return null;
+            }
             // The result of an allocation is the start of a fresh buffer.
             return isAllocation != null && isAllocation.test(call)
                     ? Integer.valueOf(0) : null;
         }
         if (def instanceof TacInstruction.Alloc) {
-            // C++ `new T` - the start of a fresh object.
-            return Integer.valueOf(0);
+            // C++ `new T` - the start of a fresh object, and not the
+            // value the parameter arrived with either.
+            return relative ? null : Integer.valueOf(0);
         }
         return null;
     }
@@ -244,7 +335,8 @@ public final class PointerOffsets {
      * known constant, or a subtraction the other way round, is not
      * pointer arithmetic this reader can count.</p>
      */
-    private Integer arithmetic(TacInstruction.BinaryOp bo, Set<String> visiting) {
+    private Integer arithmetic(TacInstruction.BinaryOp bo,
+                               Set<String> visiting, boolean relative) {
         if (bo.op() != BinaryOperator.PLUS && bo.op() != BinaryOperator.MINUS) {
             return null;
         }
@@ -269,7 +361,7 @@ public final class PointerOffsets {
             }
         }
         if (base == null || step == null) return null;
-        Integer baseOffset = compute(base.toString(), visiting);
+        Integer baseOffset = compute(base.toString(), visiting, relative);
         if (baseOffset == null) return null;
         return Integer.valueOf(baseOffset.intValue() + sign * step.intValue());
     }

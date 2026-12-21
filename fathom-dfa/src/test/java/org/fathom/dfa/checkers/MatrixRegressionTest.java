@@ -77,6 +77,7 @@ import org.fathom.dfa.minicases.R350MatrixCases;
 import org.fathom.dfa.minicases.R351MatrixCases;
 import org.fathom.dfa.minicases.R352MatrixCases;
 import org.fathom.dfa.minicases.R353MatrixCases;
+import org.fathom.dfa.minicases.R354MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -196,7 +197,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 245;
+    private static final int MATRIX_CELLS = 247;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -659,6 +660,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-first edition's reference-move cells are green on both halves")
+    void theFortyFirstEditionCellsAreGreen() {
+        // The pointer the CALLEE moved through a reference parameter: the
+        // callee holds the caller's variable, so a movement of its
+        // parameter is a movement of the caller's pointer, and the
+        // caller's release is at an offset.  The quiet twin of the first
+        // cell holds a COPY instead, and the quiet twin of the second
+        // moves the pointer out and back again - the net movement is
+        // what counts.
+        for (String cell : List.of("c761-r354-reference-move",
+                "c761-r354-reference-move-net")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -923,6 +940,7 @@ class MatrixRegressionTest {
         out.addAll(R351MatrixCases.all());
         out.addAll(R352MatrixCases.all());
         out.addAll(R353MatrixCases.all());
+        out.addAll(R354MatrixCases.all());
         return out;
     }
 

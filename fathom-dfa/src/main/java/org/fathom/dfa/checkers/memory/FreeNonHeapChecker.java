@@ -1073,6 +1073,9 @@ public final class FreeNonHeapChecker extends DfaChecker {
         reportCrossFunctionMismatches(reporter, extraKinds);
         // R341: the "advanced" fact travels with the pointer.
         reportAdvancedCrossFunctionReleases(reporter);
+        // R354: the pointer the callee moved through a reference
+        // parameter - the caller's release of it is at an offset.
+        reportAdvancedThroughReference(reporter);
         // R295: the releases of a value the function read out of its
         // parameter at a path.
         reportContainerMismatches(reporter);
@@ -1749,6 +1752,124 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                     + ref.argVarName(),
                             caller, ref.callIns(), null, null));
                     break;
+                }
+            }
+        }
+    }
+
+    /**
+     * R354: a pointer the CALLEE moved through a reference parameter.
+     *
+     * <p>R341 is the mirror image of this one: there the CALLER moved the
+     * pointer and the callee released it.  Here the callee holds the
+     * caller's variable BY REFERENCE, so a movement of its parameter is a
+     * movement of the caller's pointer - and the caller releases it at an
+     * offset:</p>
+     *
+     * <pre>
+     *   void advance(char *&amp;data) { data = data + 1; }   // moves the caller's pointer
+     *   void bad() { char *data = (char *)malloc(10); advance(data); free(data); }
+     * </pre>
+     *
+     * <p>The movement is the callee's NET movement of its reference
+     * parameter - counted from the value the parameter arrived with, the
+     * same discipline the offset itself obeys.  A parameter that was moved
+     * out and back is at the start again, and releasing it is legal, so
+     * "an advance happened" is not the question: the net movement is.</p>
+     *
+     * <p>The finding lands on the release: that is where the defect
+     * is.</p>
+     */
+    private void reportAdvancedThroughReference(FindingReporter reporter) {
+        Map<String, List<TacFunction>> byName = indexByName();
+        Map<String, List<TacFunction>> byQualifiedName = indexByQualifiedName();
+        // The movement each callee applied to the caller's variable.
+        Map<TacFunction, Map<String, Integer>> movements = new LinkedHashMap<>();
+        // The variables whose movement could not be counted, but whose
+        // parameter the callee advanced.
+        Map<TacFunction, Set<String>> unknown = new LinkedHashMap<>();
+        for (var entry : callArgsByFunction.entrySet()) {
+            TacFunction caller = entry.getKey();
+            for (CallArgRef ref : entry.getValue()) {
+                // The reference binds to the caller's variable itself.
+                // A local handed over by address is a different thing.
+                if (ref.form() != ArgForm.BY_VALUE) continue;
+                for (TacFunction callee : calleesOf(ref.calleeName(),
+                                byName, byQualifiedName)) {
+                    ReferenceParams refs = referenceParamsByFunction.get(callee);
+                    if (refs == null) continue;
+                    String paramBase = refs.baseByIndex.get(ref.argIndex());
+                    if (paramBase == null) continue;
+                    PointerOffsets offsets = pointerOffsetsByFunction.get(callee);
+                    if (offsets == null) continue;
+                    Integer movement = offsets.movementOfParameter(paramBase);
+                    if (movement == null) {
+                        // The movement could not be counted, but the
+                        // callee's own set of advanced variables says
+                        // whether it moved the parameter at all.
+                        if (!advancedVarsByFunction.getOrDefault(callee, Set.of())
+                                .contains(paramBase)) {
+                            continue;
+                        }
+                        unknown.computeIfAbsent(caller,
+                                k -> new LinkedHashSet<>()).add(ref.argVarName());
+                        continue;
+                    }
+                    if (movement == 0) continue;
+                    Map<String, Integer> byVar = movements.computeIfAbsent(caller,
+                            k -> new LinkedHashMap<>());
+                    Integer current = byVar.get(ref.argVarName());
+                    byVar.put(ref.argVarName(), current == null
+                            ? movement : Integer.valueOf(current.intValue()
+                                    + movement.intValue()));
+                }
+            }
+        }
+        if (movements.isEmpty() && unknown.isEmpty()) return;
+        Set<TacFunction> callers = new LinkedHashSet<>();
+        callers.addAll(movements.keySet());
+        callers.addAll(unknown.keySet());
+        for (TacFunction caller : callers) {
+            Map<String, Integer> byVar = movements.getOrDefault(caller, Map.of());
+            Set<String> unknownVars = unknown.getOrDefault(caller, Set.of());
+            Map<String, AllocKind> local = allocKindByFunction.get(caller);
+            if (local == null) continue;
+            Set<String> advanced = advancedVarsByFunction.getOrDefault(caller, Set.of());
+            PointerOffsets offsets = pointerOffsetsByFunction.get(caller);
+            for (TacBasicBlock block : caller.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    DeallocForm form = DeallocForm.of(ins);
+                    if (form != DeallocForm.FREE) continue;
+                    TacOperand target = DeallocForm.operandOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    String base = tv.name();
+                    Integer movement = byVar.get(base);
+                    boolean isUnknown = unknownVars.contains(base);
+                    if (movement == null && !isUnknown) continue;
+                    // The rule judges the heap blocks of the C allocator
+                    // only - the same discipline the other rules keep, so
+                    // one defect is not reported twice.
+                    if (local.get(base) != AllocKind.MALLOC) continue;
+                    // The release of a pointer this function advanced is
+                    // the body's own rule - it has already been reported.
+                    if (advanced.contains(base) && offsets != null
+                            && !offsets.isAtStart(tv.toString())) {
+                        continue;
+                    }
+                    // R352: the release is legal when the pointer is at
+                    // the start of its buffer - and it is at the start
+                    // when the movement that reached it cancels out.
+                    Integer own = offsets == null ? null
+                            : offsets.offsetOf(tv.toString());
+                    Integer total = (own == null || movement == null) ? null
+                            : Integer.valueOf(own.intValue() + movement.intValue());
+                    if (total != null && total == 0) continue;
+                    reporter.report(new Finding(
+                            Finding.Kind.SUSPICIOUS_PATH,
+                            defaultSeverity(),
+                            "free() called on advanced pointer (not at start of buffer): "
+                                    + base,
+                            caller, ins, null, null));
                 }
             }
         }
