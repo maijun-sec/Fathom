@@ -83,6 +83,7 @@ import org.fathom.dfa.minicases.R356MatrixCases;
 import org.fathom.dfa.minicases.R357MatrixCases;
 import org.fathom.dfa.minicases.R358MatrixCases;
 import org.fathom.dfa.minicases.R359MatrixCases;
+import org.fathom.dfa.minicases.R360MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -202,7 +203,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 258;
+    private static final int MATRIX_CELLS = 260;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -760,6 +761,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-seventh edition's class-member cells are green on both halves")
+    void theFortySeventhEditionCellsAreGreen() {
+        // The release of a class member happens in the DESTRUCTOR, and
+        // the allocation happens in the CALLER.  The destructor knows
+        // nothing about the allocation - the link that carries the
+        // allocation kind across the two is the class field, which the
+        // IR names the same way on both sides.  Without the link the
+        // release was skipped before it could be judged, and the
+        // Juliet CWE-761 flows 83 and 84 were silent.
+        //
+        // The first cell is the object on the stack, the second the one
+        // on the heap - there the constructor is called by the `new`,
+        // so the constructor's arguments have to reach it that way.
+        // The twin of each cell releases the member at the START of the
+        // buffer, which is legal and has to stay silent.
+        for (String cell : List.of("c761-r360-ctor-dtor-member",
+                "c761-r360-ctor-dtor-member-heap")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -1030,6 +1053,7 @@ class MatrixRegressionTest {
         out.addAll(R357MatrixCases.all());
         out.addAll(R358MatrixCases.all());
         out.addAll(R359MatrixCases.all());
+        out.addAll(R360MatrixCases.all());
         return out;
     }
 

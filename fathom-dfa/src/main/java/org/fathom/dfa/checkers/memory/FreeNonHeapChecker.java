@@ -431,6 +431,27 @@ public final class FreeNonHeapChecker extends DfaChecker {
     private final Map<TacFunction, Set<String>> advancedVarsByFunction = new LinkedHashMap<>();
 
     /**
+     * R360: the class-field writes of every CONSTRUCTOR: the class-field
+     * key and the variable the written value came from.
+     *
+     * <p>A constructor stores what the caller handed over into a member,
+     * and a destructor releases that member.  The two are the same
+     * logical field - the IR names them the same way, with the R450
+     * class-field key ({@code "ClassName.fieldName"}) - so the
+     * allocation kind the constructor received can travel to the
+     * destructor.</p>
+     *
+     * <p>Without the link the destructor knows nothing about the
+     * allocation: the {@code malloc} sits in the caller's body, and the
+     * destructor's own body has no {@code malloc} at all.  The release
+     * is then skipped before it can be judged, and the Juliet CWE-761
+     * flows 83 and 84 - the release in a destructor, of a pointer the
+     * constructor was handed - stay silent.</p>
+     */
+    private final Map<TacFunction, Map<String, String>> classFieldWritesByFunction =
+            new LinkedHashMap<>();
+
+    /**
      * R352: the net offset of the pointers of each function.
      *
      * <p>The release rule asks "is this pointer at the start of its
@@ -662,6 +683,24 @@ public final class FreeNonHeapChecker extends DfaChecker {
                             ? AllocKind.NEW_ARRAY
                             : AllocKind.NEW;
                     map.put(dst.name(), kind);
+                    // R360: a `new T(args)` carries the CONSTRUCTOR's
+                    // arguments.  A constructor is named after its
+                    // class, so the type name is the callee's name -
+                    // the same way a call to a constructor is recorded.
+                    //
+                    // Without this the constructor's parameter never
+                    // learns what the caller handed over, so the class
+                    // field it stores has no allocation kind, and the
+                    // destructor that releases that field cannot judge
+                    // the release at all.  The Juliet CWE-761 flow 84 -
+                    // the object on the heap, deleted after use - is
+                    // this shape.
+                    for (int ai = 0; ai < al.ctorArgs().size(); ai++) {
+                        ArgTarget at = argTarget(al.ctorArgs().get(ai), cells);
+                        if (at == null) continue;
+                        callArgs.add(new CallArgRef(al.typeName(), ai,
+                                at.varName(), at.form(), ins));
+                    }
                 } else if (ins instanceof TacInstruction.Call c
                         && c.target() instanceof TacOperand.TacVar dst) {
                     String name = calleeName(c.function());
@@ -878,6 +917,34 @@ public final class FreeNonHeapChecker extends DfaChecker {
             map.putIfAbsent(p.name(), AllocKind.UNKNOWN);
         }
         allocKindByFunction.put(fn, map);
+        // R360: the class field this CONSTRUCTOR fills, and the variable
+        // the value came from.  The R450 class-field key names the field
+        // on both sides - the constructor that stores into it and the
+        // destructor that releases it - so this write is the link
+        // between the two.
+        //
+        // Only a constructor is a writer of that kind: the R450 marker
+        // (`ctorFirstAssignField`) is set on a constructor and on
+        // nothing else, and it names the field the constructor took
+        // over from its caller.
+        if (fn.ctorFirstAssignField() != null) {
+            Map<String, String> classFieldWrites = new LinkedHashMap<>();
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Assign a)) continue;
+                    if (!(a.target() instanceof TacOperand.TacVar tgt)) continue;
+                    if (!(a.source() instanceof TacOperand.TacVar src)) continue;
+                    String key = fn.classFieldKey(tgt);
+                    if (key == null || key.isEmpty()) continue;
+                    classFieldWrites.putIfAbsent(key, src.name());
+                }
+            }
+            if (!classFieldWrites.isEmpty()) {
+                synchronized (classFieldWritesByFunction) {
+                    classFieldWritesByFunction.put(fn, classFieldWrites);
+                }
+            }
+        }
 
         // R296: which file-scope variable each variable of this
         // function carries, and which file-scope variables this
@@ -1417,6 +1484,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                 new LinkedHashMap<>();
         Map<TacFunction, Map<String, AllocKind>> writeBackKinds =
                 new LinkedHashMap<>();
+        // R360: the allocation kind each class field holds, by its
+        // class-field key.  A constructor stores what the caller handed
+        // over into the member, so the kind of the constructor's
+        // parameter is the kind of the field.
+        Map<String, Set<AllocKind>> classFieldKinds = new LinkedHashMap<>();
         Map<String, List<TacFunction>> byName = indexByName();
         // R299: the same functions, by their qualified name - a member
         // call whose receiver's class is known reaches one override.
@@ -1488,6 +1560,30 @@ public final class FreeNonHeapChecker extends DfaChecker {
                             changed = true;
                         }
                     }
+                }
+            }
+            // R360: the kind a CLASS FIELD holds.  A constructor stores
+            // what the caller handed over into a member, and a
+            // destructor releases that member; the IR names the member
+            // the same way on both sides (the R450 class-field key), so
+            // the kind the constructor received is the kind of the
+            // field.
+            //
+            // The kind is a SET, like the kind of a file-scope
+            // variable: two constructors of the same class may hand the
+            // field different allocators, and the release sees whichever
+            // ran last.  A field with more than one kind is not judged
+            // - a release one of the writers would make correct stays
+            // silent.
+            for (var entry : classFieldWritesByFunction.entrySet()) {
+                TacFunction ctor = entry.getKey();
+                for (var w : entry.getValue().entrySet()) {
+                    AllocKind kind = kindOf(ctor, w.getValue(),
+                            paramKinds, callResultKinds, 0);
+                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                    Set<AllocKind> set = classFieldKinds.computeIfAbsent(
+                            w.getKey(), k -> new LinkedHashSet<>());
+                    if (set.add(kind)) changed = true;
                 }
             }
             // R295: the pointer the caller put into a container and
@@ -1622,6 +1718,34 @@ public final class FreeNonHeapChecker extends DfaChecker {
         for (var e : writeBackKinds.entrySet()) {
             extra.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>())
                     .putAll(e.getValue());
+        }
+        // R360: the kind of a class field reaches every function that
+        // reads the field.  The destructor releases the member, and its
+        // own body knows nothing about the allocation - the constructor
+        // does.
+        //
+        // A field whose kind is not settled (no constructor, or
+        // constructors that disagree) carries no kind at all: the
+        // release stays silent rather than being judged against a
+        // guess.
+        for (var entry : allocKindByFunction.entrySet()) {
+            TacFunction fn = entry.getKey();
+            Map<String, String> keys = fn.classFieldKeys();
+            if (keys.isEmpty()) continue;
+            Map<String, AllocKind> resolved = extra.computeIfAbsent(
+                    fn, k -> new LinkedHashMap<>());
+            for (var e : keys.entrySet()) {
+                Set<AllocKind> set = classFieldKinds.get(e.getValue());
+                if (set == null || set.size() != 1) continue;
+                AllocKind kind = set.iterator().next();
+                // The class-field key is the VERSIONED name of the
+                // variable; the kinds are keyed by the base name.
+                String base = stripSuffix(e.getKey());
+                AllocKind current = resolved.get(base);
+                if (current == null || current == AllocKind.UNKNOWN) {
+                    resolved.put(base, kind);
+                }
+            }
         }
         return extra;
     }
