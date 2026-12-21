@@ -21,9 +21,11 @@
  */
 package org.fathom.dfa.analyze.constant;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacFunction;
@@ -33,6 +35,7 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.TUCatalogEntry;
 import org.fathom.dfa.analyze.CalleeTargets;
+import org.fathom.dfa.cg.MemberDispatch;
 
 /**
  * R91-2: cross-function constant propagation. Extends
@@ -220,12 +223,21 @@ public final class CrossFunctionConstantPropagation {
         // branch on a `const` global can prune its unreachable arm.
         Map<TacFunction, ConstantPropagation.GlobalConstants> globalsByFn =
                 new LinkedHashMap<>();
+        // R367: the definitions by their QUALIFIED name, and the
+        // classes they belong to.  A member call names the METHOD, and
+        // every override of a method shares that name - so a lookup by
+        // name is a lottery that hands every call site the first
+        // definition of that name in the program.  The qualified index
+        // lets the call be resolved to the definition its receiver's
+        // class owns.
+        List<TacFunction> allFunctions = new ArrayList<>();
         for (TacProgram prog : programs) {
             if (prog == null) continue;
             ConstantPropagation.GlobalConstants globals =
                     globalConstantsOf(prog);
             for (TacFunction fn : prog.functions()) {
                 if (fn == null) continue;
+                allFunctions.add(fn);
                 fnByName.putIfAbsent(fn.name(), fn);
                 String qn = fn.qualifiedName();
                 if (qn != null && !qn.isEmpty()
@@ -237,6 +249,9 @@ public final class CrossFunctionConstantPropagation {
                         java.util.Collections.emptyMap(), globals));
             }
         }
+        Map<String, TacFunction> fnByQualifiedName =
+                MemberDispatch.indexByQualifiedName(allFunctions);
+        Set<String> classNames = MemberDispatch.ownerNames(fnByQualifiedName);
         // R100: per-function cross-function param map.
         // Seeded empty; populated and refined by the
         // fixpoint loop below. The final value is what
@@ -343,56 +358,63 @@ public final class CrossFunctionConstantPropagation {
                         String calleeName = calleeName(
                                 call, caller);
                         if (calleeName == null) continue;
-                        TacFunction callee = fnByName.get(calleeName);
-                        if (callee == null) {
+                        // R367: a member call reaches the definition
+                        // its receiver's class owns; every other call
+                        // reaches the one its name names.
+                        List<TacFunction> callees = calleesOf(call, caller,
+                                calleeName, fnByName, fnByQualifiedName,
+                                classNames);
+                        if (callees.isEmpty()) {
                             continue;
                         }
-                        Map<TacOperand.TacVar,
-                                ConstantPropagation.ConstantValue>
-                                calleeCross = cross.get(callee);
-                        if (calleeCross == null) continue;
-                        List<TacOperand.TacVar> params = callee.parameters();
-                        for (int i = 0; i < call.arguments().size()
-                                && i < params.size(); i++) {
-                            TacOperand arg = call.arguments().get(i);
-                            TacOperand.TacVar param = params.get(i);
-                            // R109: if the caller's arg is
-                            // taint-written (e.g. fscanf
-                            // wrote to data in the bad()
-                            // body, the R91-1 intra result
-                            // for data is the pre-taint 0),
-                            // do NOT propagate the constant.
-                            // Mark UNKNOWN so the callee's
-                            // checkers correctly fall through
-                            // to the Z3 path (Z3 then picks
-                            // a value that triggers the
-                            // overflow / underflow).
-                            java.util.Set<String> callerTaint =
-                                    taintWrittenByFn.get(caller);
-                            boolean argIsTainted = arg instanceof TacOperand.TacVar
-                                    && callerTaint != null
-                                    && callerTaint.contains(
-                                            ((TacOperand.TacVar) arg).name());
-                            ConstantPropagation.ConstantValue argVal;
-                            if (argIsTainted) {
-                                argVal = ConstantPropagation.ConstantValue.UNKNOWN;
-                            } else if (arg instanceof TacOperand.TacConst tc) {
-                                argVal = ConstantPropagation.ConstantValue.of(
-                                        tc.value());
-                            } else if (arg instanceof TacOperand.TacVar tv) {
-                                argVal = lookupByNameVersion(
-                                        callerEnv, tv.name(), tv.version());
-                            } else {
-                                argVal = ConstantPropagation.ConstantValue.UNKNOWN;
-                            }
-                            ConstantPropagation.ConstantValue prev =
-                                    calleeCross.getOrDefault(param,
-                                            ConstantPropagation.ConstantValue.UNKNOWN);
-                            ConstantPropagation.ConstantValue joined =
-                                    joinConstantValues(prev, argVal);
-                            if (!joined.equals(prev)) {
-                                calleeCross.put(param, joined);
-                                changed = true;
+                        for (TacFunction callee : callees) {
+                            Map<TacOperand.TacVar,
+                                    ConstantPropagation.ConstantValue>
+                                    calleeCross = cross.get(callee);
+                            if (calleeCross == null) continue;
+                            List<TacOperand.TacVar> params = callee.parameters();
+                            for (int i = 0; i < call.arguments().size()
+                                    && i < params.size(); i++) {
+                                TacOperand arg = call.arguments().get(i);
+                                TacOperand.TacVar param = params.get(i);
+                                // R109: if the caller's arg is
+                                // taint-written (e.g. fscanf
+                                // wrote to data in the bad()
+                                // body, the R91-1 intra result
+                                // for data is the pre-taint 0),
+                                // do NOT propagate the constant.
+                                // Mark UNKNOWN so the callee's
+                                // checkers correctly fall through
+                                // to the Z3 path (Z3 then picks
+                                // a value that triggers the
+                                // overflow / underflow).
+                                java.util.Set<String> callerTaint =
+                                        taintWrittenByFn.get(caller);
+                                boolean argIsTainted = arg instanceof TacOperand.TacVar
+                                        && callerTaint != null
+                                        && callerTaint.contains(
+                                                ((TacOperand.TacVar) arg).name());
+                                ConstantPropagation.ConstantValue argVal;
+                                if (argIsTainted) {
+                                    argVal = ConstantPropagation.ConstantValue.UNKNOWN;
+                                } else if (arg instanceof TacOperand.TacConst tc) {
+                                    argVal = ConstantPropagation.ConstantValue.of(
+                                            tc.value());
+                                } else if (arg instanceof TacOperand.TacVar tv) {
+                                    argVal = lookupByNameVersion(
+                                            callerEnv, tv.name(), tv.version());
+                                } else {
+                                    argVal = ConstantPropagation.ConstantValue.UNKNOWN;
+                                }
+                                ConstantPropagation.ConstantValue prev =
+                                        calleeCross.getOrDefault(param,
+                                                ConstantPropagation.ConstantValue.UNKNOWN);
+                                ConstantPropagation.ConstantValue joined =
+                                        joinConstantValues(prev, argVal);
+                                if (!joined.equals(prev)) {
+                                    calleeCross.put(param, joined);
+                                    changed = true;
+                                }
                             }
                         }
                     }
@@ -495,32 +517,39 @@ public final class CrossFunctionConstantPropagation {
                         String calleeName = calleeName(
                                 call, caller);
                         if (calleeName == null) continue;
-                        TacFunction callee = fnByName.get(calleeName);
-                        if (callee == null) continue;
-                        ConstantPropagation.ConstantValue rv =
-                                returnValue.get(callee);
-                        if (rv == null) continue;
-                        // Multiple call sites to the same
-                        // callee with different return
-                        // values are conservatively joined
-                        // (the callee returns different
-                        // values on different paths).
-                        // We join the new rv with the
-                        // existing call-target entry in
-                        // callerCross (if any).
-                        ConstantPropagation.ConstantValue prev =
-                                lookupByNameVersion(callerCross,
-                                        tv.name(), tv.version());
-                        if (prev == null
-                                || prev == ConstantPropagation.ConstantValue.UNKNOWN) {
-                            prev = ConstantPropagation.ConstantValue.UNKNOWN;
-                        }
-                        ConstantPropagation.ConstantValue joined =
-                                joinConstantValues(prev, rv);
-                        if (!joined.equals(prev)) {
-                            putByNameVersion(callerCross,
-                                    tv.name(), tv.version(), joined);
-                            changed = true;
+                        // R367: the same resolution as the parameter
+                        // propagation - the definition the receiver's
+                        // class owns.
+                        List<TacFunction> callees = calleesOf(call, caller,
+                                calleeName, fnByName, fnByQualifiedName,
+                                classNames);
+                        if (callees.isEmpty()) continue;
+                        for (TacFunction callee : callees) {
+                            ConstantPropagation.ConstantValue rv =
+                                    returnValue.get(callee);
+                            if (rv == null) continue;
+                            // Multiple call sites to the same
+                            // callee with different return
+                            // values are conservatively joined
+                            // (the callee returns different
+                            // values on different paths).
+                            // We join the new rv with the
+                            // existing call-target entry in
+                            // callerCross (if any).
+                            ConstantPropagation.ConstantValue prev =
+                                    lookupByNameVersion(callerCross,
+                                            tv.name(), tv.version());
+                            if (prev == null
+                                    || prev == ConstantPropagation.ConstantValue.UNKNOWN) {
+                                prev = ConstantPropagation.ConstantValue.UNKNOWN;
+                            }
+                            ConstantPropagation.ConstantValue joined =
+                                    joinConstantValues(prev, rv);
+                            if (!joined.equals(prev)) {
+                                putByNameVersion(callerCross,
+                                        tv.name(), tv.version(), joined);
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -930,5 +959,43 @@ public final class CrossFunctionConstantPropagation {
             return n.startsWith("_") ? n.substring(1) : n;
         }
         return null;
+    }
+
+    /**
+     * R367: the definitions a call site can reach.
+     *
+     * <p>A member call names the METHOD, and every override of a
+     * method shares that name - so the name alone does not say which
+     * definition runs, and a lookup by name hands every call site the
+     * first definition of that name in the program. The receiver's
+     * class does say: the definition that class owns is the one the
+     * call reaches.</p>
+     *
+     * <p>When the receiver's class is not known - it came in as a
+     * parameter, or the program does not name it - the call keeps the
+     * answer the name gives. That answer is a lottery, but it is the
+     * one the propagation had before, and narrowing is never
+     * guessed.</p>
+     *
+     * @param call              the call site
+     * @param caller            the function that makes the call
+     * @param calleeName        the name the call writes
+     * @param fnByName          the definitions by name
+     * @param fnByQualifiedName the definitions by qualified name
+     * @param classNames        the classes the program knows
+     * @return the definitions the call can reach
+     */
+    private static List<TacFunction> calleesOf(
+            TacInstruction.Call call,
+            TacFunction caller,
+            String calleeName,
+            Map<String, TacFunction> fnByName,
+            Map<String, TacFunction> fnByQualifiedName,
+            Set<String> classNames) {
+        List<TacFunction> member = MemberDispatch.definitionsOf(
+                caller, call, fnByQualifiedName, classNames::contains);
+        if (!member.isEmpty()) return member;
+        TacFunction byName = fnByName.get(calleeName);
+        return byName == null ? List.of() : List.of(byName);
     }
 }

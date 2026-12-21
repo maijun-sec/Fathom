@@ -87,6 +87,7 @@ import org.fathom.dfa.minicases.R360MatrixCases;
 import org.fathom.dfa.minicases.R361MatrixCases;
 import org.fathom.dfa.minicases.R362MatrixCases;
 import org.fathom.dfa.minicases.R366MatrixCases;
+import org.fathom.dfa.minicases.R367MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -207,8 +208,10 @@ class MatrixRegressionTest {
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
-     *  CERTAIN for the member call to reach one override. */
-    private static final int MATRIX_CELLS = 266;
+     *  CERTAIN for the member call to reach one override.
+     *  R367: two more - a member call has to reach the override its
+     *  receiver's class owns, so the CALLER decides the verdict. */
+    private static final int MATRIX_CELLS = 268;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -252,6 +255,33 @@ class MatrixRegressionTest {
         for (String cell : List.of("c762-r366-receiver-class",
                 "c762-r366-receiver-class-r88a1")) {
             assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the fifty-fourth edition's member-dispatch cells are green on both halves")
+    void theFiftyFourthEditionCellsAreGreen() {
+        // A call through a member names the METHOD, and every override
+        // of a method shares that name - so a lookup by that name
+        // cannot tell the two overrides apart.  The first definition of
+        // that name in the program won, and EVERY call site landed on
+        // it: the cross-function constant propagation then handed it
+        // the arguments of all the callers, so the safe caller's
+        // constant silenced the override the program never runs, and
+        // the override the program DOES run was judged as if the caller
+        // had handed over something nobody can bound.
+        //
+        // The receiver's class says which definition runs.  With it,
+        // the bad caller's dirty value reaches the bad override and
+        // the good caller's constant reaches the good one - so the
+        // finding lands on the class the program allocates.
+        //
+        // The first cell is the older member-call lowering; the
+        // second is the R88A-1 one, the one the corpus is measured
+        // with.
+        for (String cell : List.of("c190-r367-member-dispatch",
+                "c190-r367-member-dispatch-r88a1")) {
+            assertCellGreen(cell, 2);
         }
     }
 
@@ -1125,6 +1155,7 @@ class MatrixRegressionTest {
         out.addAll(R361MatrixCases.all());
         out.addAll(R362MatrixCases.all());
         out.addAll(R366MatrixCases.all());
+        out.addAll(R367MatrixCases.all());
         return out;
     }
 
