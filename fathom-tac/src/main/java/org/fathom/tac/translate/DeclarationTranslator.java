@@ -1498,8 +1498,47 @@ public final class DeclarationTranslator {
             fn.setCtorFirstAssignField(fieldName);
             String classFieldKey = className + "." + fieldName;
             fn.recordClassFieldKey(tgt, classFieldKey);
+            // R361: the field is written more than once in a
+            // constructor, and every version of it is the same field.
+            // Only the first write carried the key, so a constructor
+            // that overwrites the field with its own allocation left
+            // that allocation without a name - and the destructor, the
+            // function that releases the field, could not learn what
+            // the field held.
+            r450TagCtorFieldWrites(fn, fieldName, classFieldKey);
             ctx.recordCtorFirstAssignField(className, fieldName);
             return;
+        }
+    }
+
+    /**
+     * R361: every version of the constructor's field carries the
+     * class-field key.
+     *
+     * <p>A constructor writes the field once per assignment, and the
+     * TAC gives each write its own SSA version ({@code data_0},
+     * {@code data_1}, ...).  They are all the same field - the same
+     * member of the same object - and the class-field key is what says
+     * so.</p>
+     *
+     * <p>Before this, only the FIRST write carried the key.  A
+     * constructor that stores the caller's pointer and then overwrites
+     * the field with its own allocation (the Juliet CWE-762 flows 83
+     * and 84) therefore had one named version of the field and one
+     * anonymous one, and the analysis could only see the first.</p>
+     */
+    private static void r450TagCtorFieldWrites(
+            org.fathom.tac.ir.TacFunction fn,
+            String fieldName,
+            String classFieldKey) {
+        if (fn == null || fieldName == null || fieldName.isEmpty()) return;
+        for (org.fathom.tac.ir.TacBasicBlock block : fn.blocks()) {
+            for (org.fathom.tac.ir.TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof org.fathom.tac.ir.TacInstruction.Assign a)) continue;
+                if (!(a.target() instanceof org.fathom.tac.ir.TacOperand.TacVar tv)) continue;
+                if (!fieldName.equals(tv.name())) continue;
+                fn.recordClassFieldKey(tv, classFieldKey);
+            }
         }
     }
 
@@ -1832,6 +1871,11 @@ public final class DeclarationTranslator {
                 r450TagFieldVar(arg, fieldPrefix, classFieldKey, fn);
             }
         }
+        // R361: the released pointer of a deallocation is a member
+        // read like any other - see the matching-name sweep.
+        else if (ins instanceof org.fathom.tac.ir.TacInstruction.Free fr) {
+            r450TagFieldVar(fr.operand(), fieldPrefix, classFieldKey, fn);
+        }
     }
 
     private static void r450TagFieldVar(
@@ -1966,6 +2010,23 @@ public final class DeclarationTranslator {
             for (org.fathom.tac.ir.TacOperand arg : al2.ctorArgs()) {
                 r450TagMatchingFieldVar(arg, fieldName, classFieldKey, fn);
             }
+        }
+        // R361: a DEALLOCATION releases a pointer, and the pointer a
+        // destructor releases is very often the member itself
+        // (`delete[] data`).  The sweep above never reached the
+        // deallocation instruction, so the released member carried no
+        // class-field key at all - the destructor was a function that
+        // held the field and did not know it.
+        //
+        // The consequence was that the allocation kind of the field
+        // could not reach the release: the free side asks "what was
+        // this pointer allocated with", and the only answer the
+        // destructor had was "the member", which is a name, not a
+        // kind.  The Juliet CWE-762 flows 83 and 84 - a constructor
+        // that allocates the member and a destructor that releases it
+        // with `delete[]` - were silent because of it.
+        else if (ins instanceof org.fathom.tac.ir.TacInstruction.Free fr) {
+            r450TagMatchingFieldVar(fr.operand(), fieldName, classFieldKey, fn);
         }
     }
 }

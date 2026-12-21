@@ -147,8 +147,15 @@ public final class TacProgram implements Serializable {
      * are constant values that are not null, and both were dropped
      * before, so a pointer that could not be null was reported as one
      * that might be.  The version follows.</p>
+     *
+     * <p>R361: the class-field key of a C++ member function is now
+     * stamped on the pointer a <em>deallocation</em> releases.  A
+     * destructor that releases the member ({@code delete[] data}) held
+     * the field and did not know it, so the allocation kind of the
+     * field could not reach the release.  The side table gained an
+     * entry for the same source, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r322";
+    public static final String IR_VERSION = "r361";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

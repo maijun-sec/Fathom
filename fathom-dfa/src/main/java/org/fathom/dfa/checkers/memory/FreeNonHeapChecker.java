@@ -447,8 +447,17 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * is then skipped before it can be judged, and the Juliet CWE-761
      * flows 83 and 84 - the release in a destructor, of a pointer the
      * constructor was handed - stay silent.</p>
+     *
+     * <p>R361: EVERY write is recorded, not only the first one.  A
+     * constructor may write the field more than once - the Juliet
+     * CWE-762 flows 83 and 84 store the caller's pointer and then
+     * overwrite the field with their own allocation - and the write
+     * that decides what the field holds is not necessarily the first
+     * one.  The value of the map is therefore a LIST of the variables
+     * the written values came from; the kinds they stand for form the
+     * SET of kinds the field can hold (see {@code resolveKinds}).</p>
      */
-    private final Map<TacFunction, Map<String, String>> classFieldWritesByFunction =
+    private final Map<TacFunction, Map<String, List<String>>> classFieldWritesByFunction =
             new LinkedHashMap<>();
 
     /**
@@ -928,7 +937,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // nothing else, and it names the field the constructor took
         // over from its caller.
         if (fn.ctorFirstAssignField() != null) {
-            Map<String, String> classFieldWrites = new LinkedHashMap<>();
+            Map<String, List<String>> classFieldWrites = new LinkedHashMap<>();
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
                     if (!(ins instanceof TacInstruction.Assign a)) continue;
@@ -936,7 +945,13 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     if (!(a.source() instanceof TacOperand.TacVar src)) continue;
                     String key = fn.classFieldKey(tgt);
                     if (key == null || key.isEmpty()) continue;
-                    classFieldWrites.putIfAbsent(key, src.name());
+                    // R361: every write counts.  A constructor that
+                    // writes the field twice - the caller's pointer
+                    // first, its own allocation second - holds the
+                    // kinds of BOTH values, and the set of kinds is
+                    // what the release is judged against.
+                    classFieldWrites.computeIfAbsent(key,
+                            k -> new ArrayList<>()).add(src.name());
                 }
             }
             if (!classFieldWrites.isEmpty()) {
@@ -1578,12 +1593,18 @@ public final class FreeNonHeapChecker extends DfaChecker {
             for (var entry : classFieldWritesByFunction.entrySet()) {
                 TacFunction ctor = entry.getKey();
                 for (var w : entry.getValue().entrySet()) {
-                    AllocKind kind = kindOf(ctor, w.getValue(),
-                            paramKinds, callResultKinds, 0);
-                    if (kind == null || kind == AllocKind.UNKNOWN) continue;
-                    Set<AllocKind> set = classFieldKinds.computeIfAbsent(
-                            w.getKey(), k -> new LinkedHashSet<>());
-                    if (set.add(kind)) changed = true;
+                    // R361: a field can be written more than once, and
+                    // every write contributes a kind.  The set is what
+                    // the release is judged against: a field whose kind
+                    // is not settled is not judged at all.
+                    for (String source : w.getValue()) {
+                        AllocKind kind = kindOf(ctor, source,
+                                paramKinds, callResultKinds, 0);
+                        if (kind == null || kind == AllocKind.UNKNOWN) continue;
+                        Set<AllocKind> set = classFieldKinds.computeIfAbsent(
+                                w.getKey(), k -> new LinkedHashSet<>());
+                        if (set.add(kind)) changed = true;
+                    }
                 }
             }
             // R295: the pointer the caller put into a container and
