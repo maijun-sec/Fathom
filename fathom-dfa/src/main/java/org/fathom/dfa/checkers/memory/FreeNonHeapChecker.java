@@ -2591,7 +2591,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                      Map<String, Set<String>> receiverClasses) {
         if (member == null) return null;
         if (!(member.aggregate() instanceof TacOperand.TacVar rv)) return null;
-        Set<String> classes = receiverClasses.get(rv.name());
+        // R366: the map is keyed by the VERSIONED name, because the
+        // base name is shared by every temporary of the function and
+        // two allocations would land in one entry.  The lookup has to
+        // use the same name space as the map.
+        Set<String> classes = receiverClasses.get(rv.toString());
         if (classes == null || classes.size() != 1) return null;
         return classes.iterator().next();
     }

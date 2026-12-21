@@ -40,6 +40,19 @@ import org.fathom.tac.ir.TacOperand;
  * allocated as is recoverable from the variable it lives in, by
  * walking that chain inside the function that made the call.</p>
  *
+ * <p><b>R366: the key is the VERSIONED name.</b>  The front end gives
+ * every temporary of a function the same BASE name - {@code alloc_0}
+ * and {@code alloc_1} are both {@code alloc} - so a walk keyed by the
+ * base name puts two different allocations into ONE entry, and the
+ * entry then holds a type that is not a class at all (a
+ * {@code new int[100]} beside a {@code new Derived}).  A receiver
+ * whose class set has two entries never looks certain, so the member
+ * call is never narrowed to the override its receiver selects.
+ * {@link TacOperand.TacVar#toString()} names the VALUE
+ * ({@code name_version}); {@link TacOperand.TacVar#name()} names the
+ * source variable, and two values of the same source variable share
+ * it.</p>
+ *
  * <p>The walk is a small, flow-insensitive points-to over the
  * function's own instructions:</p>
  * <ul>
@@ -95,7 +108,7 @@ public final class ReceiverAllocation {
         if (fn == null) return Set.of();
         if (!(receiver instanceof TacOperand.TacVar rv)) return Set.of();
         Set<String> out = allocatedClassesByVariable(fn, isClassName)
-                .get(rv.name());
+                .get(rv.toString());
         return out == null ? Set.of()
                 : java.util.Collections.unmodifiableSet(out);
     }
@@ -114,6 +127,15 @@ public final class ReceiverAllocation {
      * answer for a variable is the union of the two anyway, and the
      * union is what the propagation carries along a path.</p>
      *
+     * <p><b>R366: the keys are the VERSIONED names</b>
+     * ({@code name_version}), because that is what identifies a value.
+     * The base name is not enough: the front end reuses it for every
+     * temporary of a function, so {@code alloc_0} and {@code alloc_1}
+     * would share one entry and the entry would hold the classes of
+     * both allocations - including the ones that are not classes.  A
+     * caller that asks about a receiver has to look the answer up with
+     * the same key ({@link TacOperand.TacVar#toString()}).</p>
+     *
      * @param fn          the function whose variables are asked about
      * @param isClassName tells whether a name is a class in the
      *                   program - see
@@ -130,7 +152,7 @@ public final class ReceiverAllocation {
                 if (ins instanceof TacInstruction.Alloc al) {
                     if (al.target() instanceof TacOperand.TacVar at) {
                         classes
-                                .computeIfAbsent(at.name(), k -> new LinkedHashSet<>())
+                                .computeIfAbsent(at.toString(), k -> new LinkedHashSet<>())
                                 .add(al.typeName());
                     }
                 } else if (ins instanceof TacInstruction.Call c) {
@@ -146,7 +168,7 @@ public final class ReceiverAllocation {
                             && fv.name().indexOf("::") < 0
                             && isClassName.test(fv.name())) {
                         classes
-                                .computeIfAbsent(tv.name(), k -> new LinkedHashSet<>())
+                                .computeIfAbsent(tv.toString(), k -> new LinkedHashSet<>())
                                 .add(fv.name());
                     }
                 } else if (ins instanceof TacInstruction.Assign as) {
@@ -192,6 +214,7 @@ public final class ReceiverAllocation {
                              TacOperand source, TacOperand target) {
         if (!(source instanceof TacOperand.TacVar sv)) return;
         if (!(target instanceof TacOperand.TacVar tv)) return;
-        flows.computeIfAbsent(sv.name(), k -> new LinkedHashSet<>()).add(tv.name());
+        flows.computeIfAbsent(sv.toString(), k -> new LinkedHashSet<>())
+                .add(tv.toString());
     }
 }

@@ -86,6 +86,7 @@ import org.fathom.dfa.minicases.R359MatrixCases;
 import org.fathom.dfa.minicases.R360MatrixCases;
 import org.fathom.dfa.minicases.R361MatrixCases;
 import org.fathom.dfa.minicases.R362MatrixCases;
+import org.fathom.dfa.minicases.R366MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -205,7 +206,9 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 264;
+    /** R366: two cells are added - the receiver's class has to be
+     *  CERTAIN for the member call to reach one override. */
+    private static final int MATRIX_CELLS = 266;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -228,6 +231,28 @@ class MatrixRegressionTest {
                 "the matrix has " + halves.size() + " cells; the expected number is "
                         + MATRIX_CELLS + ".  A cell that is added or removed has to "
                         + "be written down here on purpose.");
+    }
+
+    @Test
+    @DisplayName("the fifty-third edition's receiver-class cells are green on both halves")
+    void theFiftyThirdEditionCellsAreGreen() {
+        // The receiver's class IS certain - the object was built as
+        // one class - but the function that builds it holds a SECOND
+        // `new` expression, and the front end gives every temporary
+        // of a function the same BASE name.  The walk that keyed its
+        // answer by the base name therefore merged the array's type
+        // into the receiver's class set, the set never had one entry,
+        // and the member call reached EVERY override: the good
+        // override inherited the bad side's allocation kind and
+        // reported a defect that is not there.
+        //
+        // The first cell is the older member-call lowering; the
+        // second is the R88A-1 one, the one the corpus is measured
+        // with.
+        for (String cell : List.of("c762-r366-receiver-class",
+                "c762-r366-receiver-class-r88a1")) {
+            assertCellGreen(cell, 1);
+        }
     }
 
     @Test
@@ -1099,6 +1124,7 @@ class MatrixRegressionTest {
         out.addAll(R360MatrixCases.all());
         out.addAll(R361MatrixCases.all());
         out.addAll(R362MatrixCases.all());
+        out.addAll(R366MatrixCases.all());
         return out;
     }
 

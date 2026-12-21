@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1060
-as-expected=1027
+cases=1064
+as-expected=1031
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -704,6 +704,10 @@ case=c762-r362-explicit-member-new-array-quiet AS_EXPECTED 0
 case=c762-r362-explicit-member-new-array-report AS_EXPECTED 1
 case=c762-r362-explicit-member-quiet AS_EXPECTED 0
 case=c762-r362-explicit-member-report AS_EXPECTED 1
+case=c762-r366-receiver-class-quiet AS_EXPECTED 0
+case=c762-r366-receiver-class-r88a1-quiet AS_EXPECTED 0
+case=c762-r366-receiver-class-r88a1-report AS_EXPECTED 1
+case=c762-r366-receiver-class-report AS_EXPECTED 1
 case=c78-complex-array-element-report AS_EXPECTED 1
 case=c78-complex-copy-report AS_EXPECTED 1
 case=c78-complex-global-callee-report AS_EXPECTED 1
