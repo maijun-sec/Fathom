@@ -330,6 +330,71 @@ public abstract class AbstractJulietTestRunner {
     private static final java.util.regex.Pattern CWE_PREFIXED_NAME =
             java.util.regex.Pattern.compile("(CWE\\d+_\\w+?)_(\\d+)([a-z]?)_?(\\w*)\\(");
 
+    /**
+     * R365: a member function defined OUT OF LINE.
+     *
+     * <p>The Juliet families that hand their data to a class define the
+     * member in a separate file:</p>
+     *
+     * <pre>
+     *   void CWE761_..._82_bad::action(char * data) { ...; free(data); }
+     * </pre>
+     *
+     * <p>The class name carries the family prefix AND the kind, so it
+     * says which side the member belongs to - but the scan above does
+     * not see it: it requires the {@code (} to follow the kind token
+     * directly, and here the kind is followed by {@code ::member}.
+     * Without this pattern the bucket's canonical bad stays the short
+     * {@code bad}, and a finding on the member matches nothing: the
+     * defect had been reported and the bucket still scored as a
+     * miss.</p>
+     *
+     * <p>A SECOND pattern, not a change to the one above: the existing
+     * shape keeps its behaviour, and only the qualified member adds a
+     * name.</p>
+     */
+    private static final java.util.regex.Pattern CWE_PREFIXED_MEMBER =
+            java.util.regex.Pattern.compile("(CWE\\d+_\\w+?)_(\\d+)([a-z]?)_?(\\w*)::\\w+\\(");
+
+    /**
+     * R365: the CWE-prefixed names a source declares.
+     *
+     * <p>Two shapes: a plain declaration
+     * ({@code void CWE761_..._41_bad()}) and a member defined out of
+     * line ({@code void CWE761_..._82_bad::action(...)}).  Both name the
+     * same kind of thing - a family-prefixed name that says which side
+     * of the testcase it belongs to - so both are read here.</p>
+     *
+     * @param src the source of one file
+     * @return the names, in the order they appear
+     */
+    private static List<String> prefixedNames(String src) {
+        List<String> out = new ArrayList<>();
+        java.util.regex.Matcher sigM = CWE_PREFIXED_NAME.matcher(src);
+        while (sigM.find()) {
+            out.add(sigM.group(1) + "_" + sigM.group(2) + sigM.group(3)
+                    + "_" + sigM.group(4));
+        }
+        java.util.regex.Matcher memM = CWE_PREFIXED_MEMBER.matcher(src);
+        while (memM.find()) {
+            String kind = memM.group(4);
+            // R365: only a name that says WHICH SIDE it belongs to
+            // counts.  The pattern also matches a CONSTRUCTOR defined
+            // out of line (`Class::Class(...)`), whose kind token is
+            // empty: such a name says nothing about the bad or the
+            // good side, and adding it would flip the bucket's "has a
+            // prefixed name" flag - which switches the short-name
+            // fallback off and can leave the bucket with no canonical
+            // name at all.
+            if (kind == null || kind.isEmpty()) continue;
+            if (!kind.startsWith("bad") && !kind.startsWith("good")) continue;
+            String name = memM.group(1) + "_" + memM.group(2) + memM.group(3)
+                    + "_" + kind;
+            if (!out.contains(name)) out.add(name);
+        }
+        return out;
+    }
+
     /** The short names that are entry points, in the order found. */
     private static List<String> entryPointNames(List<String> shortNames) {
         List<String> out = new ArrayList<>();
@@ -616,13 +681,7 @@ public abstract class AbstractJulietTestRunner {
         // part BEFORE the first underscore-followed-by-NN).
         List<String> functionNames = new java.util.ArrayList<>();
         List<String> shortNames = new java.util.ArrayList<>();
-        java.util.regex.Matcher sigM = CWE_PREFIXED_NAME.matcher(src);
-        while (sigM.find()) {
-            String stem = sigM.group(1);
-            String nn   = sigM.group(2) + sigM.group(3);
-            String kind = sigM.group(4);
-            functionNames.add(stem + "_" + nn + "_" + kind);
-        }
+        functionNames.addAll(prefixedNames(src));
         // R30: also collect short (no CWE prefix) helper
         // definitions for the countFile attribution pass
         // (see the overload of countFile below). Subclasses
@@ -767,7 +826,13 @@ public abstract class AbstractJulietTestRunner {
         }
         boolean bucketHasPrefixedName = false;
         for (String src : bucketSources) {
-            if (CWE_PREFIXED_NAME.matcher(src).find()) {
+            // R365: a member defined out of line counts as a prefixed
+            // name too.  The bucket must have ONE canonical bad: if
+            // the short-name fallback stayed available, the file that
+            // defines the member would be scored against the class
+            // name and the file that calls it against the short `bad`
+            // - two verdicts for one testcase.
+            if (!prefixedNames(src).isEmpty()) {
                 bucketHasPrefixedName = true;
                 break;
             }
@@ -785,13 +850,7 @@ public abstract class AbstractJulietTestRunner {
             List<String> all = new java.util.ArrayList<>();
             List<String> cwePrefixedFns = new java.util.ArrayList<>();
             List<String> shortFns = new java.util.ArrayList<>();
-            java.util.regex.Matcher sigM = CWE_PREFIXED_NAME.matcher(src);
-            while (sigM.find()) {
-                String stem = sigM.group(1);
-                String nn   = sigM.group(2) + sigM.group(3);
-                String kind = sigM.group(4);
-                cwePrefixedFns.add(stem + "_" + nn + "_" + kind);
-            }
+            cwePrefixedFns.addAll(prefixedNames(src));
             // R30 (Juliet 2026-07-17): also scan for SHORT
             // (non-CWE-prefixed) helper function names like
             // `badVaSink` / `goodG2BVaSink` / `goodB2GVaSink`

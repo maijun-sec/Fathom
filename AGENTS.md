@@ -2132,6 +2132,30 @@ corpus, not with ad-hoc probes.
 - **改归属层之前先扫「侧别矛盾」。** 11 个家族、33573 个带裸名的文件里，裸名与文件
   侧别矛盾的有 **0 处** ⇒ 派生出来的形态不会串侧。这个扫描是改动的前提，不是事后验证。
 
+- **行外定义的类成员带着类名，但桶的 canonical 名够不到它。** Juliet 的流 82 把成员写在
+  类外（`void CWE761_..._82_bad::action(char * data)`），而 runner 的「带 CWE 前缀的名字」
+  模式要求 `(` **紧跟** kind ⇒ 扫不到 ⇒ canonical 坏侧退回短名 `bad` ⇒ 发现的
+  qualified name 没人接 ⇒ 引擎报了、桶仍记成漏报。⇒ 归属层要读**限定成员定义**这个形状；
+  R298 的 `qualifiedMatches`（`AbstractJulietTestRunner.qualifiedMatches`）本来就在，
+  缺的是**桶这一侧的名字**，不是机制。
+- **限定成员定义的 kind 必须是带侧别的**（`bad` / `good*`）。构造函数的行外定义
+  （`Class::Class(...)`）kind 是**空的**，说不清自己属于哪一侧；而
+  `bucketHasPrefixedName` 一旦被它点亮，**短名兜底就关掉** ⇒ 桶可能一个 canonical 名
+  都不剩。⇒ 空 kind 一律不计入；加过滤前后的影响要在全语料上量一遍（R365：过滤前
+  16 个家族 / 59 个文件会失去唯一前缀名，且全是 runner 本就跳过的 `main*.cpp`）。
+- **一个形状一个读取器。** 普通声明与限定成员定义两个形状都走
+  `AbstractJulietTestRunner.prefixedNames`，`runOne` 与 `runFamily` 都用它；
+  不在两个地方各扫一遍。
+- **修好归属会暴露引擎既有的误报 —— 要数出来，不要藏。** R365：TP **+488**、
+  FP **+338**。误报全在**好侧成员**上：成员调用 `baseObject->action(data)` 的接收者是
+  **基类指针** ⇒ 引擎的接收者不确定 ⇒ 好侧成员的形参来源混进了坏侧的 `new[]`
+  ⇒ 在 `free(data)` 上报「分配/释放不匹配」。⇒ 这不是归属层的锅（引擎一直报着，
+  只是没人算）；下一个靶子＝**按接收者类分派虚调用**。
+- **归属层改动会同时动 TP 和 FP，判读要按桶。** reporter 在桶内共享 ⇒ 一个发现让桶内
+  **每个文件**各记一次 TP/FP；一个坏侧发现让整个桶变真阳性，一个好侧发现让整个桶变误报。
+- **前端把限定成员定义当成命名空间限定**（`enclosingClass()` 为 `null`）。
+  归属层**不依赖**它（限定名里已带类名）⇒ 本轮不改 IR；但别的分析要它时仍是个缺口。
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or
