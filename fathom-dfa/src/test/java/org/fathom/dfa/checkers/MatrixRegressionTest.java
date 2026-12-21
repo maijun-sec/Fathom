@@ -80,6 +80,7 @@ import org.fathom.dfa.minicases.R353MatrixCases;
 import org.fathom.dfa.minicases.R354MatrixCases;
 import org.fathom.dfa.minicases.R355MatrixCases;
 import org.fathom.dfa.minicases.R356MatrixCases;
+import org.fathom.dfa.minicases.R357MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -199,7 +200,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 251;
+    private static final int MATRIX_CELLS = 253;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -710,6 +711,21 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-fourth edition's alias-write cells are green on both halves")
+    void theFortyFourthEditionCellsAreGreen() {
+        // The taint travels THROUGH an alias: the caller binds a name to
+        // the ADDRESS of its pointer and writes through it, and the sink
+        // reads the object the alias names.  A store is not an assignment,
+        // so the taint used to stop at the alias.  The quiet twin of each
+        // cell binds the alias to ANOTHER object, so the sink's object
+        // keeps the value it had.
+        for (String cell : List.of("c78-r357-write-through-reference",
+                "c78-r357-write-through-pointer")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -977,6 +993,7 @@ class MatrixRegressionTest {
         out.addAll(R354MatrixCases.all());
         out.addAll(R355MatrixCases.all());
         out.addAll(R356MatrixCases.all());
+        out.addAll(R357MatrixCases.all());
         return out;
     }
 

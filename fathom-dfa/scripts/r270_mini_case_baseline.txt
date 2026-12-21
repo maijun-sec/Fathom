@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1037
-as-expected=1001
-known-gaps=29
+cases=1040
+as-expected=1005
+known-gaps=28
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -899,7 +899,6 @@ case=c78-r282-reference-to-clean-temporary-quiet AS_EXPECTED 0
 case=c78-r282-reference-to-temporary-report AS_EXPECTED 1
 case=c78-r282-reference-two-reads-report AS_EXPECTED 2
 case=c78-r282-struct-reference-write-gap KNOWN_GAP 0
-case=c78-r282-write-through-reference-gap KNOWN_GAP 0
 case=c78-r283-cross-tu-global-clean-quiet AS_EXPECTED 0
 case=c78-r283-cross-tu-global-report AS_EXPECTED 1
 case=c78-r283-cross-tu-global-static-quiet AS_EXPECTED 0
@@ -1000,6 +999,10 @@ case=c78-r351-receiver-class-unknown-quiet AS_EXPECTED 0
 case=c78-r351-receiver-class-unknown-r88a1-quiet AS_EXPECTED 0
 case=c78-r351-receiver-class-unknown-r88a1-report AS_EXPECTED 1
 case=c78-r351-receiver-class-unknown-report AS_EXPECTED 1
+case=c78-r357-write-through-pointer-quiet AS_EXPECTED 0
+case=c78-r357-write-through-pointer-report AS_EXPECTED 1
+case=c78-r357-write-through-reference-quiet AS_EXPECTED 0
+case=c78-r357-write-through-reference-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1

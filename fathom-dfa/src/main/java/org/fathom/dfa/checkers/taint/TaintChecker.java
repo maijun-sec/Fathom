@@ -2512,6 +2512,14 @@ public class TaintChecker extends TaintedChecker {
         // tainted.  The key of an element is the SSA name of the
         // index operand, so `arr[0]` reached through two different
         // GEPs shares the key while `arr[1]` does not.
+        // R357: the producer map for the ADDRESS question.  The general
+        // map above must not see the assignments - the rules that use it
+        // walk the chain for other reasons.  The address question is a
+        // different one: "which object's storage does this pointer
+        // name", and an assignment of an address IS the answer - so the
+        // shared reader answers it.
+        java.util.Map<String, TacInstruction> addressProducers =
+                AddressOfResolver.producerMap(fn);
         boolean changed = true;
         int iter = 0;
         // (Per-round debug print removed; live tracing lives in
@@ -2522,6 +2530,38 @@ public class TaintChecker extends TaintedChecker {
             int before = tainted.size();
             for (TacBasicBlock block : fn.blocks()) {
                 for (TacInstruction ins : block.instructions()) {
+                    // R357: a write THROUGH an alias reaches the object
+                    // the alias names.  `char * &r = data;` lowers to
+                    // `r_0 = &data`, and `r = buf;` lowers to
+                    // `*(r_0) = buf_0` - the store writes the object the
+                    // alias names, and the sink reads THAT object.  A
+                    // store is not an assignment, so the assignment rule
+                    // never saw it and the taint stopped at the alias.
+                    if (ins instanceof TacInstruction.Store st) {
+                        if (st.value() instanceof TacOperand.TacVar sv
+                                && tainted.contains(sv.toString())
+                                && !derivesFromParameter(sv, fn,
+                                        elementProducerByName)) {
+                            String designated = AddressOfResolver
+                                    .designatedVariableFollowingAssigns(
+                                            st.address(), addressProducers);
+                            if (designated != null
+                                    && isIdentifierLike(designated)) {
+                                for (String v : allVersionsOf(designated, fn)) {
+                                    // A file-scope object is a different
+                                    // namespace: the global tables carry
+                                    // their own rules for it.
+                                    if (fn.globalRefs().containsKey(v)) {
+                                        continue;
+                                    }
+                                    if (!tainted.contains(v)) {
+                                        tainted.add(v);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (ins instanceof TacInstruction.Phi ph
                             && ph.target() instanceof TacOperand.TacVar phiTarget) {
                         // R325: the merge of two SSA versions is a value

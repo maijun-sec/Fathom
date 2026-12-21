@@ -130,6 +130,7 @@ public final class MiniCases {
         out.addAll(R354MatrixCases.all());
         out.addAll(R355MatrixCases.all());
         out.addAll(R356MatrixCases.all());
+        out.addAll(R357MatrixCases.all());
         return out;
     }
 
@@ -191,6 +192,7 @@ public final class MiniCases {
         out.addAll(R354MatrixCases.all());
         out.addAll(R355MatrixCases.all());
         out.addAll(R356MatrixCases.all());
+        out.addAll(R357MatrixCases.all());
         return out;
     }
 

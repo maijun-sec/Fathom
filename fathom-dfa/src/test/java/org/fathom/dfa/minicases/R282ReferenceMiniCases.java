@@ -223,14 +223,11 @@ public final class R282ReferenceMiniCases {
         // A write THROUGH the reference does not reach the object it
         // names: the binding holds the object's address, and the store
         // through that address does not taint the object itself.
-        out.add(MiniCase.builder("c78-r282-write-through-reference-gap", "CWE-78",
-                        TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
-                .file("mini.cpp", HEAD
-                        + "void f(void) { char buf[64]; char *data; char * &r = data; "
-                        + "read(0, buf, 64); r = buf; system(data); }\n")
-                .build());
+        //
+        // R357 paid this one: the store through an alias reaches the
+        // object the alias names, and the case moved to the round that
+        // paid it - `c78-r357-write-through-reference-report` in
+        // R357MatrixCases.  The shape below is the same one.
 
         // The same for a member of an object type: the write through the
         // reference does not reach the member.
