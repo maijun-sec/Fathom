@@ -98,6 +98,7 @@ import org.fathom.dfa.minicases.R374MatrixCases;
 import org.fathom.dfa.minicases.R375MatrixCases;
 import org.fathom.dfa.minicases.R376MatrixCases;
 import org.fathom.dfa.minicases.R377MatrixCases;
+import org.fathom.dfa.minicases.R378MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -242,8 +243,10 @@ class MatrixRegressionTest {
      *  R376: three more - the returned pointer carries the release the
      *  callee did on it.
      *  R377: three more - a reference parameter is the caller's own
-     *  variable, so a released object written into it is the caller's. */
-    private static final int MATRIX_CELLS = 301;
+     *  variable, so a released object written into it is the caller's.
+     *  R378: three more - an indirect call reaches the function its
+     *  pointer holds. */
+    private static final int MATRIX_CELLS = 304;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -559,6 +562,23 @@ class MatrixRegressionTest {
         for (String cell : List.of("c415-r377-reference-parameter",
                 "c415-r377-reference-cross-file",
                 "c415-r377-reference-second-parameter")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-fifth edition's function-pointer cells are green on both halves")
+    void theSixtyFifthEditionCellsAreGreen() {
+        // A call through a function pointer names a VARIABLE, so the
+        // call graph gives it a phantom id and the release summary sees
+        // no callee at all.  The target is in the IR: the pointer holds
+        // the function's name, and the shared reader follows it.
+        //
+        // The first cell pins the TWIN: the same code with a pointer to
+        // a sink that frees nothing - the block is released once.
+        for (String cell : List.of("c415-r378-function-pointer",
+                "c415-r378-function-pointer-cross-file",
+                "c415-r378-function-pointer-chain")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1444,6 +1464,7 @@ class MatrixRegressionTest {
         out.addAll(R375MatrixCases.all());
         out.addAll(R376MatrixCases.all());
         out.addAll(R377MatrixCases.all());
+        out.addAll(R378MatrixCases.all());
         return out;
     }
 

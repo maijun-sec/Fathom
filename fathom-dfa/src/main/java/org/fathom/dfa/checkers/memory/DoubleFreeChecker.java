@@ -41,6 +41,7 @@ import org.fathom.dfa.cg.MemberDispatch;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
+import org.fathom.dfa.analyze.CalleeTargets;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.DfaChecker;
@@ -417,6 +418,22 @@ public final class DoubleFreeChecker extends DfaChecker {
     }
 
     /**
+     * R378: the program's functions by their leaf name, with their ids.
+     *
+     * <p>An indirect call names the function it reaches by its NAME -
+     * the pointer holds the name as a string constant - so the lookup
+     * is by name.  The store's own ids carry the source file, so two
+     * units whose functions share a name stay apart; the index keeps
+     * the first one, and a name that is not unique is simply not
+     * resolved (the flow stays silent rather than wrong).</p>
+     */
+    private final Map<String, GlobalFunctionId> programIdsByName =
+            new LinkedHashMap<>();
+
+    private final Map<String, TacFunction> programByName =
+            new LinkedHashMap<>();
+
+    /**
      * R343: the program's functions, gathered once per store.
      */
     private void collectProgram(DfaFunctionState fs) {
@@ -443,6 +460,17 @@ public final class DoubleFreeChecker extends DfaChecker {
         qualifiedIndex.putAll(
                 MemberDispatch.indexByQualifiedName(
                         ProgramFunctions.all(store)));
+        // R378: the functions by their leaf name, for the calls that
+        // reach them through a function pointer.
+        programIdsByName.clear();
+        programByName.clear();
+        for (GlobalFunctionId id : store.allFunctionIds()) {
+            TacFunction f = store.function(id).orElse(null);
+            if (f == null) continue;
+            if (programByName.containsKey(f.name())) continue;
+            programIdsByName.put(f.name(), id);
+            programByName.put(f.name(), f);
+        }
         programClassNames.addAll(
                 MemberDispatch.ownerNames(qualifiedIndex));
     }
@@ -585,8 +613,38 @@ public final class DoubleFreeChecker extends DfaChecker {
             for (CallSite cs : cg.callSitesFrom(fnId)) {
                 TacInstruction callIns = cs.callInstruction();
                 if (callIns == null) continue;   // synthetic call site
-                TacFunction callee = fs.store().function(cs.callee()).orElse(null);
-                if (callee == null || callee == fn) continue;
+                TacFunction direct = fs.store().function(cs.callee()).orElse(null);
+                // R378: an indirect call names a VARIABLE, so the call
+                // graph gives it a phantom id and there is no callee to
+                // read.  The target is in the IR: the pointer holds the
+                // function's name, and the shared reader resolves it.
+                List<TacFunction> callees = new java.util.ArrayList<>();
+                List<GlobalFunctionId> calleeIds = new java.util.ArrayList<>();
+                if (direct != null) {
+                    if (direct == fn) continue;
+                    callees.add(direct);
+                    calleeIds.add(cs.callee());
+                } else {
+                    // The resolution reads the call's callee operand, so
+                    // it needs the call itself.
+                    if (!(callIns instanceof TacInstruction.Call call)) {
+                        continue;
+                    }
+                    for (String name
+                            : CalleeTargets.resolveCalleeNames(call, fn)) {
+                        TacFunction target = programByName.get(name);
+                        GlobalFunctionId targetId = programIdsByName.get(name);
+                        if (target == null || targetId == null) continue;
+                        if (target == fn) continue;
+                        callees.add(target);
+                        calleeIds.add(targetId);
+                    }
+                    if (callees.isEmpty()) continue;
+                }
+                List<TacOperand> args = MemoryOps.argumentsOf(callIns);
+                for (int ci = 0; ci < callees.size(); ci++) {
+                TacFunction callee = callees.get(ci);
+                GlobalFunctionId calleeId = calleeIds.get(ci);
                 // R374: a member call names the METHOD, so the call graph
                 // reaches every override that shares the name - and only
                 // one of them runs: the one the receiver's class owns.
@@ -594,7 +652,6 @@ public final class DoubleFreeChecker extends DfaChecker {
                 // their releases are not this call's releases.
                 TacFunction override = overrides.get(callIns);
                 if (override != null) callee = override;
-                List<TacOperand> args = MemoryOps.argumentsOf(callIns);
                 // (a) the callee releases a parameter of its own
                 Map<Integer, ParamPath> freedParams =
                         calleeFreesParamByFunction.computeIfAbsent(callee,
@@ -612,7 +669,7 @@ public final class DoubleFreeChecker extends DfaChecker {
                 //     releases it: the release is further down the chain,
                 //     and it is this call's release too.
                 Map<TacInstruction, List<BoundRelease>> deeper =
-                        boundReleasesOf(callee, cs.callee(), fs, visiting);
+                        boundReleasesOf(callee, calleeId, fs, visiting);
                 if (deeper.isEmpty()) continue;
                 List<TacOperand.TacVar> calleeParams = callee.parameters();
                 for (List<BoundRelease> rel : deeper.values()) {
@@ -626,6 +683,7 @@ public final class DoubleFreeChecker extends DfaChecker {
                         out.computeIfAbsent(callIns, kk -> new java.util.ArrayList<>())
                                 .add(bound);
                     }
+                }
                 }
             }
         } finally {
