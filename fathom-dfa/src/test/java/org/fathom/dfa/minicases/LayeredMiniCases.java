@@ -119,16 +119,13 @@ public final class LayeredMiniCases {
                         + "b = mk(buf); system(b.text); }\n")
                 .build());
 
-        out.add(MiniCase.builder("c78-layer-struct-member-callee-report", "CWE-78",
-                        TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
-                .source(HEAD
-                        + "struct box { char *text; };\n"
-                        + "static struct box mk(void) { struct box b; char buf[64]; "
-                        + "read(0, buf, 64); b.text = buf; return b; }\n"
-                        + "void f(void) { struct box b; b = mk(); system(b.text); }\n")
-                .build());
+        // The struct comes back from a callee that made the taint
+        // ITSELF.  R359 paid this one: the gate that decides whether
+        // the function is worth scanning now continues its chain
+        // through a member read, so it reaches the source in the
+        // callee.  The case moved to the round that paid it -
+        // `c78-r359-struct-returned-selfmade-report` in
+        // R359MatrixCases.  The shape below is the same one.
 
         // ── through a function pointer ───────────────────────────────
         // The sink itself is reached through the pointer, and the

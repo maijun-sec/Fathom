@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1045
-as-expected=1011
-known-gaps=27
+cases=1048
+as-expected=1015
+known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -715,7 +715,6 @@ case=c78-layer-return-loop-report AS_EXPECTED 1
 case=c78-layer-return-sprintf-report AS_EXPECTED 1
 case=c78-layer-sprintf-literal-format-quiet AS_EXPECTED 0
 case=c78-layer-sprintf-literal-format-report AS_EXPECTED 1
-case=c78-layer-struct-member-callee-report KNOWN_GAP 0
 case=c78-layer-struct-member-report AS_EXPECTED 1
 case=c78-layer-struct-returned-report AS_EXPECTED 1
 case=c78-layer-three-files-report AS_EXPECTED 1
@@ -1008,6 +1007,10 @@ case=c78-r358-member-through-pointer-quiet AS_EXPECTED 0
 case=c78-r358-member-through-pointer-report AS_EXPECTED 1
 case=c78-r358-member-through-reference-quiet AS_EXPECTED 0
 case=c78-r358-member-through-reference-report AS_EXPECTED 1
+case=c78-r359-struct-returned-other-member-quiet AS_EXPECTED 0
+case=c78-r359-struct-returned-other-member-report AS_EXPECTED 1
+case=c78-r359-struct-returned-selfmade-quiet AS_EXPECTED 0
+case=c78-r359-struct-returned-selfmade-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1

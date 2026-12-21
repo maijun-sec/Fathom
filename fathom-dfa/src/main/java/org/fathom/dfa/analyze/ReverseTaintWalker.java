@@ -541,6 +541,38 @@ public final class ReverseTaintWalker {
     }
 
     /**
+     * <b>R359:</b> the aggregate a MEMBER READ read from.
+     *
+     * <p>{@code field_0 = extractvalue box_1, 0} reads a member out of
+     * an aggregate, so the value of the member is a value OF that
+     * aggregate: a chain that walks the taint backwards continues at
+     * the aggregate.  This is a shape of its own - the Assign reader
+     * answers "who assigned this variable", this one answers "which
+     * aggregate was this member read from" - and the two live next to
+     * each other.</p>
+     *
+     * @param fn the function
+     * @param tv the variable the member read produced
+     * @return the aggregate, or {@code null} when the variable did not
+     *         come from a member read
+     */
+    public static TacOperand.TacVar findMemberReadAggregate(
+            TacFunction fn, TacOperand.TacVar tv) {
+        if (fn == null || tv == null) return null;
+        for (TacCfg.CfgBlock b : TacCfgBuilder.build(fn).blocks()) {
+            for (TacInstruction ins : b.instructions()) {
+                if (ins instanceof TacInstruction.ExtractValue ev
+                        && ev.target().name().equals(tv.name())
+                        && ev.target().version() == tv.version()
+                        && ev.aggregate() instanceof TacOperand.TacVar agg) {
+                    return agg;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * R208: resolve a callee by name through the analysis store.
      * Returns {@code null} when the callee is not in the store
      * (e.g. a library function). The lookup is intentionally a

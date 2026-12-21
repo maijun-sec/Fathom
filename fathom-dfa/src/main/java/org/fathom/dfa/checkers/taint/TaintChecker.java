@@ -8228,6 +8228,19 @@ public class TaintChecker extends TaintedChecker {
             TacOperand.TacVar next = ReverseTaintWalker
                     .findAssignSource(fn, cur);
             if (next == null) {
+                // R359: a MEMBER READ is a hop too.  `field_0 =
+                // extractvalue box_1, 0` reads a member out of an
+                // aggregate, so the chain continues at the aggregate.
+                // Without this hop the chain stops at the member read
+                // and the gate cannot see the source that the CALLEE
+                // read - the shape where a struct comes back from a
+                // callee that made the taint itself.  The gate would
+                // then drop the whole function, because the source is
+                // not in this function's body.
+                next = ReverseTaintWalker
+                        .findMemberReadAggregate(fn, cur);
+            }
+            if (next == null) {
                 // R387 (2026-08-08): the Assign chain terminates
                 // (a local variable with no def). The variable
                 // is in {@code tainted} (the caller checked) and

@@ -82,6 +82,7 @@ import org.fathom.dfa.minicases.R355MatrixCases;
 import org.fathom.dfa.minicases.R356MatrixCases;
 import org.fathom.dfa.minicases.R357MatrixCases;
 import org.fathom.dfa.minicases.R358MatrixCases;
+import org.fathom.dfa.minicases.R359MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -201,7 +202,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 256;
+    private static final int MATRIX_CELLS = 258;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -743,6 +744,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-sixth edition's returned-struct cells are green on both halves")
+    void theFortySixthEditionCellsAreGreen() {
+        // The struct comes back from a callee that made the taint
+        // ITSELF: the source is in the callee's body, not in the
+        // caller's.  The gate that decides whether the function is
+        // worth scanning used to look for a source in the function's
+        // own body only, so it dropped the whole function.  The chain
+        // it walks now continues through a member read, so it reaches
+        // the call and the callee behind it.
+        for (String cell : List.of("c78-r359-struct-returned-selfmade",
+                "c78-r359-struct-returned-other-member")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -1012,6 +1029,7 @@ class MatrixRegressionTest {
         out.addAll(R356MatrixCases.all());
         out.addAll(R357MatrixCases.all());
         out.addAll(R358MatrixCases.all());
+        out.addAll(R359MatrixCases.all());
         return out;
     }
 
