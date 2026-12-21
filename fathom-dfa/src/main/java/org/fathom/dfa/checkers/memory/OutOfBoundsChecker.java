@@ -36,6 +36,7 @@ import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacType;
 
+import org.fathom.dfa.analyze.BranchComparisons;
 import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.CfgLiveness;
 
@@ -2810,8 +2811,25 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // separate BinaryOp whose target is `condOp`. Resolve
         // to the BinaryOp if possible.
         TacInstruction.BinaryOp bo = null;
+        // R368: the truth the comparison must have.  A condition
+        // that IS a comparison carries the branch's polarity; a
+        // condition that is the merge of a short-circuit carries its
+        // own (see BranchComparisons).
+        boolean truth = takeTrue;
         if (condOp instanceof TacOperand.TacVar cv) {
             bo = findBinaryOpByTarget(fn, cv);
+            if (bo == null) {
+                // R368: the condition is the MERGE of a short-circuit
+                // `&&` / `||`, not a comparison.  Without unwrapping
+                // it the comparison the programmer wrote on the right
+                // operand is lost, and a provably in-bounds access is
+                // reported as out of bounds.
+                java.util.List<BranchComparisons.Comparison> behind =
+                        BranchComparisons.behind(fn, cv, takeTrue);
+                if (behind.isEmpty()) return;
+                bo = behind.get(0).comparison();
+                truth = behind.get(0).truth();
+            }
         }
         if (bo == null) return;
         // R54: unwrap logical AND/OR. The Cwe129 pattern
@@ -2862,8 +2880,10 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // Branch goes to trueL on `i < n`, then on the true
         // path we have `i < n`; on the false path we have
         // `i >= n` (we flip the comparison when takeTrue is
-        // false).
-        Condition.Operation op = negateIfNeeded(bo.op(), !takeTrue);
+        // false).  R368: a comparison that stands behind a
+        // short-circuit merge carries its own truth, not the
+        // branch's.
+        Condition.Operation op = negateIfNeeded(bo.op(), !truth);
         if (op == null) return;
         out.add(new SuspiciousPath.PathCondition(lhs, op, rhs));
         // R63-correct: when the Branch is the test of a

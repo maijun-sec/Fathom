@@ -88,6 +88,7 @@ import org.fathom.dfa.minicases.R361MatrixCases;
 import org.fathom.dfa.minicases.R362MatrixCases;
 import org.fathom.dfa.minicases.R366MatrixCases;
 import org.fathom.dfa.minicases.R367MatrixCases;
+import org.fathom.dfa.minicases.R368MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -210,8 +211,10 @@ class MatrixRegressionTest {
     /** R366: two cells are added - the receiver's class has to be
      *  CERTAIN for the member call to reach one override.
      *  R367: two more - a member call has to reach the override its
-     *  receiver's class owns, so the CALLER decides the verdict. */
-    private static final int MATRIX_CELLS = 268;
+     *  receiver's class owns, so the CALLER decides the verdict.
+     *  R368: three more - a guard that bounds the index has to be read
+     *  even when the front end lowers it into a merge. */
+    private static final int MATRIX_CELLS = 271;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -281,6 +284,34 @@ class MatrixRegressionTest {
         // with.
         for (String cell : List.of("c190-r367-member-dispatch",
                 "c190-r367-member-dispatch-r88a1")) {
+            assertCellGreen(cell, 2);
+        }
+    }
+
+    @Test
+    @DisplayName("the fifty-fifth edition's short-circuit guard cells are green on both halves")
+    void theFiftyFifthEditionCellsAreGreen() {
+        // The front end lowers a short-circuit `&&` into a MERGE, not
+        // into a comparison, so the reader of the branch condition saw
+        // no comparison at all and lost the constraint the programmer
+        // wrote on the right operand: `if (data >= 0 && data < 10)`
+        // kept `buffer[data]` in bounds, and the access was reported
+        // as out of bounds anyway.
+        //
+        // The merge carries a CONSTANT on the edge the short circuit
+        // skipped - 0 for `&&`, 1 for `||` - and that constant says
+        // which edge can reach a branch that takes the merge as TRUE.
+        // The reader has to look at it: without it, the comparison
+        // behind the merge is either lost or claimed with the wrong
+        // polarity, and the second is a false NEGATIVE.
+        //
+        // The three cells are the `&&` that bounds the index, the same
+        // `&&` bounding another variable (the index stays unbounded),
+        // and the `||` in the ELSE arm (the merge is FALSE there, so
+        // the right operand's comparison has to be flipped).
+        for (String cell : List.of("c121-r368-short-circuit-guard",
+                "c121-r368-short-circuit-other-var",
+                "c121-r368-short-circuit-else-arm")) {
             assertCellGreen(cell, 2);
         }
     }
@@ -1156,6 +1187,7 @@ class MatrixRegressionTest {
         out.addAll(R362MatrixCases.all());
         out.addAll(R366MatrixCases.all());
         out.addAll(R367MatrixCases.all());
+        out.addAll(R368MatrixCases.all());
         return out;
     }
 
