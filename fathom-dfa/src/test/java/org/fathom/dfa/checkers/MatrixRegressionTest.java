@@ -90,6 +90,7 @@ import org.fathom.dfa.minicases.R366MatrixCases;
 import org.fathom.dfa.minicases.R367MatrixCases;
 import org.fathom.dfa.minicases.R368MatrixCases;
 import org.fathom.dfa.minicases.R369MatrixCases;
+import org.fathom.dfa.minicases.R370MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -217,8 +218,10 @@ class MatrixRegressionTest {
      *  even when the front end lowers it into a merge.
      *  R369: four more - the address of a local variable designates
      *  that variable's own storage, and only the front end knows
-     *  where a local lives. */
-    private static final int MATRIX_CELLS = 275;
+     *  where a local lives.
+     *  R370: four more - a merge does not inherit the freedom of the
+     *  values it merges.
+    private static final int MATRIX_CELLS = 279;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -348,6 +351,34 @@ class MatrixRegressionTest {
                 "c590-r369-pointer-local-address")) {
             assertCellGreen(cell, 1);
         }
+    }
+
+    @Test
+    @DisplayName("the fifty-seventh edition's merge-freedom cells are green on both halves")
+    void theFiftySeventhEditionCellsAreGreen() {
+        // The freed set is keyed by the SSA version of a variable, and a
+        // branch that assigns to a variable produces a NEW version at
+        // the merge.  The free and the use therefore sat on two
+        // different variables, and a checker that only asks "is this
+        // variable in the freed set" never saw the connection - which
+        // is why the straight-line shape of the Juliet use-after-free
+        // family reported and every control-flow variant of it was
+        // silent.
+        //
+        // The freedom is a property of the VALUE, and a merge produces a
+        // value out of the values that arrive at it.  Two things
+        // decide it: the incoming edge has to be live, and the free has
+        // to have happened on the way to that edge.
+        //
+        // The last cell pins the DIRECTION of the question: the free
+        // happens AFTER the merge, so the merged value was never freed
+        // and its use is not a use after free.
+        for (String cell : List.of("c416-r370-merge-freedom",
+                "c416-r370-merge-two-loops",
+                "c416-r370-merge-switch")) {
+            assertCellGreen(cell, 1);
+        }
+        assertCellGreen("c416-r370-merge-free-after", 0);
     }
 
     @Test
@@ -1223,6 +1254,7 @@ class MatrixRegressionTest {
         out.addAll(R367MatrixCases.all());
         out.addAll(R368MatrixCases.all());
         out.addAll(R369MatrixCases.all());
+        out.addAll(R370MatrixCases.all());
         return out;
     }
 

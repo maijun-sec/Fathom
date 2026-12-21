@@ -290,12 +290,97 @@ public class UseAfterFreeChecker extends DfaChecker {
                 }
             }
         }
+        // R370: a merge carries the freedom of what it merges.  The
+        // freedom is a property of the VALUE, and a merge produces a
+        // new value out of the values that arrive at it - so a merge
+        // of a freed value and a live one is a value that may already
+        // be freed.
+        propagateFreesThroughMerges(fn, localFrees);
         freesByFunction.put(fn, localFrees);
 
         // Inter-procedural: for every call site whose callee frees one
         // of its own parameters, the caller-side variable passed as
         // that argument is recorded as freed by the call.
         interProcFreesByFunction.put(fn, buildInterProcFreesMap(fn, fs));
+    }
+
+    /**
+     * R370: give every merge the freedom of the values that arrive at
+     * it.
+     *
+     * <p>The freed set is keyed by the SSA version of a variable, and a
+     * branch that assigns to a variable produces a <em>new</em> version
+     * at the merge.  The free and the use therefore sit on two
+     * different variables, and a checker that only asks "is this
+     * variable in the freed set" never sees the connection - which is
+     * why every control-flow variant of the Juliet use-after-free
+     * family was silent while the straight-line one was not.</p>
+     *
+     * <p>Two things decide whether a merge inherits a free:</p>
+     * <ul>
+     *   <li>the incoming edge has to be <em>live</em> - an edge a
+     *       constant condition never takes carries no value, so it
+     *       cannot say anything about the merged value;</li>
+     *   <li>the free has to have happened <em>on the way</em> to that
+     *       edge: the block the free sits in must be able to reach the
+     *       edge's predecessor block.</li>
+     * </ul>
+     *
+     * <p>The result is a may-analysis: a merge of a freed value and a
+     * live one is "maybe freed", and a use of it is reported.  The
+     * quiet twin of every cell is the same program without the
+     * free.</p>
+     */
+    private static void propagateFreesThroughMerges(
+            TacFunction fn,
+            Map<TacOperand.TacVar, TacInstruction> frees) {
+        CfgLiveness live = CfgLiveness.of(fn);
+        boolean changed = true;
+        // The SSA versions form a DAG, so the propagation terminates;
+        // the bound is only a safety net.
+        int guard = 0;
+        while (changed && guard++ < 64) {
+            changed = false;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Phi phi)) continue;
+                    if (!(phi.target() instanceof TacOperand.TacVar tv)) continue;
+                    if (frees.containsKey(tv)) continue;
+                    TacInstruction free = freedIncoming(live, phi, frees);
+                    if (free != null) {
+                        frees.put(tv, free);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * R370: the free a merge inherits, or null when it inherits none.
+     *
+     * @param live  the liveness reader of the function
+     * @param phi   the merge
+     * @param frees the frees known so far, keyed by the SSA version
+     */
+    private static TacInstruction freedIncoming(
+            CfgLiveness live,
+            TacInstruction.Phi phi,
+            Map<TacOperand.TacVar, TacInstruction> frees) {
+        for (TacInstruction.Phi.Incoming inc : live.liveIncoming(phi)) {
+            if (!(inc.source() instanceof TacOperand.TacVar src)) continue;
+            TacInstruction free = frees.get(src);
+            if (free == null) continue;
+            String freeBlock = live.blockOf(free);
+            String pred = inc.predecessorLabel();
+            // The free has to have happened on the way to this edge.
+            if (freeBlock != null && pred != null
+                    && !live.canReach(freeBlock, pred)) {
+                continue;
+            }
+            return free;
+        }
+        return null;
     }
 
     @Override
