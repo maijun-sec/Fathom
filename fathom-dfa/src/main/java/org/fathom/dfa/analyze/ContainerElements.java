@@ -21,9 +21,14 @@
  */
 package org.fathom.dfa.analyze;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import org.fathom.tac.ir.TacBasicBlock;
+import org.fathom.tac.ir.TacFunction;
+import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
 
 /**
@@ -184,5 +189,149 @@ public final class ContainerElements {
             if (v instanceof Long l) return (int) Math.max(1L, l);
         }
         return 1;
+    }
+
+    /**
+     * R384: one append - the container it fills, the element it fills,
+     * the value it puts there, and whether it is the container's final
+     * append.
+     *
+     * @param container the container the value goes into
+     * @param index     the element the append fills
+     * @param last      whether this is the container's final append
+     * @param value     the value the append puts there
+     */
+    public record Append(String container, int index, boolean last,
+                         TacOperand value) { }
+
+    /**
+     * R384: the appends of a function, and the element each of them
+     * fills.
+     *
+     * <p>These are the rules the taint side already follows (R281), so the
+     * two sides of a call name the same element:</p>
+     *
+     * <ul>
+     *   <li>the container has to hold nothing yet - a container that
+     *       arrived as a parameter, that was assigned, or that lives at
+     *       file scope already holds elements the analysis cannot
+     *       count;</li>
+     *   <li>the append has to put the value at the end: {@code push_back}
+     *       and {@code emplace_back} always do, and {@code insert} does
+     *       when it is given the container's own {@code end()};</li>
+     *   <li>the element it fills is the container's length at that
+     *       moment: the first append fills element 0, the second element
+     *       1 - and the final append fills the element the container's
+     *       {@code back()} reads.</li>
+     * </ul>
+     *
+     * <p>The appends are counted per container and the walk stops at
+     * {@code before}, so the "final append" is the final one <em>before</em>
+     * that instruction.</p>
+     *
+     * @param fn        the function
+     * @param producers the function's producer map
+     * @param before    the appends have to happen before this instruction,
+     *                  or null for all of them
+     * @return the appends of the function, keyed by the call that makes
+     *         them
+     */
+    public static Map<TacInstruction, Append> appendsOf(
+            TacFunction fn, Map<String, TacInstruction> producers,
+            TacInstruction before) {
+        Map<TacInstruction, Append> out = new java.util.IdentityHashMap<>();
+        if (fn == null) return out;
+        Map<String, Integer> lengthByContainer = new LinkedHashMap<>();
+        Map<String, TacInstruction> lastByContainer = new LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins == before) return finish(out, lastByContainer);
+                if (!(ins instanceof TacInstruction.Call call)) continue;
+                MemberCalls.MemberCall member = MemberCalls.of(call, producers);
+                if (member == null) continue;
+                if (!isAppender(member.memberName())) continue;
+                if (!(member.aggregate() instanceof TacOperand.TacVar container)) {
+                    continue;
+                }
+                if (!holdsNothingYet(fn, producers, container)) continue;
+                if (!appendsAtEnd(call, container, producers)) continue;
+                int count = Math.max(1, appendCount(member.memberName(),
+                        call.arguments()));
+                String name = container.name();
+                int index = lengthByContainer.merge(name, count, Integer::sum)
+                        - count;
+                out.put(call, new Append(name, index, false,
+                        appendedValue(call.arguments())));
+                lastByContainer.put(name, call);
+            }
+        }
+        return finish(out, lastByContainer);
+    }
+
+    /**
+     * R384: the container's final append fills the element its
+     * {@code back()} reads.
+     */
+    private static Map<TacInstruction, Append> finish(
+            Map<TacInstruction, Append> out,
+            Map<String, TacInstruction> lastByContainer) {
+        for (Map.Entry<String, TacInstruction> e : lastByContainer.entrySet()) {
+            Append a = out.get(e.getValue());
+            if (a == null) continue;
+            out.put(e.getValue(), new Append(a.container(), a.index(), true,
+                    a.value()));
+        }
+        return out;
+    }
+
+    /**
+     * R384: does this container hold nothing yet?
+     *
+     * <p>A container that was declared here and never given a value holds
+     * nothing, so the element an append fills is the one at the end of it.
+     * A container that arrived as a parameter, that was copied from
+     * somewhere, or that lives at file scope already holds elements the
+     * analysis cannot count, so the element an append fills has no known
+     * index - and an element with no known index may be any of them.</p>
+     */
+    private static boolean holdsNothingYet(TacFunction fn,
+            Map<String, TacInstruction> producers, TacOperand.TacVar container) {
+        for (TacOperand.TacVar p : fn.parameters()) {
+            if (p != null && p.name().equals(container.name())) return false;
+        }
+        if (producers != null && producers.containsKey(container.toString())) {
+            return false;
+        }
+        return fn.globalRefOf(container) == null;
+    }
+
+    /**
+     * R384: does this append put the value at the end of the container?
+     *
+     * <p>{@code push_back} and {@code emplace_back} always do.
+     * {@code insert} puts the value where it is told to, and the position
+     * it is given is a member of the container: {@code end()} means the
+     * end, and anything else is a place the analysis cannot name - and
+     * every element after it moves.</p>
+     */
+    private static boolean appendsAtEnd(TacInstruction.Call call,
+            TacOperand.TacVar container, Map<String, TacInstruction> producers) {
+        MemberCalls.MemberCall member = MemberCalls.of(call, producers);
+        if (member == null) return false;
+        if (!"insert".equals(member.memberName())) return true;
+        if (call.arguments().isEmpty()) return false;
+        if (!(call.arguments().get(0) instanceof TacOperand.TacVar v)) {
+            return false;
+        }
+        TacInstruction producer = producers == null ? null
+                : producers.get(v.toString());
+        if (!(producer instanceof TacInstruction.Call endCall)) return false;
+        MemberCalls.MemberCall endMember = MemberCalls.of(endCall, producers);
+        if (endMember == null) return false;
+        if (!"end".equals(endMember.memberName())) return false;
+        if (!(endMember.aggregate() instanceof TacOperand.TacVar agg)) {
+            return false;
+        }
+        return agg.name().equals(container.name());
     }
 }

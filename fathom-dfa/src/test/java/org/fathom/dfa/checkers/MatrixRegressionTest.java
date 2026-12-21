@@ -104,6 +104,7 @@ import org.fathom.dfa.minicases.R380MatrixCases;
 import org.fathom.dfa.minicases.R381MatrixCases;
 import org.fathom.dfa.minicases.R382MatrixCases;
 import org.fathom.dfa.minicases.R383MatrixCases;
+import org.fathom.dfa.minicases.R384MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -260,9 +261,11 @@ class MatrixRegressionTest {
      *  file-scope object.
      *  R383: four more - the release travels through a
      *  branch.
+     *  R384: four more - the release travels through a
+     *  container.
      *  released value, so a copy of a load still reaches the
      *  parameter. */
-    private static final int MATRIX_CELLS = 325;
+    private static final int MATRIX_CELLS = 329;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -653,6 +656,24 @@ class MatrixRegressionTest {
                 "c415-r383-mutually-exclusive",
                 "c415-r383-realloc-after",
                 "c415-r383-null-in-other-arm")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the seventy-first edition's container cells are green on both halves")
+    void theSeventyFirstEditionCellsAreGreen() {
+        // A release of a value the caller put into a container and
+        // the helper reads one element of the container back give the
+        // block back twice.
+        //
+        // The element an append fills is named by the ordinal of the
+        // append, and the container's final append fills the element
+        // its back() reads.
+        for (String cell : List.of("c415-r384-container-element",
+                "c415-r384-container-back",
+                "c415-r384-container-other-element",
+                "c415-r384-container-parameter")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1587,6 +1608,7 @@ class MatrixRegressionTest {
         out.addAll(R381MatrixCases.all());
         out.addAll(R382MatrixCases.all());
         out.addAll(R383MatrixCases.all());
+        out.addAll(R384MatrixCases.all());
         return out;
     }
 

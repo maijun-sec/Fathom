@@ -510,10 +510,16 @@ public final class ParamReads {
         if (!path.isMember() && !path.hasIndexStep()) return null;
         String step = steps.get(0);
         TacOperand found = null;
+        // R384: a container's append writes a value into one of its
+        // elements, and the element it fills is named by the shared
+        // reader of the container vocabulary.
+        Map<TacInstruction, ContainerElements.Append> appends =
+                ContainerElements.appendsOf(fn, producers, before);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins == before) return found;
-                TacOperand value = valueWrittenInto(ins, root, step, producers);
+                TacOperand value = valueWrittenInto(ins, root, step, producers,
+                        appends);
                 if (value != null) found = value;
             }
         }
@@ -525,7 +531,8 @@ public final class ParamReads {
      */
     private static TacOperand valueWrittenInto(TacInstruction ins,
             TacOperand.TacVar root, String step,
-            Map<String, TacInstruction> producers) {
+            Map<String, TacInstruction> producers,
+            Map<TacInstruction, ContainerElements.Append> appends) {
         if (ins instanceof TacInstruction.InsertValue iv) {
             // The target of an insertvalue is already a variable, so
             // there is no pattern to match (and a conditional pattern
@@ -559,6 +566,22 @@ public final class ParamReads {
                 if (s.equals(step)) return st.value();
             }
             return null;
+        }
+        if (ins instanceof TacInstruction.Call call) {
+            // R384: a container's append puts a value into one of its
+            // elements.  The element is named by the append's ordinal -
+            // the first append fills element 0 - and the container's
+            // final append fills the element its back() reads.
+            ContainerElements.Append append = appends == null ? null
+                    : appends.get(call);
+            if (append == null) return null;
+            if (!append.container().equals(root.name())) return null;
+            boolean positional = ParamPath.indexStep(
+                    String.valueOf(append.index())).equals(step);
+            boolean last = append.last()
+                    && ParamPath.indexStep(ContainerElements.LAST).equals(step);
+            if (!positional && !last) return null;
+            return append.value();
         }
         return null;
     }
