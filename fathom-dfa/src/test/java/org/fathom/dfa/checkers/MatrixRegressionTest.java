@@ -99,6 +99,7 @@ import org.fathom.dfa.minicases.R375MatrixCases;
 import org.fathom.dfa.minicases.R376MatrixCases;
 import org.fathom.dfa.minicases.R377MatrixCases;
 import org.fathom.dfa.minicases.R378MatrixCases;
+import org.fathom.dfa.minicases.R379MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -245,8 +246,11 @@ class MatrixRegressionTest {
      *  R377: three more - a reference parameter is the caller's own
      *  variable, so a released object written into it is the caller's.
      *  R378: three more - an indirect call reaches the function its
-     *  pointer holds. */
-    private static final int MATRIX_CELLS = 304;
+     *  pointer holds.
+     *  R379: four more - the release summary reads the ORIGIN of the
+     *  released value, so a copy of a load still reaches the
+     *  parameter. */
+    private static final int MATRIX_CELLS = 308;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -579,6 +583,27 @@ class MatrixRegressionTest {
         for (String cell : List.of("c415-r378-function-pointer",
                 "c415-r378-function-pointer-cross-file",
                 "c415-r378-function-pointer-chain")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-sixth edition's local-copy cells are green on both halves")
+    void theSixtySixthEditionCellsAreGreen() {
+        // The caller hands over the ADDRESS of its pointer, and the
+        // callee reads the block out of it, into a local, and releases
+        // the local.  The summary used to read the PLACE the released
+        // value sits in - and a copy is a place of its own - so it
+        // stopped at the local and said nothing.  The summary asks
+        // WHICH PARAMETER the release reaches, so it reads the ORIGIN.
+        //
+        // The first cell pins the TWIN: the same code with a callee
+        // that reads the value and releases nothing - the block is
+        // released once.
+        for (String cell : List.of("c415-r379-local-copy",
+                "c415-r379-void-pointer",
+                "c415-r379-cross-file",
+                "c415-r379-parameter-copy")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1465,6 +1490,7 @@ class MatrixRegressionTest {
         out.addAll(R376MatrixCases.all());
         out.addAll(R377MatrixCases.all());
         out.addAll(R378MatrixCases.all());
+        out.addAll(R379MatrixCases.all());
         return out;
     }
 

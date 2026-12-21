@@ -347,16 +347,26 @@ public final class MemoryOps {
         List<TacOperand.TacVar> params = callee.parameters();
         if (params == null || params.isEmpty()) return freed;
         Map<String, TacInstruction> producers = ParamReads.producerMap(callee);
+        // R379: the summary asks WHICH PARAMETER this release reaches,
+        // so it reads the ORIGIN of the released value - not the PLACE
+        // the value sits in.  The two readers differ on a copy: a copy
+        // is a place of its own (R317), but the value it carries is
+        // the source's value.  The corpus shape is a copy of a load:
+        // `char *data = *dataPtr; free(data);` - the place reader stops
+        // at the local and the summary says nothing at all, while the
+        // origin reader says "the content of the parameter".  The
+        // reader is the shared one (ParamReads), so the two sides of a
+        // call spell the release the same way.
+        ParamReads reads = ParamReads.of(callee, producers);
         for (TacBasicBlock block : callee.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 TacOperand.TacVar v = freeOperandOf(ins);
                 if (v == null) continue;
-                ParamReads.Place place =
-                        ParamReads.placeOf(v, callee, producers, 0);
-                if (place == null) continue;
-                Integer pi = paramIndex(params, place.root());
-                if (pi == null) continue;
-                freed.putIfAbsent(pi, new FreedParam(pi, place.path(), ins));
+                ParamReads.Read read = reads.readOf(v.toString());
+                if (read == null) continue;
+                int pi = read.paramIndex();
+                if (pi < 0 || pi >= params.size()) continue;
+                freed.putIfAbsent(pi, new FreedParam(pi, read.path(), ins));
             }
         }
         return freed;
