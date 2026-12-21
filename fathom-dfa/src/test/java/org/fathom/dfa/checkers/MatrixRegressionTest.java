@@ -85,6 +85,7 @@ import org.fathom.dfa.minicases.R358MatrixCases;
 import org.fathom.dfa.minicases.R359MatrixCases;
 import org.fathom.dfa.minicases.R360MatrixCases;
 import org.fathom.dfa.minicases.R361MatrixCases;
+import org.fathom.dfa.minicases.R362MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -204,7 +205,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 262;
+    private static final int MATRIX_CELLS = 264;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -805,6 +806,26 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-ninth edition's explicit-write cells are green on both halves")
+    void theFortyNinthEditionCellsAreGreen() {
+        // The constructor writes the member in the EXPLICIT form
+        // (`this->data = value`), which the front end lowers to an
+        // insertvalue.  The field's NAME is in no variable name in that
+        // form - it is the name the aggregate's type gives for the
+        // index - so the constructor had no class-field key at all, and
+        // the destructor was a function that held the field and did not
+        // know it.
+        //
+        // The first cell releases a C heap buffer with `delete[]`, the
+        // second releases an array with `delete`; the twin of each
+        // releases the member the way its allocation asks for.
+        for (String cell : List.of("c762-r362-explicit-member",
+                "c762-r362-explicit-member-new-array")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -1077,6 +1098,7 @@ class MatrixRegressionTest {
         out.addAll(R359MatrixCases.all());
         out.addAll(R360MatrixCases.all());
         out.addAll(R361MatrixCases.all());
+        out.addAll(R362MatrixCases.all());
         return out;
     }
 

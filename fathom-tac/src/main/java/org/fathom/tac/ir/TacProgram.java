@@ -154,8 +154,16 @@ public final class TacProgram implements Serializable {
      * the field and did not know it, so the allocation kind of the
      * field could not reach the release.  The side table gained an
      * entry for the same source, so the version follows.</p>
+     *
+     * <p>R362: a constructor that writes the field in the EXPLICIT
+     * form ({@code this->data = value}, which lowers to an
+     * insertvalue) now has a class-field key as well.  The field's
+     * name is in no variable name in that form - it is the name the
+     * aggregate's type gives for the index - so the key had to be
+     * recovered from the type.  The side table gained entries for the
+     * same source, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r361";
+    public static final String IR_VERSION = "r362";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

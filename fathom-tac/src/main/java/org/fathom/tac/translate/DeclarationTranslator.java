@@ -1509,6 +1509,142 @@ public final class DeclarationTranslator {
             ctx.recordCtorFirstAssignField(className, fieldName);
             return;
         }
+        // R362: the EXPLICIT form of the same write.
+        //
+        // `this->field = value` is not an assignment to a variable
+        // named `field`: the front end lowers it to an insertvalue -
+        // the aggregate is the receiver, the value is what the field
+        // gets, and the index says which field it is.  The field's
+        // NAME is therefore in no variable name; it is the name the
+        // aggregate's TYPE gives for that index.
+        //
+        // Without this, a constructor whose field write is explicit
+        // has no ctor field at all (`ctorFirstAssignField` stays
+        // null), so the destructor of that class is a function that
+        // holds the field and does not know it, and the allocation
+        // kind of the field cannot reach the release.
+        String explicitField = r362ExplicitCtorField(fn, className);
+        if (explicitField != null) {
+            fn.setCtorFirstAssignField(explicitField);
+            ctx.recordCtorFirstAssignField(className, explicitField);
+        }
+    }
+
+    /**
+     * R362: the field a constructor writes with the EXPLICIT form.
+     *
+     * <p>The explicit form is {@code this->field = value}.  The front
+     * end lowers it to an insertvalue:</p>
+     *
+     * <pre>
+     *   load_0 = *("this")
+     *   field_assign_name_0 = insertvalue load_0, cast_0, 0
+     *   *("this") = field_assign_name_0
+     * </pre>
+     *
+     * <p>Three facts have to line up, and all three are needed:</p>
+     *
+     * <ul>
+     *   <li>the <b>aggregate</b> is the receiver - it is loaded out
+     *       of {@code "this"} - and not some other object;</li>
+     *   <li>the aggregate's <b>type</b> belongs to this class;</li>
+     *   <li>the <b>index</b> is in range, and the type's field names
+     *       give the field's name.</li>
+     * </ul>
+     *
+     * <p>The write is recorded on the insertvalue's target, so the
+     * analysis sees "this field now holds this value" the same way it
+     * sees the plain form.</p>
+     *
+     * @param fn        the constructor
+     * @param className the class the constructor belongs to
+     * @return the field's name, or {@code null} when the constructor
+     *         does not write a field in the explicit form
+     */
+    private String r362ExplicitCtorField(
+            org.fathom.tac.ir.TacFunction fn, String className) {
+        if (fn == null || className == null || className.isEmpty()) return null;
+        // The definition of every variable in the function: the
+        // aggregate of an insertvalue is a variable, and the fact
+        // that it is the receiver is a fact about its definition.
+        java.util.Map<String, org.fathom.tac.ir.TacInstruction> defs =
+                new java.util.HashMap<>();
+        for (org.fathom.tac.ir.TacBasicBlock block : fn.blocks()) {
+            for (org.fathom.tac.ir.TacInstruction ins : block.instructions()) {
+                org.fathom.tac.ir.TacOperand.TacVar target = null;
+                if (ins instanceof org.fathom.tac.ir.TacInstruction.Assign a) {
+                    if (a.target()
+                            instanceof org.fathom.tac.ir.TacOperand.TacVar tv) {
+                        target = tv;
+                    }
+                } else if (ins instanceof org.fathom.tac.ir.TacInstruction.Load l) {
+                    if (l.target()
+                            instanceof org.fathom.tac.ir.TacOperand.TacVar tv) {
+                        target = tv;
+                    }
+                } else if (ins instanceof org.fathom.tac.ir.TacInstruction.InsertValue iv) {
+                    // R362: InsertValue.target() is already a TacVar.
+                    target = iv.target();
+                }
+                if (target != null) defs.put(target.toString(), ins);
+            }
+        }
+        for (org.fathom.tac.ir.TacBasicBlock block : fn.blocks()) {
+            for (org.fathom.tac.ir.TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof org.fathom.tac.ir.TacInstruction.InsertValue iv)) {
+                    continue;
+                }
+                if (!(iv.aggregate()
+                        instanceof org.fathom.tac.ir.TacOperand.TacVar agg)) {
+                    continue;
+                }
+                // The aggregate must be the receiver.
+                org.fathom.tac.ir.TacInstruction def = defs.get(agg.toString());
+                if (!(def instanceof org.fathom.tac.ir.TacInstruction.Load load)) {
+                    continue;
+                }
+                if (!r362IsThisAddress(load.address())) continue;
+                // The index says which field; the type's field names
+                // say what it is called.
+                java.util.List<Integer> indices = iv.indices();
+                if (indices == null || indices.isEmpty()) continue;
+                int index = indices.get(0);
+                if (index < 0) continue;
+                if (!(agg.type() instanceof org.fathom.tac.ir.TacType.Struct s)) {
+                    continue;
+                }
+                java.util.List<String> fieldNames = s.fieldNames();
+                if (index >= fieldNames.size()) continue;
+                String fieldName = fieldNames.get(index);
+                if (fieldName == null || fieldName.isEmpty()) continue;
+                // The aggregate must belong to THIS class.
+                if (!r362ClassMatches(className, s.name())) continue;
+                fn.recordClassFieldKey(iv.target(),
+                        className + "." + fieldName);
+                return fieldName;
+            }
+        }
+        return null;
+    }
+
+    /** R362: is this address the receiver? */
+    private static boolean r362IsThisAddress(
+            org.fathom.tac.ir.TacOperand op) {
+        if (op == null) return false;
+        if (op instanceof org.fathom.tac.ir.TacOperand.TacConst c) {
+            Object v = c.value();
+            if (v instanceof String s) return "this".equals(s);
+        }
+        String s = op.toString();
+        return "this".equals(s) || "\"this\"".equals(s);
+    }
+
+    /** R362: does this aggregate type belong to this class? */
+    private static boolean r362ClassMatches(String className, String typeName) {
+        if (className == null || className.isEmpty()) return false;
+        if (typeName == null || typeName.isEmpty()) return false;
+        if (className.equals(typeName)) return true;
+        return typeName.endsWith("::" + className);
     }
 
     /**

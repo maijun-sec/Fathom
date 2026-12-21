@@ -937,23 +937,15 @@ public final class FreeNonHeapChecker extends DfaChecker {
         // nothing else, and it names the field the constructor took
         // over from its caller.
         if (fn.ctorFirstAssignField() != null) {
-            Map<String, List<String>> classFieldWrites = new LinkedHashMap<>();
-            for (TacBasicBlock block : fn.blocks()) {
-                for (TacInstruction ins : block.instructions()) {
-                    if (!(ins instanceof TacInstruction.Assign a)) continue;
-                    if (!(a.target() instanceof TacOperand.TacVar tgt)) continue;
-                    if (!(a.source() instanceof TacOperand.TacVar src)) continue;
-                    String key = fn.classFieldKey(tgt);
-                    if (key == null || key.isEmpty()) continue;
-                    // R361: every write counts.  A constructor that
-                    // writes the field twice - the caller's pointer
-                    // first, its own allocation second - holds the
-                    // kinds of BOTH values, and the set of kinds is
-                    // what the release is judged against.
-                    classFieldWrites.computeIfAbsent(key,
-                            k -> new ArrayList<>()).add(src.name());
-                }
-            }
+            // R362: the reader of "what a constructor writes into a
+            // class field" knows BOTH shapes - the plain one
+            // (`data = value`) and the explicit one
+            // (`this->data = value`, which the front end lowers to
+            // an insertvalue).  A field written more than once holds
+            // the kinds of BOTH values, and the set of kinds is what
+            // the release is judged against.
+            Map<String, List<String>> classFieldWrites =
+                    org.fathom.dfa.analyze.ClassFieldWrites.of(fn);
             if (!classFieldWrites.isEmpty()) {
                 synchronized (classFieldWritesByFunction) {
                     classFieldWritesByFunction.put(fn, classFieldWrites);
