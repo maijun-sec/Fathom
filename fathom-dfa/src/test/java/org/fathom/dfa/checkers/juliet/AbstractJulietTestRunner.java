@@ -1256,7 +1256,8 @@ public abstract class AbstractJulietTestRunner {
         return new ArrayList<>(out);
     }
 
-    static java.util.Set<String> expandFamilyNames(String name) {        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+    static java.util.Set<String> expandFamilyNames(String name) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
         if (name == null) return out;
         out.add(name);
 
@@ -1389,6 +1390,42 @@ public abstract class AbstractJulietTestRunner {
             for (String ta : tailAlphas) {
                 if (ta.equals(tailAlpha) || ta.isEmpty()) {
                     out.add(tailKind);
+                }
+            }
+            // R364: the bare tail kind is an ENTRY POINT, so it
+            // stands for its helper forms too.
+            //
+            // The R30 pass above derives the bare kind (`bad`) from
+            // the canonical name (`..._41_bad`), but the Juliet
+            // families that name their functions in a namespace
+            // declare the sink helper under the bare name
+            // (`badSink`) - the engine's finding lands THERE, the
+            // bucket's canonical name does not match it, and the
+            // bucket scored as a miss even though the defect had
+            // been reported.
+            //
+            // The forms are DERIVED from the canonical kind, not read
+            // out of the source: the canonical kind says which side
+            // the helper belongs to, so `..._bad` claims `badSink`
+            // and `..._goodG2B` claims `goodG2BSink`.  Harvesting
+            // the source's short names instead is what R453 tried,
+            // and it regressed CWE-78/190/191: those files declare
+            // the GOOD side's entry point under a bare name
+            // (`goodG2B`) next to the prefixed one, so the two
+            // halves of one testcase ended up with two different
+            // canonical verdicts.
+            //
+            // The helper is still not the verdict: `badSink` is the
+            // helper of the verdict `bad`, and only the KIND decides
+            // which side the name belongs to.
+            if (ENTRY_POINT_NAME.matcher(tailKind).matches()) {
+                for (String suffix : HELPER_SUFFIXES) {
+                    out.add(tailKind + suffix);
+                    // R292: the split helpers of a multi-part family
+                    // carry Juliet's marker (`badSink_c`).
+                    for (String marker : SPLIT_MARKERS) {
+                        out.add(tailKind + suffix + marker);
+                    }
                 }
             }
         }

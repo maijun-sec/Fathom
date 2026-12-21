@@ -2115,6 +2115,23 @@ corpus, not with ad-hoc probes.
 - **A/B 的桶数必须与普查的逐流桶数对齐。** 不一致就是传参或过滤出错（PowerShell 会把
   逗号列表里的 `01` 拆成数组吞掉）⇒ 结论作废重跑，别拿一个少了一半的桶数去比。
 
+- **桶的 canonical 名带前缀，helper 的名字是裸的 ⇒ 归属层要能派生。** Juliet 的流 41
+  文件把 sink helper 写成裸名（`badSink`），而桶的 canonical 坏侧是
+  `CWE761_..._41_bad`；名字展开给出的是带前缀的形态加上裸的 `bad`
+  ⇒ **`badSink` 没人给** ⇒ 引擎报了、桶却记成漏报。⇒ 裸尾 kind 本身是入口点时，
+  要把它展开成它的 helper 形态（`bad` / `badSink` / `badSource` / …，含 R292 的分片形态）。
+- **归属要「派生」，不要「从源文件里捞」。** R453 把源文件里声明的裸名灌进名字集合
+  ⇒ CWE-78/190/191 的**好侧入口点**（裸名 `goodG2B`）第一次被算成误报 ⇒ 精度掉 2–4pp。
+  派生是从 canonical 的 **kind** 推出来的（kind 决定归属哪一侧）⇒ 不受源文件写法影响。
+- **canonical 的 `_good` 说不清它是 G2B 还是 B2G。** 语料里好侧写的是
+  `goodG2BSink` / `goodB2GSink`，而派生只能给出 `goodSink` ⇒ 好侧裸 helper 上的误报
+  **仍然不被计数**。这是已知的不对称，别把它当成「缺口已经填上」。
+- **「引擎报了」与「有人算了」是两个缺口。** 自由侧的自写探针按前缀路由裸名，
+  真实 runner 按 canonical 名匹配 ⇒ 两个口径可能给出相反的结论；结论必须注明用的是
+  哪个口径（与 R345/R346 的教训同族）。
+- **改归属层之前先扫「侧别矛盾」。** 11 个家族、33573 个带裸名的文件里，裸名与文件
+  侧别矛盾的有 **0 处** ⇒ 派生出来的形态不会串侧。这个扫描是改动的前提，不是事后验证。
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or
