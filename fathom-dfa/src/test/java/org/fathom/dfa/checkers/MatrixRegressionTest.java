@@ -92,6 +92,7 @@ import org.fathom.dfa.minicases.R368MatrixCases;
 import org.fathom.dfa.minicases.R369MatrixCases;
 import org.fathom.dfa.minicases.R370MatrixCases;
 import org.fathom.dfa.minicases.R371MatrixCases;
+import org.fathom.dfa.minicases.R372MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -224,8 +225,10 @@ class MatrixRegressionTest {
      *  values it merges.
      *  R371: three more - a placement new builds the object inside the
      *  buffer the caller supplies, so the object inherits the kind of
-     *  that buffer. */
-    private static final int MATRIX_CELLS = 282;
+     *  that buffer.
+     *  R372: four more - a merge inherits the kinds of the values that
+     *  arrive at it. */
+    private static final int MATRIX_CELLS = 286;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -409,6 +412,34 @@ class MatrixRegressionTest {
             assertCellGreen(cell, 1);
         }
         assertCellGreen("c590-r371-placement-heap-buffer", 1);
+    }
+
+    @Test
+    @DisplayName("the fifty-ninth edition's merge cells are green on both halves")
+    void theFiftyNinthEditionCellsAreGreen() {
+        // The allocation kind used to be a property of a NAME, and a
+        // name holds one kind at a time.  The two arms of a branch
+        // define two different SSA VERSIONS of the same variable, and
+        // the merge produces a third one that may carry either kind -
+        // so the last write won, and the release after the merge saw
+        // one arm and never the other.  That is why every control-flow
+        // variant of the Juliet CWE-590 family stayed silent while the
+        // straight-line one reported.
+        //
+        // The kinds now live on the version, and a merge inherits the
+        // UNION of the kinds that arrive at it.  The union is a may
+        // set: the release may see any of the kinds, so a kind that
+        // contradicts the release is a potential flaw.
+        //
+        // The third cell pins the COPY: the release names a copy of the
+        // merged value, so the copy has to carry the kinds the merge
+        // inherited.
+        for (String cell : List.of("c590-r372-merge-stack-and-heap",
+                "c590-r372-merge-free-stack-and-malloc",
+                "c590-r372-merge-copy",
+                "c590-r372-merge-new-and-array")) {
+            assertCellGreen(cell, 1);
+        }
     }
 
     @Test
@@ -1286,6 +1317,7 @@ class MatrixRegressionTest {
         out.addAll(R369MatrixCases.all());
         out.addAll(R370MatrixCases.all());
         out.addAll(R371MatrixCases.all());
+        out.addAll(R372MatrixCases.all());
         return out;
     }
 

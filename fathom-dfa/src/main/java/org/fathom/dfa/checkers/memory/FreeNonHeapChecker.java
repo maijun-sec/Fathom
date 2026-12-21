@@ -41,6 +41,7 @@ import org.fathom.dfa.analyze.pointer.AddressCells;
 import org.fathom.dfa.analyze.pointer.AddressOfResolver;
 import org.fathom.dfa.analyze.ContainerElements;
 import org.fathom.dfa.analyze.CheckerContext;
+import org.fathom.dfa.analyze.CfgLiveness;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
@@ -294,6 +295,25 @@ public final class FreeNonHeapChecker extends DfaChecker {
     private static final int MAX_RESOLUTION_ROUNDS = 16;
 
     private final Map<TacFunction, Map<String, AllocKind>> allocKindByFunction = new LinkedHashMap<>();
+
+    /**
+     * R372: the allocation kinds of every SSA VERSION of a function.
+     *
+     * <p>The table above is keyed by the BASE name of a variable, and a
+     * base name holds one kind at a time.  A merge breaks that: the two
+     * arms of a branch define two different VERSIONS of the same
+     * variable, and the merge produces a third one that may carry
+     * either kind.  The version-keyed table keeps both, and the merge
+     * inherits their union - the last write does not win any more.</p>
+     *
+     * <p>The union is a MAY set: the release of a merged value may see
+     * any of the kinds, so a kind that contradicts the release is a
+     * potential flaw (the Juliet CWE-590 flow 12 family asks for
+     * exactly that: "POTENTIAL FLAW: possibly deallocating memory
+     * allocated on the stack").</p>
+     */
+    private final Map<TacFunction, Map<TacOperand.TacVar, Set<AllocKind>>>
+            versionKindsByFunction = new LinkedHashMap<>();
 
     /** R291: every call site of every analyzed function, with the
      *  <em>name</em> of the variable each argument reads.  The
@@ -564,6 +584,13 @@ public final class FreeNonHeapChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
         Map<String, AllocKind> map = new LinkedHashMap<>();
+        // R372: the kinds of the SSA VERSIONS of this function.  The
+        // table above answers "what does this NAME hold", and a name
+        // holds one kind at a time; a merge needs the kinds of the
+        // values that arrive at it, and those live in different
+        // versions.
+        Map<TacOperand.TacVar, Set<AllocKind>> versionKinds =
+                new LinkedHashMap<>();
         // R369: where the block-scope VARIABLES of this function live.
         // The front end records it, because the declaration is where
         // the fact is - a scalar local produces no Alloca, so the IR
@@ -680,8 +707,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // says so ({@code Alloca.staticLocal}), and the
                     // kind follows: a release of it is a release of
                     // static memory.
-                    map.put(a.target().name(), a.staticLocal()
-                            ? AllocKind.STATIC : AllocKind.STACK);
+                    AllocKind storage = a.staticLocal()
+                            ? AllocKind.STATIC : AllocKind.STACK;
+                    map.put(a.target().name(), storage);
+                    // R372: the version carries the kind too.
+                    versionKinds.put(a.target(), Set.of(storage));
                 } else if (ins instanceof TacInstruction.Alloc al
                         && al.target() instanceof TacOperand.TacVar dst) {
                     // R13: C++ `new T` lowers to TacInstruction.Alloc
@@ -720,6 +750,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                                 : AllocKind.NEW;
                     }
                     map.put(dst.name(), kind);
+                    // R372: the version carries the kind too.
+                    versionKinds.put(dst, Set.of(kind));
                     // R360: a `new T(args)` carries the CONSTRUCTOR's
                     // arguments.  A constructor is named after its
                     // class, so the type name is the callee's name -
@@ -759,8 +791,10 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     while (lower.startsWith("_")) lower = lower.substring(1);
                     if (lower.startsWith("operator new[]")) {
                         map.put(dst.name(), AllocKind.NEW_ARRAY);
+                        versionKinds.put(dst, Set.of(AllocKind.NEW_ARRAY));
                     } else if (lower.startsWith("operator new")) {
                         map.put(dst.name(), AllocKind.NEW);
+                        versionKinds.put(dst, Set.of(AllocKind.NEW));
                     } else if (lower.equals("alloca") || lower.startsWith("alloca_")
                             || lower.equals("__builtin_alloca") || lower.startsWith("__builtin_alloca_")) {
                         // R8.B3 / R13: `alloca` belongs to the alloc
@@ -771,8 +805,10 @@ public final class FreeNonHeapChecker extends DfaChecker {
                         // original case (`ALLOCA` / `_alloca`), so
                         // we lowercase before matching.
                         map.put(dst.name(), AllocKind.STACK);
+                        versionKinds.put(dst, Set.of(AllocKind.STACK));
                     } else if (matchesAny(alloc, name)) {
                         map.put(dst.name(), AllocKind.MALLOC);
+                        versionKinds.put(dst, Set.of(AllocKind.MALLOC));
                     }
                 } else if (ins instanceof TacInstruction.Assign a
                         && a.target() instanceof TacOperand.TacVar dst) {
@@ -969,6 +1005,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
             containers.computeIfAbsent(e.getKey(), x -> new LinkedHashMap<>())
                     .put(ParamPath.index(ContainerElements.LAST), e.getValue());
         }
+        // R372: the kinds a merge inherits.  The copies and the merges
+        // are propagated here, after the walk, because the walk visits
+        // the blocks in order and a use may come before its definition.
+        computeVersionKinds(fn, localStorage, versionKinds);
+        versionKindsByFunction.put(fn, versionKinds);
         // Parameters: default UNKNOWN — we don't know the
         // caller's allocation kind; tagging them STATIC would
         // make every "good" function that frees a parameter
@@ -1163,6 +1204,26 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     }
                 }
                 if (kind == null) continue;
+                // R372: a merge carries the kinds of the values that
+                // arrive at it, so the release may see ANY of them.
+                // The set is a may set: a kind that contradicts the
+                // release is a potential flaw, and the report names the
+                // kind that contradicts it.
+                Set<AllocKind> merged = mergedKindsOf(fn, tv);
+                if (merged != null && merged.size() > 1) {
+                    String mergedMsg = null;
+                    for (AllocKind k : merged) {
+                        mergedMsg = mismatchMessage(k, form, tv.name());
+                        if (mergedMsg != null) break;
+                    }
+                    if (mergedMsg != null) {
+                        reporter.report(new Finding(
+                                Finding.Kind.SUSPICIOUS_PATH,
+                                defaultSeverity(),
+                                mergedMsg, fn, ins, null, null));
+                        continue;
+                    }
+                }
                 String msg = mismatchMessage(kind, form, tv.name());
                 if (msg == null) {
                     // R339: the offset check is ONE reader, and the
@@ -2513,7 +2574,126 @@ public final class FreeNonHeapChecker extends DfaChecker {
     }
 
     /**
-     * R291: an array allocation spells its type with a bracket:
+     * R372: the kinds a merge inherits, and the kinds a copy carries.
+     *
+     * <p>Two rules are propagated here, and both of them are about a
+     * VALUE and not about a name:</p>
+     *
+     * <ul>
+     *   <li>a <b>copy</b> carries the kinds of the value it copies
+     *       ({@code char *q = p;});</li>
+     *   <li>a <b>merge</b> carries the union of the kinds that arrive at
+     *       it - the two arms of a branch define two different versions
+     *       of the same variable, and the merged version may hold
+     *       either of their kinds.</li>
+     * </ul>
+     *
+     * <p>Only the incoming edges control flow can actually take are
+     * followed: an arm behind a constant branch condition never runs and
+     * carries no value, so its kind must not join the set.</p>
+     *
+     * <p>The propagation runs to a fixed point: a merge may feed another
+     * merge, and a use may come before its definition in the block
+     * order, so a single pass would miss the later arms.</p>
+     *
+     * @param fn           the function
+     * @param localStorage where the block-scope variables live
+     * @param versionKinds the kinds of the versions, filled in here
+     */
+    private static void computeVersionKinds(
+            TacFunction fn,
+            Map<String, AllocKind> localStorage,
+            Map<TacOperand.TacVar, Set<AllocKind>> versionKinds) {
+        CfgLiveness liveness = CfgLiveness.of(fn);
+        boolean changed = true;
+        // The SSA versions form a DAG, so the propagation terminates;
+        // the bound is only a safety net.
+        int guard = 0;
+        while (changed && guard++ < 64) {
+            changed = false;
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    Set<AllocKind> inherited = null;
+                    TacOperand.TacVar target = null;
+                    if (ins instanceof TacInstruction.Assign a) {
+                        target = a.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        if (a.source() instanceof TacOperand.TacVar src) {
+                            inherited = versionKinds.get(src);
+                        }
+                        // The address of a local VARIABLE designates
+                        // that variable's own storage (R369), so the
+                        // pointer carries the storage duration of the
+                        // variable it points at.
+                        if (inherited == null
+                                && TacAddresses.addressOf(a.source()) != null) {
+                            String root =
+                                    TacAddresses.rootVariable(a.source());
+                            AllocKind storage = root == null
+                                    ? null : localStorage.get(root);
+                            if (storage != null) {
+                                inherited = Set.of(storage);
+                            }
+                        }
+                    } else if (ins instanceof TacInstruction.Cast c) {
+                        target = c.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        if (c.source() instanceof TacOperand.TacVar src) {
+                            inherited = versionKinds.get(src);
+                        }
+                    } else if (ins instanceof TacInstruction.Phi phi) {
+                        target = phi.target() instanceof TacOperand.TacVar d
+                                ? d : null;
+                        Set<AllocKind> union = new LinkedHashSet<>();
+                        for (TacInstruction.Phi.Incoming inc
+                                : liveness.liveIncoming(phi)) {
+                            if (!(inc.source()
+                                    instanceof TacOperand.TacVar src)) {
+                                continue;
+                            }
+                            Set<AllocKind> k = versionKinds.get(src);
+                            if (k != null) union.addAll(k);
+                        }
+                        if (!union.isEmpty()) inherited = union;
+                    }
+                    if (target == null || inherited == null
+                            || inherited.isEmpty()) {
+                        continue;
+                    }
+                    Set<AllocKind> current = versionKinds.get(target);
+                    if (current == null) {
+                        versionKinds.put(target,
+                                new LinkedHashSet<>(inherited));
+                        changed = true;
+                    } else if (!current.containsAll(inherited)) {
+                        current.addAll(inherited);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * R372: the kinds the released value may carry at a merge, or
+     * {@code null} when the value is not a merge.
+     *
+     * @param fn the function the release sits in
+     * @param tv the released variable
+     * @return the kinds the merge inherits, or null
+     */
+    private Set<AllocKind> mergedKindsOf(TacFunction fn,
+            TacOperand.TacVar tv) {
+        Map<TacOperand.TacVar, Set<AllocKind>> versions =
+                versionKindsByFunction.get(fn);
+        if (versions == null) return null;
+        Set<AllocKind> kinds = versions.get(tv);
+        if (kinds == null || kinds.isEmpty()) return null;
+        return kinds;
+    }
+
+    /**
+     * R291: the array allocation spells its type with a bracket:
      * {@code char[50]} for a constant bound, {@code char[]} for a bound
      * the translator could not fold.
      */

@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1096
-as-expected=1063
+cases=1104
+as-expected=1071
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -591,6 +591,14 @@ case=c590-r371-placement-stack-buffer-quiet AS_EXPECTED 0
 case=c590-r371-placement-stack-buffer-report AS_EXPECTED 1
 case=c590-r371-placement-static-buffer-quiet AS_EXPECTED 0
 case=c590-r371-placement-static-buffer-report AS_EXPECTED 1
+case=c590-r372-merge-copy-quiet AS_EXPECTED 0
+case=c590-r372-merge-copy-report AS_EXPECTED 1
+case=c590-r372-merge-free-stack-and-malloc-quiet AS_EXPECTED 0
+case=c590-r372-merge-free-stack-and-malloc-report AS_EXPECTED 1
+case=c590-r372-merge-new-and-array-quiet AS_EXPECTED 0
+case=c590-r372-merge-new-and-array-report AS_EXPECTED 1
+case=c590-r372-merge-stack-and-heap-quiet AS_EXPECTED 0
+case=c590-r372-merge-stack-and-heap-report AS_EXPECTED 1
 case=c590-report KNOWN_GAP 0
 case=c674-quiet AS_EXPECTED 0
 case=c674-report AS_EXPECTED 1
