@@ -1799,6 +1799,22 @@ public final class ExpressionTranslator {
                 : ne.getTypeId().getDeclSpecifier().getRawSignature();
         typeName = typeName.replaceFirst("^(struct|class|union)\\s+", "");
 
+        // R370: a placement new (`new (buf) T`) builds the object INSIDE
+        // the buffer the caller supplies - it allocates nothing.  The
+        // placement argument used to be dropped, and the allocation then
+        // looked exactly like a plain `new T`: an analysis could not tell
+        // "the object is on the heap" from "the object sits in a stack
+        // buffer", and the release of the latter stayed silent (the
+        // Juliet CWE-590 `delete_<type>_placement_new_*` families).
+        //
+        // C++ evaluates the placement argument first, so it is translated
+        // before the constructor arguments; either way the operand it
+        // produces is defined before the allocation that names it.
+        TacOperand placement = null;
+        IASTExpression place = ne.getNewPlacement();
+        if (place != null) {
+            placement = translate(place);
+        }
         List<TacOperand> args = new ArrayList<>();
         if (ne.getNewInitializer() != null) {
             IASTExpression init = ne.getNewInitializer();
@@ -1880,7 +1896,9 @@ public final class ExpressionTranslator {
                             new TacType.Array(elementType, constArraySize),
                             0));
         }
-        ctx.emit(new TacInstruction.Alloc(dst, typeName, args));
+        // R370: the allocation names the buffer it is built in, when it
+        // is a placement new.
+        ctx.emit(new TacInstruction.Alloc(dst, typeName, args, placement));
         return dst;
     }
 

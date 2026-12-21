@@ -163,6 +163,20 @@ corpus, not with ad-hoc probes.
   "the function contains: []" - i.e. the **IR is empty**, not the **verdict is
   wrong**. => Check the old side against the PREVIOUS round's numbers before
   believing any of them.
+- **Another session in the same working tree RESTORES the tree, and the
+  restore takes your edits with it.** The class-file race is solved by
+  snapshotting, but a `git checkout` in the other session puts the
+  sources back, so a round that measured a change can find the change
+  gone from the tree an hour later - and the build that follows measures
+  the *old* code without saying so.
+  => Keep the round's edits in a **replayable script** (an idempotent
+  patch that says "already there" when it is), keep a **copy of every
+  new file** next to it, and **run the script again right before the
+  commit**. => Measure against the **snapshot**, not against the tree:
+  the snapshot is immune, so the numbers stay the numbers even while
+  the tree moves under you. => Check the tree's diff before the commit
+  (`git status --porcelain`) and after it: a round that commits half of
+  its change is a round whose document and whose code disagree.
 
 ## Locating a gap
 
@@ -477,6 +491,21 @@ corpus, not with ad-hoc probes.
   so a count-only case cannot tell "reported on the wrong caller" from
   "reported on the right one". `MiniCase` grew an `expectedFunction` for
   exactly this, and the domain-sensitive cells pin the function.
+- **A cell that expects NO finding must not ask for a message or a
+  function.** There is no finding to carry either, so the harness reads
+  it as "expected a finding on function X but got: <none>" and the suite
+  goes red for a reason that has nothing to do with the engine (R371:
+  the cell that pins "the free happens AFTER the merge" expects 0
+  findings, and its `message`/`function` requirements had to move
+  inside the `expect(count > 0)` branch). The same rule applies to the
+  **message**: it is composed of the fact kinds ("PointerUse reached
+  Freed"), so it has to be the engine's own text, not a paraphrase.
+- **A shared suite can be red because of ANOTHER round's cell.** The
+  mini-case suite and the gate are shared resources: when the suite is
+  red, read the failing **case id** first and ask which round wrote it
+  before touching the engine. A failure whose id belongs to a
+  different round is that round's business (and, in a two-session
+  setup, its session's WIP).
 - **A null that lives in a PLACE is invisible to a set keyed by NAME.**
   A name says which *variable* holds the null; the place says *where* the
   value lives. The place vocabulary has three kinds - a variable's own
@@ -2247,6 +2276,22 @@ corpus, not with ad-hoc probes.
   **40** 个桶，修好存储期之后**各只有 30** 个报出来，剩下 10 个是**跨函数**的流变体
   ⇒ 同一个变体组里**还有第二个机制**（释放与使用跨函数边界）。
   ⇒ 按组数完桶之后，还要**按变体号逐个看**哪几个没动——没动的那几个是**另一笔账**。
+
+- **一个 placement new 并不分配内存。** `new (buf) T` 在调用方给的**缓冲**里原地构造
+  对象 ⇒ 对象的内存**就是缓冲的内存** ⇒ 对象的分配种类**继承缓冲的种类**（栈数组 ⇒
+  STACK，块作用域 `static` 数组 ⇒ STATIC，C 分配器给的块 ⇒ MALLOC）。
+  ⇒ 前端必须把**放置实参**放进 IR（`TacInstruction.Alloc` 的 `placement`），否则这次
+  分配长得和普通 `new` **一模一样**，释放它时只能沉默。
+  （R371 实测：CWE-590 的 `placement_new` **280 个桶**整族沉默；修好后 **273 个桶**报出，
+  **+434 TP / 0 FP**，静默从 280 降到 **7**——那 7 个是**控制流**变体（流 12）。）
+  ⇒ 推论：**「谁分配了它」与「它住在哪儿」是两个问题**——placement new 没有分配任何
+  东西，它的内存是**别人**的。
+- **空值不是「默认」，空值是一个事实。** IR 里 `placement == null` 的意思是「前端读了
+  new-expression，确实**没有**放置实参」，**不是**「不知道」——读不到放置实参的前端就
+  **不把它放进 IR**，分析侧把这次分配当成普通分配，那是最保守的读法（**只会少报，
+  不会误报**）。
+  ⇒ 加一个新的 IR 字段时先想清楚它的空值是什么意思：**「没有」与「不知道」必须能分开**，
+  否则一个「不知道」会被当成「没有」，而那会把一条**真的缺陷**藏起来。
 
 ## Hard constraints
 

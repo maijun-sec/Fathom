@@ -322,15 +322,49 @@ public sealed interface TacInstruction extends java.io.Serializable
         @Override public String toString() { return "resume"; }
     }
 
-    record Alloc(TacOperand target, String typeName, List<TacOperand> ctorArgs) implements TacInstruction {
+    /**
+     * R370: an allocation.
+     *
+     * <p>{@code placement} is the operand of the <em>placement
+     * argument</em> of a placement new ({@code new (buf) T}).  Such an
+     * allocation builds the object <em>inside</em> a buffer the caller
+     * supplies: it allocates nothing, so the memory the object lives in
+     * is the buffer's memory.  The front end used to drop the placement
+     * argument, and the allocation then looked exactly like a plain
+     * {@code new T} - so an analysis could not tell "the object is on
+     * the heap" from "the object sits in a stack buffer", and a release
+     * of the latter stayed silent.</p>
+     *
+     * <p>A {@code null} placement means <em>no placement argument</em>:
+     * the front end read the new-expression and there was none.  It is
+     * not "not known" - a front end that cannot read the placement
+     * (the clang side, whose sidecar turns the placement into an
+     * ordinary constructor argument) does not put one in the IR either,
+     * and the analysis then treats the allocation as a plain one, which
+     * is the conservative reading (it can only lose a finding, never
+     * manufacture one).</p>
+     */
+    record Alloc(TacOperand target, String typeName, List<TacOperand> ctorArgs,
+                 TacOperand placement) implements TacInstruction {
         public Alloc {
             requireVar("Alloc.target", target);
             Objects.requireNonNull(typeName, "Alloc.typeName");
             ctorArgs = List.copyOf(ctorArgs);
         }
+        /** Backward-compatible constructor: no placement argument. */
+        public Alloc(TacOperand target, String typeName, List<TacOperand> ctorArgs) {
+            this(target, typeName, ctorArgs, null);
+        }
+        /**
+         * True when the object is built inside a buffer the caller
+         * supplies.
+         */
+        public boolean isPlacement() { return placement != null; }
         @Override public String toString() {
             StringBuilder sb = new StringBuilder();
-            sb.append(target).append(" = new ").append(typeName).append('(');
+            sb.append(target).append(" = new ");
+            if (placement != null) sb.append('(').append(placement).append(") ");
+            sb.append(typeName).append('(');
             for (int i = 0; i < ctorArgs.size(); i++) {
                 if (i > 0) sb.append(", ");
                 sb.append(ctorArgs.get(i));

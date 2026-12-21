@@ -162,8 +162,16 @@ public final class TacProgram implements Serializable {
      * aggregate's type gives for the index - so the key had to be
      * recovered from the type.  The side table gained entries for the
      * same source, so the version follows.</p>
+     *
+     * <p>R370: an allocation may now name the BUFFER it is built in
+     * ({@code new (buf) T}).  The placement argument used to be
+     * dropped, so a placement allocation looked exactly like a plain
+     * {@code new T} - and an analysis could not tell "the object is on
+     * the heap" from "the object sits in a stack buffer", so the
+     * release of the latter stayed silent.  The instruction gained a
+     * component, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r362";
+    public static final String IR_VERSION = "r370";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

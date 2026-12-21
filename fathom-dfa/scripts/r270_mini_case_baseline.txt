@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1082
-as-expected=1049
+cases=1096
+as-expected=1063
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -375,6 +375,14 @@ case=c415narrow-quiet AS_EXPECTED 0
 case=c415narrow-report AS_EXPECTED 1
 case=c416-complex-two-frames-report KNOWN_GAP 0
 case=c416-quiet AS_EXPECTED 0
+case=c416-r370-merge-free-after-quiet AS_EXPECTED 0
+case=c416-r370-merge-free-after-report AS_EXPECTED 0
+case=c416-r370-merge-freedom-quiet AS_EXPECTED 0
+case=c416-r370-merge-freedom-report AS_EXPECTED 1
+case=c416-r370-merge-switch-quiet AS_EXPECTED 0
+case=c416-r370-merge-switch-report AS_EXPECTED 1
+case=c416-r370-merge-two-loops-quiet AS_EXPECTED 0
+case=c416-r370-merge-two-loops-report AS_EXPECTED 1
 case=c416-report AS_EXPECTED 1
 case=c416-xproc-report AS_EXPECTED 1
 case=c416-xtu-report AS_EXPECTED 1
@@ -577,6 +585,12 @@ case=c590-r369-static-local-address-quiet AS_EXPECTED 0
 case=c590-r369-static-local-address-report AS_EXPECTED 1
 case=c590-r369-struct-local-address-quiet AS_EXPECTED 0
 case=c590-r369-struct-local-address-report AS_EXPECTED 1
+case=c590-r371-placement-heap-buffer-quiet AS_EXPECTED 0
+case=c590-r371-placement-heap-buffer-report AS_EXPECTED 1
+case=c590-r371-placement-stack-buffer-quiet AS_EXPECTED 0
+case=c590-r371-placement-stack-buffer-report AS_EXPECTED 1
+case=c590-r371-placement-static-buffer-quiet AS_EXPECTED 0
+case=c590-r371-placement-static-buffer-report AS_EXPECTED 1
 case=c590-report KNOWN_GAP 0
 case=c674-quiet AS_EXPECTED 0
 case=c674-report AS_EXPECTED 1

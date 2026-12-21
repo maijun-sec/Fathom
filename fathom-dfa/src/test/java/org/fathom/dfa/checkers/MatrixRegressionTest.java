@@ -91,6 +91,7 @@ import org.fathom.dfa.minicases.R367MatrixCases;
 import org.fathom.dfa.minicases.R368MatrixCases;
 import org.fathom.dfa.minicases.R369MatrixCases;
 import org.fathom.dfa.minicases.R370MatrixCases;
+import org.fathom.dfa.minicases.R371MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -221,7 +222,10 @@ class MatrixRegressionTest {
      *  where a local lives.
      *  R370: four more - a merge does not inherit the freedom of the
      *  values it merges.
-    private static final int MATRIX_CELLS = 279;
+     *  R371: three more - a placement new builds the object inside the
+     *  buffer the caller supplies, so the object inherits the kind of
+     *  that buffer. */
+    private static final int MATRIX_CELLS = 282;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -379,6 +383,32 @@ class MatrixRegressionTest {
             assertCellGreen(cell, 1);
         }
         assertCellGreen("c416-r370-merge-free-after", 0);
+    }
+
+    @Test
+    @DisplayName("the fifty-eighth edition's placement cells are green on both halves")
+    void theFiftyEighthEditionCellsAreGreen() {
+        // A placement new (`new (buf) T`) builds the object INSIDE the
+        // buffer the caller supplies - it allocates nothing - and the
+        // front end used to drop the placement argument.  The
+        // allocation then looked exactly like a plain `new T`, so an
+        // analysis could not tell "the object is on the heap" from "the
+        // object sits in a stack buffer", and the release of the latter
+        // stayed silent.
+        //
+        // The object inherits the kind of its buffer: the memory it
+        // lives in is the buffer's memory.  So the release is judged
+        // the way every other release is judged - against the kind of
+        // the memory it gives back.
+        //
+        // The third cell pins the OTHER side of the same fact: a
+        // buffer from the C allocator has to be released with `free`,
+        // and `delete` on it is a mismatch.
+        for (String cell : List.of("c590-r371-placement-stack-buffer",
+                "c590-r371-placement-static-buffer")) {
+            assertCellGreen(cell, 1);
+        }
+        assertCellGreen("c590-r371-placement-heap-buffer", 1);
     }
 
     @Test
@@ -1255,6 +1285,7 @@ class MatrixRegressionTest {
         out.addAll(R368MatrixCases.all());
         out.addAll(R369MatrixCases.all());
         out.addAll(R370MatrixCases.all());
+        out.addAll(R371MatrixCases.all());
         return out;
     }
 

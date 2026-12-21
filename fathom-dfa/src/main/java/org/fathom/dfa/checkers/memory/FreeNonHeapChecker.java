@@ -698,9 +698,27 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // array allocation.  The old `endsWith("[]")`
                     // test never matched the `char[50]` spelling and
                     // every `new T[N]` was tagged as a scalar.
-                    AllocKind kind = isArrayAllocType(al.typeName())
-                            ? AllocKind.NEW_ARRAY
-                            : AllocKind.NEW;
+                    //
+                    // R370: a PLACEMENT new (`new (buf) T`) builds the
+                    // object inside the buffer the caller supplies - it
+                    // allocates nothing at all.  The memory the object
+                    // lives in is therefore the BUFFER's memory, and the
+                    // kind of the allocation is the kind of that buffer:
+                    // an object in a stack buffer is a STACK object, and
+                    // releasing it gives back a stack address (the
+                    // Juliet CWE-590 `delete_<type>_placement_new_*`
+                    // families).  A buffer whose kind is not known
+                    // leaves the allocation UNKNOWN, and an UNKNOWN
+                    // allocation is not judged - a wrong guess would
+                    // report a correct program.
+                    AllocKind kind;
+                    if (al.isPlacement()) {
+                        kind = placementKind(al.placement(), map);
+                    } else {
+                        kind = isArrayAllocType(al.typeName())
+                                ? AllocKind.NEW_ARRAY
+                                : AllocKind.NEW;
+                    }
                     map.put(dst.name(), kind);
                     // R360: a `new T(args)` carries the CONSTRUCTOR's
                     // arguments.  A constructor is named after its
@@ -2501,6 +2519,36 @@ public final class FreeNonHeapChecker extends DfaChecker {
      */
     static boolean isArrayAllocType(String typeName) {
         return typeName != null && typeName.indexOf('[') >= 0;
+    }
+
+    /**
+     * R370: the kind of the buffer a placement allocation is built in.
+     *
+     * <p>A placement new ({@code new (buf) T}) builds the object inside
+     * the buffer the caller supplies: it allocates nothing, so the
+     * memory the object lives in is the BUFFER's memory.  The kind of
+     * the allocation is therefore the kind of that buffer - a stack
+     * array gives a STACK object, a block from the C allocator gives a
+     * MALLOC one.</p>
+     *
+     * <p>The buffer is looked up by name, the way every other kind in
+     * this checker travels: the kinds table is keyed by the base name
+     * of a variable, and the placement operand names the buffer
+     * variable.  A buffer whose kind is not known stays
+     * {@link AllocKind#UNKNOWN}: an UNKNOWN allocation is not judged,
+     * because a wrong guess would report a correct program.</p>
+     *
+     * @param buffer the placement operand of the allocation
+     * @param kinds  the kinds known so far, by variable name
+     * @return the kind of the buffer, or {@link AllocKind#UNKNOWN}
+     */
+    private static AllocKind placementKind(TacOperand buffer,
+            Map<String, AllocKind> kinds) {
+        if (buffer instanceof TacOperand.TacVar tv) {
+            AllocKind k = kinds.get(tv.name());
+            if (k != null) return k;
+        }
+        return AllocKind.UNKNOWN;
     }
 
     /**
