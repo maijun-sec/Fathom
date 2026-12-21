@@ -105,6 +105,7 @@ import org.fathom.dfa.minicases.R381MatrixCases;
 import org.fathom.dfa.minicases.R382MatrixCases;
 import org.fathom.dfa.minicases.R383MatrixCases;
 import org.fathom.dfa.minicases.R384MatrixCases;
+import org.fathom.dfa.minicases.R385MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -264,8 +265,9 @@ class MatrixRegressionTest {
      *  R384: four more - the release travels through a
      *  container.
      *  released value, so a copy of a load still reaches the
-     *  parameter. */
-    private static final int MATRIX_CELLS = 329;
+     *  parameter.
+     *  R385: four more - the leak of a block a callee handed back. */
+    private static final int MATRIX_CELLS = 333;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -674,6 +676,27 @@ class MatrixRegressionTest {
                 "c415-r384-container-back",
                 "c415-r384-container-other-element",
                 "c415-r384-container-parameter")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the seventy-second edition's returned-block cells are green on both halves")
+    void theSeventySecondEditionCellsAreGreen() {
+        // A callee that allocates a block and returns it hands the
+        // block to its caller, and the caller owns it from then on.
+        //
+        // The caller's two versions of one name share the bare name,
+        // so the alias class of the block that came back also held
+        // the variable that went IN - and the call that took it as
+        // its argument looked like an escape of the block.
+        //
+        // And a stack allocation that a callee hands back is not a
+        // block the caller can lose.
+        for (String cell : List.of("c401-r385-returned-block",
+                "c401-r385-returned-stack-block",
+                "c401-r385-returned-block-cross-file",
+                "c401-r385-returned-block-two-callers")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1609,6 +1632,7 @@ class MatrixRegressionTest {
         out.addAll(R382MatrixCases.all());
         out.addAll(R383MatrixCases.all());
         out.addAll(R384MatrixCases.all());
+        out.addAll(R385MatrixCases.all());
         return out;
     }
 

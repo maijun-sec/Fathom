@@ -112,6 +112,13 @@ final class AllocReturnSummary {
     private final GlobalTACStore store;
     private final GlobalCallGraph cg;
     private final Set<String> allocFamilies;
+    /**
+     * R385: the calls that allocate something that does NOT need a free
+     * (a stack allocation).  The summary has to ask the same question
+     * the checker asks, or a stack block that a callee hands back is
+     * taken for a heap block.
+     */
+    private final Set<String> noFreeNeededFamilies;
     private final Function<TacFunction, Set<String>> globalsOf;
 
     /** The global id of every function, so a call resolves to a callee. */
@@ -139,10 +146,12 @@ final class AllocReturnSummary {
 
     AllocReturnSummary(GlobalTACStore store, GlobalCallGraph cg,
                        Set<String> allocFamilies,
+                       Set<String> noFreeNeededFamilies,
                        Function<TacFunction, Set<String>> globalsOf) {
         this.store = store;
         this.cg = cg;
         this.allocFamilies = allocFamilies;
+        this.noFreeNeededFamilies = noFreeNeededFamilies;
         this.globalsOf = globalsOf;
         for (GlobalFunctionId id : store.allFunctionIds()) {
             store.function(id).ifPresent(f -> idByFunction.putIfAbsent(f, id));
@@ -218,7 +227,8 @@ final class AllocReturnSummary {
         TacInstruction def = defOf(fn, v);
         if (def == null) return null;
         if (def instanceof TacInstruction.Call c) {
-            if (MemoryLeakChecker.isAllocCall(c, allocFamilies)) {
+            if (MemoryLeakChecker.isAllocNeedingFree(c, allocFamilies,
+                    noFreeNeededFamilies)) {
                 // The function allocates the block itself.  A function
                 // that frees it before returning it does not hand back a
                 // block the caller owns - that is a use-after-free, and
@@ -228,6 +238,12 @@ final class AllocReturnSummary {
                 if (freesVar(fn, def)) return null;
                 if (keepsInGlobal(fn, def)) return null;
                 return def;
+            }
+            if (MemoryLeakChecker.isAllocCall(c, allocFamilies)) {
+                // R385: an allocation that needs no free - a stack
+                // allocation.  It is reclaimed when the frame returns,
+                // so it is not a block the caller can lose.
+                return null;
             }
             TacFunction callee = calleeOf(fn, def);
             if (callee == null) return null;
@@ -328,13 +344,13 @@ final class AllocReturnSummary {
                     if (!sameVar(a.source(), target)) continue;
                     TacOperand.TacVar dst = asVar(a.target());
                     if (dst == null) return new Receipt(null, Use.ESCAPED);
-                    return storedIn(caller, dst, globals);
+                    return storedIn(caller, dst, globals, a);
                 }
                 if (ins instanceof TacInstruction.Cast ca) {
                     if (!sameVar(ca.source(), target)) continue;
                     TacOperand.TacVar dst = asVar(ca.target());
                     if (dst == null) return new Receipt(null, Use.ESCAPED);
-                    return storedIn(caller, dst, globals);
+                    return storedIn(caller, dst, globals, ca);
                 }
                 if (ins instanceof TacInstruction.Call c2) {
                     if (holdsVar(c2.arguments(), target)) {
@@ -375,13 +391,27 @@ final class AllocReturnSummary {
      * cases the caller is not the owner any more.</p>
      */
     private Receipt storedIn(TacFunction caller, TacOperand.TacVar dst,
-                             Set<String> globals) {
+                             Set<String> globals, TacInstruction entry) {
         Set<String> alias = aliasClass(caller, dst.name());
         for (String name : alias) {
             if (globals.contains(name)) return new Receipt(dst, Use.ESCAPED);
         }
+        // R385: the block enters the caller at `entry`, so only what
+        // happens AFTER that instruction can be an escape of it.  An
+        // instruction that comes before it cannot carry the block: the
+        // block did not exist yet.
+        //
+        // This matters because the two versions of one name share the
+        // bare name, so the alias class of the block that comes back
+        // also holds the variable that went IN - and the call that took
+        // it as its argument would look like an escape of the block.
+        boolean entered = entry == null;
         for (TacBasicBlock block : caller.blocks()) {
             for (TacInstruction ins : block.instructions()) {
+                if (!entered) {
+                    if (ins == entry) entered = true;
+                    continue;
+                }
                 if (ins instanceof TacInstruction.Assign a) {
                     if (!alias.contains(nameOf(a.source()))) continue;
                     if (!(a.target() instanceof TacOperand.TacVar)) {

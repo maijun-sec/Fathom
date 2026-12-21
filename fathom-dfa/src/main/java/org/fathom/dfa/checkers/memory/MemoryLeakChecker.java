@@ -326,8 +326,7 @@ public final class MemoryLeakChecker extends DfaChecker {
                     }
                 } else if (ins instanceof TacInstruction.Call c
                         && c.target() instanceof TacOperand.TacVar dst
-                        && isAllocCall(c, alloc)
-                        && !isNoFreeNeededCall(c, noFreeNeeded)) {
+                        && isAllocNeedingFree(c, alloc, noFreeNeeded)) {
                     String family = allocFamilyFor(c);
                     // R119-1: pthread_mutex_lock /
                     // pthread_rwlock_*lock / EnterCriticalSection
@@ -531,7 +530,7 @@ public final class MemoryLeakChecker extends DfaChecker {
             if (allocReturnSummary == null
                     || allocReturnSummary.store() != fs.store()) {
                 allocReturnSummary = new AllocReturnSummary(
-                        fs.store(), cg, alloc,
+                        fs.store(), cg, alloc, noFreeNeeded,
                         callee -> globalsForFn(fs, callee));
             }
             Set<String> globalNames = globalsForFn(fs, fn);
@@ -638,9 +637,8 @@ public final class MemoryLeakChecker extends DfaChecker {
         } else if (ins instanceof TacInstruction.Call c
                 && c.target() instanceof TacOperand.TacVar) {
             Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
-            if (isAllocCall(c, alloc)
-                    && !isNoFreeNeededCall(c, SinkFamilyRegistry.defaults()
-                            .family("no-free-needed"))) {
+            if (isAllocNeedingFree(c, alloc, SinkFamilyRegistry.defaults()
+                    .family("no-free-needed"))) {
                 s.annotate(allocKind);
             }
         }
@@ -1521,6 +1519,25 @@ public final class MemoryLeakChecker extends DfaChecker {
             if (n.startsWith(p + "_")) return p;
         }
         return n;
+    }
+
+    /**
+     * R385: is this call an allocation that NEEDS a free?
+     *
+     * <p>One reader for the shape.  A call is an allocation that needs
+     * a free when it is in the {@code alloc} family and NOT in the
+     * {@code no-free-needed} family - a stack allocation is reclaimed
+     * when the frame returns, so it is never a leak.</p>
+     *
+     * <p>The checker asked that question in two places and the
+     * returned-block summary asked only half of it: a stack allocation
+     * that a callee handed back was taken for a heap block, and the
+     * caller was reported for leaking it.</p>
+     */
+    static boolean isAllocNeedingFree(TacInstruction.Call c,
+                                      Set<String> alloc,
+                                      Set<String> noFreeNeeded) {
+        return isAllocCall(c, alloc) && !isNoFreeNeededCall(c, noFreeNeeded);
     }
 
     static boolean isAllocCall(TacInstruction.Call c, Set<String> alloc) {
