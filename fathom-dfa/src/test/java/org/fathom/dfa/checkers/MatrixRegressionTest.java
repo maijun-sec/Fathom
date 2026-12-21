@@ -110,6 +110,7 @@ import org.fathom.dfa.minicases.R386MatrixCases;
 import org.fathom.dfa.minicases.R388MatrixCases;
 import org.fathom.dfa.minicases.R389MatrixCases;
 import org.fathom.dfa.minicases.R390MatrixCases;
+import org.fathom.dfa.minicases.R391MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -277,8 +278,9 @@ class MatrixRegressionTest {
      *  R385: four more - the leak of a block a callee handed back.
      *  R386: four more - a leak is a path, not a name.
      *  R388: four more - a name is not a value.
-     *  R390: four more - a `new` hands back an object, not a hole. */
-    private static final int MATRIX_CELLS = 349;
+     *  R390: four more - a `new` hands back an object, not a hole.
+     *  R391: four more - a carrier is not a place. */
+    private static final int MATRIX_CELLS = 353;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -799,6 +801,37 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r390-new-copy", 1);
         assertCellGreen("c476-r390-new-element", 2);
         assertCellGreen("c476-r390-new-member", 1);
+    }
+
+    @Test
+    @DisplayName("the seventy-seventh edition's carrier cells are green on both halves")
+    void theSeventySeventhEditionCellsAreGreen() {
+        // The value-level leak rule asks whether every PLACE that holds
+        // the value is overwritten.  It used to ask that of every
+        // CARRIER - every variable that holds the value - and a cast
+        // is a carrier that is never overwritten: the TAC names every
+        // cast "cast" and recycles the name, so no later cast
+        // overwrites an earlier one.  The question therefore had no
+        // answer for any value that travelled through a cast, and the
+        // rule stayed silent on the whole shape - the block the
+        // allocation handed back was never released and nobody said
+        // so.
+        //
+        // A carrier the value is copied OUT of again is a temporary on
+        // the way to the next carrier: nothing can be lost from it,
+        // because the value it holds is copied on.  The places are the
+        // carriers that are copied no further.
+        //
+        // The first cell is the straight-line shape, the second is the
+        // overwrite by the null pointer, the third is the corpus shape
+        // with the overwrite in an arm that always runs, and the
+        // fourth is the CONTROL: two allocations mean two casts, and
+        // the second cast overwrote the first one, so the shape worked
+        // before the round and still works.
+        assertCellGreen("c401-r391-cast-temp", 1);
+        assertCellGreen("c401-r391-overwritten-by-null", 1);
+        assertCellGreen("c401-r391-overwritten-in-live-arm", 1);
+        assertCellGreen("c401-r391-two-allocations", 1);
     }
 
     @Test
@@ -1737,6 +1770,7 @@ class MatrixRegressionTest {
         out.addAll(R388MatrixCases.all());
         out.addAll(R389MatrixCases.all());
         out.addAll(R390MatrixCases.all());
+        out.addAll(R391MatrixCases.all());
         return out;
     }
 

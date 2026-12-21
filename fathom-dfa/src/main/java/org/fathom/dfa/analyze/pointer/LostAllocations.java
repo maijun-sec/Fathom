@@ -78,6 +78,23 @@ import org.fathom.tac.ir.TacOperand;
  * the checker's job, because only the checker knows whether the NAME was
  * freed - and a name that was never freed is already a leak the checker
  * reports on its own.</p>
+ *
+ * <h3>A carrier is not a place</h3>
+ *
+ * <p>Two things look alike here and are not.  A <em>carrier</em> is any
+ * variable that holds the value: the variable the user wrote, the
+ * temporary a cast produced, the variable a copy went into.  A
+ * <em>place</em> is a carrier the value is not copied out of again - the
+ * end of the copy chain, the slot the user actually wrote into.</p>
+ *
+ * <p>Only a place can lose the value.  The value in a temporary is
+ * copied on into the next carrier, so a temporary is not a place the
+ * value can be lost from - and the TAC names every cast {@code cast} and
+ * recycles the name, so a cast is never overwritten by a later cast and
+ * never overwritten by anything else either.  Asking "is every carrier
+ * overwritten?" therefore holds the answer at zero for every value that
+ * travelled through a cast, and the rule stays silent on the whole
+ * shape.  R391 asks about the places.</p>
  */
 public final class LostAllocations {
 
@@ -96,6 +113,17 @@ public final class LostAllocations {
                                  TacOperand.TacVar value,
                                  TacInstruction overwrite,
                                  String name) { }
+
+    /**
+     * The variables that carry a value, and the places it can be lost
+     * from.
+     *
+     * @param all    every variable that carries the value
+     * @param places the carriers the value is NOT copied out of again -
+     *               the ends of the copy chain
+     */
+    private record Carriers(List<TacOperand.TacVar> all,
+                            List<TacOperand.TacVar> places) { }
 
     /**
      * The allocations of a function whose value is lost.
@@ -212,8 +240,9 @@ public final class LostAllocations {
             // them: the merged variable holds the value on the edge
             // where the assignment did NOT happen, which is exactly the
             // edge on which the value is not lost.
-            List<TacOperand.TacVar> carriers =
-                    carriersOf(value, copies, loadTargets);
+            Carriers chain = carriersOf(value, copies, loadTargets);
+            List<TacOperand.TacVar> carriers = chain.all();
+            List<TacOperand.TacVar> places = chain.places();
             if (carriers.isEmpty()) continue;
             boolean releasedSomewhere = false;
             boolean escapedSomewhere = false;
@@ -225,22 +254,25 @@ public final class LostAllocations {
             if (escaped.contains(value.toString())) escapedSomewhere = true;
             if (releasedSomewhere) continue;
             if (escapedSomewhere) continue;
-            // The assignment that loses the value.
+            // The assignment that loses the value.  Only a PLACE can lose
+            // it: the value in a temporary is copied on into the next
+            // carrier, so the temporary is not a place the value can be
+            // lost from (R391).
             TacInstruction overwrite = null;
             String lostName = null;
-            for (TacOperand.TacVar carrier : carriers) {
-                TacInstruction def = overwriteOf(carrier, defsOfName, producer,
+            for (TacOperand.TacVar place : places) {
+                TacInstruction def = overwriteOf(place, defsOfName, producer,
                         carriers, cfg, ins, fn, shadowing);
                 if (def == null) continue;
                 overwrite = def;
-                lostName = carrier.name();
+                lostName = place.name();
                 break;
             }
             if (overwrite == null) continue;
             // A value that is still held somewhere is not lost.
             boolean allOverwritten = true;
-            for (TacOperand.TacVar carrier : carriers) {
-                if (!isOverwritten(carrier, defsOfName, producer, carriers,
+            for (TacOperand.TacVar place : places) {
+                if (!isOverwritten(place, defsOfName, producer, carriers,
                         shadowing)) {
                     allOverwritten = false;
                     break;
@@ -298,7 +330,8 @@ public final class LostAllocations {
     }
 
     /**
-     * The variables that carry a value.
+     * The variables that carry a value, and the places it can be lost
+     * from.
      *
      * <p>The value starts in the variable the allocation put it in and
      * spreads to every variable that is a copy of it.  The variable the
@@ -321,11 +354,17 @@ public final class LostAllocations {
      * <p>ends in {@code data_1}, and that is the name the report
      * carries.</p>
      *
+     * <p>R391: the carriers are not all places.  A carrier the value is
+     * copied OUT of again is a temporary on the way to the next carrier
+     * - the cast in the chain above - and nothing can be lost from it,
+     * because the value it holds is copied on.  The places are the
+     * carriers that are copied no further.</p>
+     *
      * @param value  the variable the value starts in
      * @param copies the index of the copies
-     * @return the variables that carry the value
+     * @return the carriers of the value and the places it is lost from
      */
-    private static List<TacOperand.TacVar> carriersOf(
+    private static Carriers carriersOf(
             TacOperand.TacVar value,
             Map<String, List<TacOperand.TacVar>> copies,
             Map<String, List<TacOperand.TacVar>> loadTargets) {
@@ -351,7 +390,7 @@ public final class LostAllocations {
             }
         }
         // The carriers that are copied no further are the ends of the
-        // chain; they come first.
+        // chain: they are the PLACES the value can be lost from.
         Set<String> copiedFrom = new LinkedHashSet<>();
         for (TacOperand.TacVar carrier : out) {
             List<TacOperand.TacVar> next = copies.get(carrier.toString());
@@ -360,14 +399,18 @@ public final class LostAllocations {
                 if (out.contains(v)) copiedFrom.add(carrier.toString());
             }
         }
-        List<TacOperand.TacVar> ordered = new ArrayList<>();
+        List<TacOperand.TacVar> places = new ArrayList<>();
         for (TacOperand.TacVar carrier : out) {
-            if (!copiedFrom.contains(carrier.toString())) ordered.add(carrier);
+            if (!copiedFrom.contains(carrier.toString())) places.add(carrier);
         }
-        for (TacOperand.TacVar carrier : out) {
-            if (copiedFrom.contains(carrier.toString())) ordered.add(carrier);
+        List<TacOperand.TacVar> all = new ArrayList<>(out);
+        if (places.isEmpty()) {
+            // A copy chain that closes on itself cannot happen in an
+            // SSA form, but the reader does not guess: when no end of
+            // the chain can be found, every carrier is a place.
+            places = all;
         }
-        return ordered;
+        return new Carriers(all, places);
     }
 
     /**
