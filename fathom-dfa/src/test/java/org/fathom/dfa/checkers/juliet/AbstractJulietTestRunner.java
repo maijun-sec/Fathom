@@ -46,6 +46,7 @@ import org.fathom.dfa.store.InMemoryGlobalTACStore;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.tac.TacDemo;
+import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacProgram;
 import org.fathom.tac.translate.TacBuilder;
 
@@ -741,7 +742,8 @@ public abstract class AbstractJulietTestRunner {
         long maxSize = maxFileSize();
         List<Path> ok = new ArrayList<>();
         record FamilyFile(String name, String bad, List<String> goods,
-                          List<String> shortNames, TacProgram prog) {}
+                          List<String> shortNames, TacProgram prog,
+                          List<String> classNames) {}
         List<FamilyFile> entries = new ArrayList<>();
         // R266: read the bucket's sources up front. The short-name
         // fallback below is only allowed when NO file in the bucket
@@ -917,7 +919,14 @@ public abstract class AbstractJulietTestRunner {
                 continue;
             }
             ok.add(bucketFiles.get(srcIdx));
-            entries.add(new FamilyFile(name, bad, goods, shortNames, prog));
+            // R363: the classes this file defines.  A finding that
+            // lands on a MEMBER of one of them (a destructor, most of
+            // the time) belongs to the side the class belongs to, and
+            // the class name carries no family prefix - the Juliet
+            // C++ families name their class `BadClass` / `GoodClass` -
+            // so the attribution had nowhere to land.
+            entries.add(new FamilyFile(name, bad, goods, shortNames, prog,
+                    classNamesOf(prog)));
         }
         if (entries.isEmpty()) return new int[]{0, 0, 0, 0, 0};
 
@@ -926,9 +935,18 @@ public abstract class AbstractJulietTestRunner {
         // entry has a _bad but all entries share a family stem).
         String familyBad = null;
         java.util.Set<String> familyGoods = new java.util.LinkedHashSet<>();
+        // R363: the classes this bucket's files define, split by the
+        // side the FILE belongs to.  This is collected BEFORE the
+        // fallback below rewrites the sides, because after it every
+        // file carries the family's bad and good names and the split
+        // would be gone.
+        java.util.Set<String> familyBadClasses = new java.util.LinkedHashSet<>();
+        java.util.Set<String> familyGoodClasses = new java.util.LinkedHashSet<>();
         for (FamilyFile ff : entries) {
             if (ff.bad != null && familyBad == null) familyBad = ff.bad;
             familyGoods.addAll(ff.goods);
+            if (ff.bad != null) familyBadClasses.addAll(ff.classNames);
+            if (!ff.goods.isEmpty()) familyGoodClasses.addAll(ff.classNames);
         }
         // Fall back: any entry with bad=null gets the familyBad
         // attribution (so the family still scores as one unit).
@@ -936,10 +954,12 @@ public abstract class AbstractJulietTestRunner {
             FamilyFile ff = entries.get(i);
             if (ff.bad == null) {
                 entries.set(i, new FamilyFile(ff.name, familyBad,
-                        new ArrayList<>(familyGoods), ff.shortNames, ff.prog));
+                        new ArrayList<>(familyGoods), ff.shortNames, ff.prog,
+                        ff.classNames));
             } else if (ff.goods.isEmpty() && !familyGoods.isEmpty()) {
                 entries.set(i, new FamilyFile(ff.name, ff.bad,
-                        new ArrayList<>(familyGoods), ff.shortNames, ff.prog));
+                        new ArrayList<>(familyGoods), ff.shortNames, ff.prog,
+                        ff.classNames));
             }
         }
 
@@ -983,6 +1003,8 @@ public abstract class AbstractJulietTestRunner {
                     ff.bad == null ? familyBad : ff.bad,
                     ff.goods.isEmpty() ? new ArrayList<>(familyGoods) : ff.goods,
                     ff.shortNames,
+                    new ArrayList<>(familyBadClasses),
+                    new ArrayList<>(familyGoodClasses),
                     reporter, ok.get(i), failures, fpDetails, perCat);
             for (int k = 0; k < 5; k++) acc[k] += d[k];
         }
@@ -1028,6 +1050,45 @@ public abstract class AbstractJulietTestRunner {
                               List<String[]> failures,
                               List<String[]> fpDetails,
                               Map<String, int[]> perCat) {
+        return countFile(name, category, bad, goods, shortNames,
+                java.util.List.of(), java.util.List.of(),
+                reporter, file, failures, fpDetails, perCat);
+    }
+
+    /**
+     * R363: the overload that also knows the CLASSES the bucket's
+     * files define.
+     *
+     * <p>A finding that lands on a member of the bucket's class - the
+     * destructor, in the Juliet CWE-762 families - carries the class
+     * in its name ({@code ~BadClass}), and that class name carries
+     * <em>no family prefix</em>: the Juliet C++ families name their
+     * class {@code BadClass} / {@code GoodClass}.  The bucket's names
+     * are built from the family stem, so the member's name matched
+     * neither side and the bucket scored as a miss even though the
+     * engine had reported the defect.</p>
+     *
+     * <p>The classes are the BUCKET's, not the file's: the reporter
+     * is shared across the bucket, so a finding on the bad side is
+     * seen by every file's attribution pass, and a per-file set would
+     * make the good side's files score as misses of their own.</p>
+     *
+     * <p>A class that BOTH sides define is not judged at all: it says
+     * nothing about which side it belongs to, and guessing would turn
+     * one bucket's hit into a double count.</p>
+     */
+    protected int[] countFile(String name,
+                              String category,
+                              String bad,
+                              List<String> goods,
+                              List<String> shortNames,
+                              List<String> badClasses,
+                              List<String> goodClasses,
+                              FindingReporter reporter,
+                              Path file,
+                              List<String[]> failures,
+                              List<String[]> fpDetails,
+                              Map<String, int[]> perCat) {
         boolean badHit = false;
         boolean goodHit = false;
         java.util.Set<String> badNames = expandFamilyNames(bad);
@@ -1061,6 +1122,26 @@ public abstract class AbstractJulietTestRunner {
             } else {
                 badNames.addAll(expandFamilyNames(s));
             }
+        }
+        // R363: the classes the bucket's files define.  A finding on a
+        // MEMBER of the class carries the class in its name
+        // (`~BadClass`), and the class name carries no family prefix
+        // - the Juliet C++ families name their class `BadClass` /
+        // `GoodClass` - so without this the finding had nowhere to
+        // land and the bucket scored as a miss.
+        //
+        // A class that BOTH sides define is not judged: it says
+        // nothing about which side it belongs to, and counting it on
+        // both sides would double-count one bucket's hit.
+        for (String c : badClasses) {
+            if (goodClasses.contains(c)) continue;
+            badNames.add(c);
+            badNames.add("~" + c);
+        }
+        for (String c : goodClasses) {
+            if (badClasses.contains(c)) continue;
+            goodNames.add(c);
+            goodNames.add("~" + c);
         }
         for (Finding f : reporter.findings()) {
             String fn = f.function() == null ? "" : f.function().name();
@@ -1150,8 +1231,32 @@ public abstract class AbstractJulietTestRunner {
      * and suffix axes still cover every split-file variant of
      * the same kind.</p>
      */
-    static java.util.Set<String> expandFamilyNames(String name) {
+    /**
+     * R363: the classes a translation unit defines.
+     *
+     * <p>A member function carries the class it belongs to, and that
+     * is what tells the attribution which side of the bucket a finding
+     * on a member belongs to.  The Juliet C++ families name their
+     * class {@code BadClass} / {@code GoodClass} - a name with NO
+     * family prefix - so the bucket's names (which are built from the
+     * family stem) never matched it.</p>
+     *
+     * @param prog the translation unit
+     * @return the class names the unit defines, in the order they
+     *         appear
+     */
+    private static List<String> classNamesOf(TacProgram prog) {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (prog == null) return new ArrayList<>();
+        for (TacFunction fn : prog.functions()) {
+            String c = fn.enclosingClass();
+            if (c == null || c.isEmpty()) continue;
+            out.add(c);
+        }
+        return new ArrayList<>(out);
+    }
+
+    static java.util.Set<String> expandFamilyNames(String name) {        java.util.Set<String> out = new java.util.LinkedHashSet<>();
         if (name == null) return out;
         out.add(name);
 
