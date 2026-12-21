@@ -194,6 +194,52 @@ public final class MemoryOps {
     }
 
     /**
+     * R376: does the function release the value it returns?
+     *
+     * <p>A function that frees a pointer and then returns it hands the
+     * caller a pointer that is <em>already released</em>.  The caller's
+     * own release of that pointer is then the second release of one
+     * block - and the call graph never says so, because the release
+     * happened inside the callee.</p>
+     *
+     * <p>The match is on the SSA identity - the name and the version -
+     * so a function that frees a pointer, allocates a new one and
+     * returns THAT is not a match: the value it returns was not
+     * released.  The same holds for a function that frees what its
+     * parameter points at: it releases the <em>pointee</em>, not the
+     * pointer it returns.</p>
+     *
+     * @param callee the function that returns the value
+     * @return true when the callee releases the value it returns
+     */
+    public static boolean releasesReturnedValue(TacFunction callee) {
+        if (callee == null) return false;
+        Set<TacOperand.TacVar> returned = new java.util.LinkedHashSet<>();
+        for (TacBasicBlock block : callee.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Return r
+                        && r.value() instanceof TacOperand.TacVar v) {
+                    returned.add(v);
+                }
+            }
+        }
+        if (returned.isEmpty()) return false;
+        for (TacBasicBlock block : callee.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar v = freeOperandOf(ins);
+                if (v == null) continue;
+                for (TacOperand.TacVar r : returned) {
+                    if (r.name().equals(v.name())
+                            && r.version() == v.version()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * The parameters a callee releases, and the path inside each of
      * them at which it releases.
      *

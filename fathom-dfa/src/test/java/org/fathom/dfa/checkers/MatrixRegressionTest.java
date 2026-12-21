@@ -96,6 +96,7 @@ import org.fathom.dfa.minicases.R372MatrixCases;
 import org.fathom.dfa.minicases.R373MatrixCases;
 import org.fathom.dfa.minicases.R374MatrixCases;
 import org.fathom.dfa.minicases.R375MatrixCases;
+import org.fathom.dfa.minicases.R376MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -236,8 +237,10 @@ class MatrixRegressionTest {
      *  R374: three more - a member call reaches the override the
      *  receiver's class owns, and only that one.
      *  R375: three more - the release summary crosses the whole chain,
-     *  so a release that is further down the chain reaches the caller. */
-    private static final int MATRIX_CELLS = 295;
+     *  so a release that is further down the chain reaches the caller.
+     *  R376: three more - the returned pointer carries the release the
+     *  callee did on it. */
+    private static final int MATRIX_CELLS = 298;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -515,6 +518,25 @@ class MatrixRegressionTest {
         for (String cell : List.of("c415-r375-chain-two-hops",
                 "c415-r375-chain-cross-file",
                 "c415-r375-chain-second-parameter")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-third edition's return-value cells are green on both halves")
+    void theSixtyThirdEditionCellsAreGreen() {
+        // A callee that frees a pointer and RETURNS it hands the caller a
+        // pointer that is already released, and the caller's own release
+        // of it is the second release of one block.  Before this round
+        // the release summary only knew about the ARGUMENTS of a call,
+        // so a value that came back out of a call was no release at all.
+        //
+        // The third cell pins the DIRECT shape: the result is freed
+        // without a variable ever receiving it, so the release is
+        // carried by the call itself.
+        for (String cell : List.of("c415-r376-return-value-released",
+                "c415-r376-return-value-cross-file",
+                "c415-r376-return-value-direct-free")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1398,6 +1420,7 @@ class MatrixRegressionTest {
         out.addAll(R373MatrixCases.all());
         out.addAll(R374MatrixCases.all());
         out.addAll(R375MatrixCases.all());
+        out.addAll(R376MatrixCases.all());
         return out;
     }
 

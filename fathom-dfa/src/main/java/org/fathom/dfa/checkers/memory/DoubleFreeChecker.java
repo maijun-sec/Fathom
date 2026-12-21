@@ -257,6 +257,12 @@ public final class DoubleFreeChecker extends DfaChecker {
                                 ParamReads.Place place) { }
 
     /**
+     * R376: whether a callee releases the value it returns, memoised.
+     */
+    private final Map<TacFunction, Boolean> releasesReturnedMemo =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * R375: the releases a function's call sites carry, memoised.
      *
      * <p>The walk of the chain asks for the same function's releases
@@ -280,6 +286,20 @@ public final class DoubleFreeChecker extends DfaChecker {
      */
     private final Map<TacFunction, Map<TacInstruction, List<BoundRelease>>>
             calleeFreedArgsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R376: {@code TacFunction -> { instruction -> the releases the
+     *  call's RESULT carries }}.
+     *
+     * <p>A callee that frees a pointer and returns it hands the caller
+     * a pointer that is already released, so the caller's own release
+     * of it is the second release of one block.  The release is carried
+     * by the instruction that binds the result to the caller's
+     * variable - the assignment, when the result is assigned, and the
+     * call itself when the result is used directly.</p>
+     */
+    private final Map<TacFunction, Map<TacInstruction, List<BoundRelease>>>
+            calleeFreedResultByFunction = new LinkedHashMap<>();
 
     /**
      * R273: {@code TacFunction -> { TacInstruction -> its index in the
@@ -370,6 +390,7 @@ public final class DoubleFreeChecker extends DfaChecker {
         collectProgram(fs);
         producersByFunction.put(fn, ParamReads.producerMap(fn));
         calleeFreedArgsByFunction.put(fn, buildCalleeFreedArgsMap(fn, fs));
+        calleeFreedResultByFunction.put(fn, buildCalleeFreedResultMap(fn, fs));
         insnIdxByFunction.put(fn, indexInstructions(fn));
         freeSitesByFunction.put(fn, buildFreeSites(fn));
     }
@@ -594,6 +615,76 @@ public final class DoubleFreeChecker extends DfaChecker {
     }
 
     /**
+     * R376: the releases the call sites of a function carry in their
+     * RESULT.
+     *
+     * <p>The callee frees a pointer and returns it, so the value the
+     * caller receives is a released pointer.  The release is bound to
+     * the caller's own variable that receives the result, because that
+     * is the variable the caller's later release names.</p>
+     *
+     * @param fn the function whose call sites are read
+     * @param fs the state the store and the call graph come from
+     * @return the instruction to the releases the results carry
+     */
+    private Map<TacInstruction, List<BoundRelease>> buildCalleeFreedResultMap(
+            TacFunction fn, DfaFunctionState fs) {
+        Map<TacInstruction, List<BoundRelease>> out = new LinkedHashMap<>();
+        GlobalCallGraph cg = fs.callGraph();
+        if (cg == null || fs.functionId() == null) return out;
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+        // The assignments that bind a value to a variable of this
+        // function: the result of a call is bound by one of them.
+        Map<String, List<TacInstruction>> bindings = new LinkedHashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand source = MemoryOps.sourceOf(ins);
+                if (!(source instanceof TacOperand.TacVar sv)) continue;
+                bindings.computeIfAbsent(sv.toString(),
+                        k -> new java.util.ArrayList<>()).add(ins);
+            }
+        }
+        for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
+            TacInstruction callIns = cs.callInstruction();
+            if (callIns == null) continue;
+            TacFunction callee = fs.store().function(cs.callee()).orElse(null);
+            if (callee == null) continue;
+            if (!releasesReturnedValue(callee)) continue;
+            TacOperand target = ParamReads.targetOf(callIns);
+            if (!(target instanceof TacOperand.TacVar tv)) continue;
+            List<TacInstruction> binds = bindings.get(tv.toString());
+            if (binds == null || binds.isEmpty()) {
+                // The result is used directly - `free(f(x))` - so the
+                // call itself is the release of the value it produced.
+                out.computeIfAbsent(callIns, k -> new java.util.ArrayList<>())
+                        .add(new BoundRelease(tv,
+                                ParamReads.placeOf(tv, fn, producers, 0)));
+                continue;
+            }
+            for (TacInstruction bind : binds) {
+                TacOperand bound = ParamReads.targetOf(bind);
+                if (!(bound instanceof TacOperand.TacVar bv)) continue;
+                out.computeIfAbsent(bind, k -> new java.util.ArrayList<>())
+                        .add(new BoundRelease(bv,
+                                ParamReads.placeOf(bv, fn, producers, 0)));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R376: does the callee release the value it returns?  The answer
+     * is a property of the callee, so it is kept.
+     */
+    private boolean releasesReturnedValue(TacFunction callee) {
+        Boolean known = releasesReturnedMemo.get(callee);
+        if (known != null) return known;
+        boolean answer = MemoryOps.releasesReturnedValue(callee);
+        releasesReturnedMemo.put(callee, answer);
+        return answer;
+    }
+
+    /**
      * R317: the release a call site carries.
      *
      * <p>The callee releases a value at a path inside its parameter.
@@ -674,6 +765,8 @@ public final class DoubleFreeChecker extends DfaChecker {
         List<FreeSite> out = new java.util.ArrayList<>();
         Map<TacInstruction, List<BoundRelease>> calleeFreed =
                 calleeFreedArgsByFunction.getOrDefault(fn, Map.of());
+        Map<TacInstruction, List<BoundRelease>> calleeFreedResult =
+                calleeFreedResultByFunction.getOrDefault(fn, Map.of());
         Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
@@ -684,6 +777,12 @@ public final class DoubleFreeChecker extends DfaChecker {
                 }
                 for (BoundRelease bound :
                         calleeFreed.getOrDefault(ins, List.of())) {
+                    out.add(new FreeSite(ins, bound.freed(), bound.place()));
+                }
+                // R376: the callee freed the pointer it returned, so the
+                // value the caller received is already released.
+                for (BoundRelease bound :
+                        calleeFreedResult.getOrDefault(ins, List.of())) {
                     out.add(new FreeSite(ins, bound.freed(), bound.place()));
                 }
             }
