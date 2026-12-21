@@ -78,6 +78,7 @@ import org.fathom.dfa.minicases.R351MatrixCases;
 import org.fathom.dfa.minicases.R352MatrixCases;
 import org.fathom.dfa.minicases.R353MatrixCases;
 import org.fathom.dfa.minicases.R354MatrixCases;
+import org.fathom.dfa.minicases.R355MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -197,7 +198,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 247;
+    private static final int MATRIX_CELLS = 249;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -676,6 +677,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-second edition's reference-chain cells are green on both halves")
+    void theFortySecondEditionCellsAreGreen() {
+        // The MOVEMENT travels a chain of reference parameters: a middle
+        // function that hands its own reference parameter on does not
+        // move it itself, but the function it handed it to does - so the
+        // movements form a fixed point, exactly like the allocation
+        // kinds.  The quiet twin of each cell hands a LOCAL on instead,
+        // so the movement stops and the caller's pointer stays where it
+        // was.
+        for (String cell : List.of("c761-r355-reference-chain-two-hops",
+                "c761-r355-reference-chain-three-hops")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -941,6 +958,7 @@ class MatrixRegressionTest {
         out.addAll(R352MatrixCases.all());
         out.addAll(R353MatrixCases.all());
         out.addAll(R354MatrixCases.all());
+        out.addAll(R355MatrixCases.all());
         return out;
     }
 

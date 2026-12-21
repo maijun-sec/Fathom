@@ -1758,7 +1758,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
     }
 
     /**
-     * R354: a pointer the CALLEE moved through a reference parameter.
+     * R354/R355: a pointer the CALLEE moved through a reference parameter.
      *
      * <p>R341 is the mirror image of this one: there the CALLER moved the
      * pointer and the callee released it.  Here the callee holds the
@@ -1777,61 +1777,116 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * out and back is at the start again, and releasing it is legal, so
      * "an advance happened" is not the question: the net movement is.</p>
      *
+     * <p>R355: the movement travels the chain.  A middle function that
+     * hands its OWN reference parameter on does not move it itself, so
+     * its own movement is zero - but the function it handed the parameter
+     * to moves it, and that movement is the middle function's movement as
+     * well.  The movements therefore form a fixed point, exactly like
+     * the allocation kinds do (R353):</p>
+     *
+     * <pre>
+     *   void source(char *&amp;d) { d = d + 1; }
+     *   void middle(char *&amp;d) { source(d); }          // passes its parameter on
+     *   void bad() { char *d = (char *)malloc(10); middle(d); free(d); }
+     * </pre>
+     *
      * <p>The finding lands on the release: that is where the defect
      * is.</p>
+     *
+     * <p>R355: every round of the fixed point RECOMPUTES the totals
+     * from the local movements.  A fixed point that accumulates its
+     * edges into the table it reads from applies one edge once per
+     * round - the movement then grows with the number of rounds, and
+     * a movement that cancels out no longer cancels out.</p>
      */
     private void reportAdvancedThroughReference(FindingReporter reporter) {
         Map<String, List<TacFunction>> byName = indexByName();
         Map<String, List<TacFunction>> byQualifiedName = indexByQualifiedName();
-        // The movement each callee applied to the caller's variable.
-        Map<TacFunction, Map<String, Integer>> movements = new LinkedHashMap<>();
-        // The variables whose movement could not be counted, but whose
-        // parameter the callee advanced.
-        Map<TacFunction, Set<String>> unknown = new LinkedHashMap<>();
-        for (var entry : callArgsByFunction.entrySet()) {
-            TacFunction caller = entry.getKey();
-            for (CallArgRef ref : entry.getValue()) {
-                // The reference binds to the caller's variable itself.
-                // A local handed over by address is a different thing.
-                if (ref.form() != ArgForm.BY_VALUE) continue;
-                for (TacFunction callee : calleesOf(ref.calleeName(),
-                                byName, byQualifiedName)) {
-                    ReferenceParams refs = referenceParamsByFunction.get(callee);
-                    if (refs == null) continue;
-                    String paramBase = refs.baseByIndex.get(ref.argIndex());
-                    if (paramBase == null) continue;
-                    PointerOffsets offsets = pointerOffsetsByFunction.get(callee);
-                    if (offsets == null) continue;
-                    Integer movement = offsets.movementOfParameter(paramBase);
-                    if (movement == null) {
-                        // The movement could not be counted, but the
-                        // callee's own set of advanced variables says
-                        // whether it moved the parameter at all.
-                        if (!advancedVarsByFunction.getOrDefault(callee, Set.of())
-                                .contains(paramBase)) {
+        // R355: the movement each function applies to its reference
+        // parameter, over the WHOLE chain.  The key is the parameter's
+        // index, and a present key with a null value is "not known".
+        Map<TacFunction, Map<Integer, Integer>> totals = localTotals();
+        // R355: the movement each caller's own variables took.
+        Map<TacFunction, Map<String, Integer>> variables = new LinkedHashMap<>();
+        boolean changed = true;
+        int rounds = 0;
+        while (changed && rounds < MAX_RESOLUTION_ROUNDS) {
+            changed = false;
+            rounds++;
+            // R355: every round RECOMPUTES the totals from the local
+            // movements and the previous round's totals.  Adding the
+            // edges into the same table would apply one edge once per
+            // round and inflate the movement.
+            Map<TacFunction, Map<Integer, Integer>> nextTotals = localTotals();
+            Map<TacFunction, Map<String, Integer>> nextVariables =
+                    new LinkedHashMap<>();
+            for (var entry : callArgsByFunction.entrySet()) {
+                TacFunction caller = entry.getKey();
+                for (CallArgRef ref : entry.getValue()) {
+                    // The reference binds to the caller's variable itself.
+                    // A local handed over by address is a different thing.
+                    if (ref.form() != ArgForm.BY_VALUE) continue;
+                    for (TacFunction callee : calleesOf(ref.calleeName(),
+                                    byName, byQualifiedName)) {
+                        ReferenceParams calleeRefs =
+                                referenceParamsByFunction.get(callee);
+                        if (calleeRefs == null) continue;
+                        String paramBase = calleeRefs.baseByIndex.get(ref.argIndex());
+                        if (paramBase == null) continue;
+                        Map<Integer, Integer> calleeTotals = totals.get(callee);
+                        if (calleeTotals == null) continue;
+                        if (!calleeTotals.containsKey(ref.argIndex())) continue;
+                        Integer movement = calleeTotals.get(ref.argIndex());
+                        // A movement of zero is not a movement: the
+                        // callee left the pointer where it was, and
+                        // saying so about a caller's pointer whose own
+                        // offset is not known would invent a finding.
+                        if (movement != null && movement.intValue() == 0) {
                             continue;
                         }
-                        unknown.computeIfAbsent(caller,
-                                k -> new LinkedHashSet<>()).add(ref.argVarName());
-                        continue;
+                        // R355: the argument may be the caller's OWN
+                        // reference parameter - then the movement
+                        // continues in the caller's parameter, and the
+                        // caller's caller has to learn it from there.
+                        ReferenceParams callerRefs =
+                                referenceParamsByFunction.get(caller);
+                        if (callerRefs != null) {
+                            int callerIndex = indexOfReferenceParam(callerRefs,
+                                    ref.argVarName());
+                            if (callerIndex >= 0) {
+                                Map<Integer, Integer> byIndex = nextTotals
+                                        .get(caller);
+                                Integer current = byIndex.containsKey(callerIndex)
+                                        ? byIndex.get(callerIndex)
+                                        : Integer.valueOf(0);
+                                byIndex.put(callerIndex,
+                                        combine(current, movement));
+                            }
+                        }
+                        // The movement applies to the caller's variable -
+                        // that is where it is released.
+                        Map<String, Integer> byVar = nextVariables
+                                .computeIfAbsent(caller,
+                                        k -> new LinkedHashMap<>());
+                        Integer currentVar = byVar.containsKey(ref.argVarName())
+                                ? byVar.get(ref.argVarName())
+                                : Integer.valueOf(0);
+                        byVar.put(ref.argVarName(),
+                                combine(currentVar, movement));
                     }
-                    if (movement == 0) continue;
-                    Map<String, Integer> byVar = movements.computeIfAbsent(caller,
-                            k -> new LinkedHashMap<>());
-                    Integer current = byVar.get(ref.argVarName());
-                    byVar.put(ref.argVarName(), current == null
-                            ? movement : Integer.valueOf(current.intValue()
-                                    + movement.intValue()));
                 }
             }
+            if (!sameTotals(totals, nextTotals)
+                    || !sameVariables(variables, nextVariables)) {
+                changed = true;
+            }
+            totals = nextTotals;
+            variables = nextVariables;
         }
-        if (movements.isEmpty() && unknown.isEmpty()) return;
-        Set<TacFunction> callers = new LinkedHashSet<>();
-        callers.addAll(movements.keySet());
-        callers.addAll(unknown.keySet());
-        for (TacFunction caller : callers) {
-            Map<String, Integer> byVar = movements.getOrDefault(caller, Map.of());
-            Set<String> unknownVars = unknown.getOrDefault(caller, Set.of());
+        if (variables.isEmpty()) return;
+        for (var entry : variables.entrySet()) {
+            TacFunction caller = entry.getKey();
+            Map<String, Integer> byVar = entry.getValue();
             Map<String, AllocKind> local = allocKindByFunction.get(caller);
             if (local == null) continue;
             Set<String> advanced = advancedVarsByFunction.getOrDefault(caller, Set.of());
@@ -1843,9 +1898,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     TacOperand target = DeallocForm.operandOf(ins);
                     if (!(target instanceof TacOperand.TacVar tv)) continue;
                     String base = tv.name();
+                    if (!byVar.containsKey(base)) continue;
                     Integer movement = byVar.get(base);
-                    boolean isUnknown = unknownVars.contains(base);
-                    if (movement == null && !isUnknown) continue;
                     // The rule judges the heap blocks of the C allocator
                     // only - the same discipline the other rules keep, so
                     // one defect is not reported twice.
@@ -1873,6 +1927,94 @@ public final class FreeNonHeapChecker extends DfaChecker {
                 }
             }
         }
+    }
+
+    /**
+     * R355: the movement a function applied to its reference parameter,
+     * counted from the value the parameter arrived with.
+     *
+     * <p>"Not known" is a movement only when the function advanced the
+     * parameter at all: a parameter that was REPLACED by something else
+     * was not moved, it was given a different value - and that is a
+     * different question.</p>
+     */
+    private Integer localMovement(TacFunction fn, String paramBase) {
+        PointerOffsets offsets = pointerOffsetsByFunction.get(fn);
+        if (offsets == null) return Integer.valueOf(0);
+        Integer movement = offsets.movementOfParameter(paramBase);
+        if (movement != null) return movement;
+        if (advancedVarsByFunction.getOrDefault(fn, Set.of()).contains(paramBase)) {
+            return null;
+        }
+        return Integer.valueOf(0);
+    }
+
+    /**
+     * R355: two movements added.  "Not known" plus anything is "not
+     * known" - and "not known" is never zero.
+     */
+    private static Integer combine(Integer a, Integer b) {
+        if (a == null || b == null) return null;
+        return Integer.valueOf(a.intValue() + b.intValue());
+    }
+
+    /**
+     * R355: the movement each function applies to its OWN reference
+     * parameters, before any chain is taken into account.
+     */
+    private Map<TacFunction, Map<Integer, Integer>> localTotals() {
+        Map<TacFunction, Map<Integer, Integer>> out = new LinkedHashMap<>();
+        for (var entry : referenceParamsByFunction.entrySet()) {
+            TacFunction fn = entry.getKey();
+            Map<Integer, Integer> byIndex = new LinkedHashMap<>();
+            for (var e : entry.getValue().baseByIndex.entrySet()) {
+                byIndex.put(e.getKey(), localMovement(fn, e.getValue()));
+            }
+            out.put(fn, byIndex);
+        }
+        return out;
+    }
+
+    /**
+     * R355: whether two rounds of the fixed point agree.  A movement of
+     * "not known" has to compare as a movement of its own - a null
+     * value is not the same as an absent entry.
+     */
+    private static boolean sameTotals(Map<TacFunction, Map<Integer, Integer>> a,
+                                       Map<TacFunction, Map<Integer, Integer>> b) {
+        if (a.size() != b.size()) return false;
+        for (var e : a.entrySet()) {
+            Map<Integer, Integer> other = b.get(e.getKey());
+            if (other == null || !sameMovements(e.getValue(), other)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * R355: whether two rounds of the variable movements agree.
+     */
+    private static boolean sameVariables(Map<TacFunction, Map<String, Integer>> a,
+                                         Map<TacFunction, Map<String, Integer>> b) {
+        if (a.size() != b.size()) return false;
+        for (var e : a.entrySet()) {
+            Map<String, Integer> other = b.get(e.getKey());
+            if (other == null || !sameMovements(e.getValue(), other)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * R355: whether two movement tables hold the same movements.
+     */
+    private static boolean sameMovements(Map<?, Integer> a, Map<?, Integer> b) {
+        if (a.size() != b.size()) return false;
+        for (var e : a.entrySet()) {
+            if (!b.containsKey(e.getKey())) return false;
+            if (!java.util.Objects.equals(e.getValue(), b.get(e.getKey()))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
