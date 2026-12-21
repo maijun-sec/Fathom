@@ -584,6 +584,11 @@ public final class FreeNonHeapChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
         Map<String, AllocKind> map = new LinkedHashMap<>();
+        // R373: the type of every variable of this function.  A call
+        // argument that carries the address of one of the caller's
+        // variables is read in two ways, and the type of the variable
+        // says which - see argTarget.
+        Map<String, TacType> varTypes = variableTypes(fn);
         // R372: the kinds of the SSA VERSIONS of this function.  The
         // table above answers "what does this NAME hold", and a name
         // holds one kind at a time; a merge needs the kinds of the
@@ -765,7 +770,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     // the object on the heap, deleted after use - is
                     // this shape.
                     for (int ai = 0; ai < al.ctorArgs().size(); ai++) {
-                        ArgTarget at = argTarget(al.ctorArgs().get(ai), cells);
+                        ArgTarget at = argTarget(al.ctorArgs().get(ai),
+                                cells, varTypes);
                         if (at == null) continue;
                         callArgs.add(new CallArgRef(al.typeName(), ai,
                                 at.varName(), at.form(), ins));
@@ -987,7 +993,7 @@ public final class FreeNonHeapChecker extends DfaChecker {
                             // variable itself - the callee then reads
                             // the variable through it.
                             ArgTarget at = argTarget(cc.arguments().get(ai),
-                                    cells);
+                                    cells, varTypes);
                             if (at == null) continue;
                             callArgs.add(new CallArgRef(
                                     calleeKey(dynamicClass, calleeNameStr),
@@ -3035,7 +3041,8 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * designates, so the address shape is read off it rather than
      * re-implemented here.</p>
      */
-    private static ArgTarget argTarget(TacOperand argOp, AddressCells cells) {
+    private static ArgTarget argTarget(TacOperand argOp, AddressCells cells,
+            Map<String, TacType> varTypes) {
         TacOperand.AddressOf direct = TacAddresses.addressOf(argOp);
         if (direct != null && direct.designatesNamedObject()
                 && direct.memberPath().isEmpty()) {
@@ -3043,12 +3050,61 @@ public final class FreeNonHeapChecker extends DfaChecker {
         }
         String root = cells.designatedObject(argOp);
         if (root != null) {
-            return new ArgTarget(root, ArgForm.BY_ADDRESS);
+            // R373: the argument carries the ADDRESS of the caller's
+            // variable `root`, and such an argument is read in two
+            // ways.  A variable that HOLDS A POINTER is read by the
+            // callee as a pointer to that pointer (the R295 shape), and
+            // any other variable is read as the object itself - so the
+            // argument carries a pointer VALUE and the caller's kind of
+            // it belongs to the callee's parameter.
+            //
+            // The type is what tells the two apart.  Without it the
+            // reader asked "which object does this pointer designate?"
+            // and answered "the callee reads a pointer through it" -
+            // which is wrong for a pointer to a plain object, and that
+            // is exactly the shape the Juliet CWE-590 flow 41 family
+            // uses (the caller hands over the address of a scalar
+            // local).
+            //
+            // A variable whose type is not known keeps the old
+            // reading: the callee reads a pointer through it.
+            TacType type = varTypes.get(root);
+            if (type == null || ParamReads.isPointerType(type)) {
+                return new ArgTarget(root, ArgForm.BY_ADDRESS);
+            }
         }
         if (argOp instanceof TacOperand.TacVar av) {
             return new ArgTarget(av.name(), ArgForm.BY_VALUE);
         }
         return null;
+    }
+
+    /**
+     * R373: the type of every variable of a function, by base name.
+     *
+     * <p>The argument reader needs the type of the variable an
+     * argument designates, and the IR keeps the type on the variable
+     * itself - the declaration and the definition are the two places
+     * it appears.</p>
+     *
+     * @param fn the function
+     * @return the type of each variable, by base name
+     */
+    private static Map<String, TacType> variableTypes(TacFunction fn) {
+        Map<String, TacType> out = new LinkedHashMap<>();
+        if (fn == null) return out;
+        for (TacOperand.TacVar p : fn.parameters()) {
+            out.put(p.name(), p.type());
+        }
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand target = ParamReads.targetOf(ins);
+                if (target instanceof TacOperand.TacVar tv) {
+                    out.put(tv.name(), tv.type());
+                }
+            }
+        }
+        return out;
     }
 
     /**

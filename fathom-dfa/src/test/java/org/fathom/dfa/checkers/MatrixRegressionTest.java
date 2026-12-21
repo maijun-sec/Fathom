@@ -93,6 +93,7 @@ import org.fathom.dfa.minicases.R369MatrixCases;
 import org.fathom.dfa.minicases.R370MatrixCases;
 import org.fathom.dfa.minicases.R371MatrixCases;
 import org.fathom.dfa.minicases.R372MatrixCases;
+import org.fathom.dfa.minicases.R373MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -227,8 +228,10 @@ class MatrixRegressionTest {
      *  buffer the caller supplies, so the object inherits the kind of
      *  that buffer.
      *  R372: four more - a merge inherits the kinds of the values that
-     *  arrive at it. */
-    private static final int MATRIX_CELLS = 286;
+     *  arrive at it.
+     *  R373: three more - a call argument that carries an address is
+     *  read in two ways, and the type says which. */
+    private static final int MATRIX_CELLS = 289;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -438,6 +441,32 @@ class MatrixRegressionTest {
                 "c590-r372-merge-free-stack-and-malloc",
                 "c590-r372-merge-copy",
                 "c590-r372-merge-new-and-array")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixtieth edition's cross-function cells are green on both halves")
+    void theSixtiethEditionCellsAreGreen() {
+        // A call argument that holds the ADDRESS of one of the caller's
+        // variables can be read in two ways, and they are different
+        // things: a variable that holds a POINTER is read by the callee
+        // as a pointer to that pointer, and any other variable is read
+        // as the object itself - so the argument carries a pointer
+        // VALUE and the caller's kind of it belongs to the callee's
+        // parameter.
+        //
+        // The reader used to ask "which object does this pointer
+        // designate?" and always answered the first way, so the kind
+        // never crossed the call edge for a pointer to a plain object -
+        // and the release of a stack address in the CALLEE stayed
+        // silent (the Juliet CWE-590 flow 41 shape).
+        //
+        // The third cell pins the CHAIN: the pointer travels through a
+        // middle function, so the kind has to cross two call edges.
+        for (String cell : List.of("c590-r373-cross-function-scalar-local",
+                "c590-r373-cross-function-static-local",
+                "c590-r373-cross-function-two-hops")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1318,6 +1347,7 @@ class MatrixRegressionTest {
         out.addAll(R370MatrixCases.all());
         out.addAll(R371MatrixCases.all());
         out.addAll(R372MatrixCases.all());
+        out.addAll(R373MatrixCases.all());
         return out;
     }
 
