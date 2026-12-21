@@ -231,15 +231,11 @@ public final class R282ReferenceMiniCases {
 
         // The same for a member of an object type: the write through the
         // reference does not reach the member.
-        out.add(MiniCase.builder("c78-r282-struct-reference-write-gap", "CWE-78",
-                        TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
-                .file("mini.cpp", HEAD
-                        + "struct S { char *f; };\n"
-                        + "void f(void) { char buf[64]; struct S s; struct S &r = s; "
-                        + "read(0, buf, 64); r.f = buf; system(s.f); }\n")
-                .build());
+        //
+        // R358 paid this one: the write through an alias reaches the
+        // MEMBER it names, and the case moved to the round that paid it
+        // - `c78-r358-member-through-reference-report` in
+        // R358MatrixCases.  The shape below is the same one.
 
         // A reference bound at FILE SCOPE is not a binding of one
         // function, so the per-function table does not hold it and the

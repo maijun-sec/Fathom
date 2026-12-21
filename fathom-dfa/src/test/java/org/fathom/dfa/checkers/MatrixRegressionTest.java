@@ -81,6 +81,7 @@ import org.fathom.dfa.minicases.R354MatrixCases;
 import org.fathom.dfa.minicases.R355MatrixCases;
 import org.fathom.dfa.minicases.R356MatrixCases;
 import org.fathom.dfa.minicases.R357MatrixCases;
+import org.fathom.dfa.minicases.R358MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -200,7 +201,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 253;
+    private static final int MATRIX_CELLS = 256;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -726,6 +727,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-fifth edition's alias-member cells are green on both halves")
+    void theFortyFifthEditionCellsAreGreen() {
+        // The taint travels THROUGH an alias into a MEMBER of an object:
+        // the caller binds a name to the ADDRESS of its struct and writes
+        // a member through it.  The reference shape has no write back at
+        // all, so the rule has to follow the alias to the object; the
+        // pointer shape writes the aggregate back, and only its FIELDS
+        // come back - so the member that was not written stays clean.
+        for (String cell : List.of("c78-r358-member-through-reference",
+                "c78-r358-member-through-pointer",
+                "c78-r358-member-other-field")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -994,6 +1011,7 @@ class MatrixRegressionTest {
         out.addAll(R355MatrixCases.all());
         out.addAll(R356MatrixCases.all());
         out.addAll(R357MatrixCases.all());
+        out.addAll(R358MatrixCases.all());
         return out;
     }
 

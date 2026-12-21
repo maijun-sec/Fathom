@@ -2562,6 +2562,74 @@ public class TaintChecker extends TaintedChecker {
                             }
                         }
                     }
+                    // R358: a write THROUGH an alias into a MEMBER of
+                    // an object.  There are two shapes, and they need
+                    // two rules:
+                    //
+                    //  * the pointer to the object:
+                    //      load_0 = *(sp_0)            sp_0 = &s
+                    //      field_0 = insertvalue load_0, buf_0, 0
+                    //      *(sp_0) = field_0          <- the write back
+                    //    The aggregate that goes back carries the taint
+                    //    of its FIELDS, so the fields have to reach the
+                    //    object the pointer names.
+                    //
+                    //  * the reference to the object:
+                    //      load_0 = *(r_0)             r_0 = &s
+                    //      r_1 = insertvalue load_0, buf_0, 0
+                    //    There is NO write back - the front end keeps
+                    //    the new aggregate in a value of its own - so
+                    //    the write is only visible if the rule follows
+                    //    the alias to the object.
+                    if (ins instanceof TacInstruction.Store st2
+                            && st2.value() instanceof TacOperand.TacVar storeVal) {
+                        FieldTaint carried =
+                                taintedFieldByAggregate.get(storeVal.toString());
+                        if (carried != null && !carried.tainted.isEmpty()) {
+                            String designated = AddressOfResolver
+                                    .designatedVariableFollowingAssigns(
+                                            st2.address(), addressProducers);
+                            if (designated != null
+                                    && isIdentifierLike(designated)) {
+                                changed |= mergeFieldsInto(taintedFieldByAggregate,
+                                        designated, fn, carried);
+                            }
+                        }
+                    }
+                    if (ins instanceof TacInstruction.InsertValue iv
+                            && !iv.indices().isEmpty()
+                            && iv.aggregate() instanceof TacOperand.TacVar aggVar
+                            && iv.value() instanceof TacOperand.TacVar ivValue) {
+                        // The aggregate is a LOAD through an address:
+                        // `load_0 = *(r_0)` with `r_0 = &s`.
+                        TacInstruction aggProducer =
+                                elementProducerByName.get(aggVar.toString());
+                        if (aggProducer instanceof TacInstruction.Load ld) {
+                            String designated = AddressOfResolver
+                                    .designatedVariableFollowingAssigns(
+                                            ld.address(), addressProducers);
+                            if (designated != null
+                                    && isIdentifierLike(designated)) {
+                                int ord = iv.indices().get(0);
+                                FieldTaint carried = new FieldTaint();
+                                if (tainted.contains(ivValue.toString())) {
+                                    carried.tainted.add(ord);
+                                } else {
+                                    FieldTaint valueFields = taintedFieldByAggregate
+                                            .get(ivValue.toString());
+                                    if (valueFields != null
+                                            && valueFields.tainted.contains(ord)) {
+                                        carried.tainted.add(ord);
+                                    }
+                                }
+                                if (!carried.tainted.isEmpty()) {
+                                    changed |= mergeFieldsInto(
+                                            taintedFieldByAggregate,
+                                            designated, fn, carried);
+                                }
+                            }
+                        }
+                    }
                     if (ins instanceof TacInstruction.Phi ph
                             && ph.target() instanceof TacOperand.TacVar phiTarget) {
                         // R325: the merge of two SSA versions is a value
@@ -4838,6 +4906,80 @@ public class TaintChecker extends TaintedChecker {
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 scanInstructionForVar(ins, pat, out);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * <b>R358:</b> the fields a write carries reach the object the
+     * alias names.
+     *
+     * <p>The write goes into the object's STORAGE, so the field taint
+     * lands on the version an {@code Alloca} produced.  A later version
+     * is a value DERIVED from the storage - the rule that computes it
+     * replaces the map wholesale, so writing there would fight
+     * that rule.</p>
+     *
+     * <p>A file-scope object is a different namespace: the global
+     * tables carry their own rules for it, so it is left alone.</p>
+     *
+     * @param table     the field map of the aggregates
+     * @param objectName the name of the object the alias names
+     * @param fn        the function the write is in
+     * @param carried   the fields the write carries
+     * @return whether the map changed
+     */
+    private static boolean mergeFieldsInto(
+            java.util.Map<String, FieldTaint> table,
+            String objectName,
+            TacFunction fn,
+            FieldTaint carried) {
+        java.util.Set<String> targets = storageVersionsOf(objectName, fn);
+        if (targets.isEmpty()) {
+            targets = allVersionsOf(objectName, fn);
+        }
+        boolean dirty = false;
+        for (String v : targets) {
+            if (fn.globalRefs().containsKey(v)) {
+                continue;
+            }
+            FieldTaint entry = table.computeIfAbsent(v, k -> new FieldTaint());
+            for (Integer ord : carried.tainted) {
+                if (!entry.tainted.contains(ord)) {
+                    entry.tainted.add(ord);
+                    entry.clean.remove(ord);
+                    dirty = true;
+                }
+            }
+        }
+        return dirty;
+    }
+
+    /**
+     * <b>R358:</b> the versions of a variable that hold its STORAGE -
+     * the ones an {@code Alloca} produced.
+     *
+     * <p>A variable that has no storage of its own (a parameter, a
+     * global) has none of them, and the caller falls back to every
+     * version.</p>
+     */
+    private static java.util.Set<String> storageVersionsOf(
+            String varName, TacFunction fn) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (varName == null || varName.isEmpty() || fn == null) return out;
+        java.util.regex.Pattern pat =
+                java.util.regex.Pattern.compile(
+                        "^" + java.util.regex.Pattern.quote(varName)
+                                + "_(\\d+)$");
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Alloca a)) continue;
+                TacOperand.TacVar target = a.target();
+                if (target != null
+                        && pat.matcher(target.toString()).matches()) {
+                    out.add(target.toString());
+                }
             }
         }
         return out;
