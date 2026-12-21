@@ -32,6 +32,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacType;
 
 /**
  * R315: the one reader of the memory operations of the IR.
@@ -191,6 +192,54 @@ public final class MemoryOps {
             return cv;
         }
         return null;
+    }
+
+    /**
+     * R377: does the callee write a RELEASED object into a reference
+     * parameter?
+     *
+     * <p>A C++ reference parameter is the caller's own variable: what
+     * the callee writes into it lands in the caller's variable.  When
+     * the callee writes a value it has already released into such a
+     * parameter, the caller's variable holds a released pointer - and
+     * the caller's own release of that variable is the second release
+     * of one block.</p>
+     *
+     * <p>The discriminator is the parameter's TYPE.  A by-value pointer
+     * parameter that the callee reassigns holds the callee's OWN value
+     * and the caller's variable is untouched; a reference parameter
+     * holds the caller's variable.  The reference survives in the type
+     * ({@code char*&}), so the type is what decides - and the two cases
+     * are the difference between a real finding and a manufactured
+     * one.</p>
+     *
+     * <p>The write is read as a new SSA version of the parameter: the
+     * callee's {@code data = ...} is {@code data_1} when the
+     * parameter is {@code data_0}, and the release of that new version
+     * is the release of a value the callee wrote.</p>
+     *
+     * @param callee the callee
+     * @return the indices of the reference parameters the callee writes
+     *         a released object into
+     */
+    public static Set<Integer> releasedReferenceWrites(TacFunction callee) {
+        List<TacOperand.TacVar> params = callee.parameters();
+        if (params == null || params.isEmpty()) return Set.of();
+        Set<Integer> out = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < params.size(); i++) {
+            TacOperand.TacVar p = params.get(i);
+            if (!(p.type() instanceof TacType.Reference)) continue;
+            for (TacBasicBlock block : callee.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand.TacVar v = freeOperandOf(ins);
+                    if (v == null) continue;
+                    if (!v.name().equals(p.name())) continue;
+                    if (v.version() <= p.version()) continue;
+                    out.add(i);
+                }
+            }
+        }
+        return out;
     }
 
     /**

@@ -97,6 +97,7 @@ import org.fathom.dfa.minicases.R373MatrixCases;
 import org.fathom.dfa.minicases.R374MatrixCases;
 import org.fathom.dfa.minicases.R375MatrixCases;
 import org.fathom.dfa.minicases.R376MatrixCases;
+import org.fathom.dfa.minicases.R377MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -239,8 +240,10 @@ class MatrixRegressionTest {
      *  R375: three more - the release summary crosses the whole chain,
      *  so a release that is further down the chain reaches the caller.
      *  R376: three more - the returned pointer carries the release the
-     *  callee did on it. */
-    private static final int MATRIX_CELLS = 298;
+     *  callee did on it.
+     *  R377: three more - a reference parameter is the caller's own
+     *  variable, so a released object written into it is the caller's. */
+    private static final int MATRIX_CELLS = 301;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -537,6 +540,25 @@ class MatrixRegressionTest {
         for (String cell : List.of("c415-r376-return-value-released",
                 "c415-r376-return-value-cross-file",
                 "c415-r376-return-value-direct-free")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-fourth edition's reference cells are green on both halves")
+    void theSixtyFourthEditionCellsAreGreen() {
+        // A C++ reference parameter IS the caller's variable, so what
+        // the callee writes into it lands in the caller's variable.  A
+        // released object written into it leaves the caller holding a
+        // released pointer, and the caller's own release of that
+        // variable is the second release.
+        //
+        // The first cell pins the DISCRIMINATOR: the same code with a
+        // by-value parameter releases the callee's own copy, and there
+        // is no double free - the parameter's type is what decides.
+        for (String cell : List.of("c415-r377-reference-parameter",
+                "c415-r377-reference-cross-file",
+                "c415-r377-reference-second-parameter")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1421,6 +1443,7 @@ class MatrixRegressionTest {
         out.addAll(R374MatrixCases.all());
         out.addAll(R375MatrixCases.all());
         out.addAll(R376MatrixCases.all());
+        out.addAll(R377MatrixCases.all());
         return out;
     }
 

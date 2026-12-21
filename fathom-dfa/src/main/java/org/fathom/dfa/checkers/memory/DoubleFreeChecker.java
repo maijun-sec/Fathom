@@ -257,6 +257,13 @@ public final class DoubleFreeChecker extends DfaChecker {
                                 ParamReads.Place place) { }
 
     /**
+     * R377: the reference parameters a callee writes a released object
+     * into, memoised.
+     */
+    private final Map<TacFunction, Set<Integer>> referenceWritesMemo =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
      * R376: whether a callee releases the value it returns, memoised.
      */
     private final Map<TacFunction, Boolean> releasesReturnedMemo =
@@ -286,6 +293,18 @@ public final class DoubleFreeChecker extends DfaChecker {
      */
     private final Map<TacFunction, Map<TacInstruction, List<BoundRelease>>>
             calleeFreedArgsByFunction = new LinkedHashMap<>();
+
+    /**
+     * R377: {@code TacFunction -> { instruction -> the releases the
+     *  call carries in its REFERENCE PARAMETERS }}.
+     *
+     * <p>A callee that writes a released object into a reference
+     * parameter leaves the caller's variable holding a released
+     * pointer, so the caller's own release of that variable is the
+     * second release of one block.</p>
+     */
+    private final Map<TacFunction, Map<TacInstruction, List<BoundRelease>>>
+            calleeFreedReferenceByFunction = new LinkedHashMap<>();
 
     /**
      * R376: {@code TacFunction -> { instruction -> the releases the
@@ -391,6 +410,8 @@ public final class DoubleFreeChecker extends DfaChecker {
         producersByFunction.put(fn, ParamReads.producerMap(fn));
         calleeFreedArgsByFunction.put(fn, buildCalleeFreedArgsMap(fn, fs));
         calleeFreedResultByFunction.put(fn, buildCalleeFreedResultMap(fn, fs));
+        calleeFreedReferenceByFunction.put(fn,
+                buildCalleeFreedReferenceMap(fn, fs));
         insnIdxByFunction.put(fn, indexInstructions(fn));
         freeSitesByFunction.put(fn, buildFreeSites(fn));
     }
@@ -673,6 +694,57 @@ public final class DoubleFreeChecker extends DfaChecker {
     }
 
     /**
+     * R377: the releases the call sites of a function carry in their
+     * REFERENCE PARAMETERS.
+     *
+     * <p>The callee writes a released object into a reference
+     * parameter, so the caller's own variable - the one it passed -
+     * holds a released pointer.  The release is bound to that
+     * variable, and it sits at the call: the write happened inside
+     * the callee, before the call returned.</p>
+     *
+     * @param fn the function whose call sites are read
+     * @param fs the state the store and the call graph come from
+     * @return the instruction to the releases the references carry
+     */
+    private Map<TacInstruction, List<BoundRelease>> buildCalleeFreedReferenceMap(
+            TacFunction fn, DfaFunctionState fs) {
+        Map<TacInstruction, List<BoundRelease>> out = new LinkedHashMap<>();
+        GlobalCallGraph cg = fs.callGraph();
+        if (cg == null || fs.functionId() == null) return out;
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+        for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
+            TacInstruction callIns = cs.callInstruction();
+            if (callIns == null) continue;
+            TacFunction callee = fs.store().function(cs.callee()).orElse(null);
+            if (callee == null) continue;
+            Set<Integer> written = releasedReferenceWrites(callee);
+            if (written.isEmpty()) continue;
+            List<TacOperand> args = MemoryOps.argumentsOf(callIns);
+            for (int i : written) {
+                if (i >= args.size()) continue;
+                if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
+                out.computeIfAbsent(callIns, k -> new java.util.ArrayList<>())
+                        .add(new BoundRelease(tv,
+                                ParamReads.placeOf(tv, fn, producers, 0)));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R377: the reference parameters a callee writes a released object
+     * into.  The answer is a property of the callee, so it is kept.
+     */
+    private Set<Integer> releasedReferenceWrites(TacFunction callee) {
+        Set<Integer> known = referenceWritesMemo.get(callee);
+        if (known != null) return known;
+        Set<Integer> answer = MemoryOps.releasedReferenceWrites(callee);
+        referenceWritesMemo.put(callee, answer);
+        return answer;
+    }
+
+    /**
      * R376: does the callee release the value it returns?  The answer
      * is a property of the callee, so it is kept.
      */
@@ -767,6 +839,8 @@ public final class DoubleFreeChecker extends DfaChecker {
                 calleeFreedArgsByFunction.getOrDefault(fn, Map.of());
         Map<TacInstruction, List<BoundRelease>> calleeFreedResult =
                 calleeFreedResultByFunction.getOrDefault(fn, Map.of());
+        Map<TacInstruction, List<BoundRelease>> calleeFreedReference =
+                calleeFreedReferenceByFunction.getOrDefault(fn, Map.of());
         Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
@@ -783,6 +857,13 @@ public final class DoubleFreeChecker extends DfaChecker {
                 // value the caller received is already released.
                 for (BoundRelease bound :
                         calleeFreedResult.getOrDefault(ins, List.of())) {
+                    out.add(new FreeSite(ins, bound.freed(), bound.place()));
+                }
+                // R377: the callee wrote a released object into a
+                // reference parameter, so the caller's own variable
+                // holds a released pointer.
+                for (BoundRelease bound :
+                        calleeFreedReference.getOrDefault(ins, List.of())) {
                     out.add(new FreeSite(ins, bound.freed(), bound.place()));
                 }
             }
