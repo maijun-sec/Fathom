@@ -103,6 +103,7 @@ import org.fathom.dfa.minicases.R379MatrixCases;
 import org.fathom.dfa.minicases.R380MatrixCases;
 import org.fathom.dfa.minicases.R381MatrixCases;
 import org.fathom.dfa.minicases.R382MatrixCases;
+import org.fathom.dfa.minicases.R383MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -257,9 +258,11 @@ class MatrixRegressionTest {
      *  destructor releases too.
      *  R382: four more - the release travels through a
      *  file-scope object.
+     *  R383: four more - the release travels through a
+     *  branch.
      *  released value, so a copy of a load still reaches the
      *  parameter. */
-    private static final int MATRIX_CELLS = 321;
+    private static final int MATRIX_CELLS = 325;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -632,6 +635,24 @@ class MatrixRegressionTest {
                 "c415-r382-cross-file",
                 "c415-r382-copy-into-global",
                 "c415-r382-call-before-store")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the seventieth edition's branch cells are green on both halves")
+    void theSeventiethEditionCellsAreGreen() {
+        // A release on one path of a branch and a release of the
+        // merged value give the block back twice.
+        //
+        // The two facts the verdict needs are both about the path:
+        // an allocation in the other arm does not happen after the
+        // release, and two releases in the two arms of one branch are
+        // exclusive.
+        for (String cell : List.of("c415-r383-branch-merge",
+                "c415-r383-mutually-exclusive",
+                "c415-r383-realloc-after",
+                "c415-r383-null-in-other-arm")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1565,6 +1586,7 @@ class MatrixRegressionTest {
         out.addAll(R380MatrixCases.all());
         out.addAll(R381MatrixCases.all());
         out.addAll(R382MatrixCases.all());
+        out.addAll(R383MatrixCases.all());
         return out;
     }
 

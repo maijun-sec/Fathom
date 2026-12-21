@@ -83,7 +83,20 @@ public final class CfgLiveness {
 
     private final TacFunction function;
     private final Map<String, TacBasicBlock> blocksByLabel = new LinkedHashMap<>();
-    private final Map<TacInstruction, String> blockOfInstruction = new LinkedHashMap<>();
+
+    /**
+     * R383: an IDENTITY map, not a {@link LinkedHashMap}.  The
+     * instruction records compare by value, so two equal instructions -
+     * two {@code delete p} in the two arms of a branch - share a key
+     * and the later one overwrites the earlier one's block.  Two
+     * releases that sit in different blocks then look like they sit in
+     * the same one, and the mutual-exclusion test cannot see that only
+     * one of them runs: the control-flow family of CWE-415 reported a
+     * double free on its GOOD side (the two arms of one branch) and
+     * stayed silent on its BAD side.
+     */
+    private final Map<TacInstruction, String> blockOfInstruction =
+            new java.util.IdentityHashMap<>();
 
     /** Lazily computed: the blocks reachable from the function entry. */
     private Set<String> reachableLabels;

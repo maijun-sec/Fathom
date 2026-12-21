@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.fathom.dfa.analyze.CfgLiveness;
 import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.tac.ir.TacBasicBlock;
@@ -658,5 +659,90 @@ public final class MemoryOps {
             return null;
         }
         return null;
+    }
+
+    /**
+     * R383: a redefinition of a name.
+     *
+     * @param at     the instruction that redefines the name
+     * @param source the value the redefinition assigns, or null when the
+     *               instruction does not assign one
+     */
+    public record Redefinition(TacInstruction at, TacOperand source) { }
+
+    /**
+     * R383: the redefinitions of a name that happen after a release.
+     *
+     * <p>A redefinition counts only when it can happen after the
+     * release <em>on a path</em>.  The two arms of a branch are
+     * exclusive, so an allocation in the other arm does not happen after
+     * a release in this one - and the control-flow family of CWE-415
+     * (the release in one arm, then the release of the merged value)
+     * was silenced by exactly such an allocation: the release in the
+     * first arm was followed, in the order of the instruction stream,
+     * by the allocation of the other arm, and the two releases looked
+     * like two releases of two different blocks.</p>
+     *
+     * <p>The order in the instruction stream is kept: a redefinition
+     * that comes before the release does not happen after it.  When the
+     * CFG cannot answer, the redefinition counts - an unknown answer
+     * must not hide a defect.</p>
+     *
+     * @param fn      the function
+     * @param cfg     the CFG reader of the function, or null
+     * @param release the release
+     * @param v       the released variable
+     * @return the redefinitions that happen after the release
+     */
+    public static List<Redefinition> redefinitionsAfter(TacFunction fn,
+            CfgLiveness cfg, TacInstruction release, TacOperand.TacVar v) {
+        List<Redefinition> out = new java.util.ArrayList<>();
+        if (fn == null || release == null || v == null) return out;
+        String name = v.name();
+        List<TacBasicBlock> blocks = fn.blocks();
+        int releaseBlock = -1;
+        int releaseIndex = -1;
+        for (int b = 0; b < blocks.size() && releaseBlock < 0; b++) {
+            TacBasicBlock block = blocks.get(b);
+            if (block == null) continue;
+            List<TacInstruction> insns = block.instructions();
+            for (int i = 0; i < insns.size(); i++) {
+                if (insns.get(i) == release) {
+                    releaseBlock = b;
+                    releaseIndex = i;
+                    break;
+                }
+            }
+        }
+        if (releaseBlock < 0) return out;
+        String releaseLabel = cfg == null ? null : cfg.blockOf(release);
+        for (int b = 0; b < blocks.size(); b++) {
+            TacBasicBlock block = blocks.get(b);
+            if (block == null) continue;
+            boolean sameBlock = b == releaseBlock;
+            if (!sameBlock) {
+                // A redefinition in another block has to be able to
+                // happen after the release.  The arms of a branch
+                // cannot reach each other, and an allocation there does
+                // not happen after a release in this one.
+                if (b < releaseBlock) continue;
+                if (cfg != null && releaseLabel != null) {
+                    String label = block.label();
+                    if (label != null && !cfg.canReach(releaseLabel, label)) {
+                        continue;
+                    }
+                }
+            }
+            List<TacInstruction> insns = block.instructions();
+            for (int i = 0; i < insns.size(); i++) {
+                if (sameBlock && i <= releaseIndex) continue;
+                TacInstruction ins = insns.get(i);
+                TacOperand dst = targetOf(ins);
+                if (!(dst instanceof TacOperand.TacVar tv)) continue;
+                if (!tv.name().equals(name)) continue;
+                out.add(new Redefinition(ins, sourceOf(ins)));
+            }
+        }
+        return out;
     }
 }

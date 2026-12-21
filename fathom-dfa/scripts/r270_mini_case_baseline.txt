@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1174
-as-expected=1141
+cases=1182
+as-expected=1149
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -429,6 +429,14 @@ case=c415-r382-cross-file-quiet AS_EXPECTED 0
 case=c415-r382-cross-file-report AS_EXPECTED 1
 case=c415-r382-file-scope-global-quiet AS_EXPECTED 0
 case=c415-r382-file-scope-global-report AS_EXPECTED 1
+case=c415-r383-branch-merge-quiet AS_EXPECTED 0
+case=c415-r383-branch-merge-report AS_EXPECTED 1
+case=c415-r383-mutually-exclusive-quiet AS_EXPECTED 0
+case=c415-r383-mutually-exclusive-report AS_EXPECTED 1
+case=c415-r383-null-in-other-arm-quiet AS_EXPECTED 0
+case=c415-r383-null-in-other-arm-report AS_EXPECTED 1
+case=c415-r383-realloc-after-quiet AS_EXPECTED 0
+case=c415-r383-realloc-after-report AS_EXPECTED 1
 case=c415-report AS_EXPECTED 1
 case=c415-xproc-realloc-quiet AS_EXPECTED 0
 case=c415-xproc-report AS_EXPECTED 1

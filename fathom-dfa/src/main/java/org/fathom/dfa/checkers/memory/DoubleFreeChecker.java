@@ -1134,11 +1134,11 @@ public final class DoubleFreeChecker extends DfaChecker {
                     producersByFunction.getOrDefault(fn, Map.of()))) {
                 continue;
             }
-            if (tv != null && isReallocatedAfter(fn, site.at(), tv)) continue;
+            if (tv != null && isReallocatedAfter(fn, cfg, site.at(), tv)) continue;
             // R315: the variable was set to NULL between the two
             // releases, so the second one gives back NULL - and the C
             // standard defines releasing NULL as a no-op.
-            if (tv != null && isNulledAfter(fn, site.at(), tv)) continue;
+            if (tv != null && isNulledAfter(fn, cfg, site.at(), tv)) continue;
             // R314: two releases in blocks that can never both run -
             // the two arms of an if/else - are not a double free.
             // Only one of the arms ever executes.
@@ -1593,40 +1593,31 @@ public final class DoubleFreeChecker extends DfaChecker {
      * side of the memory checkers has one reader of the shape and not
      * one per checker.</p>
      */
-    private static boolean isReallocatedAfter(TacFunction fn,
+    private static boolean isReallocatedAfter(TacFunction fn, CfgLiveness cfg,
                                               TacInstruction firstFree,
                                               TacOperand.TacVar v) {
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
-        boolean seenFirstFree = false;
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (ins == firstFree) {
-                    seenFirstFree = true;
-                    continue;
-                }
-                if (!seenFirstFree) continue;
-                TacOperand dst = MemoryOps.targetOf(ins);
-                if (dst instanceof TacOperand.TacVar tv
-                        && tv.name().equals(v.name())) {
-                    // re-defined. Walk one level back: if the
-                    // redefinition's source is an alloc Call
-                    // (possibly via a Cast), treat the var as
-                    // reallocated. R7 fix: Juliet's
-                    // `data = (char *)realloc(data, ...)` lowers
-                    // to `call_0 = realloc(...); cast_0 =
-                    // (char*)call_0; data = cast_0`, so the
-                    // redefinition is reached via Assign with a
-                    // Cast source (not a direct Call). We treat
-                    // both forms the same.
-                    TacOperand source = MemoryOps.sourceOf(ins);
-                    if (MemoryOps.isAllocationSource(fn, source, alloc)) {
-                        return true;
-                    }
-                    if (ins instanceof TacInstruction.Call call
-                            && MemoryOps.isAllocCall(call, alloc)) {
-                        return true;
-                    }
-                }
+        // R383: the redefinitions that happen after the release are read
+        // by the ONE reader of that shape, and that reader asks the CFG
+        // whether they can happen after the release at all.  An
+        // allocation in the other arm of a branch does not.
+        for (MemoryOps.Redefinition r :
+                MemoryOps.redefinitionsAfter(fn, cfg, firstFree, v)) {
+            // re-defined. Walk one level back: if the redefinition's
+            // source is an alloc Call (possibly via a Cast), treat the
+            // var as reallocated. R7 fix: Juliet's
+            // `data = (char *)realloc(data, ...)` lowers
+            // to `call_0 = realloc(...); cast_0 =
+            // (char*)call_0; data = cast_0`, so the
+            // redefinition is reached via Assign with a
+            // Cast source (not a direct Call). We treat
+            // both forms the same.
+            if (MemoryOps.isAllocationSource(fn, r.source(), alloc)) {
+                return true;
+            }
+            if (r.at() instanceof TacInstruction.Call call
+                    && MemoryOps.isAllocCall(call, alloc)) {
+                return true;
             }
         }
         return false;
@@ -1642,25 +1633,18 @@ public final class DoubleFreeChecker extends DfaChecker {
      * same way - the last assignment to the variable before the
      * release decides what the release gives back.</p>
      */
-    private static boolean isNulledAfter(TacFunction fn,
+    private static boolean isNulledAfter(TacFunction fn, CfgLiveness cfg,
                                           TacInstruction firstFree,
                                           TacOperand.TacVar v) {
-        boolean seenFirstFree = false;
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                if (ins == firstFree) {
-                    seenFirstFree = true;
-                    continue;
-                }
-                if (!seenFirstFree) continue;
-                TacOperand dst = MemoryOps.targetOf(ins);
-                if (!(dst instanceof TacOperand.TacVar tv)) continue;
-                if (!tv.name().equals(v.name())) continue;
-                TacOperand source = MemoryOps.sourceOf(ins);
-                if (source != null
-                        && SafeVarAnalysis.isNullLiteral(fn, source)) {
-                    return true;
-                }
+        // R383: the same reader as the re-allocation question - the
+        // redefinitions that happen after the release.  A NULL in the
+        // other arm of a branch does not happen after a release in this
+        // one, so it cannot turn the second release into a release of
+        // NULL.
+        for (MemoryOps.Redefinition r :
+                MemoryOps.redefinitionsAfter(fn, cfg, firstFree, v)) {
+            if (SafeVarAnalysis.isNullLiteral(fn, r.source())) {
+                return true;
             }
         }
         return false;
