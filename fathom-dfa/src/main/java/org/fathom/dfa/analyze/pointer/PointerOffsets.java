@@ -134,6 +134,16 @@ public final class PointerOffsets {
     /** The CFG, for the question "is this write inside a loop?". */
     private final CfgLiveness cfg;
 
+    /**
+     * R356: the stores that write THROUGH a pointer parameter, by the
+     * parameter's base name.
+     *
+     * <p>A callee that receives the address of the caller's pointer writes
+     * through it - the store's address IS the parameter.</p>
+     */
+    private final Map<String, List<TacInstruction>> storesThroughParameter =
+            new LinkedHashMap<>();
+
     /** Tells the reader that a call result is a fresh buffer. */
     private final Predicate<TacInstruction.Call> isAllocation;
 
@@ -154,6 +164,22 @@ public final class PointerOffsets {
         for (TacOperand.TacVar p : fn.parameters()) {
             parameterVersions.add(p.toString());
             parameterVersionByBase.put(p.name(), p.toString());
+        }
+        // R356: the stores that write THROUGH a pointer parameter.  The
+        // parameter map has to be complete before this scan, so that a
+        // store into a local is not mistaken for a store through a
+        // parameter.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Store store)) continue;
+                if (!(store.address() instanceof TacOperand.TacVar addr)) {
+                    continue;
+                }
+                String base = addr.name();
+                if (!parameterVersionByBase.containsKey(base)) continue;
+                storesThroughParameter.computeIfAbsent(base,
+                        k -> new ArrayList<>()).add(ins);
+            }
         }
     }
 
@@ -214,6 +240,167 @@ public final class PointerOffsets {
         Integer out = compute(version, new LinkedHashSet<>(), true);
         movements.put(version, out);
         return out;
+    }
+
+    /**
+     * R356: the net movement this function applied to the value it stored
+     * THROUGH a pointer parameter.
+     *
+     * <p>A callee that receives the address of the caller's pointer writes
+     * through it: {@code *data = *data + 1;} moves the caller's pointer,
+     * and the caller's release is then at an offset - the CWE-761 defect,
+     * one indirection further down than the reference parameter of R354.</p>
+     *
+     * <p>The movement is counted from the value the place held, so a value
+     * that is moved out and back is at the start again.  A stored value
+     * that does NOT come from the place <em>replaces</em> it: that is not
+     * a movement, and the caller holds a different pointer afterwards.  A
+     * step that is not a number is a movement that may or may not have
+     * happened, so it is "not known".</p>
+     *
+     * @param baseName the base name of the pointer parameter
+     * @return the movement in elements, 0 when the place was not moved,
+     *         and null when the movement cannot be established
+     */
+    public Integer movementThroughParameter(String baseName) {
+        List<TacInstruction> stores = storesThroughParameter.get(baseName);
+        if (stores == null || stores.isEmpty()) {
+            // Nothing was written through the parameter: the place still
+            // holds the value it arrived with.
+            return Integer.valueOf(0);
+        }
+        int net = 0;
+        for (TacInstruction ins : stores) {
+            TacOperand value = ((TacInstruction.Store) ins).value();
+            Step step = stepFromPlace(value, baseName, new LinkedHashSet<>());
+            if (!step.fromPlace()) {
+                // The place was REPLACED, not moved.
+                return Integer.valueOf(0);
+            }
+            if (step.movement() == null) {
+                // The value comes from the place, but the step is not a
+                // number: the movement is not known.
+                return null;
+            }
+            net += step.movement().intValue();
+        }
+        return Integer.valueOf(net);
+    }
+
+    /**
+     * R356: one step of the walk over a stored value.
+     *
+     * @param movement the number of elements, or null when the step is
+     *                 not a number
+     * @param fromPlace whether the value comes from the place at all
+     */
+    private record Step(Integer movement, boolean fromPlace) { }
+
+    /**
+     * R356: how far the stored value is from the value the place held.
+     *
+     * <p>The walk ends at the load that read the place: that value is the
+     * starting point, so it counts as zero.  A value that comes from
+     * anywhere else does not move the place - it replaces it.</p>
+     */
+    private Step stepFromPlace(TacOperand value, String baseName,
+                               Set<String> visiting) {
+        if (!(value instanceof TacOperand.TacVar tv)) {
+            return new Step(null, false);
+        }
+        String version = tv.toString();
+        if (!visiting.add(version)) return new Step(null, true);
+        try {
+            TacInstruction def = definer(version);
+            if (def == null) return new Step(null, false);
+            if (def instanceof TacInstruction.Load load) {
+                // The value the place held: the starting point.
+                return isAddressOfParameter(load.address(), baseName)
+                        ? new Step(Integer.valueOf(0), true)
+                        : new Step(null, false);
+            }
+            if (def instanceof TacInstruction.Assign assign) {
+                return stepFromPlace(assign.source(), baseName, visiting);
+            }
+            if (def instanceof TacInstruction.Cast cast) {
+                return stepFromPlace(cast.source(), baseName, visiting);
+            }
+            if (def instanceof TacInstruction.BinaryOp bo) {
+                PointerStep parts = pointerAndStep(bo);
+                if (parts == null) {
+                    // An arithmetic step that is not a number: the value
+                    // comes from the place, but the distance is not
+                    // known.
+                    return isPointerOperand(bo) ? new Step(null, true)
+                            : new Step(null, false);
+                }
+                Step base = stepFromPlace(parts.pointer(), baseName, visiting);
+                if (!base.fromPlace()) return base;
+                if (base.movement() == null) return new Step(null, true);
+                Integer step = parts.step();
+                return new Step(Integer.valueOf(
+                        base.movement().intValue() + step.intValue()), true);
+            }
+            return new Step(null, false);
+        } finally {
+            visiting.remove(version);
+        }
+    }
+
+    /**
+     * R356: whether an operand is the address of the named parameter.
+     */
+    private static boolean isAddressOfParameter(TacOperand operand,
+                                                String baseName) {
+        if (!(operand instanceof TacOperand.TacVar tv)) return false;
+        return tv.name().equals(baseName);
+    }
+
+    /**
+     * R356: the pointer operand of an arithmetic expression and the
+     * signed step it adds.
+     *
+     * @param pointer the operand the step is applied to
+     * @param step    the signed number of elements
+     */
+    private record PointerStep(TacOperand pointer, Integer step) { }
+
+    /**
+     * R356: the pointer operand of an arithmetic expression and the
+     * signed step it adds.
+     *
+     * @return the two of them, or null when the step is not a number
+     */
+    private static PointerStep pointerAndStep(TacInstruction.BinaryOp bo) {
+        if (bo.op() != BinaryOperator.PLUS && bo.op() != BinaryOperator.MINUS) {
+            return null;
+        }
+        if (bo.left() instanceof TacOperand.TacVar lv) {
+            Long k = constantOf(bo.right());
+            if (k != null) {
+                int sign = bo.op() == BinaryOperator.PLUS ? 1 : -1;
+                return new PointerStep(lv,
+                        Integer.valueOf(sign * k.intValue()));
+            }
+        }
+        if (bo.op() == BinaryOperator.PLUS
+                && bo.right() instanceof TacOperand.TacVar rv) {
+            Long k = constantOf(bo.left());
+            if (k != null) {
+                return new PointerStep(rv, Integer.valueOf(k.intValue()));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R356: whether an arithmetic expression has a pointer operand at
+     * all - an expression with one is a step on a pointer, and its
+     * distance may simply be unknown.
+     */
+    private static boolean isPointerOperand(TacInstruction.BinaryOp bo) {
+        return bo.left() instanceof TacOperand.TacVar
+                || bo.right() instanceof TacOperand.TacVar;
     }
 
     /**

@@ -79,6 +79,7 @@ import org.fathom.dfa.minicases.R352MatrixCases;
 import org.fathom.dfa.minicases.R353MatrixCases;
 import org.fathom.dfa.minicases.R354MatrixCases;
 import org.fathom.dfa.minicases.R355MatrixCases;
+import org.fathom.dfa.minicases.R356MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -198,7 +199,7 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic-store");
 
     /** How many cells the matrix has, over all of its rounds. */
-    private static final int MATRIX_CELLS = 249;
+    private static final int MATRIX_CELLS = 251;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -693,6 +694,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the forty-third edition's pointer-to-pointer cells are green on both halves")
+    void theFortyThirdEditionCellsAreGreen() {
+        // The MOVEMENT travels THROUGH a pointer-to-pointer: the caller
+        // hands the ADDRESS of its pointer to a callee that writes
+        // through it, so the caller's pointer is moved and its release
+        // is at an offset.  The quiet twin of the first cell moves a
+        // DIFFERENT pointer, so the caller's own pointer keeps the value
+        // it had; the quiet twin of the second moves the pointer out and
+        // back again - the net movement is what counts.
+        for (String cell : List.of("c761-r356-address-move",
+                "c761-r356-address-move-net")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
     @DisplayName("the thirty-seventh edition's uncertain-receiver cells are green on both halves")
     void theThirtySeventhEditionCellsAreGreen() {
         // The receiver's class is not certain: the pointer is
@@ -959,6 +976,7 @@ class MatrixRegressionTest {
         out.addAll(R353MatrixCases.all());
         out.addAll(R354MatrixCases.all());
         out.addAll(R355MatrixCases.all());
+        out.addAll(R356MatrixCases.all());
         return out;
     }
 

@@ -1800,6 +1800,111 @@ public final class FreeNonHeapChecker extends DfaChecker {
      * a movement that cancels out no longer cancels out.</p>
      */
     private void reportAdvancedThroughReference(FindingReporter reporter) {
+        reportMovements(mergedMovements(), reporter);
+    }
+
+    /**
+     * R356: the movements the call sites handed on, of both kinds.
+     *
+     * <p>Two edges carry a movement across a call:</p>
+     * <ul>
+     *   <li>the caller hands its OWN reference parameter to the callee's
+     *       reference parameter (R354/R355) - the movement continues in
+     *       the caller's parameter;</li>
+     *   <li>the caller hands the ADDRESS of its variable to a callee that
+     *       writes THROUGH it (R356) - the movement is the caller's
+     *       variable's movement.</li>
+     * </ul>
+     *
+     * <p>The two kinds are merged into one table, so a variable that both
+     * of them moved is moved by the sum - and reported once.</p>
+     */
+    private Map<TacFunction, Map<String, Integer>> mergedMovements() {
+        Map<TacFunction, Map<String, Integer>> out = new LinkedHashMap<>();
+        mergeMovements(out, referenceChainMovements());
+        mergeMovements(out, addressMovements());
+        return out;
+    }
+
+    /**
+     * R356: adds the movements of one table into another.  A movement of
+     * "not known" plus anything is "not known".
+     */
+    private static void mergeMovements(
+            Map<TacFunction, Map<String, Integer>> into,
+            Map<TacFunction, Map<String, Integer>> from) {
+        for (var entry : from.entrySet()) {
+            Map<String, Integer> byVar = into.computeIfAbsent(entry.getKey(),
+                    k -> new LinkedHashMap<>());
+            for (var e : entry.getValue().entrySet()) {
+                Integer current = byVar.containsKey(e.getKey())
+                        ? byVar.get(e.getKey()) : Integer.valueOf(0);
+                byVar.put(e.getKey(), combine(current, e.getValue()));
+            }
+        }
+    }
+
+    /**
+     * R356: the movement a callee applied to the caller's variable when
+     * the caller handed over the ADDRESS of that variable.
+     *
+     * <p>The callee then writes THROUGH the pointer it received, and the
+     * caller's variable is moved.  The parameter has to be a pointer to
+     * a pointer - a callee that takes a plain pointer and the caller
+     * that hands over an address of something else are a different
+     * thing.</p>
+     */
+    private Map<TacFunction, Map<String, Integer>> addressMovements() {
+        Map<String, List<TacFunction>> byName = indexByName();
+        Map<String, List<TacFunction>> byQualifiedName = indexByQualifiedName();
+        Map<TacFunction, Map<String, Integer>> movements = new LinkedHashMap<>();
+        for (var entry : callArgsByFunction.entrySet()) {
+            TacFunction caller = entry.getKey();
+            for (CallArgRef ref : entry.getValue()) {
+                // The argument is the address of the caller's variable.
+                if (ref.form() != ArgForm.BY_ADDRESS) continue;
+                for (TacFunction callee : calleesOf(ref.calleeName(),
+                                byName, byQualifiedName)) {
+                    String paramBase = pointerToPointerParam(callee, ref.argIndex());
+                    if (paramBase == null) continue;
+                    PointerOffsets offsets = pointerOffsetsByFunction.get(callee);
+                    if (offsets == null) continue;
+                    Integer movement = offsets.movementThroughParameter(paramBase);
+                    // A movement of zero is not a movement, and a movement
+                    // that is not known is reported (see the reference
+                    // chain above).
+                    if (movement != null && movement.intValue() == 0) continue;
+                    Map<String, Integer> byVar = movements.computeIfAbsent(caller,
+                            k -> new LinkedHashMap<>());
+                    Integer current = byVar.containsKey(ref.argVarName())
+                            ? byVar.get(ref.argVarName()) : Integer.valueOf(0);
+                    byVar.put(ref.argVarName(), combine(current, movement));
+                }
+            }
+        }
+        return movements;
+    }
+
+    /**
+     * R356: the base name of the parameter at that index, when the
+     * parameter is a pointer to a pointer.
+     *
+     * <p>Only such a parameter can carry the caller's pointer: the callee
+     * reads one level below it, and that is the caller's variable.</p>
+     */
+    private static String pointerToPointerParam(TacFunction callee, int index) {
+        List<TacOperand.TacVar> params = callee.parameters();
+        if (index < 0 || index >= params.size()) return null;
+        TacType type = params.get(index).type();
+        if (!(type instanceof TacType.Pointer pointer)) return null;
+        if (!(pointer.pointee() instanceof TacType.Pointer)) return null;
+        return stripSuffix(params.get(index).name());
+    }
+
+    /**
+     * R355: the movement a caller received through a reference parameter.
+     */
+    private Map<TacFunction, Map<String, Integer>> referenceChainMovements() {
         Map<String, List<TacFunction>> byName = indexByName();
         Map<String, List<TacFunction>> byQualifiedName = indexByQualifiedName();
         // R355: the movement each function applies to its reference
@@ -1883,8 +1988,19 @@ public final class FreeNonHeapChecker extends DfaChecker {
             totals = nextTotals;
             variables = nextVariables;
         }
-        if (variables.isEmpty()) return;
-        for (var entry : variables.entrySet()) {
+        return variables;
+    }
+
+    /**
+     * R354/R355/R356: the releases that are at an offset because a
+     * callee moved the pointer.
+     *
+     * @param movements the movement each caller's variable took
+     */
+    private void reportMovements(Map<TacFunction, Map<String, Integer>> movements,
+                                  FindingReporter reporter) {
+        if (movements.isEmpty()) return;
+        for (var entry : movements.entrySet()) {
             TacFunction caller = entry.getKey();
             Map<String, Integer> byVar = entry.getValue();
             Map<String, AllocKind> local = allocKindByFunction.get(caller);
