@@ -94,6 +94,7 @@ import org.fathom.dfa.minicases.R370MatrixCases;
 import org.fathom.dfa.minicases.R371MatrixCases;
 import org.fathom.dfa.minicases.R372MatrixCases;
 import org.fathom.dfa.minicases.R373MatrixCases;
+import org.fathom.dfa.minicases.R374MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -230,8 +231,10 @@ class MatrixRegressionTest {
      *  R372: four more - a merge inherits the kinds of the values that
      *  arrive at it.
      *  R373: three more - a call argument that carries an address is
-     *  read in two ways, and the type says which. */
-    private static final int MATRIX_CELLS = 289;
+     *  read in two ways, and the type says which.
+     *  R374: three more - a member call reaches the override the
+     *  receiver's class owns, and only that one. */
+    private static final int MATRIX_CELLS = 292;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -467,6 +470,26 @@ class MatrixRegressionTest {
         for (String cell : List.of("c590-r373-cross-function-scalar-local",
                 "c590-r373-cross-function-static-local",
                 "c590-r373-cross-function-two-hops")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-first edition's virtual-method cells are green on both halves")
+    void theSixtyFirstEditionCellsAreGreen() {
+        // A member call names the METHOD, so the call graph reaches every
+        // override that shares the name - but only ONE of them runs: the
+        // one the receiver's class owns.  Before this round the engine
+        // read "this call releases the argument" off the bad side's
+        // override and then judged the good side's caller against it, so
+        // a caller that frees the block once was called a double free.
+        //
+        // The third cell pins the UNCERTAIN receiver: the call reaches
+        // both overrides then, and the round must not turn that into
+        // silence - the bad override is one of them.
+        for (String cell : List.of("c415-r374-virtual-method-reference",
+                "c415-r374-virtual-method-pointer",
+                "c415-r374-virtual-method-class-uncertain")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1348,6 +1371,7 @@ class MatrixRegressionTest {
         out.addAll(R371MatrixCases.all());
         out.addAll(R372MatrixCases.all());
         out.addAll(R373MatrixCases.all());
+        out.addAll(R374MatrixCases.all());
         return out;
     }
 

@@ -37,6 +37,7 @@ import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.cg.CallSite;
 import org.fathom.dfa.cg.GlobalCallGraph;
+import org.fathom.dfa.cg.MemberDispatch;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
@@ -183,6 +184,22 @@ public final class DoubleFreeChecker extends DfaChecker {
 
     /** R343: the store the program functions came from. */
     private org.fathom.dfa.store.GlobalTACStore programStore;
+
+    /**
+     * R374: the program's functions by their qualified name, and the
+     * classes of the program.
+     *
+     * <p>A member call names the METHOD, not the class, so the call
+     * graph reaches every override that shares the method's name.  The
+     * index is what tells the overrides apart: a definition's
+     * qualified name carries the class it is defined in.</p>
+     */
+    private final Map<String, TacFunction> qualifiedIndex =
+            new LinkedHashMap<>();
+
+    /** R374: the names the program gives to its classes. */
+    private final Set<String> programClassNames =
+            new java.util.LinkedHashSet<>();
 
     /**
      * R273: {@code TacFunction -> { var-name -> the free sites of that
@@ -333,13 +350,15 @@ public final class DoubleFreeChecker extends DfaChecker {
         // name is the literal "free_0" (or "free"); C++ `delete p`
         // becomes TacInstruction.Free. Both are free sites, and
         // {@link #varNameOfFree} recognises them.
+        // R343: the program, once per run - the class question spans
+        // the functions of a translation unit.  R374: the member
+        // dispatch reads the program too, so it has to be there
+        // BEFORE the call sites are read.
+        collectProgram(fs);
+        producersByFunction.put(fn, ParamReads.producerMap(fn));
         calleeFreedArgsByFunction.put(fn, buildCalleeFreedArgsMap(fn, fs));
         insnIdxByFunction.put(fn, indexInstructions(fn));
-        producersByFunction.put(fn, ParamReads.producerMap(fn));
         freeSitesByFunction.put(fn, buildFreeSites(fn));
-        // R343: the program, once per run - the class question spans
-        // the functions of a translation unit.
-        collectProgram(fs);
     }
 
     /**
@@ -355,12 +374,22 @@ public final class DoubleFreeChecker extends DfaChecker {
         // two constructors of one class share one id and only the
         // first is reachable.  The copy constructor is the second
         // one - and it is exactly the function this rule has to see.
-        for (org.fathom.dfa.store.TUCatalogEntry entry
-                : store.catalog().distinctEntries()) {
-            for (TacFunction f : entry.program().functions()) {
-                programFunctions.add(f);
-            }
+        for (TacFunction f : ProgramFunctions.byTranslationUnit(store)) {
+            programFunctions.add(f);
         }
+        // R374: the member dispatch needs the program's functions by
+        // their qualified name - the qualified name is what carries
+        // the class a method is defined in.  The store's own ids are
+        // the reader here: the catalog's entries are keyed by a
+        // content hash, so two units that share a function name and
+        // a body collapse into one entry and a unit disappears.
+        qualifiedIndex.clear();
+        programClassNames.clear();
+        qualifiedIndex.putAll(
+                MemberDispatch.indexByQualifiedName(
+                        ProgramFunctions.all(store)));
+        programClassNames.addAll(
+                MemberDispatch.ownerNames(qualifiedIndex));
     }
 
     /**
@@ -396,6 +425,40 @@ public final class DoubleFreeChecker extends DfaChecker {
     }
 
     /**
+     * R374: the override a member call reaches, when the receiver's
+     * class picks exactly one.
+     *
+     * <p>A member call names the METHOD, not the class, so the call graph
+     * reaches every override that shares the method's name.  Only one of
+     * them runs - the one the receiver's class owns - and the others are
+     * the good side of the same test case.  When the receiver's class
+     * picks exactly one override, that override is the one the call
+     * reaches; when it picks several (the receiver may hold an object of
+     * several classes) or none (the class is unknown), the call keeps
+     * reaching every override, because the analysis cannot tell which
+     * one runs.</p>
+     *
+     * @param fn the function that makes the calls
+     * @return the call instruction to the override it reaches
+     */
+    private Map<TacInstruction, TacFunction> memberOverrides(TacFunction fn) {
+        Map<TacInstruction, TacFunction> out = new java.util.IdentityHashMap<>();
+        if (qualifiedIndex.isEmpty()) return out;
+        Map<String, TacInstruction> producers = producersByFunction.get(fn);
+        if (producers == null) producers = ParamReads.producerMap(fn);
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                if (MemberCalls.of(c, producers) == null) continue;
+                List<TacFunction> defs = MemberDispatch.definitionsOf(
+                        fn, c, qualifiedIndex, programClassNames::contains);
+                if (defs.size() == 1) out.put(c, defs.get(0));
+            }
+        }
+        return out;
+    }
+
+    /**
      * R273: the caller's variables that a callee frees.
      *
      * <p>For every call site of {@code fn}, the callee's body is asked
@@ -423,11 +486,19 @@ public final class DoubleFreeChecker extends DfaChecker {
         GlobalCallGraph cg = fs.callGraph();
         if (cg == null || fs.functionId() == null) return out;
         Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+        Map<TacInstruction, TacFunction> overrides = memberOverrides(fn);
         for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
             TacInstruction callIns = cs.callInstruction();
             if (callIns == null) continue;   // synthetic call site
             TacFunction callee = fs.store().function(cs.callee()).orElse(null);
             if (callee == null || callee == fn) continue;
+            // R374: a member call names the METHOD, so the call graph
+            // reaches every override that shares the name - and only
+            // one of them runs: the one the receiver's class owns.
+            // The others are the good side of the same test case, and
+            // their releases are not this call's releases.
+            TacFunction override = overrides.get(callIns);
+            if (override != null) callee = override;
             Map<Integer, ParamPath> freedParams =
                     calleeFreesParamByFunction.computeIfAbsent(callee,
                             k -> MemoryOps.freedParamsOf(k));
