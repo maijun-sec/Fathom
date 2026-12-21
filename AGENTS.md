@@ -2742,6 +2742,46 @@ corpus, not with ad-hoc probes.
     （本轮实测：CWE-762 的 `new_delete_array_*_17` 在泄漏注册表下 TP 掉，
     在 `all` 下由 `FreeNonHeap`（`delete[] called on non-array new allocation`）接手 ⇒ TP 保住。）
 
+
+- **★★「分配」有两种形态，引擎只认得其中一种 ⇒ 凡是走 `new` 的指针都被当成「可能为 null」。**
+    `Alloca`（栈分配）是「对象的地址」，`Alloc`（C++ `new` 表达式）也是「对象的地址」，
+    而空值通道的非空方向只把 `Alloca` 当成非空的事实来源
+    ⇒ 窄版 CWE-476 检查器把 `data = new char; *data;` 报成空指针解引用
+    （Juliet CWE-401 流 17 的 C++ `new*` 家族：坏侧与好侧各一条）。
+    ⇒ **一个事实有两个形态时，两个形态都要认**——差一个形态就差一整族。
+- **★★窄版检查器的私有测试就是「一个形状的第二个读取器」⇒ 修法是抽出来，不是加分支。**
+    窄版 CWE-476 的 S3（「同一块里立即初始化成非空」）只认 null 字面量和 `&x`
+    ⇒ 它和空值通道对「这个值是不是对象的地址」给出**不同**答案。
+    ⇒ 把这个形状抽成 `analyze/pointer/AddressValues`，两边都问它
+    ⇒ 形状的判据只有一份，改一处两边一起改（`NullPlaces` 与窄版检查器）。
+- **★「地址不是空」这条事实必须按**值**回答，不能按**名字**回答。**
+    名字键的集合说不清「同一个名字的第一个值非空、第二个值是 null」
+    ⇒ 窄版检查器用的是**版本精确**的生产者链（`Assign`/`Cast`/`GEP` 逐步跟到底）
+    ⇒ `p = new char; p = NULL; *p;` 里的第二个 `p` 照样被报出来。
+- **★`new (std::nothrow) T` 可以返回 null ⇒ 只有**普通** `new` 才给非空事实。**
+    IR 用 `TacInstruction.Alloc.placement` 区分 placement new 与普通 new
+    ⇒ 有 placement 就不给非空事实（IR 分不清 placement 与 nothrow ⇒ 宁可沉默）
+    ⇒ clang 前端读不出 placement ⇒ 那边的 `nothrow` 会被当成普通 new（已知的不精确，写在文档里）。
+- **★「分配」不等于「非空」：`malloc` 可以返回 null。**
+    ⇒ 只有 C++ `new` 才是「一定非空」的事实来源；
+    `malloc` 的结果仍然按「可能为 null」处理。
+- **★把一条事实从私有搬进共享的读取器时，要保住读法本身的行为。**
+    `NullPlaces` 的地址判定带着 R320 的记忆化语义（按入口深度分键、链被深度守卫截断时不入记忆）
+    ⇒ 搬进 `AddressValues` 时**原样搬**（同一个类、同样的守卫、同样的键）
+    ⇒ 只加新的形态（`Alloc`），不改旧的判定。
+
+
+- **★★桶的 TP/FP 是**布尔值** ⇒ 一条误报被修掉时，桶的数字可能一个都不动 ⇒ 要数**发现**。**
+    `AbstractJulietTestRunner.countFile`：
+    `int tp = badHit ? 1 : 0;` `int fp = goodHit ? 1 : 0;`
+    ⇒ 一个桶里只要还有**另一条**落在好侧函数上的发现，桶的 FP 就还是 1；
+    坏侧同理：另一条发现仍给出 TP=1 ⇒ **删掉一条真阳性也不会让桶的 TP 掉**。
+    ⇒ 本轮实测：CWE-401 流 17 的 C++ `new*` 家族在 `all` 注册表下
+      **59 条发现消失（其中 37 条落在好侧函数上）**，
+      而**桶的数字一位没动**（因为 `fathom:CWE-563` 在好侧也有发现）。
+    ⇒ 家族数字适合看「有没有动」，**发现级**才看得出「动了多少」；
+      两者的口径**不能混着写进同一张表**。
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

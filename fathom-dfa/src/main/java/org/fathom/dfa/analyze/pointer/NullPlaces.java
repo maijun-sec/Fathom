@@ -155,23 +155,16 @@ public final class NullPlaces {
     private final Map<String, TacInstruction> producers;
 
     /**
-     * R320: the address test's answer per variable.
+     * R390: the reader that answers "does this value name an object?".
      *
-     * <p>The producer chain of a variable is fixed for the whole
-     * function, so the answer is too - and the fixed point asks the
-     * question again in every round.</p>
+     * <p>The test used to live in this class; R390 lifted it into
+     * {@link AddressValues} because the narrow CWE-476 checker has to
+     * ask the same question, and two readers of one shape drift
+     * apart.  The reader knows the C++ {@code new} expression as well
+     * as the stack allocation: both name an object, and an object is
+     * never the null pointer.</p>
      */
-    private final Map<String, Boolean> addressMemo = new java.util.HashMap<>();
-
-    /**
-     * R320: whether the chain of the answer being computed was cut
-     * short by the depth guard.
-     *
-     * <p>A cut chain has no verdict: the walk stopped before it
-     * reached the end, so the answer depends on the depth it started
-     * at.  Such an answer is not memoised.</p>
-     */
-    private boolean chainTruncated;
+    private final AddressValues addresses;
 
     /** The places that hold the null literal. */
     private final Set<Place> nullPlaces = new LinkedHashSet<>();
@@ -255,6 +248,7 @@ public final class NullPlaces {
         this.scopes = scopes;
         this.slots = slots;
         this.producers = producerMap(fn);
+        this.addresses = AddressValues.of(this.producers);
         if (seed != null) nullVars.addAll(seed);
     }
 
@@ -601,79 +595,6 @@ public final class NullPlaces {
     // ─── the non-null direction ──────────────────────────────────────
 
     /**
-     * R319: is the value this operand holds the address of an object?
-     *
-     * <p>The address of an object is never a null pointer, so it is the
-     * base fact of the non-null direction.  The three shapes are the
-     * ones the IR has: the target of an allocation, the address of a
-     * named object, and the element pointer - whose result is an
-     * address when its base is one.</p>
-     *
-     * <p>R320: the answer is <b>memoised</b>.  The producer chain of a
-     * variable does not change while the fixed point runs, but the
-     * chain was walked again in every round and for every write - so a
-     * chain of n assignments was walked n times per round.  The memo
-     * makes the walk happen once per variable.</p>
-     *
-     * <p>The memo is keyed by the <em>entry depth</em>: it is read and
-     * written only at depth 0, and it is written only when the chain was
-     * <em>not</em> cut short by the depth guard.</p>
-     *
-     * <p>Both restrictions are there for the same reason - the answer
-     * must be the one the unmemoised walk gives.  A chain that the depth
-     * guard cut short has no verdict: the answer depends on the depth
-     * the walk started at, so it is not an answer at all.  And a memo
-     * read at a depth below 0 would answer a <em>different</em> question
-     * than the walk it replaces: at depth d the walk has a smaller
-     * budget, so it may run out of depth where the memoised answer
-     * still has one.  The memoisation changes the work, not the
-     * verdicts.</p>
-     */
-    private boolean isAddress(TacOperand op, int depth) {
-        if (op == null) return false;
-        if (depth > MAX_DEPTH) {
-            chainTruncated = true;
-            return false;
-        }
-        TacOperand.AddressOf addr = TacAddresses.addressOf(op);
-        if (addr != null) return addr.designatesNamedObject();
-        if (op instanceof TacOperand.TacConst c
-                && c.value() instanceof String legacy
-                && legacy.startsWith("&")) {
-            return legacy.length() > 1;
-        }
-        if (!(op instanceof TacOperand.TacVar tv)) return false;
-        if (depth > 0) return computeIsAddress(tv, depth);
-        String key = tv.toString();
-        Boolean cached = addressMemo.get(key);
-        if (cached != null) return cached;
-        chainTruncated = false;
-        boolean answer = computeIsAddress(tv, depth);
-        if (!chainTruncated) {
-            addressMemo.put(key, answer);
-        }
-        return answer;
-    }
-
-    /**
-     * R320: the address test for one variable, without the memo.
-     */
-    private boolean computeIsAddress(TacOperand.TacVar tv, int depth) {
-        TacInstruction producer = producers.get(tv.toString());
-        if (producer instanceof TacInstruction.Alloca) return true;
-        if (producer instanceof TacInstruction.GetElementPtr gep) {
-            return isAddress(gep.base(), depth + 1);
-        }
-        if (producer instanceof TacInstruction.Assign asg) {
-            return isAddress(asg.source(), depth + 1);
-        }
-        if (producer instanceof TacInstruction.Cast cst) {
-            return isAddress(cst.source(), depth + 1);
-        }
-        return false;
-    }
-
-    /**
      * R319: does this value hold something that is not null?
      *
      * <p>Two ways to know: the value is the address of an object, or it
@@ -682,7 +603,10 @@ public final class NullPlaces {
      */
     private boolean isNonNullValue(TacOperand op) {
         if (op == null) return false;
-        if (isAddress(op, 0)) return true;
+        // R390: the shared reader answers the first way.  It knows the
+        // C++ `new` expression, so a pointer that a `new` handed back
+        // is not a null pointer.
+        if (addresses.isAddress(op)) return true;
         if (op instanceof TacOperand.TacVar tv) {
             // R323: the versioned answer first - it is the exact one -
             // and the name-keyed set after it.
@@ -995,20 +919,19 @@ public final class NullPlaces {
      * reader is left alone: it answers "which object does this pointer
      * designate", and following a load there would lose true positives
      * for no gain.</p>
+     *
+     * <p>R390: the shared reader's map already knows the two kinds of
+     * allocation - the stack one and the C++ {@code new} expression -
+     * because both name an object.</p>
      */
     private static Map<String, TacInstruction> producerMap(TacFunction fn) {
         Map<String, TacInstruction> out =
-                new LinkedHashMap<>(AddressOfResolver.producerMap(fn));
+                new LinkedHashMap<>(AddressValues.producerMap(fn));
         if (fn == null) return out;
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.InsertValue iv) {
                     out.put(iv.target().toString(), iv);
-                }
-                // R319: the target of an allocation holds the ADDRESS
-                // of the storage, and that address is never null.
-                if (ins instanceof TacInstruction.Alloca al) {
-                    out.put(al.target().toString(), al);
                 }
                 // R323: the target of a load holds what the place held.
                 if (ins instanceof TacInstruction.Load ld

@@ -38,6 +38,7 @@ import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.pointer.AddressBases;
+import org.fathom.dfa.analyze.pointer.AddressValues;
 import org.fathom.dfa.checkers.util.ParamUtil;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.store.GlobalFunctionId;
@@ -125,6 +126,21 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
     private final Map<TacFunction, Map<String, TacInstruction>> firstByFunction = new LinkedHashMap<>();
 
     /**
+     * R390: per function, the reader that answers "does this value name
+     * an object?".
+     *
+     * <p>A value that names an object cannot be the null pointer - the
+     * null pointer names nothing - so the answer settles the question
+     * this checker asks.  The reader is the SHARED one: the wide
+     * CWE-476 checker asks the same question of the same reader, and a
+     * second reader of one shape is how the two drift apart.  It knows
+     * the C++ {@code new} expression, so a pointer a {@code new} handed
+     * back is not reported.</p>
+     */
+    private final Map<TacFunction, AddressValues> addressesByFunction =
+            new LinkedHashMap<>();
+
+    /**
      * R175b (2026-08-02): the call graph captured at engine init. Used by
      * {@link #isLikelyPublicApiEntry} to distinguish public-API entry
      * points (called from many places) from internal helpers (called
@@ -192,6 +208,8 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Map<String, TacInstruction> map = new LinkedHashMap<>();
         firstByFunction.put(fn, map);
+        // R390: the shared reader of "does this value name an object?".
+        addressesByFunction.put(fn, AddressValues.of(fn));
 
         // R164.2: pre-compute predecessor-Branch path conditions.
         Map<TacBasicBlock, List<NullGuard>> guardsByBlock =
@@ -263,6 +281,21 @@ public final class NullPointerDereferenceNarrowChecker extends DfaChecker {
             return false;
         }
         if (!(through instanceof TacOperand.TacVar throughVar)) {
+            return false;
+        }
+        // R390: the pointer the read goes through NAMES an object - it
+        // is the result of a C++ `new`, the address of a variable, an
+        // element of one, or a copy of such a value.  The null pointer
+        // names nothing, so it cannot be that pointer: the read is not
+        // a null dereference.
+        //
+        // The reader is shared with the wide CWE-476 checker, and the
+        // answer is about a VALUE: the producer chain is followed by
+        // version, so a pointer that was allocated and a pointer that
+        // was set to null afterwards are two values, and only the
+        // second one is null.
+        AddressValues addresses = addressesByFunction.get(fn);
+        if (addresses != null && addresses.isAddress(throughVar)) {
             return false;
         }
         // S3: same-block immediate non-null init.

@@ -109,6 +109,7 @@ import org.fathom.dfa.minicases.R385MatrixCases;
 import org.fathom.dfa.minicases.R386MatrixCases;
 import org.fathom.dfa.minicases.R388MatrixCases;
 import org.fathom.dfa.minicases.R389MatrixCases;
+import org.fathom.dfa.minicases.R390MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -225,7 +226,11 @@ class MatrixRegressionTest {
             "c476-r335-wide-arithmetic",
             "c476-r335-wide-arithmetic-alloc",
             "c476-r335-wide-mixed-forms",
-            "c476-r335-wide-arithmetic-store");
+            "c476-r335-wide-arithmetic-store",
+            "c476-r390-new-result",
+            "c476-r390-new-copy",
+            "c476-r390-new-element",
+            "c476-r390-new-member");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -271,8 +276,9 @@ class MatrixRegressionTest {
      *  parameter.
      *  R385: four more - the leak of a block a callee handed back.
      *  R386: four more - a leak is a path, not a name.
-     *  R388: four more - a name is not a value. */
-    private static final int MATRIX_CELLS = 345;
+     *  R388: four more - a name is not a value.
+     *  R390: four more - a `new` hands back an object, not a hole. */
+    private static final int MATRIX_CELLS = 349;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -769,6 +775,30 @@ class MatrixRegressionTest {
             assertCellGreen(cell, 3);
         }
         assertCellGreen("c401-r389-new-in-a-loop", 2);
+    }
+
+    @Test
+    @DisplayName("the seventy-sixth edition's allocation cells are green on both halves")
+    void theSeventySixthEditionCellsAreGreen() {
+        // A `new` expression either creates the object or throws: it
+        // never hands back a null pointer.  The engine knew that of the
+        // STACK allocation and not of the heap one, so a pointer the
+        // program had just allocated was reported as a null
+        // dereference.
+        //
+        // The second cell is the copy: the pointer travels one copy
+        // further, and the copy carries the value.
+        //
+        // The third cell is the element read: it lowers to a step plus
+        // a load, and the step is a dereference of its own - so the
+        // shape is reported twice when the pointer may be null.
+        //
+        // The fourth cell is the member read: it lowers to a load of
+        // the whole object.
+        assertCellGreen("c476-r390-new-result", 1);
+        assertCellGreen("c476-r390-new-copy", 1);
+        assertCellGreen("c476-r390-new-element", 2);
+        assertCellGreen("c476-r390-new-member", 1);
     }
 
     @Test
@@ -1706,6 +1736,7 @@ class MatrixRegressionTest {
         out.addAll(R386MatrixCases.all());
         out.addAll(R388MatrixCases.all());
         out.addAll(R389MatrixCases.all());
+        out.addAll(R390MatrixCases.all());
         return out;
     }
 
