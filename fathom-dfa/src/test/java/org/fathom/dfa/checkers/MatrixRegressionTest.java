@@ -101,6 +101,7 @@ import org.fathom.dfa.minicases.R377MatrixCases;
 import org.fathom.dfa.minicases.R378MatrixCases;
 import org.fathom.dfa.minicases.R379MatrixCases;
 import org.fathom.dfa.minicases.R380MatrixCases;
+import org.fathom.dfa.minicases.R381MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -251,9 +252,11 @@ class MatrixRegressionTest {
      *  R379: four more - the release summary reads the ORIGIN of the
      *  R380: four more - the caller's own store names the variable
      *  the callee releases.
+     *  R381: five more - the constructor releases a member the
+     *  destructor releases too.
      *  released value, so a copy of a load still reaches the
      *  parameter. */
-    private static final int MATRIX_CELLS = 312;
+    private static final int MATRIX_CELLS = 317;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -607,6 +610,28 @@ class MatrixRegressionTest {
                 "c415-r379-void-pointer",
                 "c415-r379-cross-file",
                 "c415-r379-parameter-copy")) {
+            assertCellGreen(cell, 1);
+        }
+    }
+
+    @Test
+    @DisplayName("the sixty-eighth edition's class cells are green on both halves")
+    void theSixtyEighthEditionCellsAreGreen() {
+        // A class whose constructor releases one of its members
+        // and whose destructor releases the same member releases
+        // that block twice: the object is built once and
+        // destroyed once.
+        //
+        // The member is a member because the CLASS says so - the
+        // field names and the field types come from the class's
+        // own type.  The type of the variable the destructor
+        // releases is no help, so the pointer test is made on
+        // the class's field type.
+        for (String cell : List.of("c415-r381-constructor-destructor",
+                "c415-r381-heap-object",
+                "c415-r381-delete-member",
+                "c415-r381-other-member",
+                "c415-r381-declared-elsewhere")) {
             assertCellGreen(cell, 1);
         }
     }
@@ -1516,6 +1541,7 @@ class MatrixRegressionTest {
         out.addAll(R378MatrixCases.all());
         out.addAll(R379MatrixCases.all());
         out.addAll(R380MatrixCases.all());
+        out.addAll(R381MatrixCases.all());
         return out;
     }
 

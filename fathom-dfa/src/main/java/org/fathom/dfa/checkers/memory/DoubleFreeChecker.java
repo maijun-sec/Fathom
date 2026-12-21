@@ -1591,6 +1591,176 @@ public final class DoubleFreeChecker extends DfaChecker {
     public void postPass(FindingReporter reporter) {
         reportImplicitCopyDoubleFrees(reporter);
         reportImplicitAssignmentDoubleFrees(reporter);
+        reportConstructorDestructorDoubleFrees(reporter);
+    }
+
+    /**
+     * R381: a member the constructor releases and the destructor releases too.
+     *
+     * <p>A class whose constructor releases one of its members and whose
+     * destructor releases the same member releases that block twice: the
+     * object is built once and destroyed once.  The Juliet CWE-415 flow 83
+     * family is exactly that shape - the constructor allocates the member
+     * and frees it, and the destructor frees it again.  Flow 84 is the
+     * same shape with the object on the heap.</p>
+     *
+     * <p>The two releases are not on ONE call chain - the constructor and
+     * the destructor are two methods of the class - so the "caller against
+     * callee" frame of the earlier rounds does not apply.  The question
+     * here is "method against method": does the constructor release a
+     * member and the destructor release <em>the same</em> member?</p>
+     *
+     * <p>The identity of the member is the front end's own answer to that
+     * question - the class-field key
+     * ({@link TacFunction#classFieldKey(TacOperand.TacVar)}).  The
+     * constructor's first field-like write gives the member its key
+     * ({@code Class.field}), and the destructor tags the variables that
+     * carry the same name with the same key.  Two variables with one key
+     * are one member.</p>
+     *
+     * <p>The key is what makes the rule work on the corpus.  The class's
+     * own field list would say the same thing, but only when the parser
+     * saw the class declaration: a class declared in a header the parser
+     * never read has no field list at all, and the member's type comes out
+     * as {@code int} there - so the first version of this rule was silent
+     * on exactly the family it was written for.</p>
+     *
+     * <p>The finding sits where the reader of the code sees it: on the
+     * construction of the object (the stack shape, where the front end
+     * keeps the constructor call) or on its destruction (the heap shape,
+     * where the front end keeps the destructor call).</p>
+     */
+    private void reportConstructorDestructorDoubleFrees(FindingReporter reporter) {
+        if (programFunctions.isEmpty()) return;
+        Map<String, List<TacFunction>> byClass = methodsByClass();
+        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        for (TacFunction fn : programFunctions) {
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call c)) continue;
+                    String callee = calleeNameOf(c);
+                    if (callee == null) continue;
+                    // The destructor call names the class with a tilde.
+                    String className = callee.startsWith("~")
+                            ? callee.substring(1) : callee;
+                    if (className.isEmpty()) continue;
+                    List<TacFunction> methods = byClass.get(className);
+                    if (methods == null) continue;
+                    Map<String, MemberRelease> ctor =
+                            memberReleases(methods, className);
+                    if (ctor.isEmpty()) continue;
+                    Map<String, MemberRelease> dtor =
+                            memberReleases(methods, "~" + className);
+                    if (dtor.isEmpty()) continue;
+                    for (Map.Entry<String, MemberRelease> e : ctor.entrySet()) {
+                        if (!dtor.containsKey(e.getKey())) continue;
+                        MemberRelease released = e.getValue();
+                        if (!releasedBlockIsHeap(released, alloc)) continue;
+                        if (memberRewritten(methods, className, released)) {
+                            continue;
+                        }
+                        reporter.report(new Finding(
+                                Finding.Kind.DOUBLE_FREE,
+                                defaultSeverity(),
+                                "double free: the constructor of class " + className
+                                        + " releases the member '" + released.name
+                                        + "' and its destructor releases it again",
+                                fn, c, null, null));
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * R381: one release of a class member.
+     *
+     * @param method   the method the release happens in
+     * @param released the variable the release releases
+     * @param at       the instruction the release happens at
+     * @param name     the member's name
+     */
+    private record MemberRelease(TacFunction method,
+                                 TacOperand.TacVar released,
+                                 TacInstruction at,
+                                 String name) { }
+
+    /**
+     * R381: the members a method releases, by their class-field key.
+     *
+     * <p>A release of a variable that carries no class-field key is not a
+     * release of a member: the key is what says the variable is one.</p>
+     */
+    private static Map<String, MemberRelease> memberReleases(
+            List<TacFunction> methods, String methodName) {
+        Map<String, MemberRelease> out = new LinkedHashMap<>();
+        for (TacFunction m : methods) {
+            if (!m.name().equals(methodName)) continue;
+            for (TacBasicBlock block : m.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    TacOperand v = MemoryOps.freeOperandOf(ins);
+                    if (!(v instanceof TacOperand.TacVar tv)) continue;
+                    String key = m.classFieldKey(tv);
+                    if (key == null || key.isEmpty()) continue;
+                    if (out.containsKey(key)) continue;
+                    out.put(key, new MemberRelease(m, tv, ins, tv.name()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R381: is the block the constructor released a heap block?
+     *
+     * <p>The member's own type is no help: a class the parser did not
+     * read gives its member the type {@code int}.  What says "this is a
+     * block" is the allocation the member was given - the constructor
+     * allocates it and then releases it, and the destructor releases the
+     * same block.</p>
+     */
+    private static boolean releasedBlockIsHeap(MemberRelease released,
+            Set<String> alloc) {
+        TacInstruction def = MemoryOps.definingInstruction(released.method(),
+                released.released());
+        if (def == null) return false;
+        TacOperand source = MemoryOps.sourceOf(def);
+        return MemoryOps.isAllocationSource(released.method(), source, alloc);
+    }
+
+    /**
+     * R381: is the member written again after the constructor released it,
+     * or written by another method of the class?
+     *
+     * <p>Both cases mean the member holds another block when the
+     * destructor runs, and the two releases are then of two different
+     * blocks - not a double free.</p>
+     */
+    private static boolean memberRewritten(List<TacFunction> methods,
+            String className, MemberRelease released) {
+        String name = released.name();
+        boolean after = false;
+        for (TacFunction m : methods) {
+            boolean isConstructor = m.name().equals(className);
+            for (TacBasicBlock block : m.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (isConstructor && ins == released.at()) {
+                        after = true;
+                        continue;
+                    }
+                    TacOperand target = ParamReads.targetOf(ins);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    if (!tv.name().equals(name)) continue;
+                    // A write BEFORE the release is the value the release
+                    // gives back; a write AFTER it means the member holds
+                    // another block.  Another method writing the member
+                    // says the same thing.
+                    if (isConstructor && !after) continue;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

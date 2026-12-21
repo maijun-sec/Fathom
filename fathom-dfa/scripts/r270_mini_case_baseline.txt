@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1156
-as-expected=1123
+cases=1166
+as-expected=1133
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -411,6 +411,16 @@ case=c415-r380-second-parameter-quiet AS_EXPECTED 0
 case=c415-r380-second-parameter-report AS_EXPECTED 1
 case=c415-r380-struct-member-quiet AS_EXPECTED 0
 case=c415-r380-struct-member-report AS_EXPECTED 1
+case=c415-r381-constructor-destructor-quiet AS_EXPECTED 0
+case=c415-r381-constructor-destructor-report AS_EXPECTED 1
+case=c415-r381-declared-elsewhere-quiet AS_EXPECTED 0
+case=c415-r381-declared-elsewhere-report AS_EXPECTED 1
+case=c415-r381-delete-member-quiet AS_EXPECTED 0
+case=c415-r381-delete-member-report AS_EXPECTED 1
+case=c415-r381-heap-object-quiet AS_EXPECTED 0
+case=c415-r381-heap-object-report AS_EXPECTED 1
+case=c415-r381-other-member-quiet AS_EXPECTED 0
+case=c415-r381-other-member-report AS_EXPECTED 1
 case=c415-report AS_EXPECTED 1
 case=c415-xproc-realloc-quiet AS_EXPECTED 0
 case=c415-xproc-report AS_EXPECTED 1
