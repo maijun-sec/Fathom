@@ -594,6 +594,72 @@ public final class TacFunction implements Serializable {
     }
 
     /**
+     * R369: the block-scope VARIABLES this function declares, and the
+     * storage duration each one has.
+     *
+     * <p>Every block-scope variable is an object with a storage
+     * duration of its own - a pointer variable as much as a scalar
+     * one, because the address of a pointer variable designates the
+     * slot the pointer lives in.  The key is the source name (the BASE
+     * name), the value the storage duration.</p>
+     *
+     * <p>Why the front end has to say this: the IR used to lower an
+     * aggregate declaration to an {@code Alloca} and a scalar
+     * declaration to nothing at all, so the storage duration of a
+     * scalar local was simply not in the IR.  An analysis that asks
+     * "where does {@code &x} point" then had no way to tell a stack
+     * object from a heap one, and a release of it stayed silent.  The
+     * property is a fact about the declaration, so the declaration is
+     * where it is recorded - the same discipline the R296
+     * {@code globalRefs()} table follows.</p>
+     */
+    private final Map<String, StorageDuration> localStorage =
+            new java.util.LinkedHashMap<>();
+
+    /**
+     * R369: record a block-scope variable this function declares.
+     *
+     * <p>Idempotent: the FIRST declaration of a name wins, so a
+     * shadowing declaration in a nested scope does not overwrite the
+     * outer one.  Both are automatic in every program that does not
+     * mix a {@code static} with a shadowing automatic of the same
+     * name, and the name alone cannot tell the two apart.</p>
+     *
+     * @param name    the source name of the declared variable
+     * @param storage the storage duration of the variable
+     */
+    public void recordLocalStorage(String name, StorageDuration storage) {
+        if (name == null || name.isEmpty() || storage == null) return;
+        localStorage.putIfAbsent(name, storage);
+    }
+
+    /**
+     * R369: read-only view of the block-scope variables this function
+     * declares.  The key is the source name, the value the storage
+     * duration.  A name that is absent is a name this function does
+     * not declare - which is different from a name whose storage
+     * duration is unknown.
+     */
+    public Map<String, StorageDuration> localStorage() {
+        return Collections.unmodifiableMap(localStorage);
+    }
+
+    /**
+     * R369: the storage duration of a block-scope variable.
+     *
+     * <p>The two durations a block-scope variable can have: an
+     * automatic one lives until its block ends, a static one lives for
+     * the whole run of the program.  Neither of them is the heap, and
+     * that is the fact an allocation-kind analysis needs.</p>
+     */
+    public enum StorageDuration {
+        /** Automatic storage duration - the variable's block. */
+        AUTOMATIC,
+        /** Static storage duration - the whole run of the program. */
+        STATIC
+    }
+
+    /**
      * R134: read the full set of enum names a var has been tagged
      * with in this function (deduplicated, no {@code MIXED:}
      * sentinel). Returns an empty set if the var has no enum

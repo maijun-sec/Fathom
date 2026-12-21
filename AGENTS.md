@@ -152,6 +152,17 @@ corpus, not with ad-hoc probes.
   `git show HEAD:<file>` over the snapshot's class directory, delete the classes
   that HEAD does not have, and let the build script refuse to continue if the
   two trees differ in anything but the code under test.
+- **The old-side helper has to copy the classes of a module PER PACKAGE.**
+  A module holds several packages (`fathom-tac` holds `org.fathom.tac.ir` and
+  `org.fathom.tac.translate`), and a helper that copies only the classes of the
+  FIRST changed file's package leaves the rest of the module on the NEW side.
+  The old side then is a **hybrid** - the new builder against HEAD's IR class -
+  and every function it lowers comes out **empty**: the suite shows hundreds of
+  failures that have nothing to do with the change.
+  => The tell: the failures are "the function has no load", "no BinaryOp in f",
+  "the function contains: []" - i.e. the **IR is empty**, not the **verdict is
+  wrong**. => Check the old side against the PREVIOUS round's numbers before
+  believing any of them.
 
 ## Locating a gap
 
@@ -2215,6 +2226,27 @@ corpus, not with ad-hoc probes.
   测试调。⇒ 一条指向死路径的根因会白费一轮：改之前先确认那个方法**真的被调用**。
   （R368 实测：R367 留下的"越界侧 10 条误报来自 analyzeInter"这条根因是死路径，
   真机制在**越界侧自己的护栏读取器**上。）
+- **局部变量的存储期是前端事实，不是分析侧重建。** 前端把**聚合类型**的块作用域声明
+  降成一条 `Alloca`，而**标量**声明**什么都不降** ⇒ 标量局部的存储期在 IR 里**根本
+  不存在** ⇒ 分析侧问"`&x` 指向哪里"时无从回答（一个栈对象和一个堆对象长得一样）。
+  ⇒ 事实属于**声明**，所以记在声明那里：前端发布函数每个块作用域变量的存储期
+  （`TacFunction.localStorage()`），分析侧去问。与 R296 的 `globalRefs()` 同一纪律。
+  （R369 实测：CWE-590 家族 2680 桶里 **886 桶**整族沉默；本轮修好后 **420 桶**
+  从沉默变成报坏侧，TP 2852 → 3384，误报 ±0。）
+- **"指针里装的是什么"与"变量住在哪儿"是两个问题。** 一个指针变量**住在栈上**，
+  它装的块**住在堆上**；`&p`  designates 的是**指针变量的槽**，不是它装的块。
+  ⇒ 存储期这条事实只能落在**指针**的名字下，**绝不能**落在变量自己的名下——
+  **值的一份拷贝不是那个变量**（R317 的老规矩：拷贝是另一个地方）。
+- **一整族沉默先按形状分组，再数机制。** CWE-590 的 886 个静默桶按 Juliet 变体分组
+  后是**三种机制**：`declare`（280）、`static`（280）、`placement_new`（280），
+  外加数组 / `alloca` 形式的零散变体（46）。
+  前两种**是同一个机制**（局部变量的存储期），第三种是**另一个机制**（placement
+  new 的**放置实参**被丢掉，降成普通 `new`）。⇒ 把它们算成"一个缺口"会把第二个机制
+  藏起来；**先把机制分开数，再一轮修一个**。
+- **"一个机制"不等于"整组桶都归它"。** R369 实测：`declare` / `static` 两组各有
+  **40** 个桶，修好存储期之后**各只有 30** 个报出来，剩下 10 个是**跨函数**的流变体
+  ⇒ 同一个变体组里**还有第二个机制**（释放与使用跨函数边界）。
+  ⇒ 按组数完桶之后，还要**按变体号逐个看**哪几个没动——没动的那几个是**另一笔账**。
 
 ## Hard constraints
 

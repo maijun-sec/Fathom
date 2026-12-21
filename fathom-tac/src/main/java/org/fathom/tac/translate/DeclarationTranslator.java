@@ -728,6 +728,13 @@ public final class DeclarationTranslator {
                 TacOperand.TacVar v0 = ctx.declareVariable(name, varType);
                 ctx.recordVariableLocation(v0, dtor);
                 ctx.recordDeclaredType(name, varType);
+                // R369: a block-scope declaration says where the variable
+                // lives.  The IR used to say so only for an aggregate
+                // (the Alloca); a scalar declaration said nothing at
+                // all, so the address of a scalar local carried no
+                // storage duration and a release of it could not be
+                // judged.
+                ctx.noteLocalStorage(name, declSpecs.isStatic(spec));
                 if (enumTypeName != null) {
                     ctx.tagEnumRef(v0, enumTypeName);
                 }

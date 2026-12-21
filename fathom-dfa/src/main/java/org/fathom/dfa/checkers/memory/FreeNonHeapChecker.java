@@ -564,6 +564,16 @@ public final class FreeNonHeapChecker extends DfaChecker {
         TacFunction fn = fs.function();
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
         Map<String, AllocKind> map = new LinkedHashMap<>();
+        // R369: where the block-scope VARIABLES of this function live.
+        // The front end records it, because the declaration is where
+        // the fact is - a scalar local produces no Alloca, so the IR
+        // used to say nothing at all about where it lives.
+        Map<String, AllocKind> localStorage = new LinkedHashMap<>();
+        for (var e : fn.localStorage().entrySet()) {
+            localStorage.put(e.getKey(),
+                    e.getValue() == TacFunction.StorageDuration.STATIC
+                            ? AllocKind.STATIC : AllocKind.STACK);
+        }
         // R296: the file-scope references of this function, and the
         // scope tables they are keyed by.
         ensureGlobalScopeTables(fs.context());
@@ -759,6 +769,29 @@ public final class FreeNonHeapChecker extends DfaChecker {
                     if (TacAddresses.addressOf(a.source()) != null) {
                         String root = TacAddresses.rootVariable(a.source());
                         AllocKind k = root == null ? null : map.get(root);
+                        // R369: the address of a local VARIABLE designates
+                        // that variable's own storage, and the front end
+                        // says where the variable lives.  Without this a
+                        // scalar local was invisible - the IR carried no
+                        // Alloca for it - so the address of one carried
+                        // no storage duration and a release of it stayed
+                        // silent.
+                        //
+                        // The two questions stay apart: `map` says what
+                        // a pointer VARIABLE holds, and the local-storage
+                        // table says where a VARIABLE lives.  So the fact
+                        // lands under the POINTER's name, never under
+                        // the variable's own name - a copy of the
+                        // variable's value is not the variable.
+                        //
+                        // The R295 reading below is untouched: it says
+                        // what the value AT `*dst` is, and that is a
+                        // different question.
+                        AllocKind objKind = root == null
+                                ? null : localStorage.get(root);
+                        if (objKind != null) {
+                            map.put(dst.name(), objKind);
+                        }
                         if (k != null) {
                             containers.computeIfAbsent(dst.name(),
                                     x -> new LinkedHashMap<>())

@@ -89,6 +89,7 @@ import org.fathom.dfa.minicases.R362MatrixCases;
 import org.fathom.dfa.minicases.R366MatrixCases;
 import org.fathom.dfa.minicases.R367MatrixCases;
 import org.fathom.dfa.minicases.R368MatrixCases;
+import org.fathom.dfa.minicases.R369MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -213,8 +214,11 @@ class MatrixRegressionTest {
      *  R367: two more - a member call has to reach the override its
      *  receiver's class owns, so the CALLER decides the verdict.
      *  R368: three more - a guard that bounds the index has to be read
-     *  even when the front end lowers it into a merge. */
-    private static final int MATRIX_CELLS = 271;
+     *  even when the front end lowers it into a merge.
+     *  R369: four more - the address of a local variable designates
+     *  that variable's own storage, and only the front end knows
+     *  where a local lives. */
+    private static final int MATRIX_CELLS = 275;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -313,6 +317,36 @@ class MatrixRegressionTest {
                 "c121-r368-short-circuit-other-var",
                 "c121-r368-short-circuit-else-arm")) {
             assertCellGreen(cell, 2);
+        }
+    }
+
+    @Test
+    @DisplayName("the fifty-sixth edition's local-storage cells are green on both halves")
+    void theFiftySixthEditionCellsAreGreen() {
+        // The IR used to lower an aggregate declaration to an Alloca and
+        // a scalar declaration to nothing at all, so the storage
+        // duration of a scalar local was not in the IR.  An analysis
+        // that asks "where does &x point" had no way to tell a stack
+        // object from a heap one, and a release of it stayed silent.
+        //
+        // The property is a fact about the DECLARATION, so the front
+        // end publishes it: every block-scope variable of a function
+        // comes with the storage duration it has.
+        //
+        // The four cells are the address of a scalar local, of a
+        // block-scope `static`, of a class object, and of a POINTER
+        // variable - whose slot is on the stack even though the block
+        // it holds is on the heap.  Every quiet half is the twin: the
+        // same code with the designated object on the heap.
+        //
+        // One release reports ONE finding: the rule is about the
+        // release, not about the number of ways the address can be
+        // written down.
+        for (String cell : List.of("c590-r369-scalar-local-address",
+                "c590-r369-static-local-address",
+                "c590-r369-struct-local-address",
+                "c590-r369-pointer-local-address")) {
+            assertCellGreen(cell, 1);
         }
     }
 
@@ -1188,6 +1222,7 @@ class MatrixRegressionTest {
         out.addAll(R366MatrixCases.all());
         out.addAll(R367MatrixCases.all());
         out.addAll(R368MatrixCases.all());
+        out.addAll(R369MatrixCases.all());
         return out;
     }
 

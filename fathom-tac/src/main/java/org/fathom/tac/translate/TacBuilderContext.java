@@ -158,6 +158,17 @@ public final class TacBuilderContext {
     private final java.util.Set<String> localNames = new java.util.HashSet<>();
 
     /**
+     * R369: the block-scope VARIABLES the current function declares, by
+     * their source name, with the storage duration each one has.
+     *
+     * <p>Every block-scope variable is one: a pointer variable has its
+     * own slot just as a scalar has, and the address of a pointer
+     * variable designates that slot.</p>
+     */
+    private final java.util.Map<String, TacFunction.StorageDuration> localStorage =
+            new java.util.LinkedHashMap<>();
+
+    /**
      * R296: the file-scope variables of this translation unit, by their
      * source name, with the linkage each one has.
      *
@@ -550,6 +561,8 @@ public final class TacBuilderContext {
         // R296: the file-scope reference candidates belong to one
         // function.
         globalCandidates.clear();
+        // R369: the block-scope variables belong to one function.
+        localStorage.clear();
         // R269: the seeded-block and loop-header sets are keyed by block
         // label, and the label counter restarts at zero for every function
         // (see labelCounter below). Without clearing them here, the second
@@ -591,6 +604,9 @@ public final class TacBuilderContext {
         // the candidates that a local does not shadow become the
         // function's file-scope references.
         publishGlobalRefs(currentFunction);
+        // R369: the same moment publishes the block-scope variables the
+        // function declares - they are complete only now too.
+        publishLocalStorage(currentFunction);
         if (currentBlock != null && !currentBlock.isTerminated()) {
             emit(new TacInstruction.Return(null));
             sealCurrentBlock(TacFunction.EXIT_LABEL);
@@ -1786,6 +1802,24 @@ public final class TacBuilderContext {
     }
 
     /**
+     * R369: record a block-scope variable the current function declares.
+     *
+     * <p>Called from the declaration translator when a declaration
+     * inside a function body creates a variable.  The name is the
+     * source name and the flag says whether the variable has static
+     * storage duration.</p>
+     *
+     * @param name        the declared variable's source name
+     * @param staticLocal true for a block-scope {@code static}
+     */
+    public void noteLocalStorage(String name, boolean staticLocal) {
+        if (name == null || name.isEmpty()) return;
+        localStorage.putIfAbsent(name, staticLocal
+                ? TacFunction.StorageDuration.STATIC
+                : TacFunction.StorageDuration.AUTOMATIC);
+    }
+
+    /**
      * R296: record a file-scope variable of this translation unit.
      *
      * <p>Called from the declaration translator when a declaration is
@@ -1854,6 +1888,21 @@ public final class TacBuilderContext {
             if (leaf == null || leaf.isEmpty()) continue;
             if (localNames.contains(leaf)) continue;
             fn.recordGlobalRef(var, leaf);
+        }
+    }
+
+    /**
+     * R369: publish the block-scope variables the function that is being
+     * finished declares.
+     *
+     * <p>The declarations of a function are complete only when its body
+     * has been lowered, so this happens at the same moment the R296
+     * file-scope references are published.</p>
+     */
+    private void publishLocalStorage(TacFunction fn) {
+        if (fn == null || localStorage.isEmpty()) return;
+        for (var e : localStorage.entrySet()) {
+            fn.recordLocalStorage(e.getKey(), e.getValue());
         }
     }
 
