@@ -39,9 +39,18 @@ import org.fathom.tac.ir.TacOperand;
  *   <li>Global const named "NULL" / "null" -> yes (Juliet pattern)</li>
  *   <li>Assigned from a 0 / NULL / null literal -> yes</li>
  *   <li>Cast to a null literal -> yes</li>
- *   <li>Assigned from an allocation call (malloc / calloc / new, ...) -> no</li>
- *   <li>Otherwise -> no</li>
+ *   <li>Assigned from a call that may return NULL (malloc / calloc /
+ *       fopen / ...) -&gt; yes</li>
+ *   <li>Otherwise -&gt; no</li>
  * </ol>
+ *
+ * <p>R397: the list used to say the opposite for an allocation call.  A
+ * failed {@code malloc} hands back NULL, so the value IS a null source -
+ * and that is the reading the code has always had, and the one the
+ * Juliet CWE-690 family needs ("NULL dereference from the return
+ * value").  The two families that answer the question are the heap
+ * allocators and the calls that open a stream; {@link #mayReturnNull}
+ * reads both.</p>
  *
  * <p>Use {@link #newDetector(TacFunction)} to create a per-function detector
  * instance (with a visited set to prevent recursion cycles).
@@ -85,10 +94,15 @@ public final class NullSourceDetector {
                     return isNullSource(ca.source());
                 }
                 if (def instanceof TacInstruction.Call c) {
-                    return isAllocationCallee(c);
+                    // R397: the value of a call that MAY RETURN NULL is
+                    // a null source.  `malloc` hands back NULL when it
+                    // fails, and so does `fopen` - the two live in two
+                    // families and the ONE reader of the question is
+                    // {@link #mayReturnNull}.
+                    return mayReturnNull(calleeNameOf(c));
                 }
                 if (def instanceof TacInstruction.Invoke iv) {
-                    return isAllocationCallee(iv);
+                    return mayReturnNull(calleeNameOf(iv));
                 }
             } finally {
                 visiting.remove(key);
@@ -123,6 +137,48 @@ public final class NullSourceDetector {
         if (name == null || name.isEmpty()) return false;
         for (String prefix : SinkFamilyRegistry.defaults().family("alloc")) {
             if (name.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R397: the family that names the calls whose result may be NULL.
+     *
+     * <p>It is the engine's answer to "which calls can hand back a null?" -
+     * and the answer is not the same question as "which calls allocate?".
+     * A heap allocator can hand back NULL when it fails, and so can a
+     * stream opener, and the two facts live in two families.</p>
+     */
+    public static final String NULL_RET_FAMILY = "null.ret";
+
+    /**
+     * R397: may the call to {@code calleeName} hand back a NULL?
+     *
+     * <p>Two families answer it: the heap allocators (a failed
+     * {@code malloc} returns NULL) and the calls that open a stream (a
+     * failed {@code fopen} returns NULL).  The calls that report failure
+     * with a sentinel - {@code open} and {@code socket} return -1,
+     * {@code CreateFile} returns INVALID_HANDLE_VALUE - are not here: a
+     * sentinel is not a NULL, and treating it as one is a different
+     * (wrong) claim.</p>
+     *
+     * <p>The ONE reader of that question.  The null checkers ask it from
+     * two sides - "is this value a null source?" and "may this call
+     * return null?" - and both sides have to agree, or a defect is
+     * reported twice or not at all.</p>
+     *
+     * <p>The match is prefix-tolerant, because the TAC builder appends
+     * an SSA suffix to the callee name ("fopen_0").</p>
+     *
+     * @param calleeName the callee's name, as the IR spells it
+     * @return whether the call may return NULL
+     */
+    public static boolean mayReturnNull(String calleeName) {
+        if (calleeName == null || calleeName.isEmpty()) return false;
+        if (isAllocationCalleeName(calleeName)) return true;
+        for (String prefix
+                : SinkFamilyRegistry.defaults().family(NULL_RET_FAMILY)) {
+            if (calleeName.startsWith(prefix)) return true;
         }
         return false;
     }

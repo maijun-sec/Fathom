@@ -1728,19 +1728,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      *  as a SSA variable suffix).</p>
      */
     private static boolean isAllocationEntryPoint(String calleeName) {
-        if (calleeName == null || calleeName.isEmpty()) return false;
-        // R0.R1.1: read from the shared alloc family so other
-        // checkers (UseAfterFree, FreeNonHeap, MemoryLeak) can
-        // register new allocator names in one place. We keep the
-        // same prefix-tolerant semantics as the original v2.4
-        // implementation because the TAC builder frequently
-        // emits SSA-suffixed callee names such as "malloc_0" or
-        // "operator new_N".
-        Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
-        for (String prefix : alloc) {
-            if (calleeName.startsWith(prefix)) return true;
-        }
-        return false;
+        // R397: the shared reader of "may this call return NULL?".  It
+        // reads the heap allocators AND the calls that open a stream -
+        // the two families that hand back a NULL when they fail - so
+        // this checker and NullSourceDetector cannot disagree about it.
+        return NullSourceDetector.mayReturnNull(calleeName);
     }
 
     /**
@@ -2073,6 +2065,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 safeByFunction.put(fn, safeBlocks);
                 Set<Integer> unsafe =
                         scanCalleeNullUnsafeParams(fn, safeBlocks);
+                // R397: the same summary also has to know about the
+                // parameters the function HANDS to a call that uses
+                // them - a callee whose body is `fclose(p)` has no
+                // load and no store for the summary above to read.
+                unsafe.addAll(scanCalleeUsedParams(fn, safeBlocks));
                 if (!unsafe.isEmpty()) {
                     calleeNullUnsafeParams.put(fn.name(), unsafe);
                 }
@@ -2292,6 +2289,66 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         }
                         unsafe.add(i);
                         break;
+                    }
+                }
+            }
+        }
+        return unsafe;
+    }
+
+    /**
+     * R397: the parameters a function hands to a call that USES them.
+     *
+     * <p>The summary above reads the loads, the stores and the field
+     * reads of the callee body.  It did not read the CALLS - and a
+     * callee whose body is {@code fclose(p)} has no load and no store
+     * at all: it hands the pointer over.  So the summary said "this
+     * function dereferences nothing", the call site that hands it a
+     * null saw no use, and the defect was invisible.</p>
+     *
+     * <p>The catalogue answers which calls use which of their arguments
+     * ({@link DerefArguments}), and the call site already asks it for
+     * the calls it cannot see inside.  This is the other side of the
+     * same question: the summary has to learn it too, or a chain that
+     * ends in a library call stops at the wrapper.</p>
+     *
+     * <p>The guard is respected here as well: a callee that checks the
+     * parameter before handing it over is not null-unsafe, and handing
+     * it a null is not a defect.</p>
+     *
+     * @param fn         the callee body
+     * @param safeBlocks the safe set per block of that body
+     * @return the parameter indices that are handed to a use
+     */
+    private Set<Integer> scanCalleeUsedParams(TacFunction fn,
+            Map<String, Set<String>> safeBlocks) {
+        Set<Integer> unsafe = new HashSet<>();
+        List<TacOperand.TacVar> params = fn.parameters();
+        if (params == null || params.isEmpty()) return unsafe;
+        for (TacBasicBlock block : fn.blocks()) {
+            Set<String> safeHere = safeBlocks.get(block.label());
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call call)) continue;
+                List<TacOperand> args = call.arguments();
+                if (args == null || args.isEmpty()) continue;
+                for (String callee : CalleeTargets.resolveCalleeNames(call, fn)) {
+                    for (int position
+                            : DerefArguments.dereferencedPositions(callee,
+                                    args.size())) {
+                        if (position >= args.size()) continue;
+                        if (!(args.get(position)
+                                instanceof TacOperand.TacVar arg)) continue;
+                        for (int i = 0; i < params.size(); i++) {
+                            if (!params.get(i).name().equals(arg.name())) continue;
+                            // R328: the callee checks this parameter
+                            // before it hands it over.
+                            if (safeHere != null
+                                    && safeHere.contains(arg.toString())) {
+                                break;
+                            }
+                            unsafe.add(i);
+                            break;
+                        }
                     }
                 }
             }

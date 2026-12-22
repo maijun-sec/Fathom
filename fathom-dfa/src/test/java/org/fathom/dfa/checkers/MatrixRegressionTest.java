@@ -116,6 +116,7 @@ import org.fathom.dfa.minicases.R393MatrixCases;
 import org.fathom.dfa.minicases.R394MatrixCases;
 import org.fathom.dfa.minicases.R395MatrixCases;
 import org.fathom.dfa.minicases.R396MatrixCases;
+import org.fathom.dfa.minicases.R397MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -250,7 +251,10 @@ class MatrixRegressionTest {
             "c476-r395-list-last",
             "c476-r395-vector-element",
             "c476-r396-stream-close",
-            "c476-r396-handle-close");
+            "c476-r396-handle-close",
+            "c476-r397-stream-open",
+            "c476-r397-stream-funcptr",
+            "c476-r397-alloc-twin");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -309,8 +313,10 @@ class MatrixRegressionTest {
      *  R395: three more - the element of a container the callee reads
      *  with a CALL is a place too, and it has to be the same one.
      *  R396: two more - the call that USES its argument is a use, and
-     *  the catalogue says which calls do. */
-    private static final int MATRIX_CELLS = 367;
+     *  the catalogue says which calls do.
+     *  R397: three more - the call that may return NULL is a null
+     *  source, and the callee summary has to learn the catalogue too. */
+    private static final int MATRIX_CELLS = 370;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -986,6 +992,38 @@ class MatrixRegressionTest {
         // The catalogue is not "every closer".
         assertCellGreen("c476-r396-stream-close", 1);
         assertCellGreen("c476-r396-handle-close", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-third edition's null-source cells are green on both halves")
+    void theEightyThirdEditionCellsAreGreen() {
+        // A null dereference is TWO facts: the value is null, and the
+        // value is used.  The engine knew the second one for the calls
+        // it can see inside (the catalogue of the calls that use their
+        // arguments) but only the first one for the HEAP allocators -
+        // the family of the calls that may return NULL was the family of
+        // the calls that allocate, and `fopen` allocates no heap.  So
+        // the file-stream half of the Juliet CWE-690 family was silent.
+        //
+        // The first cell is the shape: the opener's result reaches a
+        // closer in another function, unchecked.  Its quiet half is the
+        // TWIN - the same code with the check a correct program has.
+        //
+        // The second cell reaches the closer through a FUNCTION POINTER,
+        // which is the shape the indirect-call path reads.  Its quiet half
+        // moves the check INTO the closer: a callee that checks the
+        // parameter before using it is not null-unsafe, so handing it a
+        // null is not a defect.
+        //
+        // The third cell is the heap allocator in the same shape.  The
+        // engine has always known that malloc may return NULL, and the
+        // cell pins that the hole the round closes was open for the
+        // allocator too - the closer was a library call, so the wrapper
+        // that handed the pointer over had no summary and the call site
+        // saw no use.
+        assertCellGreen("c476-r397-stream-open", 1);
+        assertCellGreen("c476-r397-stream-funcptr", 1);
+        assertCellGreen("c476-r397-alloc-twin", 1);
     }
 
     @Test
@@ -1930,6 +1968,7 @@ class MatrixRegressionTest {
         out.addAll(R394MatrixCases.all());
         out.addAll(R395MatrixCases.all());
         out.addAll(R396MatrixCases.all());
+        out.addAll(R397MatrixCases.all());
         return out;
     }
 
