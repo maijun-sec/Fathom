@@ -72,17 +72,29 @@ public final class MemberDispatch {
     private MemberDispatch() { }
 
     /**
-     * The definitions of the program, by their qualified name.
+     * The definitions of the program, by their class-qualified name.
      *
-     * <p>The qualified name of a member is {@code Class::method}; the
-     * qualified name of a namespace-scoped function is
-     * {@code namespace::function}. Both are indexed - the lookup below
-     * asks for {@code Class::method}, and the namespace entries simply
-     * never match.</p>
+     * <p>The key of a member is {@code Class::method}; the key of a
+     * namespace-scoped function is {@code namespace::function}.  Both are
+     * indexed - the lookup below asks for {@code Class::method}, and the
+     * namespace entries simply never match.</p>
+     *
+     * <p><b>R405: the key is the class-qualified name, not the qualified
+     * name.</b>  A method defined inside its class body has a qualified
+     * name of just the leaf name - the class is in
+     * {@link TacFunction#enclosingClass()} - while a method defined out
+     * of line carries the class in the qualified name itself.  Keyed by
+     * the qualified name, the index held the leaf name for one shape and
+     * {@code Class::method} for the other, so the lookup met the key of
+     * one shape and missed the other: the class-qualified lookup found
+     * nothing for every method defined inside its class body, and the
+     * program knew no class at all when that was the only shape it
+     * had.  {@link TacFunction#classQualifiedName()} is the one spelling
+     * both shapes agree on.</p>
      *
      * @param functions the definitions of the program
-     * @return the index, by qualified name; the first definition of a
-     *         name wins
+     * @return the index, by class-qualified name; the first definition of
+     *         a name wins
      */
     public static Map<String, TacFunction> indexByQualifiedName(
             Iterable<TacFunction> functions) {
@@ -90,7 +102,7 @@ public final class MemberDispatch {
         if (functions == null) return out;
         for (TacFunction fn : functions) {
             if (fn == null) continue;
-            String qn = fn.qualifiedName();
+            String qn = fn.classQualifiedName();
             if (qn == null || qn.isEmpty()) continue;
             out.putIfAbsent(qn, fn);
         }
@@ -104,6 +116,14 @@ public final class MemberDispatch {
      * is not a class. The set is only used to tell a constructor call
      * from an ordinary one, and a name that is not a class never
      * selects a definition, so the extra entries are harmless.</p>
+     *
+     * <p><b>R405:</b> the set is read out of the index above, so it is
+     * only as good as the index's keys.  Keyed by the qualified name,
+     * a program whose methods are all defined inside their class body
+     * had NO class names at all - and a class name is what tells a
+     * constructor call from an ordinary one, so the whole
+     * "the receiver is an object of that class" question was asked
+     * about a program that had no classes.</p>
      *
      * @param byQualifiedName the index of the definitions
      * @return the owner names

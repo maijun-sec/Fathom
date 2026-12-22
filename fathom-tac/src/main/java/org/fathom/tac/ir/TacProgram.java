@@ -386,6 +386,10 @@ public final class TacProgram implements Serializable {
      * otherwise — the same shape for a C function as before.  A collision
      * on that key (two overloads in one class) gets a numeric suffix, so
      * no function is ever lost.</p>
+     *
+     * <p>R405: the class-qualified spelling comes from
+     * {@link TacFunction#classQualifiedName()}, so the program and the
+     * dispatch index name a member the same way.</p>
      */
     public void addFunction(TacFunction fn) {
         if (fn == null) {
@@ -394,7 +398,7 @@ public final class TacProgram implements Serializable {
         String key = fn.name();
         String cls = fn.enclosingClass();
         if (cls != null && !cls.isEmpty()) {
-            key = cls + "::" + fn.name();
+            key = fn.classQualifiedName();
         }
         if (functions.containsKey(key)) {
             String base = key;

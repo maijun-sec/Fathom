@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -133,6 +134,55 @@ class R262MemberDispatchTest {
 
     /** The class names the program declares. */
     private static final Set<String> CLASS_NAMES = Set.of("Base", "Flawed", "Safe");
+
+    /**
+     * R405: a method defined INSIDE its class body.
+     *
+     * <p>This is the shape the two units above do not use: they define
+     * their methods out of line, and there the class is part of the
+     * qualified name.  A method defined inside its class body has a
+     * qualified name of just the leaf name - the class is in another
+     * field - so an index keyed by the qualified name holds the leaf
+     * name and the lookup for {@code Class::method} finds nothing.</p>
+     */
+    private static final String IN_CLASS_UNIT = String.join("\n",
+            "extern void r405_print(int v);",
+            "class InClass {",
+            "public:",
+            "    void action(int *p) { r405_print(*p); }",
+            "};");
+
+    /**
+     * R405: the index has to know the class of a method defined inside
+     * its class body.
+     *
+     * <p>The lookup below asks for {@code Class::method}, so the index
+     * has to hold that key.  It also has to hold it for the OTHER shape
+     * - a method defined out of line - and both shapes have to be
+     * reachable under one spelling, or the lookup meets one of them and
+     * misses the other.</p>
+     */
+    @Test
+    void theIndexKnowsTheClassOfAMethodDefinedInsideItsClassBody() {
+        TacProgram program = parse(IN_CLASS_UNIT);
+        Map<String, TacFunction> index =
+                MemberDispatch.indexByQualifiedName(program.functions());
+        assertTrue(index.containsKey("InClass::action"),
+                "R405: the index keys a method defined inside its class "
+                        + "body by the class that owns it; the keys are "
+                        + index.keySet());
+        assertEquals(Set.of("InClass"), MemberDispatch.ownerNames(index),
+                "R405: the program knows the class its method belongs to");
+
+        // The other shape keeps working: a method defined out of line
+        // carries the class in its qualified name.
+        Map<String, TacFunction> other =
+                MemberDispatch.indexByQualifiedName(parse(FLAWED_UNIT).functions());
+        assertTrue(other.containsKey("Flawed::action"),
+                "R405: the index keys a method defined out of line by the "
+                        + "class that owns it; the keys are "
+                        + other.keySet());
+    }
 
     /** Parse a source with the member-call name preserved. */
     private static TacProgram parse(String source) {

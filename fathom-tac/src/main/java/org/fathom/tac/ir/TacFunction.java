@@ -404,6 +404,40 @@ public final class TacFunction implements Serializable {
     }
 
     /**
+     * R405: the name that says WHICH CLASS a definition belongs to.
+     *
+     * <p>Two shapes of a C++ method reach the IR, and they carry the
+     * class in two different places:</p>
+     * <ul>
+     *   <li>a method defined <em>inside</em> its class body - the
+     *       qualified name is the LEAF name only, and the class is in
+     *       {@link #enclosingClass()};</li>
+     *   <li>a method defined <em>out of line</em>
+     *       ({@code void Foo::bar() {...}}) - the class is in the
+     *       qualified name, and {@link #enclosingClass()} is
+     *       {@code null} for a regular member function.</li>
+     * </ul>
+     *
+     * <p>A lookup for a class member asks for {@code Class::method},
+     * so it has to use ONE spelling - or it meets the key of one shape
+     * and misses the other, and the lookup silently finds nothing.
+     * This is that spelling: the enclosing class when there is one,
+     * the qualified name otherwise.  A definition that belongs to no
+     * class keeps its qualified name, so a namespace-scoped function
+     * stays {@code ns::function}.</p>
+     *
+     * @return the class-qualified name of this definition
+     */
+    public String classQualifiedName() {
+        String cls = enclosingClass();
+        if (cls != null && !cls.isEmpty()) {
+            return cls + "::" + name();
+        }
+        String qn = qualifiedName();
+        return (qn == null || qn.isEmpty()) ? name() : qn;
+    }
+
+    /**
      * R450 (2026-08-10): record the leaf name of the ctor's
      * first field-like Assign target. Idempotent — the second
      * call overwrites (matches the R132 recordLoop contract).

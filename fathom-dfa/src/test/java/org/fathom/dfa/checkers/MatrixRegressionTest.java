@@ -124,6 +124,7 @@ import org.fathom.dfa.minicases.R401MatrixCases;
 import org.fathom.dfa.minicases.R402MatrixCases;
 import org.fathom.dfa.minicases.R403MatrixCases;
 import org.fathom.dfa.minicases.R404MatrixCases;
+import org.fathom.dfa.minicases.R405MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -278,7 +279,9 @@ class MatrixRegressionTest {
             "c476-r403-contamination",
             "c476-r403-gep-base",
             "c476-r404-twin-body",
-            "c476-r404-single-class");
+            "c476-r404-single-class",
+            "c476-r405-class-owned",
+            "c476-r405-single-class");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -351,8 +354,11 @@ class MatrixRegressionTest {
      *  every other dereference of the function look null.
      *  R404: two more - a function the store dropped is a defect nobody
      *  reported, so the store must not merge two functions that merely
-     *  have the same body. */
-    private static final int MATRIX_CELLS = 387;
+     *  have the same body.
+     *  R405: two more - the class-qualified index has to know the class,
+     *  or the lookup for "Class::method" meets nothing and the caller
+     *  falls back to a summary that belongs to another class. */
+    private static final int MATRIX_CELLS = 389;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1232,6 +1238,32 @@ class MatrixRegressionTest {
         // the same program with a guard around the call.
         assertCellGreen("c476-r404-twin-body", 1);
         assertCellGreen("c476-r404-single-class", 1);
+    }
+
+    @Test
+    @DisplayName("the ninety-first edition's class-index cells are green on both halves")
+    void theNinetyFirstEditionCellsAreGreen() {
+        // A call through a member names the METHOD, and every override
+        // of a method shares the name - so the class of the RECEIVER is
+        // what says which definition runs.  The index that answers
+        // "which definition owns Class::method" was keyed by the
+        // function's QUALIFIED NAME, and a method defined inside its
+        // class body has a qualified name of just the leaf name.  So
+        // the lookup met the key of one shape of method definition and
+        // missed the other, and the call fell back to a summary that
+        // belonged to another class.
+        //
+        // The first cell is the shape: two classes with the same method
+        // name, one of which checks the pointer, and a receiver that
+        // holds the one that checks.  The second is the narrowness
+        // guard: one class only, which was already right and must stay
+        // right.
+        //
+        // In each cell the quiet half is the twin of the report half:
+        // the same two classes with the same method name, and the
+        // receiver holding the other one.
+        assertCellGreen("c476-r405-class-owned", 1);
+        assertCellGreen("c476-r405-single-class", 1);
     }
 
     @Test
@@ -2184,6 +2216,7 @@ class MatrixRegressionTest {
         out.addAll(R402MatrixCases.all());
         out.addAll(R403MatrixCases.all());
         out.addAll(R404MatrixCases.all());
+        out.addAll(R405MatrixCases.all());
         return out;
     }
 
