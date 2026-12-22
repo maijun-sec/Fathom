@@ -46,6 +46,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.CheckerContext;
 import org.fathom.dfa.analyze.Condition;
+import org.fathom.dfa.analyze.CalleeTargets;
 import org.fathom.dfa.analyze.CopyEquivalence;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
@@ -56,6 +57,7 @@ import org.fathom.dfa.analyze.pointer.NullPlaces;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.NullSourceDetector;
+import org.fathom.dfa.analyze.ParameterTargets;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.pointer.AddressBases;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
@@ -1810,18 +1812,205 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * R5.E.2: lazily build the {@link #calleeNullUnsafeParams}
      * map once per engine. Idempotent -?guarded by
      * {@link #calleeNullUnsafeParamsBuilt}.
+     *
+     * <p>R392: the build runs under the monitor, because
+     * {@code initFunction} is dispatched from the bb-parallel workers
+     * and the flag alone is not enough: a second worker that sees the
+     * flag set would read a half-built map.  The map is the whole
+     * cross-function view of "which parameter does this function
+     * dereference", so a half-built map is a silent loss of
+     * findings.</p>
      */
     private void ensureCalleeNullUnsafeParamsBuilt(GlobalTACStore store) {
         if (calleeNullUnsafeParamsBuilt) return;
-        calleeNullUnsafeParamsBuilt = true;
-        for (GlobalFunctionId fid : store.allFunctionIds()) {
-            TacFunction fn = store.function(fid).orElse(null);
-            if (fn == null) continue;
-            Set<Integer> unsafe = scanCalleeNullUnsafeParams(fn);
-            if (!unsafe.isEmpty()) {
-                calleeNullUnsafeParams.put(fn.name(), unsafe);
+        synchronized (this) {
+            if (calleeNullUnsafeParamsBuilt) return;
+            calleeNullUnsafeParamsBuilt = true;
+            List<TacFunction> functions = new java.util.ArrayList<>();
+            Map<TacFunction, Map<String, Set<String>>> safeByFunction =
+                    new LinkedHashMap<>();
+            for (GlobalFunctionId fid : store.allFunctionIds()) {
+                TacFunction fn = store.function(fid).orElse(null);
+                if (fn == null) continue;
+                functions.add(fn);
+                // R392: the safe set is an O(blocks^2) walk over the
+                // CFG, and the round needs it twice per function - once
+                // for the seed scan and once for the forwarding scan.
+                // It is computed ONCE here and handed to both.
+                Map<String, Set<String>> safeBlocks = computeSafeByBlock(fn);
+                safeByFunction.put(fn, safeBlocks);
+                Set<Integer> unsafe =
+                        scanCalleeNullUnsafeParams(fn, safeBlocks);
+                if (!unsafe.isEmpty()) {
+                    calleeNullUnsafeParams.put(fn.name(), unsafe);
+                }
+            }
+            // R392: the seed above is the functions that dereference a
+            // parameter themselves.  The chain of Juliet CWE-476 is
+            // built out of the functions that only PASS a parameter on,
+            // so the seed has to be chased to its fixed point before
+            // any call site reads it.
+            propagateNullUnsafeParams(functions, safeByFunction);
+        }
+    }
+
+    /**
+     * R392: how many rounds the null-unsafe fixed point may take.
+     *
+     * <p>The sets only grow and are bounded by the number of
+     * parameters in the program, so the iteration terminates; the
+     * bound is a safety net, not the expected exit condition.</p>
+     */
+    private static final int MAX_NULL_UNSAFE_ROUNDS = 32;
+
+    /**
+     * R392: chase the "null-unsafe parameter" summary to its fixed
+     * point over the call graph.
+     *
+     * <p>The summary says, for every function, which of its formal
+     * parameters the function <em>dereferences</em>.  The call site
+     * reads it: a call that hands a null to a function that
+     * dereferences that parameter is the defect.  But a function that
+     * dereferences nothing can still hand its parameter to a function
+     * that does - and then the call to <em>it</em> is the defect, one
+     * hop up the chain.</p>
+     *
+     * <p>The Juliet CWE-476 families are exactly that shape.
+     * {@code bad()} sets the pointer to NULL and hands it to
+     * {@code badSink()}, which hands it on to {@code badSink2()},
+     * which dereferences it - across three FILES.  The intermediate
+     * function dereferences nothing, so the seed summary of the
+     * middle function is empty, the call that carries the null is not
+     * a defect in the summary's eyes, and the whole chain is
+     * silent.</p>
+     *
+     * <p>So the summary is a fixed point: a function is null-unsafe at
+     * parameter i when it hands parameter i to a callee that is
+     * null-unsafe at the position it hands it over.  The guard is
+     * respected on both sides of the hop - a parameter the function
+     * checked is not null there, and a callee that checks the
+     * parameter before dereferencing it is not null-unsafe - which is
+     * what keeps the Juliet "goodB2G" variant (the null comes in, the
+     * leaf checks it) silent.</p>
+     *
+     * @param functions      the functions of the run
+     * @param safeByFunction the safe set per block of each function
+     */
+    private void propagateNullUnsafeParams(
+            List<TacFunction> functions,
+            Map<TacFunction, Map<String, Set<String>>> safeByFunction) {
+        // The call sites of every function, read once: the fixed point
+        // asks the same question of the same sites in every round.
+        Map<TacFunction, List<ForwardingCall>> sites = new LinkedHashMap<>();
+        for (TacFunction fn : functions) {
+            sites.put(fn, forwardingCallsOf(fn, safeByFunction.get(fn)));
+        }
+        Map<String, Set<Integer>> unsafeByName = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<Integer>> e : calleeNullUnsafeParams.entrySet()) {
+            unsafeByName.put(e.getKey(), new LinkedHashSet<>(e.getValue()));
+        }
+        boolean changed = true;
+        for (int round = 0; changed && round < MAX_NULL_UNSAFE_ROUNDS; round++) {
+            changed = false;
+            for (TacFunction fn : functions) {
+                List<TacOperand.TacVar> params = fn.parameters();
+                if (params == null || params.isEmpty()) continue;
+                Set<Integer> unsafe =
+                        unsafeByName.computeIfAbsent(fn.name(),
+                                k -> new LinkedHashSet<>());
+                List<ForwardingCall> calls = sites.get(fn);
+                if (calls == null) continue;
+                for (ForwardingCall fc : calls) {
+                    Set<Integer> calleeUnsafe = unsafeByName.get(fc.calleeName);
+                    if (calleeUnsafe == null
+                            || !calleeUnsafe.contains(fc.position)) continue;
+                    // R392: the argument has to be one of THIS
+                    // function's own formal parameters - a local that
+                    // happens to carry the same name is not the
+                    // parameter, and the chain does not run through it.
+                    int index = ParameterTargets.parameterIndex(
+                            fc.argument, params);
+                    if (index < 0) continue;
+                    // R328: the caller's guard reaches the callee.
+                    // A parameter the function checked is not null
+                    // where it hands it over.
+                    if (fc.safeAtBlock != null
+                            && fc.argument instanceof TacOperand.TacVar tv
+                            && fc.safeAtBlock.contains(tv.toString())) {
+                        continue;
+                    }
+                    if (unsafe.add(index)) changed = true;
+                }
             }
         }
+        for (Map.Entry<String, Set<Integer>> e : unsafeByName.entrySet()) {
+            if (e.getValue().isEmpty()) continue;
+            calleeNullUnsafeParams.put(e.getKey(), e.getValue());
+        }
+    }
+
+    /**
+     * R392: one argument of one call, with the callee it is handed to.
+     *
+     * @param calleeName  the name of the function the call may reach
+     * @param position    the position of the argument in the call
+     * @param argument    the argument itself
+     * @param safeAtBlock the variables known non-null in the block the
+     *                    call sits in, or null
+     */
+    private record ForwardingCall(String calleeName, int position,
+                                  TacOperand argument,
+                                  Set<String> safeAtBlock) { }
+
+    /**
+     * R392: the calls of a function, one entry per argument.
+     *
+     * <p>The callee is read with {@link CalleeTargets}, the shared
+     * reader of "which functions does this call reach" - the call
+     * site and this reader have to name the same callee, or the chain
+     * breaks on one side of it.</p>
+     *
+     * @param fn          the function to read
+     * @param safeBlocks the safe set per block of that function
+     * @return the calls, flattened to one entry per argument
+     */
+    private List<ForwardingCall> forwardingCallsOf(TacFunction fn,
+            Map<String, Set<String>> safeBlocks) {
+        List<ForwardingCall> out = new java.util.ArrayList<>();
+        List<TacOperand.TacVar> params = fn.parameters();
+        if (params == null || params.isEmpty()) return out;
+        Set<String> paramNames = new HashSet<>();
+        for (TacOperand.TacVar p : params) paramNames.add(p.name());
+        for (TacBasicBlock block : fn.blocks()) {
+            Set<String> safeHere = safeBlocks.get(block.label());
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call call)) continue;
+                List<TacOperand> args = call.arguments();
+                if (args == null || args.isEmpty()) continue;
+                // A call that receives none of this function's own
+                // parameters cannot extend this function's null-unsafe
+                // set - so the callee is not even resolved.  That keeps
+                // the walk off the calls that cannot matter.
+                boolean carriesParameter = false;
+                for (TacOperand arg : args) {
+                    if (arg instanceof TacOperand.TacVar tv
+                            && paramNames.contains(tv.name())) {
+                        carriesParameter = true;
+                        break;
+                    }
+                }
+                if (!carriesParameter) continue;
+                Set<String> callees = CalleeTargets.resolveCalleeNames(call, fn);
+                if (callees.isEmpty()) continue;
+                for (String callee : callees) {
+                    for (int i = 0; i < args.size(); i++) {
+                        out.add(new ForwardingCall(callee, i, args.get(i),
+                                safeHere));
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     /**
@@ -1837,14 +2026,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * the callee's own safe set - the same one the dereference side
      * uses - so the call site does not report a call that hands the
      * callee a null the callee is about to check.</p>
+     *
+     * @param fn          the callee body
+     * @param safeBlocks  the safe set per block of that body
      */
-    private Set<Integer> scanCalleeNullUnsafeParams(TacFunction fn) {
+    private Set<Integer> scanCalleeNullUnsafeParams(TacFunction fn,
+            Map<String, Set<String>> safeBlocks) {
         Set<Integer> unsafe = new HashSet<>();
         List<TacOperand.TacVar> params = fn.parameters();
-        // R328: the callee's own guard.  The safe set holds version
-        // names, so the comparison is against the version of the
-        // dereferenced value.
-        Map<String, Set<String>> safeBlocks = computeSafeByBlock(fn);
         for (TacBasicBlock block : fn.blocks()) {
             Set<String> safeHere = safeBlocks.get(block.label());
             for (TacInstruction ins : block.instructions()) {

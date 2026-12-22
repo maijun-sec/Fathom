@@ -111,6 +111,7 @@ import org.fathom.dfa.minicases.R388MatrixCases;
 import org.fathom.dfa.minicases.R389MatrixCases;
 import org.fathom.dfa.minicases.R390MatrixCases;
 import org.fathom.dfa.minicases.R391MatrixCases;
+import org.fathom.dfa.minicases.R392MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -231,7 +232,10 @@ class MatrixRegressionTest {
             "c476-r390-new-result",
             "c476-r390-new-copy",
             "c476-r390-new-element",
-            "c476-r390-new-member");
+            "c476-r390-new-member",
+            "c476-r392-two-hop",
+            "c476-r392-three-hop",
+            "c476-r392-one-hop");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -279,8 +283,10 @@ class MatrixRegressionTest {
      *  R386: four more - a leak is a path, not a name.
      *  R388: four more - a name is not a value.
      *  R390: four more - a `new` hands back an object, not a hole.
-     *  R391: four more - a carrier is not a place. */
-    private static final int MATRIX_CELLS = 353;
+     *  R391: four more - a carrier is not a place.
+     *  R392: three more - the null-unsafe parameter summary is a fixed
+     *  point over the call graph. */
+    private static final int MATRIX_CELLS = 356;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -832,6 +838,36 @@ class MatrixRegressionTest {
         assertCellGreen("c401-r391-overwritten-by-null", 1);
         assertCellGreen("c401-r391-overwritten-in-live-arm", 1);
         assertCellGreen("c401-r391-two-allocations", 1);
+    }
+
+    @Test
+    @DisplayName("the seventy-eighth edition's chain cells are green on both halves")
+    void theSeventyEighthEditionCellsAreGreen() {
+        // The call site asks two questions: is the argument null here,
+        // and does the callee dereference that parameter?  The second
+        // one comes from a summary - the parameters every function
+        // dereferences - and the summary was built from the function's
+        // own body only.
+        //
+        // A function that only PASSES a parameter on dereferences
+        // nothing, so it is not in the summary, so the call that
+        // carries the null is not a defect in the summary's eyes: a
+        // chain of two, three and four functions - and of as many
+        // FILES - was silent.
+        //
+        // The summary is a fixed point now: a function is null-unsafe
+        // at a parameter when it hands that parameter to a callee that
+        // is null-unsafe at the position it hands it over.  The guard
+        // at the leaf silences the whole chain, and that is what keeps
+        // the quiet halves quiet.
+        //
+        // The third cell is the CONTROL: the caller hands the null
+        // straight to the function that dereferences it.  That shape
+        // worked before the round, and the cell pins that the fix does
+        // not change it.
+        assertCellGreen("c476-r392-two-hop", 1);
+        assertCellGreen("c476-r392-three-hop", 1);
+        assertCellGreen("c476-r392-one-hop", 1);
     }
 
     @Test
@@ -1771,6 +1807,7 @@ class MatrixRegressionTest {
         out.addAll(R389MatrixCases.all());
         out.addAll(R390MatrixCases.all());
         out.addAll(R391MatrixCases.all());
+        out.addAll(R392MatrixCases.all());
         return out;
     }
 

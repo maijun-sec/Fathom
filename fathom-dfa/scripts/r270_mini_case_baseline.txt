@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1238
-as-expected=1205
+cases=1244
+as-expected=1211
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -683,6 +683,12 @@ case=c476-r390-new-member-quiet AS_EXPECTED 0
 case=c476-r390-new-member-report AS_EXPECTED 1
 case=c476-r390-new-result-quiet AS_EXPECTED 0
 case=c476-r390-new-result-report AS_EXPECTED 1
+case=c476-r392-one-hop-quiet AS_EXPECTED 0
+case=c476-r392-one-hop-report AS_EXPECTED 1
+case=c476-r392-three-hop-quiet AS_EXPECTED 0
+case=c476-r392-three-hop-report AS_EXPECTED 1
+case=c476-r392-two-hop-quiet AS_EXPECTED 0
+case=c476-r392-two-hop-report AS_EXPECTED 1
 case=c476-report KNOWN_GAP 0
 case=c476narrow-quiet AS_EXPECTED 0
 case=c476narrow-report KNOWN_GAP 0
