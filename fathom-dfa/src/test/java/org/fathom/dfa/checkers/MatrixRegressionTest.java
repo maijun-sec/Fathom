@@ -121,6 +121,7 @@ import org.fathom.dfa.minicases.R398MatrixCases;
 import org.fathom.dfa.minicases.R399MatrixCases;
 import org.fathom.dfa.minicases.R400MatrixCases;
 import org.fathom.dfa.minicases.R401MatrixCases;
+import org.fathom.dfa.minicases.R402MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -269,7 +270,9 @@ class MatrixRegressionTest {
             "c476-r400-gate-object",
             "c476-r400-gate-heap",
             "c476-r401-funcptr-scope",
-            "c476-r401-funcptr-cross-file");
+            "c476-r401-funcptr-cross-file",
+            "c476-r402-field-read",
+            "c476-r402-field-twin");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -337,7 +340,7 @@ class MatrixRegressionTest {
      *  methods of one class, and the member's own identity links them.
      *  R400: three more - the gate's guess may not contradict the
      *  caller's fact about the value it hands over. */
-    private static final int MATRIX_CELLS = 381;
+    private static final int MATRIX_CELLS = 383;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1150,6 +1153,26 @@ class MatrixRegressionTest {
         // defect left is the good side's call, which has none.
         assertCellGreen("c476-r401-funcptr-scope", 1);
         assertCellGreen("c476-r401-funcptr-cross-file", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-eighth edition's field-read cells are green on both halves")
+    void theEightyEighthEditionCellsAreGreen() {
+        // The null set of a function is keyed by NAME, and the place
+        // model's conclusions are folded into it - which is lossy, because
+        // the TAC gives every load the base name "load".  The field-read
+        // sink asked that set about the aggregate it was looking at, so
+        // ONE null load made every other load of the function look null.
+        //
+        // The first cell is the shape: a C++ REFERENCE bound to a null
+        // variable, read through a load.  The second is the narrowness
+        // guard: the same read through a plain pointer to a pointer,
+        // which was already right and must stay right.
+        //
+        // In each cell the quiet half is the twin of the report half:
+        // the same program with one guard added.
+        assertCellGreen("c476-r402-field-read", 1);
+        assertCellGreen("c476-r402-field-twin", 1);
     }
 
     @Test
@@ -2099,6 +2122,7 @@ class MatrixRegressionTest {
         out.addAll(R399MatrixCases.all());
         out.addAll(R400MatrixCases.all());
         out.addAll(R401MatrixCases.all());
+        out.addAll(R402MatrixCases.all());
         return out;
     }
 

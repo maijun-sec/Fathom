@@ -3312,10 +3312,31 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // The TAC builder lowers `p->x` as `ExtractValue(p, 0)`,
         // not as a Load. If the ExtractValue's source is in
         // the null set, the field access is a null deref.
+        //
+        // R402: the aggregate is a VALUE, and the question is about
+        // that value - not about its base name.  The name-keyed null
+        // set holds the place model's conclusions PROJECTED onto
+        // names, and the projection is lossy: the TAC gives every load
+        // the base name "load", so ONE null load made every other load
+        // of the function look null.  The Juliet CWE-476 flow 33
+        // families are that shape - a C++ reference bound to a null
+        // variable is read through a load, and the guard on the copy
+        // does not cover the load - so the good side reported a null
+        // dereference it does not have.
+        //
+        // R323 already gave the Load sink this pair of questions (the
+        // checker's own facts by name, the model's answer about the
+        // exact value); this sink was the one that was left asking the
+        // name-keyed question.
         if (ins instanceof TacInstruction.ExtractValue ev
                 && ev.aggregate() instanceof TacOperand.TacVar evSrc) {
-            Set<String> nulls = nullVarNames.get(s.functionState().function());
-            if (nulls != null && nulls.contains(evSrc.name())) {
+            Set<String> own = ownNullNames.get(s.functionState().function());
+            NullPlaces places = placesByFunction.get(s.functionState().function());
+            boolean aggregateIsNull = own != null && own.contains(evSrc.name());
+            if (!aggregateIsNull && places != null && places.derivedNull(evSrc)) {
+                aggregateIsNull = true;
+            }
+            if (aggregateIsNull) {
                 Set<String> safe = safeForBlock(s.functionState().function(), s.instruction());
                 if (safe == null || !safe.contains(evSrc.toString())) {
                     java.util.List<SuspiciousPath.PathCondition> pathConds =
