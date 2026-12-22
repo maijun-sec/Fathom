@@ -112,6 +112,7 @@ import org.fathom.dfa.minicases.R389MatrixCases;
 import org.fathom.dfa.minicases.R390MatrixCases;
 import org.fathom.dfa.minicases.R391MatrixCases;
 import org.fathom.dfa.minicases.R392MatrixCases;
+import org.fathom.dfa.minicases.R393MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -235,7 +236,10 @@ class MatrixRegressionTest {
             "c476-r390-new-member",
             "c476-r392-two-hop",
             "c476-r392-three-hop",
-            "c476-r392-one-hop");
+            "c476-r392-one-hop",
+            "c476-r393-address-cast",
+            "c476-r393-address-direct",
+            "c476-r393-address-two-copies");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -285,8 +289,10 @@ class MatrixRegressionTest {
      *  R390: four more - a `new` hands back an object, not a hole.
      *  R391: four more - a carrier is not a place.
      *  R392: three more - the null-unsafe parameter summary is a fixed
-     *  point over the call graph. */
-    private static final int MATRIX_CELLS = 356;
+     *  point over the call graph.
+     *  R393: three more - the value BEHIND a parameter is what the
+     *  callee loads out of it, however many copies it made on the way. */
+    private static final int MATRIX_CELLS = 359;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -868,6 +874,30 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r392-two-hop", 1);
         assertCellGreen("c476-r392-three-hop", 1);
         assertCellGreen("c476-r392-one-hop", 1);
+    }
+
+    @Test
+    @DisplayName("the seventy-ninth edition's address cells are green on both halves")
+    void theSeventyNinthEditionCellsAreGreen() {
+        // The caller hands over the ADDRESS of one of its own variables,
+        // so the value BEHIND the callee's parameter is that variable -
+        // and a null variable makes the value behind the parameter null.
+        //
+        // The reader that answered "which names does the callee load out
+        // of its parameter" only saw a load whose address WAS the
+        // parameter.  A `void *` parameter has to be cast before it can
+        // be read, so every callee that takes one was invisible: the
+        // whole shape - the Juliet CWE-476 flows 64, 66 and 67 - was
+        // silent.
+        //
+        // The reader is the shared one now, and it follows the copies
+        // the callee made of the parameter on the way to the load.  The
+        // second cell is the CONTROL: the callee reads the parameter
+        // itself, with no copy in between.  That shape worked before the
+        // round, and the cell pins that the fix does not change it.
+        assertCellGreen("c476-r393-address-cast", 1);
+        assertCellGreen("c476-r393-address-direct", 1);
+        assertCellGreen("c476-r393-address-two-copies", 1);
     }
 
     @Test
@@ -1808,6 +1838,7 @@ class MatrixRegressionTest {
         out.addAll(R390MatrixCases.all());
         out.addAll(R391MatrixCases.all());
         out.addAll(R392MatrixCases.all());
+        out.addAll(R393MatrixCases.all());
         return out;
     }
 

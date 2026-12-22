@@ -58,6 +58,7 @@ import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.NullSourceDetector;
 import org.fathom.dfa.analyze.ParameterTargets;
+import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.pointer.AddressBases;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
@@ -897,23 +898,49 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * the set of names the function loads out of it.  A callee that
      * reads {@code *param} produces a value the caller owns, and this
      * map is how the caller says something about it.</p>
+     *
+     * <p>R393: the reader is the shared one ({@link
+     * ParamReads#addressOriginOf}), and it sees the shape the old
+     * ad-hoc test could not: the callee that COPIES the parameter into
+     * a local first and reads through the copy.</p>
+     *
+     * <pre>
+     *   void sink(void *p) {
+     *       char **pp = (char **)p;   // cast_0 = (char**)p
+     *       char  *q  = *pp;          // deref_0 = *(pp)
+     *       ...
+     *   }
+     * </pre>
+     *
+     * <p>The old test only saw a load whose address <em>was</em> the
+     * parameter, so the copy above was invisible - and a {@code
+     * void *} parameter has to be cast before it can be read, so
+     * <em>every</em> callee that takes {@code void *} was invisible.
+     * That is the shape of the Juliet CWE-476 flows 64/66/67: the
+     * caller hands over the ADDRESS of its own variable and the callee
+     * reads the value behind it.</p>
      */
     private static Map<Integer, Set<String>> loadedNamesByParam(TacFunction fn) {
         Map<Integer, Set<String>> out = new LinkedHashMap<>();
         List<TacOperand.TacVar> params = fn == null ? List.of() : fn.parameters();
         if (params == null || params.isEmpty()) return out;
+        Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (!(ins instanceof TacInstruction.Load ld)) continue;
                 if (!(ld.target() instanceof TacOperand.TacVar tv)) continue;
-                if (!(ld.address() instanceof TacOperand.TacVar av)) continue;
-                for (int i = 0; i < params.size(); i++) {
-                    TacOperand.TacVar p = params.get(i);
-                    if (!p.name().equals(av.name()) || p.version() != av.version()) {
-                        continue;
-                    }
-                    out.computeIfAbsent(i, k -> new LinkedHashSet<>()).add(tv.name());
-                }
+                ParamReads.Read origin = ParamReads.addressOriginOf(
+                        ld.address(), params, fn, producers, 0);
+                if (origin == null) continue;
+                // Only the value BEHIND the parameter: the caller
+                // handed over the address of its own variable, and the
+                // value in that variable is what this load produces.
+                // An element of the object the parameter points at is a
+                // place of its own - a null object does not make its
+                // elements null.
+                if (!origin.path().isDeref()) continue;
+                out.computeIfAbsent(origin.paramIndex(),
+                        k -> new LinkedHashSet<>()).add(tv.name());
             }
         }
         return out;
