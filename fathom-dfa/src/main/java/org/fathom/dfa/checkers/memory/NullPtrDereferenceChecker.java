@@ -58,6 +58,7 @@ import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.NullSourceDetector;
 import org.fathom.dfa.analyze.ParameterTargets;
+import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.ParamReads;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.pointer.AddressBases;
@@ -101,6 +102,20 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
 
     /** Per-function: which var names are <i>definitely null</i>. */
     private final Map<TacFunction, Set<String>> nullVarNames = new LinkedHashMap<>();
+
+    /**
+     * R394: per function, the versioned names of the values that are
+     * known to hold null.
+     *
+     * <p>A fact about a VALUE cannot travel on the name-keyed channel:
+     * the TAC recycles the base names ({@code load}, {@code gep},
+     * {@code deref}), so two values of one function share a name and a
+     * name that is null for one of them says nothing about the other.
+     * These facts carry the versioned name instead, and the place model
+     * carries them forward on its own versioned channel.</p>
+     */
+    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Set<String>>
+            nullValueFacts = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * R319: per-function, which var names hold a value that is
@@ -297,11 +312,26 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         final boolean setsKnownGlobal;
         final java.util.List<CallSiteEntry> callSites;
 
+        /**
+         * R394: the caller's own body and its producer map.
+         *
+         * <p>The rule about a PLACE inside the object the caller hands
+         * over asks the CALLER what its place holds - and the answer is
+         * a read of the caller's body, so the body and its producer map
+         * have to travel with the summary.</p>
+         */
+        final TacFunction caller;
+        final Map<String, TacInstruction> producers;
+
         CallerSummary(Set<String> nulls, boolean setsKnownGlobal,
-                       java.util.List<CallSiteEntry> callSites) {
+                       java.util.List<CallSiteEntry> callSites,
+                       TacFunction caller,
+                       Map<String, TacInstruction> producers) {
             this.nulls = nulls;
             this.setsKnownGlobal = setsKnownGlobal;
             this.callSites = callSites;
+            this.caller = caller;
+            this.producers = producers == null ? Map.of() : producers;
         }
     }
 
@@ -342,12 +372,25 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
          */
         final Set<String> safeAtCall;
 
+        /**
+         * R394: the call instruction itself.
+         *
+         * <p>The rule about a PLACE inside the object the caller hands
+         * over asks what that place holds <em>before</em> the call - a
+         * write that happens after the call does not reach the callee.
+         * The reader walks the caller's body and stops at this
+         * instruction, so the summary has to carry it.</p>
+         */
+        final TacInstruction instruction;
+
         CallSiteEntry(String calleeNameStripped, List<TacOperand> args,
-                      Set<Integer> nullArgs, Set<String> safeAtCall) {
+                      Set<Integer> nullArgs, Set<String> safeAtCall,
+                      TacInstruction instruction) {
             this.calleeNameStripped = calleeNameStripped;
             this.args = args;
             this.nullArgs = nullArgs == null ? Set.of() : nullArgs;
             this.safeAtCall = safeAtCall == null ? Set.of() : safeAtCall;
+            this.instruction = instruction;
         }
     }
 
@@ -697,8 +740,12 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // conservative report.
         org.fathom.dfa.analyze.pointer.ProgramTables tables =
                 fs.context().programTables();
+        // R394: the facts that are about a VALUE travel on the model's
+        // versioned channel - the name-keyed channel cannot carry them,
+        // because the TAC recycles the base names.
         NullPlaces places = NullPlaces.of(fn, nulls,
-                tables.scopes(), tables.globalSlotFacts());
+                tables.scopes(), tables.globalSlotFacts(),
+                nullValueFacts.get(fn));
         // R323: the model's conclusions are about a VALUE, and the
         // projection of them onto names is lossy - two values of one
         // function can share a name.  The checker's own facts are kept
@@ -839,8 +886,10 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             DfaFunctionState fs) {
         String myNameStripped = stripFamilyAlpha(myName);
         List<TacOperand.TacVar> params = fn.parameters();
-        // R314: the values the callee loads out of its parameters.
-        Map<Integer, Set<String>> loadedFromParam = loadedNamesByParam(fn);
+        // R314/R394: the places of the parameters the function reads out
+        // of, and the names it reads there.
+        Map<Integer, Map<ParamPath, Set<String>>> loadedPlaces =
+                loadedPlacesByParam(fn);
         ContextSensitiveAnalyzer ctxAnalyzer = fs.context().contextAnalyzer();
         ContextSensitiveCallGraph cscg = ctxAnalyzer == null
                 ? null : ctxAnalyzer.graph();
@@ -857,16 +906,38 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 propagateCallSitesToCalleeParams(
                         callerSummaryFor(new ContextSensitiveCallGraph.Instance(
                                 callerId, ContextKey.EMPTY)),
-                        myNameStripped, params, loadedFromParam, nulls);
+                        myNameStripped, params, loadedPlaces, nulls,
+                        valueFacts(fn));
             } else {
                 for (ContextSensitiveCallGraph.Instance callerInst
                         : cscg.instancesOf(callerId)) {
                     propagateCallSitesToCalleeParams(
                             callerSummaryFor(callerInst),
-                            myNameStripped, params, loadedFromParam, nulls);
+                            myNameStripped, params, loadedPlaces, nulls,
+                            valueFacts(fn));
                 }
             }
         }
+    }
+
+    /**
+     * R394: the facts about VALUES that are known to be null in a
+     * function.
+     *
+     * <p>The name-keyed null set cannot carry a fact about a value: the
+     * TAC gives every load the base name {@code load} and every element
+     * pointer the base name {@code gep}, so a name that is null for one
+     * of them says nothing about the other.  These facts travel on the
+     * versioned channel instead - the one the place model carries
+     * forward - and the sink asks the model about the exact value it is
+     * looking at.</p>
+     *
+     * @param fn the function the facts are about
+     * @return the set of versioned names, never null
+     */
+    private Set<String> valueFacts(TacFunction fn) {
+        return nullValueFacts.computeIfAbsent(fn,
+                k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
     }
 
     /**
@@ -891,13 +962,13 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     }
 
     /**
-     * R314: the names of the values a parameter's dereference
-     * produces.
+     * R314: the places of the parameters the function reads out of.
      *
-     * <p>The key is the parameter's <em>position</em>, and the value is
-     * the set of names the function loads out of it.  A callee that
-     * reads {@code *param} produces a value the caller owns, and this
-     * map is how the caller says something about it.</p>
+     * <p>The key is the parameter's <em>position</em>, the second key is
+     * the PLACE inside the parameter the value comes from, and the value
+     * is the set of names the function reads there.  A callee that reads
+     * {@code *param} produces a value the caller owns, and this map is
+     * how the caller says something about it.</p>
      *
      * <p>R393: the reader is the shared one ({@link
      * ParamReads#addressOriginOf}), and it sees the shape the old
@@ -919,28 +990,48 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * That is the shape of the Juliet CWE-476 flows 64/66/67: the
      * caller hands over the ADDRESS of its own variable and the callee
      * reads the value behind it.</p>
+     *
+     * <p>R394: the second key is the PLACE, not only the parameter,
+     * because the value the callee reads does not have to be
+     * <em>behind</em> the parameter - it can be a place <em>inside</em>
+     * it: an element of an array, a member of a struct.  Two rules read
+     * this one table:</p>
+     *
+     * <ul>
+     *   <li>the address shape (R314): the PLACE is the dereference, and
+     *       the caller handed over the address of its own variable;</li>
+     *   <li>the object shape (R394): the PLACE is an element or a
+     *       member, and the caller put a null into that place.</li>
+     * </ul>
      */
-    private static Map<Integer, Set<String>> loadedNamesByParam(TacFunction fn) {
-        Map<Integer, Set<String>> out = new LinkedHashMap<>();
+    private static Map<Integer, Map<ParamPath, Set<String>>>
+            loadedPlacesByParam(TacFunction fn) {
+        Map<Integer, Map<ParamPath, Set<String>>> out = new LinkedHashMap<>();
         List<TacOperand.TacVar> params = fn == null ? List.of() : fn.parameters();
         if (params == null || params.isEmpty()) return out;
         Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
-                if (!(ins instanceof TacInstruction.Load ld)) continue;
-                if (!(ld.target() instanceof TacOperand.TacVar tv)) continue;
-                ParamReads.Read origin = ParamReads.addressOriginOf(
-                        ld.address(), params, fn, producers, 0);
+                TacOperand target = null;
+                ParamReads.Read origin = null;
+                if (ins instanceof TacInstruction.Load ld) {
+                    // A load reads the place its address names.
+                    target = ld.target();
+                    origin = ParamReads.addressOriginOf(
+                            ld.address(), params, fn, producers, 0);
+                } else if (ins instanceof TacInstruction.ExtractValue ev) {
+                    // A member read names the member it reads.
+                    target = ev.target();
+                    origin = ParamReads.sinkArgOriginOf(
+                            target, params, fn, producers, 0);
+                }
                 if (origin == null) continue;
-                // Only the value BEHIND the parameter: the caller
-                // handed over the address of its own variable, and the
-                // value in that variable is what this load produces.
-                // An element of the object the parameter points at is a
-                // place of its own - a null object does not make its
-                // elements null.
-                if (!origin.path().isDeref()) continue;
+                if (!(target instanceof TacOperand.TacVar tv)) continue;
                 out.computeIfAbsent(origin.paramIndex(),
-                        k -> new LinkedHashSet<>()).add(tv.name());
+                        k -> new LinkedHashMap<>())
+                   .computeIfAbsent(origin.path(),
+                        k -> new LinkedHashSet<>())
+                   .add(tv.toString());
             }
         }
         return out;
@@ -959,8 +1050,9 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             CallerSummary summary,
             String myNameStripped,
             List<TacOperand.TacVar> params,
-            Map<Integer, Set<String>> loadedFromParam,
-            Set<String> nulls) {
+            Map<Integer, Map<ParamPath, Set<String>>> loadedPlaces,
+            Set<String> nulls,
+            Set<String> valueFacts) {
         for (CallSiteEntry cs : summary.callSites) {
             if (!cs.calleeNameStripped.equals(myNameStripped)) continue;
             var args = cs.args;
@@ -971,6 +1063,19 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // knows the dereference - and a defect that neither
                 // side can see alone is a defect nobody reports.
                 if (isSafeAtCallSite(cs, args.get(i))) continue;
+                // R394: the caller handed over an OBJECT - an array, a
+                // struct - and the value the callee reads is a PLACE
+                // inside it.  The caller put a null into that place, and
+                // the callee reads that place out of its parameter:
+                // neither side can see the defect alone.
+                //
+                // The place is a PATH, not a name: the caller fills
+                // element 2 and the callee reads element 3, and NOTHING
+                // travels.  So the two sides have to name the same place,
+                // and they name it with the shared vocabulary
+                // (ParamPath).
+                propagateNullPlacesOfArgument(summary, cs, args.get(i), i,
+                        loadedPlaces, valueFacts);
                 // R321: the argument is null AT THIS CALL SITE.  The
                 // caller's null set holds NAMES, so it cannot answer
                 // for a literal argument - and `sink(0)` is the most
@@ -1006,9 +1111,16 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 String base = TacAddresses.rootVariable(args.get(i));
                 if (base == null) continue;
                 if (!summary.nulls.contains(base)) continue;
-                Set<String> loaded = loadedFromParam.get(i);
+                Set<String> loaded = null;
+                Map<ParamPath, Set<String>> places = loadedPlaces.get(i);
+                if (places != null) loaded = places.get(ParamPath.deref());
                 if (loaded == null) continue;
-                nulls.addAll(loaded);
+                // R394: the fact is about the VALUE the callee read, so
+                // it travels on the versioned channel.  The name-keyed
+                // set would make every value that shares the base name
+                // null as well - and the TAC gives every load the base
+                // name "load" and every element pointer "gep".
+                valueFacts.addAll(loaded);
             }
             // R5.E.5: Juliet CWE-476 22a/22b "global gating"
             // pattern. When the caller has set any known
@@ -1024,6 +1136,58 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     nulls.add(params.get(i).name());
                 }
             }
+        }
+    }
+
+    /**
+     * R394: the caller handed over an OBJECT, and the value the callee
+     * reads is a PLACE inside it.
+     *
+     * <p>The caller put a null into that place; the callee reads that
+     * place out of its parameter.  Neither side can see the defect
+     * alone: the caller does not know what the callee reads, and the
+     * callee does not know what the caller wrote.</p>
+     *
+     * <p>The place is a PATH, not a name - the caller fills element 2
+     * and the callee reads element 3, and NOTHING travels.  The two
+     * sides name it with the shared vocabulary ({@link ParamPath}), and
+     * the caller's side is read with the shared reader that answers
+     * "what does this place hold" ({@link
+     * ParamReads#valueAtPlace}) - the same reader the release side
+     * asks for the same question.</p>
+     *
+     * @param summary      the caller's summary
+     * @param cs           the call site
+     * @param arg          the argument at this position
+     * @param position     the position of the argument
+     * @param loadedPlaces the places the callee reads out of its
+     *                     parameters
+     * @param nulls        the callee's null set
+     */
+    private void propagateNullPlacesOfArgument(CallerSummary summary,
+            CallSiteEntry cs, TacOperand arg, int position,
+            Map<Integer, Map<ParamPath, Set<String>>> loadedPlaces,
+            Set<String> valueFacts) {
+        Map<ParamPath, Set<String>> places = loadedPlaces.get(position);
+        if (places == null || places.isEmpty()) return;
+        if (summary.caller == null) return;
+        if (!(arg instanceof TacOperand.TacVar argVar)) return;
+        ParamReads.Place base = ParamReads.placeOf(argVar, summary.caller,
+                summary.producers, 0);
+        if (base == null) return;
+        for (Map.Entry<ParamPath, Set<String>> e : places.entrySet()) {
+            ParamPath path = e.getKey();
+            // The value BEHIND the parameter is the address shape's
+            // business (R314), and the parameter's own value is nobody's.
+            if (path.isWhole() || path.isDeref()) continue;
+            List<String> steps = new java.util.ArrayList<>(base.path().steps());
+            steps.addAll(path.steps());
+            ParamPath bound = ParamPath.of(steps);
+            TacOperand held = ParamReads.valueAtPlace(summary.caller,
+                    base.root(), bound, summary.producers, cs.instruction);
+            if (held == null) continue;
+            if (!isNullSourceCached(summary.caller, held)) continue;
+            valueFacts.addAll(e.getValue());
         }
     }
 
@@ -1108,7 +1272,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     : lastSeenStore.function(callerInst.function()).orElse(null);
         }
         if (caller == null) {
-            return new CallerSummary(Set.of(), false, List.of());
+            return new CallerSummary(Set.of(), false, List.of(), null, Map.of());
         }
         CallerSummary bodySummary = buildCallerSummary(caller);
         // R180b++: in context-sensitive mode (k>0), augment the
@@ -1132,7 +1296,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             }
         }
         return new CallerSummary(nulls, bodySummary.setsKnownGlobal,
-                bodySummary.callSites);
+                bodySummary.callSites, bodySummary.caller,
+                bodySummary.producers);
     }
 
     /**
@@ -1251,12 +1416,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                                 stripFamilyAlpha(rawName),
                                 args,
                                 nullArgPositions(args, caller),
-                                safeAtBlock));
+                                safeAtBlock,
+                                ins));
                     }
                 }
             }
         }
-        return new CallerSummary(nulls, setsGlobal, callSites);
+        return new CallerSummary(nulls, setsGlobal, callSites, caller,
+                ParamReads.producerMap(caller));
     }
 
     /**
@@ -2349,9 +2516,24 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                             boolean nullByName =
                                     (arg instanceof TacOperand.TacVar tv2
                                             && nulls.contains(tv2.name()));
+                            // R394: the argument may also be null by a
+                            // fact about the VALUE - the caller's rule
+                            // hands over the null-ness of a place, and
+                            // the model carries it forward on its
+                            // versioned channel.  The name-keyed answer
+                            // cannot see it: the name is shared with the
+                            // other values of the function.
+                            boolean nullByValueFact = false;
+                            if (arg instanceof TacOperand.TacVar tv3) {
+                                NullPlaces argPlaces =
+                                        placesByFunction.get(fn);
+                                nullByValueFact = argPlaces != null
+                                        && argPlaces.derivedNull(tv3);
+                            }
                             boolean nullByValue =
                                     isNullSourceCached(fn, arg);
-                            if (!nullByName && !nullByValue) continue;
+                            if (!nullByName && !nullByValueFact
+                                    && !nullByValue) continue;
                             if (arg instanceof TacOperand.TacVar tv) {
                                 if (safe != null && safe.contains(tv.toString())) continue;
                                 s.addSuspiciousPath(new SuspiciousPath(

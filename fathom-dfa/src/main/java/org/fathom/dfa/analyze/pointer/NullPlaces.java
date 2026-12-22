@@ -297,7 +297,42 @@ public final class NullPlaces {
      */
     public static NullPlaces of(TacFunction fn, Collection<String> seedNullVars,
                                 GlobalVarScopes scopes, GlobalSlotFacts slots) {
+        return of(fn, seedNullVars, scopes, slots, null);
+    }
+
+    /**
+     * The model of {@code fn}, with the program's file-scope tables and
+     * with facts about VALUES.
+     *
+     * <p>R394: the value seeds are facts about a <em>value</em> - the
+     * versioned name of a variable that holds null - and they enter the
+     * model's versioned channel only.  The name-keyed channel is the
+     * model's own imprecision: two values of one function can share a
+     * name, so a name that is null for one of them says nothing about
+     * the other.  A fact that is about one value must not travel on that
+     * channel: the TAC gives every load the base name {@code load} and
+     * every element pointer the base name {@code gep}, so a fact about
+     * one of them would make all of them null.</p>
+     *
+     * <p>The model carries the seeds forward on its versioned channel -
+     * a copy of a null value is null, and so is the element pointer it
+     * walks - and the sink asks the model about the exact value it is
+     * looking at.</p>
+     *
+     * @param fn           the function
+     * @param seedNullVars the names that are already known to be null
+     * @param scopes       the scope table, or null when the program has
+     *                     none
+     * @param slots        what the file-scope slots hold, or null
+     * @param valueSeeds   the versioned names of the values that are
+     *                     known to be null, or null
+     * @return the model
+     */
+    public static NullPlaces of(TacFunction fn, Collection<String> seedNullVars,
+                                GlobalVarScopes scopes, GlobalSlotFacts slots,
+                                Collection<String> valueSeeds) {
         NullPlaces places = new NullPlaces(fn, seedNullVars, scopes, slots);
+        if (valueSeeds != null) places.derivedValues.addAll(valueSeeds);
         places.solve();
         return places;
     }

@@ -113,6 +113,7 @@ import org.fathom.dfa.minicases.R390MatrixCases;
 import org.fathom.dfa.minicases.R391MatrixCases;
 import org.fathom.dfa.minicases.R392MatrixCases;
 import org.fathom.dfa.minicases.R393MatrixCases;
+import org.fathom.dfa.minicases.R394MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -239,7 +240,10 @@ class MatrixRegressionTest {
             "c476-r392-one-hop",
             "c476-r393-address-cast",
             "c476-r393-address-direct",
-            "c476-r393-address-two-copies");
+            "c476-r393-address-two-copies",
+            "c476-r394-array-element",
+            "c476-r394-array-mismatch",
+            "c476-r394-array-local");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -291,8 +295,11 @@ class MatrixRegressionTest {
      *  R392: three more - the null-unsafe parameter summary is a fixed
      *  point over the call graph.
      *  R393: three more - the value BEHIND a parameter is what the
-     *  callee loads out of it, however many copies it made on the way. */
-    private static final int MATRIX_CELLS = 359;
+     *  callee loads out of it, however many copies it made on the way.
+     *  R394: three more - a PLACE inside the object the caller hands
+     *  over is a path, and the two sides of the call have to name the
+     *  same one. */
+    private static final int MATRIX_CELLS = 362;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -898,6 +905,28 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r393-address-cast", 1);
         assertCellGreen("c476-r393-address-direct", 1);
         assertCellGreen("c476-r393-address-two-copies", 1);
+    }
+
+    @Test
+    @DisplayName("the eightieth edition's place cells are green on both halves")
+    void theEightiethEditionCellsAreGreen() {
+        // The caller hands over an OBJECT - an array, a struct - and puts
+        // a null into one PLACE of it; the callee reads that place out of
+        // its parameter.  The caller knows the first half, the callee the
+        // second, and a defect that neither side can see alone is a defect
+        // nobody reports.
+        //
+        // A place is a PATH, not a name: the caller fills element 2 and
+        // the callee reads element 3, and NOTHING travels.  The second
+        // cell pins that - its two halves differ in one thing only, which
+        // element the caller fills.
+        //
+        // The third cell is the CONTROL: the same store and the same
+        // read inside ONE function.  That shape worked before the round,
+        // and the cell pins that the fix does not change it.
+        assertCellGreen("c476-r394-array-element", 1);
+        assertCellGreen("c476-r394-array-mismatch", 1);
+        assertCellGreen("c476-r394-array-local", 1);
     }
 
     @Test
@@ -1839,6 +1868,7 @@ class MatrixRegressionTest {
         out.addAll(R391MatrixCases.all());
         out.addAll(R392MatrixCases.all());
         out.addAll(R393MatrixCases.all());
+        out.addAll(R394MatrixCases.all());
         return out;
     }
 
