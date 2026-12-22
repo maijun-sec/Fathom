@@ -58,6 +58,7 @@ import org.fathom.dfa.analyze.DerefArguments;
 import org.fathom.dfa.analyze.pointer.AddressValues;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.NullPlaces;
+import org.fathom.dfa.analyze.pointer.StorageScopes;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.NullSourceDetector;
@@ -526,7 +527,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // R5.E.6: same lazy-once pattern for function pointer
         // assignment tracking -?needed to resolve indirect calls
         // through `funcPtr` to their concrete target names.
-        ensureFuncPtrAssignmentsBuilt(fs.store());
+        ensureFuncPtrAssignmentsBuilt(fs.store(),
+                ensureGlobalVarScopesBuilt(fs.context()));
         // R5.E.5: global variable value tracking -?needed to
         // detect Juliet CWE-476 22a/22b "global gating" pattern
         // where a caller sets `badGlobal = 1` before invoking a
@@ -1779,17 +1781,66 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
 
     /**
      * R5.E.6: function pointer assignment tracking. Key =
-     * {@code TacVar.name()} of the function pointer variable
-     * (SSA-suffix stripped). Value = set of target function
-     * names the pointer may point to. Built lazily once via
+     * the function that HOLDS the pointer, then the pointer
+     * variable's {@code TacVar.name()} (SSA-suffix stripped).
+     * Value = set of target function names the pointer may point
+     * to. Built lazily once via
      * {@link #ensureFuncPtrAssignmentsBuilt} on the first
      * {@link #initFunction} call. Used by the
      * {@code initState} Call-arg-null check to apply R5.E.2
      * logic to indirect calls through function pointers -?     * covers Juliet CWE-476 65a/65b (and similar 44/45
      * funcptr/static-global patterns).
+     *
+     * <p><b>R401: the table belongs to a function, not to the
+     * program.</b>  A function pointer is a LOCAL of the function
+     * that holds it, and two functions may both name their local
+     * {@code funcPtr}.  The table used to be keyed by the pointer
+     * variable's name alone, so the two functions' locals shared one
+     * entry and the entry held the targets of BOTH: a call through
+     * one function's pointer reached the other function's target as
+     * well.  The Juliet CWE-476 flow 44 and 65 families are that
+     * shape - {@code goodB2G} points its {@code funcPtr} at a sink
+     * that checks the pointer, and the table also held the
+     * {@code badSink} of the bad side - so the good side's call was
+     * judged against the bad side's sink, and the good side reported
+     * a null dereference it does not have.</p>
+     *
+     * <p>The pointer's own name is not an object: it is the local of
+     * ONE function.  The key is the function, and the name inside it
+     * is the variable.</p>
      */
-    private final Map<String, Set<String>> funcPtrAssignments = new LinkedHashMap<>();
+    private final Map<GlobalFunctionId, Map<String, Set<String>>> funcPtrAssignments =
+            new LinkedHashMap<>();
     private boolean funcPtrAssignmentsBuilt = false;
+
+    /**
+     * R5.E.6: the file-scope function pointers, by the SCOPE KEY of the
+     * pointer variable.
+     *
+     * <p><b>R401: a pointer is an object, and the key says which
+     * object.</b>  A local belongs to the function that holds it, so
+     * the local table above is keyed by that function.  A file-scope
+     * variable is one object of the whole program - any function may
+     * assign it and any function may call it - so its entries are
+     * keyed by the scope key the rest of the engine uses
+     * ({@link GlobalVarScopes}): {@code global#name} for external
+     * linkage, {@code static:<file>#name} for internal linkage.</p>
+     *
+     * <p><b>Why the key is a scope key and not a name:</b> a name is
+     * not an object.  A program-wide table keyed by the name alone
+     * would merge the pointers of every translation unit that happens
+     * to use the name, and the call through one of them would reach
+     * the others' targets.  The scope key is what makes two analyses
+     * name the same object the same way, so the two sides of a call
+     * meet.</p>
+     *
+     * <p>Only a file-scope pointer is in this table.  A local is in
+     * {@link #funcPtrAssignments}, which is the function's own - and a
+     * local of one function is not visible from another, so putting it
+     * here would hand another function's target to this one's call.</p>
+     */
+    private final Map<String, Set<String>> funcPtrFileAssignments =
+            new LinkedHashMap<>();
 
     /**
      * R5.E.5: lazily build the {@link #knownGlobalValues} map
@@ -1888,22 +1939,73 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     }
 
     /**
+     * R401: the targets a function pointer may hold.
+     *
+     * <p>The pointer is usually a LOCAL of ONE function, and then the
+     * table is keyed by that function and by the variable's name inside
+     * it.  A lookup that asks the program for the variable's name alone
+     * would find the entries of every other function's local of the
+     * same name - and a call through this pointer would then reach
+     * those functions' targets as well.</p>
+     *
+     * <p>A pointer that is NOT a local is a file-scope variable, and a
+     * file-scope variable is one object of the whole program: the
+     * assignment may sit in another function than the call.  For that
+     * case the file-scope table answers, and it is asked with the
+     * scope key of the CALLER's file - so the lookup only falls back
+     * when the name really is a file-scope object that the caller can
+     * see.</p>
+     *
+     * <p><b>The fallback is narrow on purpose.</b>  An unconditional
+     * program-wide fallback would answer for a name that is a local of
+     * some OTHER function, and that answer is not this call's business
+     * - it is the same guess the null-global gate used to make, and it
+     * manufactures findings on correct programs.</p>
+     *
+     * @param fid    the function the call is in
+     * @param name   the pointer variable's base name
+     * @param scopes the program's scope table
+     * @return the target names, or null when the pointer is unknown
+     */
+    private Set<String> funcPtrTargetsOf(GlobalFunctionId fid, String name,
+                                         GlobalVarScopes scopes) {
+        if (name == null) return null;
+        if (fid != null) {
+            Map<String, Set<String>> byVar = funcPtrAssignments.get(fid);
+            if (byVar != null) {
+                Set<String> local = byVar.get(name);
+                if (local != null) return local;
+            }
+        }
+        // R401: the file-scope view is for a file-scope object.  The
+        // scope key is the one the rest of the engine uses, so the
+        // assignment's side and the call's side name the same object.
+        if (scopes == null || fid == null) return null;
+        String scopeKey = scopes.keyOfInFile(name, StorageScopes.fileOf(fid));
+        if (scopeKey == null) return null;
+        return funcPtrFileAssignments.get(scopeKey);
+    }
+
+    /**
      * R322: the names of the functions a call may go to.
      *
      * <p>A <b>direct</b> call names its target: the operand carries the
      * name of the function.  A call through a <b>function pointer</b>
      * does not - the operand is the pointer, and the pointer's target
-     * is what the program-level function-pointer table knows (R5.E.6).
-     * The table is keyed by the pointer's <em>name</em>, and the call
-     * site looks it up under the same name, so the two sides of a call
-     * name their target the same way.</p>
+     * is what the function-pointer table knows (R5.E.6).
+     * The table is keyed by the function that holds the pointer and by
+     * the pointer's <em>name</em> inside it, and the call site looks it
+     * up under the same key, so the two sides of a call name their
+     * target the same way.</p>
      *
      * <p>The pointer's own name is in the set as well: for a direct
      * call it <em>is</em> the name of the function, and for an indirect
      * call it is a name that no function carries - the lookup finds
      * nothing and the answer comes from the table.</p>
      */
-    private Set<String> calleeCandidates(TacOperand calleeOp) {
+    private Set<String> calleeCandidates(TacOperand calleeOp,
+                                          GlobalFunctionId fid,
+                                          GlobalVarScopes scopes) {
         Set<String> out = new LinkedHashSet<>();
         if (calleeOp == null) return out;
         if (calleeOp instanceof TacOperand.TacConst cn
@@ -1916,7 +2018,9 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // field of its own - so it is the same key the table is
             // built with.
             out.add(tv.name());
-            Set<String> targets = funcPtrAssignments.get(tv.name());
+            // R401: the lookup is scoped by the function that holds the
+            // pointer.
+            Set<String> targets = funcPtrTargetsOf(fid, tv.name(), scopes);
             if (targets != null) out.addAll(targets);
         }
         return out;
@@ -1933,7 +2037,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // the check read ONE name off the operand, so a call through a
         // function pointer was compared against the name of the POINTER
         // and never found the body that returns the null.
-        Set<String> candidates = calleeCandidates(calleeOp);
+        Set<String> candidates = calleeCandidates(calleeOp, fs.functionId(),
+                ensureGlobalVarScopesBuilt(fs.context()));
         if (candidates.isEmpty()) return false;
 
         // Resolve the callee in the store.
@@ -2680,14 +2785,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * once per engine. Idempotent -?guarded by
      * {@link #funcPtrAssignmentsBuilt}.
      */
-    private void ensureFuncPtrAssignmentsBuilt(GlobalTACStore store) {
+    private void ensureFuncPtrAssignmentsBuilt(GlobalTACStore store,
+                                                GlobalVarScopes scopes) {
         if (funcPtrAssignmentsBuilt) return;
         funcPtrAssignmentsBuilt = true;
         currentStoreForKnownFunctions = store;
         for (GlobalFunctionId fid : store.allFunctionIds()) {
             TacFunction fn = store.function(fid).orElse(null);
             if (fn == null) continue;
-            scanFuncPtrAssignments(fn);
+            scanFuncPtrAssignments(fid, fn, scopes);
         }
     }
 
@@ -2716,7 +2822,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * {@code Call funcPtr(args)} to {@code Call name(args)} and
      * apply the R5.E.2 null-unsafe-param logic.
      */
-    private void scanFuncPtrAssignments(TacFunction fn) {
+    private void scanFuncPtrAssignments(GlobalFunctionId fid, TacFunction fn,
+                                         GlobalVarScopes scopes) {
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 TacOperand.TacVar dst = null;
@@ -2756,9 +2863,27 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     }
                 }
                 if (targetName == null || targetName.isBlank()) continue;
-                funcPtrAssignments
-                        .computeIfAbsent(dst.name(), k -> new HashSet<>())
-                        .add(targetName);
+                // R401: a pointer is an OBJECT, and the key says which
+                // object.  A local belongs to the function that HOLDS
+                // it, so two functions' locals of the same name do not
+                // share one table entry.
+                String scopeKey = scopes == null ? null
+                        : scopes.keyOfInFile(dst.name(),
+                                StorageScopes.fileOf(fid));
+                if (scopeKey != null) {
+                    // A file-scope variable is one object of the whole
+                    // program: the assignment may sit in another
+                    // function than the call, so the entry is keyed by
+                    // the scope key the rest of the engine uses.
+                    funcPtrFileAssignments
+                            .computeIfAbsent(scopeKey, k -> new HashSet<>())
+                            .add(targetName);
+                } else {
+                    funcPtrAssignments
+                            .computeIfAbsent(fid, k -> new LinkedHashMap<>())
+                            .computeIfAbsent(dst.name(), k -> new HashSet<>())
+                            .add(targetName);
+                }
             }
         }
     }
@@ -2865,12 +2990,19 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     && cn.value() instanceof String cnStr) {
                 calleeName = cnStr;
             } else if (calleeOp instanceof TacOperand.TacVar tv) {
-                // R322: the table is keyed by the pointer's BASE name -
-                // the SSA version is a field of its own - so the lookup
-                // uses the same key the table was built with.
+                // R322: the name is the BASE name - the SSA version is a
+                // field of its own - so it is the same key the table was
+                // built with.
+                //
+                // R401: the table is now scoped by the function that
+                // HOLDS the pointer, so the lookup asks the caller's
+                // own entry and not the program's.
                 calleeName = tv.name();
                 // R5.E.6: indirect call -?resolve possible targets
-                funcPtrTargets = funcPtrAssignments.get(calleeName);
+                funcPtrTargets = funcPtrTargetsOf(
+                        s.functionState().functionId(), tv.name(),
+                        ensureGlobalVarScopesBuilt(
+                                s.functionState().context()));
             }
             Set<String> nulls = nullVarNames.get(s.functionState().function());
             if (nulls != null) {

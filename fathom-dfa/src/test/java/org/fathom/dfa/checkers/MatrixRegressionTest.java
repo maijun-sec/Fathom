@@ -120,6 +120,7 @@ import org.fathom.dfa.minicases.R397MatrixCases;
 import org.fathom.dfa.minicases.R398MatrixCases;
 import org.fathom.dfa.minicases.R399MatrixCases;
 import org.fathom.dfa.minicases.R400MatrixCases;
+import org.fathom.dfa.minicases.R401MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -266,7 +267,9 @@ class MatrixRegressionTest {
             "c476-r399-member-element",
             "c476-r400-gate-string",
             "c476-r400-gate-object",
-            "c476-r400-gate-heap");
+            "c476-r400-gate-heap",
+            "c476-r401-funcptr-scope",
+            "c476-r401-funcptr-cross-file");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -334,7 +337,7 @@ class MatrixRegressionTest {
      *  methods of one class, and the member's own identity links them.
      *  R400: three more - the gate's guess may not contradict the
      *  caller's fact about the value it hands over. */
-    private static final int MATRIX_CELLS = 379;
+    private static final int MATRIX_CELLS = 381;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1125,6 +1128,28 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r400-gate-string", 2);
         assertCellGreen("c476-r400-gate-object", 2);
         assertCellGreen("c476-r400-gate-heap", 2);
+    }
+
+    @Test
+    @DisplayName("the eighty-seventh edition's function-pointer cells are green on both halves")
+    void theEightySeventhEditionCellsAreGreen() {
+        // A function pointer is a LOCAL of the function that holds it,
+        // and two functions may both name their local `funcPtr`.  The
+        // table of what the pointer may hold used to be keyed by the
+        // variable's name alone, so the two functions' locals shared
+        // one entry - and the good side's call was judged against the
+        // BAD side's sink.
+        //
+        // The first cell is the shape: the two callers and the two
+        // sinks in one translation unit.  The second is the flow 65
+        // shape: the callers in one file and the sinks in another.
+        //
+        // The quiet half of each cell is the TWIN: the same callers,
+        // the same sinks, and the one value that differs - the bad
+        // caller hands over a value that is not null, so the only
+        // defect left is the good side's call, which has none.
+        assertCellGreen("c476-r401-funcptr-scope", 1);
+        assertCellGreen("c476-r401-funcptr-cross-file", 1);
     }
 
     @Test
@@ -2073,6 +2098,7 @@ class MatrixRegressionTest {
         out.addAll(R398MatrixCases.all());
         out.addAll(R399MatrixCases.all());
         out.addAll(R400MatrixCases.all());
+        out.addAll(R401MatrixCases.all());
         return out;
     }
 
