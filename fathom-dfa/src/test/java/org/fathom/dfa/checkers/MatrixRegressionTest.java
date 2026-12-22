@@ -122,6 +122,7 @@ import org.fathom.dfa.minicases.R399MatrixCases;
 import org.fathom.dfa.minicases.R400MatrixCases;
 import org.fathom.dfa.minicases.R401MatrixCases;
 import org.fathom.dfa.minicases.R402MatrixCases;
+import org.fathom.dfa.minicases.R403MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -272,7 +273,9 @@ class MatrixRegressionTest {
             "c476-r401-funcptr-scope",
             "c476-r401-funcptr-cross-file",
             "c476-r402-field-read",
-            "c476-r402-field-twin");
+            "c476-r402-field-twin",
+            "c476-r403-contamination",
+            "c476-r403-gep-base");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -339,8 +342,11 @@ class MatrixRegressionTest {
      *  R399: three more - the constructor and the destructor are two
      *  methods of one class, and the member's own identity links them.
      *  R400: three more - the gate's guess may not contradict the
-     *  caller's fact about the value it hands over. */
-    private static final int MATRIX_CELLS = 383;
+     *  caller's fact about the value it hands over.
+     *  R403: two more - the name-keyed null set carries the checker's
+     *  own facts and nothing else, so one null dereference cannot make
+     *  every other dereference of the function look null. */
+    private static final int MATRIX_CELLS = 385;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1173,6 +1179,31 @@ class MatrixRegressionTest {
         // the same program with one guard added.
         assertCellGreen("c476-r402-field-read", 1);
         assertCellGreen("c476-r402-field-twin", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-ninth edition's name-channel cells are green on both halves")
+    void theEightyNinthEditionCellsAreGreen() {
+        // The place model concludes that a VALUE is null, and its
+        // conclusion used to be folded into the checker's name-keyed null
+        // set.  The fold is lossy: the TAC gives every dereference the
+        // base name "deref", so ONE null dereference made every other
+        // dereference of the function look null - and the call site
+        // asked the name-keyed set about the argument it was handing
+        // over.
+        //
+        // The first cell is the shape: a null pointer read out of a slot,
+        // and a call that hands over a GOOD pointer that happens to share
+        // the base name.  The second is the guard: the element read
+        // through the null pointer, which was already right and must stay
+        // right - the fix must not lose it.
+        //
+        // In the first cell the quiet half is the twin of the report
+        // half: the same program, handing over the good pointer instead
+        // of the null one.  In the second cell the quiet half adds the
+        // guard around the element read.
+        assertCellGreen("c476-r403-contamination", 1);
+        assertCellGreen("c476-r403-gep-base", 1);
     }
 
     @Test
@@ -2123,6 +2154,7 @@ class MatrixRegressionTest {
         out.addAll(R400MatrixCases.all());
         out.addAll(R401MatrixCases.all());
         out.addAll(R402MatrixCases.all());
+        out.addAll(R403MatrixCases.all());
         return out;
     }
 

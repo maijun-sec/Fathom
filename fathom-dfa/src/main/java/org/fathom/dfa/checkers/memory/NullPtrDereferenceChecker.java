@@ -108,9 +108,6 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     .build();
     private final FactKind pointerUseKind = CommonKinds.POINTER_USE;
 
-    /** Per-function: which var names are <i>definitely null</i>. */
-    private final Map<TacFunction, Set<String>> nullVarNames = new LinkedHashMap<>();
-
     /**
      * R394: per function, the versioned names of the values that are
      * known to hold null.
@@ -147,6 +144,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * of one function can share a name - {@code deref_0} and
      * {@code deref_1} - and only one of them may be null, so a sink
      * that asked about the name would report on both.</p>
+     *
+     * <p><b>R403: this set holds the checker's own facts and NOTHING
+     * else.</b>  It used to receive the place model's conclusions,
+     * projected onto names - and the projection is what made one null
+     * load look like every load of the function.  A sink that wants to
+     * know about the model asks it about the exact value
+     * ({@code NullPlaces.derivedNull}), which is the channel the model
+     * already has.</p>
      */
     private final Map<TacFunction, Set<String>> ownNullNames = new LinkedHashMap<>();
 
@@ -776,12 +781,20 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         NullPlaces places = NullPlaces.of(fn, nulls,
                 tables.scopes(), tables.globalSlotFacts(),
                 nullValueFacts.get(fn));
-        // R323: the model's conclusions are about a VALUE, and the
-        // projection of them onto names is lossy - two values of one
-        // function can share a name.  The checker's own facts are kept
-        // apart, and the sink asks the model about the exact value.
-        Set<String> own = new HashSet<>(nulls);
-        nulls.addAll(places.derivedNullNames());
+        // R403: the model's conclusions do NOT go into the name-keyed
+        // set.  They used to, and the projection is what made ONE null
+        // load look like every load of the function: the TAC gives
+        // every dereference the base name "deref", every load the base
+        // name "load", so a name that is null for one value says
+        // nothing about the other values that share it.
+        //
+        // A fact about a value cannot travel on a channel keyed by a
+        // name.  The model already has the other channel - the
+        // versioned one - and the sinks ask it there.
+        //
+        // The checker's OWN facts are about a name, and they stay: they
+        // are the assignments this function itself makes, and no other
+        // value of this function can have that name.
 
         // v1.2.3: loop-modified pointer handling. A var that is
         // assigned inside a loop may no longer be null after the
@@ -819,10 +832,10 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             }
         }
         nulls.removeAll(loopAssigned);
-        own.removeAll(loopAssigned);
 
-        nullVarNames.put(fn, nulls);
-        ownNullNames.put(fn, own);
+        // R403: one name-keyed set, and it holds the checker's own facts
+        // only.  The model's conclusions live on their own channel.
+        ownNullNames.put(fn, nulls);
         placesByFunction.put(fn, places);
         // R319: the names that hold a value that is not null - the
         // third state of the tri-valued fact.
@@ -3004,8 +3017,9 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         ensureGlobalVarScopesBuilt(
                                 s.functionState().context()));
             }
-            Set<String> nulls = nullVarNames.get(s.functionState().function());
-            if (nulls != null) {
+            Set<String> own = ownNullNames.get(s.functionState().function());
+            NullPlaces places = placesByFunction.get(s.functionState().function());
+            if (own != null) {
                 List<TacOperand> args = call.arguments();
                 // R5.E.6: each resolved target
                 if (funcPtrTargets != null) {
@@ -3015,7 +3029,16 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         for (int i = 0; i < args.size(); i++) {
                             if (!targetUnsafe.contains(i)) continue;
                             if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
-                            if (!nulls.contains(tv.name())) continue;
+                            // R403: the checker's own facts are about a
+                            // name; the model's conclusions are about a
+                            // value - so the model is asked about the
+                            // exact value, not about the name it shares
+                            // with every other dereference.
+                            if (!own.contains(tv.name())
+                                    && !(places != null
+                                            && places.derivedNull(tv))) {
+                                continue;
+                            }
                             s.addSuspiciousPath(new SuspiciousPath(
                                     this,
                                     pointerUseKind,
@@ -3073,7 +3096,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                             // on what "the argument is null" means.
                             boolean nullByName =
                                     (arg instanceof TacOperand.TacVar tv2
-                                            && nulls.contains(tv2.name()));
+                                            && own.contains(tv2.name()));
                             // R394: the argument may also be null by a
                             // fact about the VALUE - the caller's rule
                             // hands over the null-ness of a place, and
@@ -3140,7 +3163,6 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // about the value it is looking at, so the model's answer
             // is the one that counts - a name-keyed question would
             // report on every value that shares the name.
-            Set<String> nulls = nullVarNames.get(s.functionState().function());
             Set<String> own = ownNullNames.get(s.functionState().function());
             NullPlaces places = placesByFunction.get(s.functionState().function());
             boolean nullCheckPassed = own != null && own.contains(tv.name());
@@ -3176,10 +3198,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // question about it is the one the facts above answer.
                 if (through instanceof TacOperand.TacVar baseVar
                         && !baseVar.toString().equals(tv.toString())
-                        && nulls != null
-                        && nulls.contains(baseVar.name())) {
+                        && own != null
+                        && (own.contains(baseVar.name())
+                                // R403: the model answers about the
+                                // value, not about the base name it
+                                // shares with every other dereference.
+                                || (places != null
+                                        && places.derivedNull(baseVar)))) {
                     nullCheckPassed = true;
-                } else if (addrDef == null && nulls != null) {
+                } else if (addrDef == null && own != null) {
                     // v2.6: gep_0 is a dangling SSA var (no def
                     // in IR). The TAC builder sometimes elides
                     // the explicit gep instruction for

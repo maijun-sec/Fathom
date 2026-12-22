@@ -337,29 +337,19 @@ public final class NullPlaces {
         return places;
     }
 
-    /**
-     * The names of the variables that hold the null literal.
-     *
-     * <p>The set contains the seed, so a caller can read it as "every
-     * name that is null in this function".</p>
-     */
-    public Set<String> nullVarNames() {
-        Set<String> out = new LinkedHashSet<>(nullVars);
-        out.addAll(derived);
-        return Collections.unmodifiableSet(out);
-    }
-
-    /**
-     * The names this model derived: the values that were read out of a
-     * place that holds the null literal.
-     *
-     * <p>These are the model's own conclusions, and they are the ones a
-     * caller wants: the seed is the caller's own set, which it already
-     * has.</p>
-     */
-    public Set<String> derivedNullNames() {
-        return Collections.unmodifiableSet(derived);
-    }
+    // R403: this model publishes its conclusions by VALUE only - the
+    // versioned channel ({@link #derivedNull}) and the versioned
+    // non-null channel ({@link #derivedNonNull}).  It used to publish
+    // them by NAME as well, and a name is not an object: the TAC gives
+    // every dereference the base name "deref" and every load the base
+    // name "load", so a name that is null for one value says nothing
+    // about the other values that share it.  A caller that folded those
+    // names into its own name-keyed set made one null load look like
+    // every load of the function.
+    //
+    // The seed ({@link #nullVars}) is still keyed by name, and that is
+    // right: the seed is the CALLER's own set, and the caller's facts
+    // are about names.
 
     /**
      * R319: the names of the variables that hold a value that is not
