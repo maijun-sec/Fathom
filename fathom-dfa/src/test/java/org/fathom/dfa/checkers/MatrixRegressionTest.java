@@ -119,6 +119,7 @@ import org.fathom.dfa.minicases.R396MatrixCases;
 import org.fathom.dfa.minicases.R397MatrixCases;
 import org.fathom.dfa.minicases.R398MatrixCases;
 import org.fathom.dfa.minicases.R399MatrixCases;
+import org.fathom.dfa.minicases.R400MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -262,7 +263,10 @@ class MatrixRegressionTest {
             "c476-r398-override-unknown-receiver",
             "c476-r399-member-ctor-dtor",
             "c476-r399-member-ctor-dtor-heap",
-            "c476-r399-member-element");
+            "c476-r399-member-element",
+            "c476-r400-gate-string",
+            "c476-r400-gate-object",
+            "c476-r400-gate-heap");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -327,8 +331,10 @@ class MatrixRegressionTest {
      *  R398: three more - a member call names the METHOD, so the
      *  receiver's class has to say which override the call reaches.
      *  R399: three more - the constructor and the destructor are two
-     *  methods of one class, and the member's own identity links them. */
-    private static final int MATRIX_CELLS = 376;
+     *  methods of one class, and the member's own identity links them.
+     *  R400: three more - the gate's guess may not contradict the
+     *  caller's fact about the value it hands over. */
+    private static final int MATRIX_CELLS = 379;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1094,6 +1100,31 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r399-member-ctor-dtor", 1);
         assertCellGreen("c476-r399-member-ctor-dtor-heap", 1);
         assertCellGreen("c476-r399-member-element", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-sixth edition's gate cells are green on both halves")
+    void theEightySixthEditionCellsAreGreen() {
+        // The "global gating" rule fires on every argument of every
+        // call from a caller that writes a global, and it says the
+        // argument is null.  A guess may not contradict a fact the
+        // caller established: a value that NAMES AN OBJECT - the
+        // address of a named object, of a heap object, of a static
+        // string - is not a null pointer.
+        //
+        // The three cells differ in the VALUE the caller hands over,
+        // and that is the one thing that decides the verdict.  The
+        // report half hands over a null - the defect - and the quiet
+        // half hands over an object.
+        //
+        // The first cell is the shape the reader did not know: the
+        // address of a static string.  The second hands over the
+        // address of the caller's own local.  The third is the C++
+        // heap shape, where `new` lowers to an ALLOCATION rather than
+        // a call, so the two readings have to be two.
+        assertCellGreen("c476-r400-gate-string", 2);
+        assertCellGreen("c476-r400-gate-object", 2);
+        assertCellGreen("c476-r400-gate-heap", 2);
     }
 
     @Test
@@ -2041,6 +2072,7 @@ class MatrixRegressionTest {
         out.addAll(R397MatrixCases.all());
         out.addAll(R398MatrixCases.all());
         out.addAll(R399MatrixCases.all());
+        out.addAll(R400MatrixCases.all());
         return out;
     }
 

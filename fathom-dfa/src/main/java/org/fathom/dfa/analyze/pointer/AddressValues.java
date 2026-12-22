@@ -54,10 +54,19 @@ import org.fathom.tac.ir.TacOperand;
  *   p = &amp;x;              the address of a named object
  *   p = new T;              the address of a heap object (R390)
  *   p = arr;                the address of a stack object
+ *   p = "text";             the address of a static string (R400)
  *   p = q;                  whatever q names
  *   p = (char *)q;          whatever q names
  *   p = arr + 1;            the address of an element
  * </pre>
+ *
+ * <h2>The string literal</h2>
+ * <p>R400: a string literal is an object with static storage duration,
+ * so its address is never null.  The TAC spells the literal as a string
+ * constant, and the constant is read on the SOURCE of an assignment -
+ * which is what keeps the shape apart from the function name, which the
+ * TAC spells the same way but only ever uses as the callee of a
+ * call.</p>
  *
  * <h2>Which allocation</h2>
  * <p>R390: a C++ {@code new} expression either creates the object or
@@ -251,6 +260,21 @@ public final class AddressValues {
             return isAddress(gep.base(), depth + 1);
         }
         if (producer instanceof TacInstruction.Assign asg) {
+            // R400: a string constant is the address of a static object.
+            // `char *p = "text";` hands over the address of the literal,
+            // and that address is never null - so a pointer that holds
+            // one is not a null pointer.
+            //
+            // The shape is read on the SOURCE of an assignment, and that
+            // is what keeps it sound: the TAC spells a function name as
+            // a string constant too, but a function name is only ever
+            // the callee of a call, never the source of an assignment.
+            // And when it IS assigned - to a function pointer - it is
+            // the address of the function, which is an address.
+            if (asg.source() instanceof TacOperand.TacConst sc
+                    && sc.value() instanceof String) {
+                return true;
+            }
             return isAddress(asg.source(), depth + 1);
         }
         if (producer instanceof TacInstruction.Cast cst) {

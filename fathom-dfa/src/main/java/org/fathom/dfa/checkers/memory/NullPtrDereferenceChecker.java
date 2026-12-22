@@ -55,6 +55,7 @@ import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.DerefArguments;
+import org.fathom.dfa.analyze.pointer.AddressValues;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.NullPlaces;
 import org.fathom.dfa.analyze.SuspiciousPath;
@@ -364,6 +365,19 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         final Set<Integer> nullArgs;
 
         /**
+         * R400: the positions of the arguments that are known NOT to be a
+         * null pointer at this call site.
+         *
+         * <p>The mirror of {@link #nullArgs}: the caller handed over a
+         * value that names an object - the address of a named object, of
+         * a heap object, of a static string - and such a value is never
+         * null.  The set is read by the "global gating" rule, which is
+         * a GUESS about the callee's parameters; a guess may not
+         * contradict a fact the caller established.</p>
+         */
+        final Set<Integer> nonNullArgs;
+
+        /**
          * R328: the caller's variables that are known NON-NULL at this
          * call site.
          *
@@ -392,11 +406,19 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         CallSiteEntry(String calleeNameStripped, List<TacOperand> args,
                       Set<Integer> nullArgs, Set<String> safeAtCall,
                       TacInstruction instruction) {
+            this(calleeNameStripped, args, nullArgs, safeAtCall, instruction,
+                    Set.of());
+        }
+
+        CallSiteEntry(String calleeNameStripped, List<TacOperand> args,
+                      Set<Integer> nullArgs, Set<String> safeAtCall,
+                      TacInstruction instruction, Set<Integer> nonNullArgs) {
             this.calleeNameStripped = calleeNameStripped;
             this.args = args;
             this.nullArgs = nullArgs == null ? Set.of() : nullArgs;
             this.safeAtCall = safeAtCall == null ? Set.of() : safeAtCall;
             this.instruction = instruction;
+            this.nonNullArgs = nonNullArgs == null ? Set.of() : nonNullArgs;
         }
     }
 
@@ -1175,8 +1197,28 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // gated block fires. Conservative: only fires
             // when caller body contains a known-global
             // write at all (heuristic gate).
+            //
+            // R400: the rule is a GUESS, and a guess may not
+            // contradict a fact the caller established.  The
+            // caller handed this argument over, and the value it
+            // handed over names an object - the address of a
+            // named object, of a heap object, of a static string.
+            // Such a value is never null, so the callee's
+            // parameter is not null, and the rule may not say it
+            // is.
+            //
+            // Before this the rule fired on EVERY argument of
+            // EVERY call from a caller that writes a global, and
+            // it claimed a null the caller had already denied:
+            // `data = "Good"; ...; sink(data);` is a pointer to a
+            // string literal, and the callee reported a null
+            // dereference on it.  The defect the rule was written
+            // for - the caller hands a NULL over - is still
+            // reported, because that is a fact of the caller and
+            // the call site reports it.
             if (summary.setsKnownGlobal) {
                 for (int i = 0; i < args.size() && i < params.size(); i++) {
+                    if (cs.nonNullArgs.contains(i)) continue;
                     nulls.add(params.get(i).name());
                 }
             }
@@ -1421,6 +1463,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // per (caller, context), and the safe set does not depend on
         // the context.
         Map<String, Set<String>> safeBlocks = safeBlocksFor(caller);
+        // R400: the reader of "does this value name an object".  The
+        // caller hands its arguments over to the callee, and an
+        // argument that names an object is not a null pointer - so the
+        // callee's side may not claim it is one.
+        AddressValues addresses = AddressValues.of(caller);
         for (TacBasicBlock b : caller.blocks()) {
             Set<String> safeAtBlock = safeBlocks.get(b.label());
             for (TacInstruction ins : b.instructions()) {
@@ -1461,7 +1508,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                                 args,
                                 nullArgPositions(args, caller),
                                 safeAtBlock,
-                                ins));
+                                ins,
+                                nonNullArgPositions(args, addresses)));
                     }
                 }
             }
@@ -1493,6 +1541,40 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             TacOperand arg = args.get(i);
             if (arg == null) continue;
             if (isNullSourceCached(caller, arg)) {
+                out.add(i);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R400: the positions of the arguments that are known NOT to be a
+     * null pointer at this call site.
+     *
+     * <p>The mirror of {@link #nullArgPositions}, and it reads the
+     * question with the SHARED reader of the shape: a value that names
+     * an object - the address of a named object, of a heap object, of a
+     * static string - is never a null pointer.  The reader is
+     * {@link AddressValues}, the one the place model uses for the same
+     * question, so the two sides of a call cannot disagree about what
+     * "this value is not null" means.</p>
+     *
+     * <p>Only the values that NAME an object are claimed.  A value the
+     * caller merely did not prove null - a local it copied around, a
+     * parameter - stays unknown, and an unknown value may be null.</p>
+     *
+     * @param args      the arguments of the call
+     * @param addresses the reader for the caller
+     * @return the positions whose argument names an object
+     */
+    private static Set<Integer> nonNullArgPositions(
+            List<TacOperand> args, AddressValues addresses) {
+        Set<Integer> out = new LinkedHashSet<>();
+        if (args == null || addresses == null) return out;
+        for (int i = 0; i < args.size(); i++) {
+            TacOperand arg = args.get(i);
+            if (arg == null) continue;
+            if (addresses.isAddress(arg)) {
                 out.add(i);
             }
         }
