@@ -126,6 +126,7 @@ import org.fathom.dfa.minicases.R403MatrixCases;
 import org.fathom.dfa.minicases.R404MatrixCases;
 import org.fathom.dfa.minicases.R405MatrixCases;
 import org.fathom.dfa.minicases.R406MatrixCases;
+import org.fathom.dfa.minicases.R407MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -284,7 +285,10 @@ class MatrixRegressionTest {
             "c476-r405-class-owned",
             "c476-r405-single-class",
             "c476-r406-inherited",
-            "c476-r406-override");
+            "c476-r406-override",
+            "c476-r407-same-file",
+            "c476-r407-out-of-line",
+            "c476-r407-single-class");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -363,8 +367,12 @@ class MatrixRegressionTest {
      *  falls back to a summary that belongs to another class.
      *  R406: two more - a method the receiver INHERITS lives in the
      *  parent class, so the lookup has to walk up the class hierarchy
-     *  and stop at the most derived definition. */
-    private static final int MATRIX_CELLS = 391;
+     *  and stop at the most derived definition.
+     *  R407: three more - two methods of the same name in ONE file are
+     *  two functions, so the identity of a definition has to carry the
+     *  class it belongs to; and a method defined OUT of line carries the
+     *  class in its qualified name, so both shapes have to be read. */
+    private static final int MATRIX_CELLS = 394;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1291,6 +1299,31 @@ class MatrixRegressionTest {
         // most derived definition is the one virtual dispatch runs.
         assertCellGreen("c476-r406-inherited", 1);
         assertCellGreen("c476-r406-override", 1);
+    }
+
+    @Test
+    @DisplayName("the ninety-third edition's one-file cells are green on both halves")
+    void theNinetyThirdEditionCellsAreGreen() {
+        // The store names a definition by its file and its leaf name.
+        // Two classes in ONE file may define a method of the SAME name,
+        // and those are two different functions - but with one id for
+        // both, the second registration replaced the first, and the
+        // defect inside the dropped one was never reported.
+        //
+        // The first cell is the shape: two classes with the same method
+        // name in one file, and a call that hands a null pointer to the
+        // one that does NOT check it.  The second is the same shape with
+        // the method defined OUT of line, where the class is in the
+        // qualified name and not in the enclosing-class field.  The third
+        // is the narrowness guard: one class only, which was already
+        // right and must stay right.
+        //
+        // In each cell the quiet half is the twin of the report half:
+        // the same two classes with the same method name, and the
+        // receiver holding the other one.
+        assertCellGreen("c476-r407-same-file", 1);
+        assertCellGreen("c476-r407-out-of-line", 1);
+        assertCellGreen("c476-r407-single-class", 1);
     }
 
     @Test
@@ -2245,6 +2278,7 @@ class MatrixRegressionTest {
         out.addAll(R404MatrixCases.all());
         out.addAll(R405MatrixCases.all());
         out.addAll(R406MatrixCases.all());
+        out.addAll(R407MatrixCases.all());
         return out;
     }
 

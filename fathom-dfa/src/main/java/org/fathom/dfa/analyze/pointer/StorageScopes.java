@@ -95,8 +95,12 @@ public final class StorageScopes {
 
     /** The file a function belongs to. */
     public static String fileOf(GlobalFunctionId fid) {
-        String ns = fid.namespace();
-        return ns.startsWith("file:") ? ns.substring("file:".length()) : ns;
+        // R407: the namespace of a definition carries the class it
+        // belongs to where the file alone does not name it, so the file
+        // is read from the id - the id knows the shape of its own
+        // namespace, and every reader of it has to agree.
+        String file = fid.fileName();
+        return file != null ? file : fid.namespace();
     }
 
     /**

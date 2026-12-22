@@ -161,12 +161,20 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
 
         TUCatalogEntry entry = new TUCatalogEntry(sourceFile, program, tuFile, data.length);
 
+        // R407: the leaf names this translation unit holds more than one
+        // definition of - the ones where the file alone does not name a
+        // definition.
+        Set<String> ambiguous = FunctionIds.ambiguousLeafNames(program);
         for (TacFunction fn : program.functions()) {
             String hash = InMemoryGlobalTACStore.contentHash(fn);
             // R89: symbol still keyed on bare fn.name() (see
             // the InMemoryGlobalTACStore comment for the R89-2
             // plan to switch to fn.qualifiedName()).
-            GlobalFunctionId id = new GlobalFunctionId("file:" + sourceFile, fn.name());
+            //
+            // R407: the id of a definition is decided by ONE reader
+            // (FunctionIds), so the id a definition gets here is the id
+            // it gets in RAM.
+            GlobalFunctionId id = FunctionIds.of(sourceFile, fn, ambiguous);
             IndexRow row = new IndexRow(hash, id.namespace(), id.symbol(),
                     tuFile.getFileName().toString(), data.length);
             appendIndexRow(row);
@@ -193,31 +201,50 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
 
     @Override
     public Optional<TacFunction> function(GlobalFunctionId id) {
-        IndexRow row = null;
-        for (IndexRow r : index.values()) {
-            if (r.namespace.equals(id.namespace()) && r.symbol.equals(id.symbol())) {
-                row = r;
-                break;
-            }
-        }
+        IndexRow row = rowOf(id);
         if (row == null) return Optional.empty();
         TUCatalogEntry entry = cacheGet(row.resolveTuFile(storeRoot));
         if (entry == null) return Optional.empty();
+        // R407: the identity is recomputed with the SAME rule the
+        // registration used, so two classes in one file that define a
+        // method of the same name are told apart.
+        //
+        // The FILE comes from the row, not from the entry: an artifact
+        // that was read back from disk does not carry the source file it
+        // was built from - the entry knows the name of its own file on
+        // disk, and using that one made every reloaded definition
+        // unreachable.
+        String sourceFile = new GlobalFunctionId(row.namespace, row.symbol).fileName();
+        if (sourceFile == null) return Optional.empty();
+        Set<String> ambiguous = FunctionIds.ambiguousLeafNames(entry.program());
         for (TacFunction fn : entry.program().functions()) {
-            if (fn.name().equals(id.symbol())) return Optional.of(fn);
+            if (FunctionIds.of(sourceFile, fn, ambiguous).equals(id)) {
+                return Optional.of(fn);
+            }
         }
         return Optional.empty();
     }
 
-    @Override
-    public Optional<SourceMap> sourceMapOf(GlobalFunctionId id) {
-        IndexRow row = null;
+    /**
+     * The index row that names the given definition.
+     *
+     * <p>The row carries the id of the definition it was written for, so
+     * a file that holds two definitions of the same leaf name has two
+     * rows - one for each id - and the lookup picks the one that
+     * matches.</p>
+     */
+    private IndexRow rowOf(GlobalFunctionId id) {
         for (IndexRow r : index.values()) {
             if (r.namespace.equals(id.namespace()) && r.symbol.equals(id.symbol())) {
-                row = r;
-                break;
+                return r;
             }
         }
+        return null;
+    }
+
+    @Override
+    public Optional<SourceMap> sourceMapOf(GlobalFunctionId id) {
+        IndexRow row = rowOf(id);
         if (row == null) return Optional.empty();
         TUCatalogEntry entry = cacheGet(row.resolveTuFile(storeRoot));
         if (entry == null) return Optional.empty();
@@ -282,10 +309,31 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
     public TUCatalog catalog() {
         if (catalog == null) {
             catalog = new TUCatalog();
+            // R407: the id of a definition is decided by ONE reader
+            // (FunctionIds), and the FILE it needs is the one the
+            // registration used.  An entry that was read back from disk
+            // does not carry it - it knows the name of its own file on
+            // disk - so the file comes from the index row, which was
+            // written with the identity the registration used.
+            Map<String, String> fileByTu = new java.util.HashMap<>();
+            for (IndexRow r : index.values()) {
+                String file = new GlobalFunctionId(r.namespace, r.symbol).fileName();
+                if (file != null) fileByTu.putIfAbsent(r.tuFileName, file);
+            }
             for (TUCatalogEntry e : allTUs()) {
+                String sourceFile = e.serializedPath() == null ? null
+                        : fileByTu.get(e.serializedPath().getFileName().toString());
+                if (sourceFile == null) {
+                    // The index does not know this translation unit - the
+                    // entry knows the name of its own file on disk, which
+                    // is the best that is left.  The definitions are
+                    // registered either way: a catalog that names no
+                    // function is worse than one that names it wrongly.
+                    sourceFile = e.sourceFile();
+                }
+                Set<String> ambiguous = FunctionIds.ambiguousLeafNames(e.program());
                 for (TacFunction fn : e.program().functions()) {
-                    GlobalFunctionId id = new GlobalFunctionId("file:" + e.sourceFile(), fn.name());
-                    catalog.register(e, id);
+                    catalog.register(e, FunctionIds.of(sourceFile, fn, ambiguous));
                 }
             }
         }

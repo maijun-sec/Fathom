@@ -71,6 +71,14 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
     // fine for our use case (callers re-read after all TUs are
     // registered).
     private final Map<GlobalFunctionId, TUCatalogEntry> byFunctionId = new ConcurrentHashMap<>();
+    /**
+     * R407: the function each id names.  The lookup used to walk the
+     * translation unit and recompute the id of every definition in it,
+     * which is O(F) per lookup and O(F^2) over a program - and it was
+     * the wrong place to put the rule, because the rule belongs to the
+     * store, not to the reader.
+     */
+    private final Map<GlobalFunctionId, TacFunction> functionById = new ConcurrentHashMap<>();
     private final List<TUCatalogEntry> tus = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, GlobalFunctionId> contentHashToId = new ConcurrentHashMap<>();
     private final Map<GlobalFunctionId, Set<GlobalFunctionId>> callGraph = new ConcurrentHashMap<>();
@@ -88,6 +96,10 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
         if (readOnly) throw new UnsupportedOperationException("read-only");
 
         TUCatalogEntry entry = new TUCatalogEntry(sourceFile, program, null, 0L);
+        // R407: the leaf names this translation unit holds more than one
+        // definition of.  They are the ones where the file alone does not
+        // name a definition.
+        Set<String> ambiguous = FunctionIds.ambiguousLeafNames(program);
         for (TacFunction fn : program.functions()) {
             String hash = contentHash(fn);
             // R89: use the function's qualifiedName (C++ namespace
@@ -104,7 +116,11 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
             // The legacy bare-name field is still carried for
             // R86-compat code that matches on it (e.g.
             // SuppressionRule patterns in AbstractJulietTestRunner).
-            GlobalFunctionId proposed = newId(sourceFile, fn);
+            //
+            // R407: the id of a definition is decided by ONE reader
+            // (FunctionIds), so the id a definition gets here is the id
+            // it gets on disk.
+            GlobalFunctionId proposed = FunctionIds.of(sourceFile, fn, ambiguous);
             GlobalFunctionId canonical = contentHashToId.computeIfAbsent(hash, k -> {
                 callGraph.put(proposed, Collections.emptySet());
                 return proposed;
@@ -116,6 +132,7 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
             // function invisible to the whole analysis, and the defect
             // it holds invisible with it.
             byFunctionId.putIfAbsent(canonical, entry);
+            functionById.putIfAbsent(canonical, fn);
             addCallEdges(canonical, fn, program);
         }
         tus.add(entry);
@@ -131,12 +148,8 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
 
     @Override
     public Optional<TacFunction> function(GlobalFunctionId id) {
-        TUCatalogEntry e = byFunctionId.get(id);
-        if (e == null) return Optional.empty();
-        for (TacFunction fn : e.program().functions()) {
-            if (newId(e.sourceFile(), fn).equals(id)) return Optional.of(fn);
-        }
-        return Optional.empty();
+        TacFunction fn = functionById.get(id);
+        return fn == null ? Optional.empty() : Optional.of(fn);
     }
 
     @Override
@@ -203,19 +216,6 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
 
     @Override
     public void close() { /* no-op */ }
-
-    private static GlobalFunctionId newId(String sourceFile, TacFunction fn) {
-        // R89: TacFunction.qualifiedName() exists for forward
-        // use by the R89-2 cross-TU work but the IR identity
-        // here is still keyed off the bare fn.name() so every
-        // consumer that matches the bare form (TaintChecker,
-        // MemoryLeakChecker, AbstractJulietTestRunner
-        // .expandFamilyNames) keeps working without a
-        // global refactor. R89-2 will switch the symbol to
-        // fn.qualifiedName() once the qualified-name-driven
-        // taint / leak resolution is in place.
-        return new GlobalFunctionId("file:" + sourceFile, fn.name());
-    }
 
     /**
      * R404: the identity of a function, for the content hash.
