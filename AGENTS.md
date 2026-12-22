@@ -2908,6 +2908,29 @@ corpus, not with ad-hoc probes.
     `ParamReads.readOf` 早就有 `Call` 那一支（容器读取器），
     检查器没调用它而已 ⇒ 修法是**接上去**，不是重写。
 
+- **★★★一个家族的沉默桶，先按「值从哪来」分组，再谈机制。**
+    R396 实测：CWE-690 剩下的 192 个静默桶 = 96 个 `fopen` + 96 个 `_wfopen`，
+    而 `malloc`/`calloc`/`realloc` 的 768 个桶**全都报**。
+    ⇒ 同一家族、同一个来源家族，差别不在**来源**，在 **sink**。
+    先分组能把「192 个缺口」变成「一个机制 + 96 个桶」。
+- **★★★「用掉了它的实参」是目录里的属性，而目录要分清「用」与「解引用」。**
+    引擎的 `pointer.deref.argN` 目录回答的是「这个调用用不用它的第 N 个实参」：
+    `strcpy(p, ...)` 写进 `p`，`fclose(p)` 把 `p` 交给内核 ——
+    两者都用 `p`，`p` 为空时前者是空指针写、后者是未定义行为。
+    但**句柄关闭器是校验、不是解引用**：`CloseHandle(NULL)` 失败而不崩溃
+    ⇒ `CloseHandle` **不能**进目录（进了就是误报）。
+- **★★两份 properties 各有一份副本，改目录要两边都改。**
+    `fathom-dfa/src/main/resources/sink-families.properties` 与
+    `fathom-rules/src/main/resources/default-rules.properties`
+    —— 只改一份，引擎与规则集就会对同一个调用有不同看法。
+- **★改目录前先说清楚哪些家族会动。**
+    「哪些家族用 `fclose`」+「哪些家族的 driver 注册表里有空指针检查器」
+    两个条件取交集 ⇒ 本轮 12 个家族会动、404/761 不会动
+    （它们的注册表里没有这个检查器）。
+- **★同一个缺陷有两种机制时，先把机制分开数。**
+    R396：同函数的调用（目录在调用点就够）与跨函数的调用
+    （被调方摘要也得读目录）⇒ 本轮只做前者，两者的数字分开报。
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

@@ -115,6 +115,7 @@ import org.fathom.dfa.minicases.R392MatrixCases;
 import org.fathom.dfa.minicases.R393MatrixCases;
 import org.fathom.dfa.minicases.R394MatrixCases;
 import org.fathom.dfa.minicases.R395MatrixCases;
+import org.fathom.dfa.minicases.R396MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -247,7 +248,9 @@ class MatrixRegressionTest {
             "c476-r394-array-local",
             "c476-r395-list-back",
             "c476-r395-list-last",
-            "c476-r395-vector-element");
+            "c476-r395-vector-element",
+            "c476-r396-stream-close",
+            "c476-r396-handle-close");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -304,8 +307,10 @@ class MatrixRegressionTest {
      *  over is a path, and the two sides of the call have to name the
      *  same one.
      *  R395: three more - the element of a container the callee reads
-     *  with a CALL is a place too, and it has to be the same one. */
-    private static final int MATRIX_CELLS = 365;
+     *  with a CALL is a place too, and it has to be the same one.
+     *  R396: two more - the call that USES its argument is a use, and
+     *  the catalogue says which calls do. */
+    private static final int MATRIX_CELLS = 367;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -959,6 +964,28 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r395-list-back", 1);
         assertCellGreen("c476-r395-list-last", 1);
         assertCellGreen("c476-r395-vector-element", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-second edition's use cells are green on both halves")
+    void theEightySecondEditionCellsAreGreen() {
+        // The engine has a catalogue of the library calls that USE (read
+        // or write through) which of their arguments.  A call into that
+        // catalogue with a possibly-null pointer is a defect - and the
+        // catalogue had no entry for the stream closers, so the Juliet
+        // CWE-690 file-stream family was silent.
+        //
+        // The first cell is the shape: the stream is closed without a
+        // check.  Its quiet half is the TWIN - the same code with the
+        // null check a correct program has, and the guard silences the
+        // call.
+        //
+        // The second cell pins the other side of the boundary: a HANDLE
+        // closer validates the handle it is given, it does not
+        // dereference it - `CloseHandle(NULL)` fails, it does not crash.
+        // The catalogue is not "every closer".
+        assertCellGreen("c476-r396-stream-close", 1);
+        assertCellGreen("c476-r396-handle-close", 1);
     }
 
     @Test
@@ -1902,6 +1929,7 @@ class MatrixRegressionTest {
         out.addAll(R393MatrixCases.all());
         out.addAll(R394MatrixCases.all());
         out.addAll(R395MatrixCases.all());
+        out.addAll(R396MatrixCases.all());
         return out;
     }
 
