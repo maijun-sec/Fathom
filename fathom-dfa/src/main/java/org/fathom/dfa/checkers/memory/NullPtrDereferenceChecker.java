@@ -1608,6 +1608,70 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private boolean calleeNullUnsafeParamsBuilt = false;
 
     /**
+     * R398: the SEED of the null-unsafe summary, per DEFINITION.
+     *
+     * <p>The map above is keyed by the callee's NAME, and two
+     * definitions of one method share that name - the bad class's
+     * {@code action} and the good class's {@code action} - so the map
+     * can hold the summary of one of them and the call site reads it
+     * for both.  The Juliet CWE-690 flow 81/82 families are that shape:
+     * the two overrides have the same name, the good one checks the
+     * pointer and the bad one does not, and the summary of the bad one
+     * made the good side look defective.</p>
+     *
+     * <p>This map keeps the two apart: one entry per definition.</p>
+     */
+    private final Map<TacFunction, Set<Integer>> nullUnsafeSeedByDefinition =
+            new LinkedHashMap<>();
+
+    /**
+     * R398: the null-unsafe parameters of each DEFINITION, seed and
+     * chain together.
+     *
+     * <p>The seed is what the definition's own body says; the chain is
+     * what it says about the parameters it hands to a callee that uses
+     * them.  The chain is walked per definition, because a name-keyed
+     * chain joins the two overrides of one method name - and the good
+     * override inherits the bad one's dereference.</p>
+     */
+    private final Map<TacFunction, Set<Integer>> nullUnsafeByDefinition =
+            new LinkedHashMap<>();
+
+    /**
+     * R398: the program's definitions by their QUALIFIED name.
+     *
+     * <p>The qualified name carries the class a method is defined in,
+     * and it is what tells two overrides of one method apart.</p>
+     */
+    private final Map<String, TacFunction> qualifiedIndex = new LinkedHashMap<>();
+
+    /**
+     * R398: the class names the program declares.
+     *
+     * <p>A call to a bare name that is a class constructs an object of
+     * that class - and it is what says which class the receiver of a
+     * member call holds.</p>
+     */
+    private final Set<String> programClassNames = new LinkedHashSet<>();
+
+    /**
+     * R398: the override a member call reaches, per function.
+     *
+     * <p>Only the calls whose receiver's class picks EXACTLY ONE
+     * override are in here: when the receiver may hold an object of
+     * several classes, or its class is unknown, the call reaches every
+     * override and the analysis must not narrow it.</p>
+     */
+    private final Map<TacFunction, Map<TacInstruction, TacFunction>>
+            memberOverridesMemo = new LinkedHashMap<>();
+
+    /**
+     * R398: the instruction that defined each variable of a function.
+     */
+    private final Map<TacFunction, Map<String, TacInstruction>>
+            producersByFunction = new LinkedHashMap<>();
+
+    /**
      * R5.E.5: global variable value tracking. Key = global var name
      * (heuristic: name contains "Global"), Value = last-assigned
      * literal value seen across ALL functions in the store. Used by
@@ -2053,6 +2117,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             List<TacFunction> functions = new java.util.ArrayList<>();
             Map<TacFunction, Map<String, Set<String>>> safeByFunction =
                     new LinkedHashMap<>();
+            // R398: the program's definitions by their qualified name,
+            // and the class names they declare.  A member call names
+            // the METHOD, so the name alone cannot say which override
+            // runs - the class of the receiver says it.
+            qualifiedIndex.clear();
+            programClassNames.clear();
+            qualifiedIndex.putAll(
+                    org.fathom.dfa.cg.MemberDispatch.indexByQualifiedName(
+                            org.fathom.dfa.analyze.ProgramFunctions.all(store)));
+            programClassNames.addAll(
+                    org.fathom.dfa.cg.MemberDispatch.ownerNames(qualifiedIndex));
             for (GlobalFunctionId fid : store.allFunctionIds()) {
                 TacFunction fn = store.function(fid).orElse(null);
                 if (fn == null) continue;
@@ -2073,6 +2148,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 if (!unsafe.isEmpty()) {
                     calleeNullUnsafeParams.put(fn.name(), unsafe);
                 }
+                // R398: the seed of THIS definition, apart from the
+                // name-keyed map above: two definitions of one method
+                // share a name, and the map can only keep one of them.
+                nullUnsafeSeedByDefinition.put(fn,
+                        new LinkedHashSet<>(unsafe));
             }
             // R392: the seed above is the functions that dereference a
             // parameter themselves.  The chain of Juliet CWE-476 is
@@ -2080,7 +2160,149 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // so the seed has to be chased to its fixed point before
             // any call site reads it.
             propagateNullUnsafeParams(functions, safeByFunction);
+            // R398: the same chain, per definition.  The name-keyed
+            // chain joins the two overrides of one method name, so the
+            // good override inherits the bad one's dereference - and
+            // the call site cannot tell them apart.
+            for (TacFunction fn : functions) {
+                nullUnsafeByDefinition.put(fn, nullUnsafeParamsOf(fn,
+                        safeByFunction, new LinkedHashMap<>(),
+                        new LinkedHashSet<>()));
+            }
         }
+    }
+
+    /**
+     * R398: the null-unsafe parameters of one DEFINITION.
+     *
+     * <p>The seed is what the definition's own body says.  The chain is
+     * what it says about the parameters it hands to a callee that uses
+     * them - and the callee is read the way the call site reads it: a
+     * member call reaches the override its receiver's class owns, an
+     * ordinary call reaches the summary the name carries.</p>
+     *
+     * <p>A cycle stops the walk instead of running forever, and the
+     * result is memoised per definition.</p>
+     *
+     * @param def           the definition to read
+     * @param safeByFunction the safe set per block of every function
+     * @param memo          the results computed so far
+     * @param visiting      the definitions the walk is inside of
+     * @return the parameter positions the definition dereferences
+     */
+    private Set<Integer> nullUnsafeParamsOf(TacFunction def,
+            Map<TacFunction, Map<String, Set<String>>> safeByFunction,
+            Map<TacFunction, Set<Integer>> memo,
+            Set<TacFunction> visiting) {
+        Set<Integer> done = memo.get(def);
+        if (done != null) return done;
+        Set<Integer> out = new LinkedHashSet<>(
+                nullUnsafeSeedByDefinition.getOrDefault(def, Set.of()));
+        if (!visiting.add(def)) return out;   // a cycle: stop here
+        try {
+            List<TacOperand.TacVar> params = def.parameters();
+            if (params == null || params.isEmpty()) {
+                memo.put(def, out);
+                return out;
+            }
+            Map<String, Set<String>> safeBlocks = safeByFunction.get(def);
+            if (safeBlocks == null) safeBlocks = Map.of();
+            for (ForwardingCall fc : forwardingCallsOf(def, safeBlocks)) {
+                Set<Integer> calleeUnsafe = fc.override() != null
+                        ? nullUnsafeParamsOf(fc.override(), safeByFunction,
+                                memo, visiting)
+                        : calleeNullUnsafeParams.get(fc.calleeName());
+                if (calleeUnsafe == null
+                        || !calleeUnsafe.contains(fc.position())) continue;
+                int index = ParameterTargets.parameterIndex(
+                        fc.argument(), params);
+                if (index < 0) continue;
+                // R328: the caller's guard reaches the callee.
+                if (fc.safeAtBlock() != null
+                        && fc.argument() instanceof TacOperand.TacVar tv
+                        && fc.safeAtBlock().contains(tv.toString())) {
+                    continue;
+                }
+                out.add(index);
+            }
+        } finally {
+            visiting.remove(def);
+        }
+        memo.put(def, out);
+        return out;
+    }
+
+    /**
+     * R398: the null-unsafe parameters of the override a member call
+     * reaches, when the receiver's class picks exactly one.
+     *
+     * @param fn   the function that makes the call
+     * @param call the call
+     * @return the override's parameters, or null when the call is not
+     *         narrowed - the caller then keeps the name-keyed answer
+     */
+    private Set<Integer> overrideUnsafeParams(TacFunction fn,
+            TacInstruction.Call call) {
+        TacFunction def = memberOverrides(fn).get(call);
+        if (def == null) return null;
+        return nullUnsafeByDefinition.getOrDefault(def, Set.of());
+    }
+
+    /**
+     * R398: the override a member call reaches, when the receiver's
+     * class picks exactly one.
+     *
+     * <p>A member call names the METHOD, not the class: every override
+     * of a method shares the name, so a lookup by name is a lottery -
+     * the first definition with that name wins and every call site
+     * lands on it.  The receiver says which object the call is made on,
+     * and the program says which class that object is.</p>
+     *
+     * <p>When the receiver's class picks several overrides - it may
+     * hold an object of several classes - or none, the call keeps
+     * reaching every override, because the analysis cannot tell which
+     * one runs.</p>
+     *
+     * @param fn the function that makes the calls
+     * @return the call instruction to the override it reaches
+     */
+    private Map<TacInstruction, TacFunction> memberOverrides(TacFunction fn) {
+        Map<TacInstruction, TacFunction> memo = memberOverridesMemo.get(fn);
+        if (memo != null) return memo;
+        Map<TacInstruction, TacFunction> out = new java.util.IdentityHashMap<>();
+        if (!qualifiedIndex.isEmpty()) {
+            Map<String, TacInstruction> producers = producersOf(fn);
+            for (TacBasicBlock block : fn.blocks()) {
+                for (TacInstruction ins : block.instructions()) {
+                    if (!(ins instanceof TacInstruction.Call c)) continue;
+                    if (org.fathom.dfa.analyze.MemberCalls.of(c, producers)
+                            == null) continue;
+                    List<TacFunction> defs =
+                            org.fathom.dfa.cg.MemberDispatch.definitionsOf(
+                                    fn, c, qualifiedIndex,
+                                    programClassNames::contains);
+                    if (defs.size() == 1) out.put(c, defs.get(0));
+                }
+            }
+        }
+        memberOverridesMemo.put(fn, out);
+        return out;
+    }
+
+    /**
+     * R398: the instruction that defined each variable of a function.
+     *
+     * <p>The reader of a place walks the producer chain, and the chain
+     * of a function is asked for once per function - not once per
+     * member call.</p>
+     */
+    private Map<String, TacInstruction> producersOf(TacFunction fn) {
+        Map<String, TacInstruction> memo = producersByFunction.get(fn);
+        if (memo == null) {
+            memo = ParamReads.producerMap(fn);
+            producersByFunction.put(fn, memo);
+        }
+        return memo;
     }
 
     /**
@@ -2186,10 +2408,14 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      * @param argument    the argument itself
      * @param safeAtBlock the variables known non-null in the block the
      *                    call sits in, or null
+     * @param override    R398: the definition a member call reaches,
+     *                    when the receiver's class picks exactly one;
+     *                    null when the call is not narrowed
      */
     private record ForwardingCall(String calleeName, int position,
                                   TacOperand argument,
-                                  Set<String> safeAtBlock) { }
+                                  Set<String> safeAtBlock,
+                                  TacFunction override) { }
 
     /**
      * R392: the calls of a function, one entry per argument.
@@ -2231,10 +2457,15 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 if (!carriesParameter) continue;
                 Set<String> callees = CalleeTargets.resolveCalleeNames(call, fn);
                 if (callees.isEmpty()) continue;
+                // R398: a member call names the METHOD, and the
+                // receiver's class says which definition runs.  The
+                // override travels with the call so that the chain
+                // below reads the definition the call really reaches.
+                TacFunction override = memberOverrides(fn).get(call);
                 for (String callee : callees) {
                     for (int i = 0; i < args.size(); i++) {
                         out.add(new ForwardingCall(callee, i, args.get(i),
-                                safeHere));
+                                safeHere, override));
                     }
                 }
             }
@@ -2581,6 +2812,18 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // Original R5.E.2: direct callee match
                 if (calleeName != null) {
                     Set<Integer> unsafe = calleeNullUnsafeParams.get(calleeName);
+                    // R398: a member call names the METHOD, and every
+                    // override of that method shares the name - so the
+                    // name-keyed summary is the summary of whichever
+                    // definition the map kept.  When the receiver's
+                    // class picks exactly one override, that override
+                    // is the one the call reaches, and its own summary
+                    // is the one to read.  Without this the good
+                    // override - the one that checks the pointer - was
+                    // judged by the bad override's dereference.
+                    Set<Integer> override = overrideUnsafeParams(
+                            s.functionState().function(), call);
+                    if (override != null) unsafe = override;
                     // R327: the call the engine cannot see inside.  A
                     // library call has no body, so the summary above
                     // cannot be built for it - the catalogue says which

@@ -117,6 +117,7 @@ import org.fathom.dfa.minicases.R394MatrixCases;
 import org.fathom.dfa.minicases.R395MatrixCases;
 import org.fathom.dfa.minicases.R396MatrixCases;
 import org.fathom.dfa.minicases.R397MatrixCases;
+import org.fathom.dfa.minicases.R398MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -254,7 +255,10 @@ class MatrixRegressionTest {
             "c476-r396-handle-close",
             "c476-r397-stream-open",
             "c476-r397-stream-funcptr",
-            "c476-r397-alloc-twin");
+            "c476-r397-alloc-twin",
+            "c476-r398-override-dispatch",
+            "c476-r398-override-dispatch-same-file",
+            "c476-r398-override-unknown-receiver");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -315,8 +319,10 @@ class MatrixRegressionTest {
      *  R396: two more - the call that USES its argument is a use, and
      *  the catalogue says which calls do.
      *  R397: three more - the call that may return NULL is a null
-     *  source, and the callee summary has to learn the catalogue too. */
-    private static final int MATRIX_CELLS = 370;
+     *  source, and the callee summary has to learn the catalogue too.
+     *  R398: three more - a member call names the METHOD, so the
+     *  receiver's class has to say which override the call reaches. */
+    private static final int MATRIX_CELLS = 373;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1024,6 +1030,33 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r397-stream-open", 1);
         assertCellGreen("c476-r397-stream-funcptr", 1);
         assertCellGreen("c476-r397-alloc-twin", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-fourth edition's override cells are green on both halves")
+    void theEightyFourthEditionCellsAreGreen() {
+        // A member call names the METHOD, not the class: every override
+        // of a method shares the name.  The summary of the callee was
+        // keyed by that name, so it was the summary of whichever
+        // definition the map kept - and the call site read it for every
+        // caller, including the callers whose receiver is the OTHER
+        // class.  The Juliet CWE-690 flow 81/82 families are that shape:
+        // the good override checks the pointer and the bad one does
+        // not, and the good caller was judged by the bad override.
+        //
+        // The first cell is the shape: the caller reaches the bad
+        // override.  Its quiet half is the TWIN - the same code with the
+        // caller reaching the good override, whose method checks.
+        //
+        // The second cell puts the caller next to the override it
+        // reaches, and the third cell is the OTHER side of the
+        // boundary: the receiver comes in as a parameter, so its class
+        // is unknown and the call may reach EVERY override.  The
+        // analysis must not narrow it - the quiet half is the TWIN
+        // whose overrides both check the pointer.
+        assertCellGreen("c476-r398-override-dispatch", 1);
+        assertCellGreen("c476-r398-override-dispatch-same-file", 1);
+        assertCellGreen("c476-r398-override-unknown-receiver", 1);
     }
 
     @Test
@@ -1969,6 +2002,7 @@ class MatrixRegressionTest {
         out.addAll(R395MatrixCases.all());
         out.addAll(R396MatrixCases.all());
         out.addAll(R397MatrixCases.all());
+        out.addAll(R398MatrixCases.all());
         return out;
     }
 
