@@ -22,10 +22,12 @@
 package org.fathom.dfa.cg;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -93,13 +95,36 @@ public final class ClassHierarchyIndex {
      * rather than wrong.</p>
      */
     public static ClassHierarchyIndex of(GlobalTACStore store) {
-        Map<String, String> parent = new LinkedHashMap<>();
+        List<TacProgram> programs = new ArrayList<>();
         if (store != null) {
             for (TUCatalogEntry tu : store.allTUs()) {
                 if (tu == null) continue;
                 TacProgram program = tu.program();
+                if (program != null) programs.add(program);
+            }
+        }
+        return ofPrograms(programs);
+    }
+
+    /**
+     * R406: build the index from a list of programs.
+     *
+     * <p>The same merge as {@link #of(GlobalTACStore)}, for the callers
+     * that hold the PROGRAMS rather than the store - the cross-function
+     * propagation reads a list of translation units, not a catalog.
+     * One reader of {@link TacProgram#classToParent()}, so the two
+     * callers cannot drift apart.</p>
+     *
+     * @param programs the programs of the program
+     * @return the index
+     */
+    public static ClassHierarchyIndex ofPrograms(List<TacProgram> programs) {
+        Map<String, String> parent = new LinkedHashMap<>();
+        if (programs != null) {
+            for (TacProgram program : programs) {
                 if (program == null) continue;
-                for (Map.Entry<String, String> e : program.classToParent().entrySet()) {
+                for (Map.Entry<String, String> e
+                        : program.classToParent().entrySet()) {
                     parent.putIfAbsent(e.getKey(), e.getValue());
                 }
             }

@@ -35,6 +35,7 @@ import org.fathom.tac.ir.TacProgram;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.TUCatalogEntry;
 import org.fathom.dfa.analyze.CalleeTargets;
+import org.fathom.dfa.cg.ClassHierarchyIndex;
 import org.fathom.dfa.cg.MemberDispatch;
 
 /**
@@ -252,6 +253,11 @@ public final class CrossFunctionConstantPropagation {
         Map<String, TacFunction> fnByQualifiedName =
                 MemberDispatch.indexByQualifiedName(allFunctions);
         Set<String> classNames = MemberDispatch.ownerNames(fnByQualifiedName);
+        // R406: the class hierarchy.  A class that does not define the
+        // method INHERITS it, and the definition it inherits is the one
+        // the call runs.
+        ClassHierarchyIndex hierarchy =
+                ClassHierarchyIndex.ofPrograms(programs);
         // R100: per-function cross-function param map.
         // Seeded empty; populated and refined by the
         // fixpoint loop below. The final value is what
@@ -363,7 +369,7 @@ public final class CrossFunctionConstantPropagation {
                         // reaches the one its name names.
                         List<TacFunction> callees = calleesOf(call, caller,
                                 calleeName, fnByName, fnByQualifiedName,
-                                classNames);
+                                classNames, hierarchy);
                         if (callees.isEmpty()) {
                             continue;
                         }
@@ -522,7 +528,7 @@ public final class CrossFunctionConstantPropagation {
                         // class owns.
                         List<TacFunction> callees = calleesOf(call, caller,
                                 calleeName, fnByName, fnByQualifiedName,
-                                classNames);
+                                classNames, hierarchy);
                         if (callees.isEmpty()) continue;
                         for (TacFunction callee : callees) {
                             ConstantPropagation.ConstantValue rv =
@@ -991,9 +997,11 @@ public final class CrossFunctionConstantPropagation {
             String calleeName,
             Map<String, TacFunction> fnByName,
             Map<String, TacFunction> fnByQualifiedName,
-            Set<String> classNames) {
+            Set<String> classNames,
+            ClassHierarchyIndex hierarchy) {
         List<TacFunction> member = MemberDispatch.definitionsOf(
-                caller, call, fnByQualifiedName, classNames::contains);
+                caller, call, fnByQualifiedName, classNames::contains,
+                hierarchy);
         if (!member.isEmpty()) return member;
         TacFunction byName = fnByName.get(calleeName);
         return byName == null ? List.of() : List.of(byName);

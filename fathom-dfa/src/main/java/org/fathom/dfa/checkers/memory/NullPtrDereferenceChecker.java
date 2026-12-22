@@ -1758,6 +1758,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private final Set<String> programClassNames = new LinkedHashSet<>();
 
     /**
+     * R406: the class hierarchy of the program.
+     *
+     * <p>A member call reaches the definition its receiver's class
+     * OWNS; a class that does not define the method INHERITS it, and
+     * the definition it inherits is the one the call runs.  The
+     * hierarchy is what says which definition that is.</p>
+     */
+    private org.fathom.dfa.cg.ClassHierarchyIndex classHierarchy =
+            org.fathom.dfa.cg.ClassHierarchyIndex.ofEdges(Map.of());
+
+    /**
      * R398: the override a member call reaches, per function.
      *
      * <p>Only the calls whose receiver's class picks EXACTLY ONE
@@ -2334,6 +2345,10 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                             org.fathom.dfa.analyze.ProgramFunctions.all(store)));
             programClassNames.addAll(
                     org.fathom.dfa.cg.MemberDispatch.ownerNames(qualifiedIndex));
+            // R406: the hierarchy says which definition a class that
+            // INHERITS the method reaches.
+            classHierarchy =
+                    org.fathom.dfa.cg.ClassHierarchyIndex.of(store);
             for (GlobalFunctionId fid : store.allFunctionIds()) {
                 TacFunction fn = store.function(fid).orElse(null);
                 if (fn == null) continue;
@@ -2486,7 +2501,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     List<TacFunction> defs =
                             org.fathom.dfa.cg.MemberDispatch.definitionsOf(
                                     fn, c, qualifiedIndex,
-                                    programClassNames::contains);
+                                    programClassNames::contains,
+                                    classHierarchy);
                     if (defs.size() == 1) out.put(c, defs.get(0));
                 }
             }

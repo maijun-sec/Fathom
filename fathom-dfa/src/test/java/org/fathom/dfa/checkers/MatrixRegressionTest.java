@@ -125,6 +125,7 @@ import org.fathom.dfa.minicases.R402MatrixCases;
 import org.fathom.dfa.minicases.R403MatrixCases;
 import org.fathom.dfa.minicases.R404MatrixCases;
 import org.fathom.dfa.minicases.R405MatrixCases;
+import org.fathom.dfa.minicases.R406MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -281,7 +282,9 @@ class MatrixRegressionTest {
             "c476-r404-twin-body",
             "c476-r404-single-class",
             "c476-r405-class-owned",
-            "c476-r405-single-class");
+            "c476-r405-single-class",
+            "c476-r406-inherited",
+            "c476-r406-override");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -357,8 +360,11 @@ class MatrixRegressionTest {
      *  have the same body.
      *  R405: two more - the class-qualified index has to know the class,
      *  or the lookup for "Class::method" meets nothing and the caller
-     *  falls back to a summary that belongs to another class. */
-    private static final int MATRIX_CELLS = 389;
+     *  falls back to a summary that belongs to another class.
+     *  R406: two more - a method the receiver INHERITS lives in the
+     *  parent class, so the lookup has to walk up the class hierarchy
+     *  and stop at the most derived definition. */
+    private static final int MATRIX_CELLS = 391;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1264,6 +1270,27 @@ class MatrixRegressionTest {
         // receiver holding the other one.
         assertCellGreen("c476-r405-class-owned", 1);
         assertCellGreen("c476-r405-single-class", 1);
+    }
+
+    @Test
+    @DisplayName("the ninety-second edition's inherited-method cells are green on both halves")
+    void theNinetySecondEditionCellsAreGreen() {
+        // A member call reaches the definition its receiver's class
+        // OWNS.  A class that does not define the method INHERITS it,
+        // and the definition it inherits is the one the call runs - but
+        // the lookup asked the receiver's own class, and a class that
+        // does not define the method has no entry there.  The call fell
+        // back to the summary that is keyed by the NAME, and that
+        // summary belongs to whichever definition of the name the
+        // program registered last.
+        //
+        // The first cell is the shape: the receiver's class inherits the
+        // method from a base class that checks the pointer.  The second
+        // is the narrowness guard: the receiver's class defines its OWN
+        // method, so the walk up the hierarchy must stop there - the
+        // most derived definition is the one virtual dispatch runs.
+        assertCellGreen("c476-r406-inherited", 1);
+        assertCellGreen("c476-r406-override", 1);
     }
 
     @Test
@@ -2217,6 +2244,7 @@ class MatrixRegressionTest {
         out.addAll(R403MatrixCases.all());
         out.addAll(R404MatrixCases.all());
         out.addAll(R405MatrixCases.all());
+        out.addAll(R406MatrixCases.all());
         return out;
     }
 

@@ -154,12 +154,34 @@ public final class MemberDispatch {
                                                    TacInstruction.Call call,
                                                    Map<String, TacFunction> byQualifiedName,
                                                    Predicate<String> isClassName) {
+        return definitionsOf(caller, call, byQualifiedName, isClassName, null);
+    }
+
+    /**
+     * The definitions the member call can reach, with the class
+     * hierarchy.
+     *
+     * @param caller           the function that makes the call
+     * @param call             the call
+     * @param byQualifiedName  the index of the definitions
+     * @param isClassName      tells whether a name is a class of the
+     *                         program
+     * @param hierarchy        the class hierarchy, or null when the
+     *                         caller has none
+     * @return the definitions, in the order the receiver's classes were
+     *         found; empty when the receiver's class is not known
+     */
+    public static List<TacFunction> definitionsOf(TacFunction caller,
+                                                   TacInstruction.Call call,
+                                                   Map<String, TacFunction> byQualifiedName,
+                                                   Predicate<String> isClassName,
+                                                   ClassHierarchyIndex hierarchy) {
         if (caller == null || call == null) return List.of();
         MemberCalls.MemberCall member =
                 MemberCalls.of(call, ParamReads.producerMap(caller));
         if (member == null) return List.of();
         return definitionsOf(caller, member.aggregate(), member.memberName(),
-                byQualifiedName, isClassName);
+                byQualifiedName, isClassName, hierarchy);
     }
 
     /**
@@ -186,6 +208,44 @@ public final class MemberDispatch {
                                                    String memberName,
                                                    Map<String, TacFunction> byQualifiedName,
                                                    Predicate<String> isClassName) {
+        return definitionsOf(caller, receiver, memberName, byQualifiedName,
+                isClassName, null);
+    }
+
+    /**
+     * The definitions of {@code memberName} the receiver's class
+     * selects, with the class hierarchy.
+     *
+     * <p><b>R406: a class that INHERITS the method reaches the
+     * definition it inherits.</b>  The lookup asks the receiver's own
+     * class for {@code Class::method}; a class that does not define the
+     * method has none, and the call fell back to the name-keyed
+     * summary - which belongs to whichever definition of that name the
+     * program registered last.  The definition the call really runs is
+     * the one the receiver's class inherits, so the lookup walks up the
+     * class hierarchy and stops at the first class that defines the
+     * method: the most derived one, which is what virtual dispatch
+     * runs.</p>
+     *
+     * @param caller           the function that makes the call
+     * @param receiver         the object the call is made on
+     * @param memberName       the name of the member
+     * @param byQualifiedName  the index of the definitions
+     * @param isClassName      tells whether a name is a class of the
+     *                         program
+     * @param hierarchy        the class hierarchy, or null when the
+     *                         caller has none - then an inherited
+     *                         method is not found, and the caller keeps
+     *                         the answer it had
+     * @return the definitions; empty when the receiver's class is not
+     *         known
+     */
+    public static List<TacFunction> definitionsOf(TacFunction caller,
+                                                   TacOperand receiver,
+                                                   String memberName,
+                                                   Map<String, TacFunction> byQualifiedName,
+                                                   Predicate<String> isClassName,
+                                                   ClassHierarchyIndex hierarchy) {
         List<TacFunction> out = new ArrayList<>();
         if (caller == null || memberName == null || byQualifiedName == null) {
             return out;
@@ -198,9 +258,41 @@ public final class MemberDispatch {
                 ? memberName.substring(1) : memberName;
         for (String cls : ReceiverAllocation.allocatedClasses(
                 caller, receiver, isClassName)) {
-            TacFunction def = byQualifiedName.get(cls + "::" + name);
+            TacFunction def = definitionOf(cls, name, byQualifiedName, hierarchy);
             if (def != null && !out.contains(def)) out.add(def);
         }
         return out;
+    }
+
+    /**
+     * R406: the definition of {@code name} the class {@code cls}
+     * reaches.
+     *
+     * <p>The class's own definition wins; if it has none, the class
+     * INHERITS the method, and the definition it inherits is the one
+     * the call reaches.  The walk stops at the first class that defines
+     * the method - the most derived one, which is what virtual dispatch
+     * runs - and gives up when the hierarchy runs out.</p>
+     *
+     * @param cls              the class of the receiver
+     * @param name             the name of the member
+     * @param byQualifiedName  the index of the definitions
+     * @param hierarchy        the class hierarchy, or null
+     * @return the definition, or null when nothing defines it
+     */
+    private static TacFunction definitionOf(String cls, String name,
+                                            Map<String, TacFunction> byQualifiedName,
+                                            ClassHierarchyIndex hierarchy) {
+        TacFunction def = byQualifiedName.get(cls + "::" + name);
+        if (def != null) return def;
+        if (hierarchy == null) return null;
+        String parent = hierarchy.parentOf(cls);
+        int guard = 0;
+        while (parent != null && !parent.isEmpty() && guard++ < 64) {
+            def = byQualifiedName.get(parent + "::" + name);
+            if (def != null) return def;
+            parent = hierarchy.parentOf(parent);
+        }
+        return null;
     }
 }

@@ -36,6 +36,7 @@ import org.fathom.tac.ir.TacOperand;
 import org.fathom.tac.ir.TacType;
 
 import org.fathom.dfa.cg.CallSite;
+import org.fathom.dfa.cg.ClassHierarchyIndex;
 import org.fathom.dfa.cg.GlobalCallGraph;
 import org.fathom.dfa.cg.MemberDispatch;
 import org.fathom.dfa.store.GlobalFunctionId;
@@ -201,6 +202,16 @@ public final class DoubleFreeChecker extends DfaChecker {
     /** R374: the names the program gives to its classes. */
     private final Set<String> programClassNames =
             new java.util.LinkedHashSet<>();
+
+    /**
+     * R406: the class hierarchy of the program.
+     *
+     * <p>A class that does not define the method INHERITS it, and the
+     * definition it inherits is the one the call runs.  The hierarchy
+     * says which definition that is.</p>
+     */
+    private org.fathom.dfa.cg.ClassHierarchyIndex classHierarchy =
+            org.fathom.dfa.cg.ClassHierarchyIndex.ofEdges(java.util.Map.of());
 
     /** R374: the overrides the member calls reach, by function. */
     private final Map<TacFunction, Map<TacInstruction, TacFunction>>
@@ -491,6 +502,9 @@ public final class DoubleFreeChecker extends DfaChecker {
         }
         programClassNames.addAll(
                 MemberDispatch.ownerNames(qualifiedIndex));
+        // R406: the hierarchy says which definition a class that
+        // INHERITS the method reaches.
+        classHierarchy = ClassHierarchyIndex.of(store);
     }
 
     /**
@@ -557,7 +571,8 @@ public final class DoubleFreeChecker extends DfaChecker {
                 if (!(ins instanceof TacInstruction.Call c)) continue;
                 if (MemberCalls.of(c, producers) == null) continue;
                 List<TacFunction> defs = MemberDispatch.definitionsOf(
-                        fn, c, qualifiedIndex, programClassNames::contains);
+                        fn, c, qualifiedIndex, programClassNames::contains,
+                        classHierarchy);
                 if (defs.size() == 1) out.put(c, defs.get(0));
             }
         }
