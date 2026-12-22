@@ -118,6 +118,7 @@ import org.fathom.dfa.minicases.R395MatrixCases;
 import org.fathom.dfa.minicases.R396MatrixCases;
 import org.fathom.dfa.minicases.R397MatrixCases;
 import org.fathom.dfa.minicases.R398MatrixCases;
+import org.fathom.dfa.minicases.R399MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -258,7 +259,10 @@ class MatrixRegressionTest {
             "c476-r397-alloc-twin",
             "c476-r398-override-dispatch",
             "c476-r398-override-dispatch-same-file",
-            "c476-r398-override-unknown-receiver");
+            "c476-r398-override-unknown-receiver",
+            "c476-r399-member-ctor-dtor",
+            "c476-r399-member-ctor-dtor-heap",
+            "c476-r399-member-element");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -321,8 +325,10 @@ class MatrixRegressionTest {
      *  R397: three more - the call that may return NULL is a null
      *  source, and the callee summary has to learn the catalogue too.
      *  R398: three more - a member call names the METHOD, so the
-     *  receiver's class has to say which override the call reaches. */
-    private static final int MATRIX_CELLS = 373;
+     *  receiver's class has to say which override the call reaches.
+     *  R399: three more - the constructor and the destructor are two
+     *  methods of one class, and the member's own identity links them. */
+    private static final int MATRIX_CELLS = 376;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1057,6 +1063,37 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r398-override-dispatch", 1);
         assertCellGreen("c476-r398-override-dispatch-same-file", 1);
         assertCellGreen("c476-r398-override-unknown-receiver", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-fifth edition's member cells are green on both halves")
+    void theEightyFifthEditionCellsAreGreen() {
+        // A constructor that stores the result of an unchecked
+        // allocation into a member, and a destructor that reads that
+        // member without a NULL check, is a null pointer dereference
+        // waiting for the allocation to fail.  Neither end can see the
+        // defect on its own: the constructor does not dereference the
+        // member, and the destructor does not know where the member's
+        // value came from - the value was stored by another method of
+        // the same class.  The Juliet CWE-690 flow 83 and 84 families
+        // are that shape.
+        //
+        // What links the two ends is the member's own identity - the
+        // class-field key the front end gives both sides.
+        //
+        // The first cell is the shape: the member itself is
+        // dereferenced, and the object sits on the stack.  Its quiet
+        // half is the TWIN - the same code with a destructor that checks
+        // the member first.
+        //
+        // The second cell is the heap shape: `new C(arg)` is an
+        // ALLOCATION in the IR and not a call, so the construction has
+        // to be read in a second shape.  The third cell reads the
+        // member THROUGH an element, which is a step on the member and
+        // not the member itself.
+        assertCellGreen("c476-r399-member-ctor-dtor", 1);
+        assertCellGreen("c476-r399-member-ctor-dtor-heap", 1);
+        assertCellGreen("c476-r399-member-element", 1);
     }
 
     @Test
@@ -2003,6 +2040,7 @@ class MatrixRegressionTest {
         out.addAll(R396MatrixCases.all());
         out.addAll(R397MatrixCases.all());
         out.addAll(R398MatrixCases.all());
+        out.addAll(R399MatrixCases.all());
         return out;
     }
 

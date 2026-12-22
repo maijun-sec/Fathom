@@ -68,28 +68,63 @@ public final class ClassFieldWrites {
      * one entry: the kinds the values stand for form a SET, and a
      * field whose kind is not settled is not judged at all.</p>
      *
+     * <p>The names are the BASE names - the memory-leak side asks
+     * "which variable of the constructor holds this value", and the
+     * base name is what names a variable there.  A caller that needs
+     * the VALUE (and not the variable) reads {@link #sources}.</p>
+     *
      * @param fn the constructor
      * @return the class-field key to the source variables, in the
      *         order the writes appear
      */
     public static Map<String, List<String>> of(TacFunction fn) {
         Map<String, List<String>> out = new LinkedHashMap<>();
+        for (Map.Entry<String, List<TacOperand>> e : sources(fn).entrySet()) {
+            List<String> names = new ArrayList<>();
+            for (TacOperand source : e.getValue()) {
+                if (source instanceof TacOperand.TacVar tv) names.add(tv.name());
+            }
+            if (!names.isEmpty()) out.put(e.getKey(), names);
+        }
+        return out;
+    }
+
+    /**
+     * R399: the writes of a constructor, with the VALUE each write
+     * stores.
+     *
+     * <p>One walk, two projections: {@link #of} answers in the base
+     * names of the source variables, this one answers in the operands
+     * themselves - and the operands are what a question about the
+     * VALUE needs ("is the value written into this member a null
+     * source?").  A constant source counts here and not there: the
+     * memory-leak side asks which variable holds the value, and a
+     * constant holds nothing.</p>
+     *
+     * <p>The order is the order the writes appear in, so the LAST
+     * entry of a key is the value the member holds when the
+     * constructor returns.</p>
+     *
+     * @param fn the constructor
+     * @return the class-field key to the written values, in the order
+     *         the writes appear
+     */
+    public static Map<String, List<TacOperand>> sources(TacFunction fn) {
+        Map<String, List<TacOperand>> out = new LinkedHashMap<>();
         if (fn == null) return out;
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Assign a) {
                     if (!(a.target() instanceof TacOperand.TacVar tgt)) continue;
-                    if (!(a.source() instanceof TacOperand.TacVar src)) continue;
                     String key = fn.classFieldKey(tgt);
                     if (key == null || key.isEmpty()) continue;
-                    out.computeIfAbsent(key, k -> new ArrayList<>()).add(src.name());
+                    out.computeIfAbsent(key, k -> new ArrayList<>()).add(a.source());
                 } else if (ins instanceof TacInstruction.InsertValue iv) {
                     // R362: InsertValue.target() is already a TacVar.
                     TacOperand.TacVar tgt = iv.target();
-                    if (!(iv.value() instanceof TacOperand.TacVar src)) continue;
                     String key = fn.classFieldKey(tgt);
                     if (key == null || key.isEmpty()) continue;
-                    out.computeIfAbsent(key, k -> new ArrayList<>()).add(src.name());
+                    out.computeIfAbsent(key, k -> new ArrayList<>()).add(iv.value());
                 }
             }
         }

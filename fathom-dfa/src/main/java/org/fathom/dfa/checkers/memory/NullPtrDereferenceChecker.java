@@ -45,6 +45,9 @@ import org.fathom.tac.ir.TacOperand;
 
 import org.fathom.dfa.analyze.FactKind;
 import org.fathom.dfa.analyze.CheckerContext;
+import org.fathom.dfa.analyze.ClassConstructions;
+import org.fathom.dfa.analyze.ClassFieldWrites;
+import org.fathom.dfa.analyze.ClassMemberDerefs;
 import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.CalleeTargets;
 import org.fathom.dfa.analyze.CopyEquivalence;
@@ -60,10 +63,13 @@ import org.fathom.dfa.analyze.NullSourceDetector;
 import org.fathom.dfa.analyze.ParameterTargets;
 import org.fathom.dfa.analyze.ParamPath;
 import org.fathom.dfa.analyze.ParamReads;
+import org.fathom.dfa.analyze.ProgramFunctions;
 import org.fathom.dfa.analyze.SafeVarAnalysis;
 import org.fathom.dfa.analyze.pointer.AddressBases;
 import org.fathom.dfa.analyze.SinkFamilyRegistry;
 import org.fathom.dfa.analyze.dataflow.PathCondition;
+import org.fathom.reporter.Finding;
+import org.fathom.reporter.FindingReporter;
 import org.fathom.reporter.format.Severity;
 import org.fathom.tac.ir.BinaryOperator;
 
@@ -3463,6 +3469,181 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             for (TacInstruction i : block.instructions()) {
                 if (i == ins) return blockMap.get(block.label());
             }
+        }
+        return null;
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // R399: a member the constructor may leave NULL, and the
+    // destructor dereferences it.
+    // ─────────────────────────────────────────────────────────────────
+
+    /**
+     * R399: an object whose member may be NULL when it is destroyed.
+     *
+     * <p>A constructor that stores the result of an unchecked
+     * allocation into a member, and a destructor that reads that
+     * member without a NULL check, is a null pointer dereference
+     * waiting for the allocation to fail.  The Juliet CWE-690 flow 83
+     * and 84 families are exactly that shape: the constructor
+     * allocates the member and does not look at the result, and the
+     * destructor copies into the member.</p>
+     *
+     * <p>Neither end of the pair can see the defect on its own.  The
+     * constructor does not dereference the member, and the destructor
+     * does not know where the member's value came from - the value
+     * was stored by another method of the same class.  So the frame
+     * that fits is not the caller's against the callee's: it is
+     * <em>method against method</em>, and what links the two is the
+     * member's own identity - the class-field key
+     * ({@code Class.field}), which the front end gives both sides.</p>
+     *
+     * <p>The finding sits on the CONSTRUCTION: that is where the
+     * object is built, and it is where the two ends meet.</p>
+     */
+    @Override
+    public void postPass(FindingReporter reporter) {
+        reportUncheckedMemberDereferences(reporter);
+    }
+
+    /**
+     * R399: the report of the rule above.
+     *
+     * <p>The class index is built over the whole program: a class
+     * spans the functions of its translation unit, and the question
+     * "does this class have a constructor AND a destructor" cannot be
+     * answered from one function's body.</p>
+     */
+    private void reportUncheckedMemberDereferences(FindingReporter reporter) {
+        GlobalTACStore store = lastSeenStore;
+        if (store == null) return;
+        // R343: the program comes from the CATALOG, not from the
+        // store's function index - that index is keyed by the leaf
+        // name, so two constructors of one class share one id and only
+        // the first is reachable.
+        List<TacFunction> program = ProgramFunctions.byTranslationUnit(store);
+        if (program.isEmpty()) return;
+        Map<String, TacFunction> ctorByClass = new LinkedHashMap<>();
+        Map<String, TacFunction> dtorByClass = new LinkedHashMap<>();
+        for (TacFunction fn : program) {
+            String cls = fn.enclosingClass();
+            if (cls == null || cls.isEmpty()) continue;
+            String name = fn.name();
+            if (name == null || name.isEmpty()) continue;
+            if (name.equals(cls)) {
+                ctorByClass.putIfAbsent(cls, fn);
+            } else if (name.equals("~" + cls)) {
+                dtorByClass.putIfAbsent(cls, fn);
+            }
+        }
+        if (ctorByClass.isEmpty() || dtorByClass.isEmpty()) return;
+        Set<String> classNames = new LinkedHashSet<>(ctorByClass.keySet());
+        Map<TacFunction, Map<String, List<TacOperand>>> writesByCtor =
+                new LinkedHashMap<>();
+        Map<TacFunction, List<ClassMemberDerefs.Deref>> derefsByDtor =
+                new LinkedHashMap<>();
+        Map<TacFunction, Map<String, Set<String>>> safeByDtor =
+                new LinkedHashMap<>();
+        for (TacFunction fn : program) {
+            for (ClassConstructions.Construction c
+                    : ClassConstructions.of(fn, classNames)) {
+                TacFunction ctor = ctorByClass.get(c.className());
+                TacFunction dtor = dtorByClass.get(c.className());
+                if (ctor == null || dtor == null) continue;
+                Map<String, List<TacOperand>> writes = writesByCtor
+                        .computeIfAbsent(ctor, ClassFieldWrites::sources);
+                if (writes.isEmpty()) continue;
+                List<ClassMemberDerefs.Deref> derefs = derefsByDtor
+                        .computeIfAbsent(dtor, ClassMemberDerefs::of);
+                if (derefs.isEmpty()) continue;
+                Map<String, Set<String>> safe = safeByDtor
+                        .computeIfAbsent(dtor,
+                                SafeVarAnalysis::computeSafeByBlock);
+                for (ClassMemberDerefs.Deref d : derefs) {
+                    List<TacOperand> stored = writes.get(d.key());
+                    if (stored == null || stored.isEmpty()) continue;
+                    // The member holds the LAST value the constructor
+                    // stored into it - a later write replaces an
+                    // earlier one.
+                    TacOperand last = stored.get(stored.size() - 1);
+                    if (!NullSourceDetector.isNullSource(last, ctor)) continue;
+                    if (memberGuarded(dtor, safe.get(d.block().label()),
+                            d.key())) continue;
+                    String call = uncheckedCallName(ctor, last);
+                    reporter.report(new Finding(
+                            Finding.Kind.NULL_DEREFERENCE,
+                            defaultSeverity(),
+                            "null pointer dereference: the constructor of class "
+                                    + c.className() + " stores "
+                                    + (call == null
+                                            ? "a value that may be NULL"
+                                            : "the result of " + call)
+                                    + " into the member '" + memberName(d.key())
+                                    + "' without checking it, and the destructor"
+                                    + " of the class dereferences that member",
+                            fn, c.at(), null, null));
+                    // One finding per construction: the object is built
+                    // once, and the second member would be the same
+                    // defect seen again.
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * R399: is the member guarded against NULL at the point it is
+     * dereferenced?
+     *
+     * <p>The guard is the destructor's own safe set - the same one
+     * the dereference side uses - and it is asked about the MEMBER,
+     * not about one version of it: a guard may compare a later
+     * version of the member than the one the dereference uses.</p>
+     */
+    private static boolean memberGuarded(TacFunction fn, Set<String> safe,
+                                          String key) {
+        if (safe == null || safe.isEmpty()) return false;
+        for (Map.Entry<String, String> e : fn.classFieldKeys().entrySet()) {
+            if (!key.equals(e.getValue())) continue;
+            if (safe.contains(e.getKey())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R399: the name of the member the class-field key names.
+     */
+    private static String memberName(String key) {
+        if (key == null) return "";
+        int dot = key.lastIndexOf('.');
+        return dot < 0 ? key : key.substring(dot + 1);
+    }
+
+    /**
+     * R399: the call whose result the constructor stored, when the
+     * stored value is the result of a call.
+     */
+    private static String uncheckedCallName(TacFunction fn, TacOperand op) {
+        TacOperand current = op;
+        for (int depth = 0; depth < 8; depth++) {
+            if (!(current instanceof TacOperand.TacVar tv)) return null;
+            TacInstruction def = SafeVarAnalysis.findSingleDef(fn, tv);
+            if (def instanceof TacInstruction.Call c) {
+                TacOperand callee = c.function();
+                if (callee instanceof TacOperand.TacVar cv) return cv.name();
+                if (callee instanceof TacOperand.TacConst cn
+                        && cn.value() instanceof String s) return s;
+                return null;
+            }
+            if (def instanceof TacInstruction.Cast ca) {
+                current = ca.source();
+                continue;
+            }
+            if (def instanceof TacInstruction.Assign asg) {
+                current = asg.source();
+                continue;
+            }
+            return null;
         }
         return null;
     }
