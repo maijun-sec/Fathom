@@ -109,7 +109,13 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
                 callGraph.put(proposed, Collections.emptySet());
                 return proposed;
             });
-            byFunctionId.put(canonical, entry);
+            // R404: the canonical id carries the FILE of the first
+            // registration, so the entry has to be that file's entry.
+            // The lookup recomputes the id with the entry's own file, and
+            // an entry of another file finds nothing - which made the
+            // function invisible to the whole analysis, and the defect
+            // it holds invisible with it.
+            byFunctionId.putIfAbsent(canonical, entry);
             addCallEdges(canonical, fn, program);
         }
         tus.add(entry);
@@ -211,10 +217,39 @@ public final class InMemoryGlobalTACStore implements GlobalTACStore {
         return new GlobalFunctionId("file:" + sourceFile, fn.name());
     }
 
+    /**
+     * R404: the identity of a function, for the content hash.
+     *
+     * <p>The name alone is not enough.  A method defined inside its class
+     * body has a qualified name of just the leaf name - the class is in
+     * the enclosing-class field - and a method defined out of line
+     * carries the class in the qualified name.  Both are named here, so
+     * that two methods of the same name in two classes never share a
+     * hash, and never merge into one function.</p>
+     *
+     * @param fn the function
+     * @return the identity, or the empty string when there is none
+     */
+    private static String identityOf(TacFunction fn) {
+        if (fn == null) return "";
+        String qualified = fn.qualifiedName();
+        String owner = fn.enclosingClass();
+        return (qualified == null ? "" : qualified)
+                + "|" + (owner == null ? "" : owner);
+    }
+
     /** SHA-256 of the canonical instruction list. */
     static String contentHash(TacFunction fn) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
+            // R404: the hash says "the same body", and the same body may
+            // belong to TWO DIFFERENT functions - two classes may define
+            // the same method with the same body.  The identity is part
+            // of the hash, so that only the SAME function is merged: the
+            // same name in the same class, wherever it is written.
+            md.update(identityOf(fn)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            md.update((byte) 0);
             for (TacBasicBlockExt b : sortedBlocks(fn)) {
                 md.update(b.label.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 for (TacInstruction ins : b.instructions) {

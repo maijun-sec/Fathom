@@ -123,6 +123,7 @@ import org.fathom.dfa.minicases.R400MatrixCases;
 import org.fathom.dfa.minicases.R401MatrixCases;
 import org.fathom.dfa.minicases.R402MatrixCases;
 import org.fathom.dfa.minicases.R403MatrixCases;
+import org.fathom.dfa.minicases.R404MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -275,7 +276,9 @@ class MatrixRegressionTest {
             "c476-r402-field-read",
             "c476-r402-field-twin",
             "c476-r403-contamination",
-            "c476-r403-gep-base");
+            "c476-r403-gep-base",
+            "c476-r404-twin-body",
+            "c476-r404-single-class");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -345,8 +348,11 @@ class MatrixRegressionTest {
      *  caller's fact about the value it hands over.
      *  R403: two more - the name-keyed null set carries the checker's
      *  own facts and nothing else, so one null dereference cannot make
-     *  every other dereference of the function look null. */
-    private static final int MATRIX_CELLS = 385;
+     *  every other dereference of the function look null.
+     *  R404: two more - a function the store dropped is a defect nobody
+     *  reported, so the store must not merge two functions that merely
+     *  have the same body. */
+    private static final int MATRIX_CELLS = 387;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1204,6 +1210,28 @@ class MatrixRegressionTest {
         // guard around the element read.
         assertCellGreen("c476-r403-contamination", 1);
         assertCellGreen("c476-r403-gep-base", 1);
+    }
+
+    @Test
+    @DisplayName("the ninetieth edition's store cells are green on both halves")
+    void theNinetiethEditionCellsAreGreen() {
+        // The global store merged two functions when their BODIES were
+        // equal.  Two classes may define the same method with the same
+        // body, and those are two different functions - and merging them
+        // made both invisible: the id of the first one was taken over by
+        // the second registration, and the id no longer named the file
+        // the lookup computed it from.  A function nobody can reach is a
+        // defect nobody reports.
+        //
+        // The first cell is the shape: two classes with the same method
+        // body, and a call that hands a null pointer to the method.  The
+        // second is the narrowness guard: one class only, which was
+        // already right and must stay right.
+        //
+        // In each cell the quiet half is the twin of the report half:
+        // the same program with a guard around the call.
+        assertCellGreen("c476-r404-twin-body", 1);
+        assertCellGreen("c476-r404-single-class", 1);
     }
 
     @Test
@@ -2155,6 +2183,7 @@ class MatrixRegressionTest {
         out.addAll(R401MatrixCases.all());
         out.addAll(R402MatrixCases.all());
         out.addAll(R403MatrixCases.all());
+        out.addAll(R404MatrixCases.all());
         return out;
     }
 

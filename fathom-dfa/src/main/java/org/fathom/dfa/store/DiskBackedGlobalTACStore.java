@@ -99,7 +99,13 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
                 if (line.isBlank() || line.startsWith("#")) continue;
                 IndexRow row = IndexRow.parse(line);
                 if (row != null) {
-                    index.put(row.contentHash, row);
+                    // R404: the index is keyed by the content hash, and
+                    // the hash carries the function's identity - so two
+                    // DIFFERENT functions never share a key.  The first
+                    // registration wins, so that the id of a merged
+                    // function and the row that describes it name the
+                    // same file.
+                    index.putIfAbsent(row.contentHash, row);
                     total += row.sizeBytes;
                 }
             }
@@ -115,7 +121,13 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
             w.write(row.serialize());
             w.newLine();
         }
-        index.put(row.contentHash, row);
+        // R404: the index is keyed by the content hash, and the hash
+        // carries the function's identity - so only the SAME function is
+        // merged.  The FIRST registration wins: its id carries its own
+        // file, and the lookup recomputes the id with the row's file, so
+        // a row of another file would find nothing and the function
+        // would be invisible to the whole analysis.
+        index.putIfAbsent(row.contentHash, row);
         totalDiskBytes += row.sizeBytes;
     }
 
@@ -228,16 +240,34 @@ public final class DiskBackedGlobalTACStore implements GlobalTACStore {
 
     @Override
     public List<TUCatalogEntry> allTUs() {
-        java.util.Set<Path> seen = new java.util.HashSet<>();
+        // R404: the TU FILES are the truth about which translation units
+        // the store holds.  The index is about functions, and a function
+        // that several TUs share has ONE row for all of them - so a
+        // translation unit whose every function is shared with another
+        // one used to disappear from here, and with it the class
+        // hierarchy and the file-scope facts it carries.
+        //
+        // The files are listed in their registration order (the names
+        // carry the index), so the order does not depend on the file
+        // system.
         List<TUCatalogEntry> out = new ArrayList<>();
-        // Iterate over a snapshot: loading a TU that turns out to be
-        // unreadable purges it from the index, and that must not
-        // disturb the iteration in progress.
-        for (IndexRow r : new ArrayList<>(index.values())) {
-            Path tuFile = r.resolveTuFile(storeRoot);
-            if (seen.add(tuFile)) out.add(cacheGet(tuFile));
+        List<Path> files = new ArrayList<>();
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(storeRoot,
+                TU_PREFIX + "*" + TU_SUFFIX)) {
+            for (Path p : ds) {
+                if (p.getFileName().toString().endsWith(TU_SUFFIX)) {
+                    files.add(p);
+                }
+            }
+        } catch (IOException ignored) {
+            // A store that cannot be listed has no TUs to report.
         }
-        out.removeIf(Objects::isNull);
+        files.sort(java.util.Comparator.comparing(
+                p -> p.getFileName().toString()));
+        for (Path p : files) {
+            TUCatalogEntry e = cacheGet(p);
+            if (e != null) out.add(e);
+        }
         return out;
     }
 
