@@ -1003,6 +1003,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      *   <li>the object shape (R394): the PLACE is an element or a
      *       member, and the caller put a null into that place.</li>
      * </ul>
+     *
+     * <p>R395: a third way to read a place out of a parameter - a CALL.
+     * A standard-library container keeps its elements on the heap, so
+     * the TAC shows no load: {@code v.back()} is a call through a member,
+     * and {@code v[2]} is a pointer arithmetic step.  The summary has to
+     * carry the call-shaped read too, or the callee's read of the
+     * container is invisible and the flow is silent.  The place is named
+     * by the shared reader, so both sides of the call use the same
+     * vocabulary: the element the container's final append filled is
+     * {@code back()}'s element, and the third element is the third
+     * append's.</p>
      */
     private static Map<Integer, Map<ParamPath, Set<String>>>
             loadedPlacesByParam(TacFunction fn) {
@@ -1010,6 +1021,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         List<TacOperand.TacVar> params = fn == null ? List.of() : fn.parameters();
         if (params == null || params.isEmpty()) return out;
         Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
+        // R395: the reader of the container's elements.  The shared
+        // reader knows which place a container reader - `back()`,
+        // `front()`, `at(2)` - reads out of the parameter it is made on,
+        // and it uses the same vocabulary the caller side uses.
+        Map<String, ParamReads.Read> reads = ParamReads.of(fn, producers).reads();
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 TacOperand target = null;
@@ -1024,6 +1040,28 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     target = ev.target();
                     origin = ParamReads.sinkArgOriginOf(
                             target, params, fn, producers, 0);
+                } else if (ins instanceof TacInstruction.Call call) {
+                    // R395: a container reader reads a place INSIDE the
+                    // parameter, and it reads it with a CALL - not with a
+                    // load, so the two cases above never see it.  That is
+                    // the shape of the Juliet CWE-476 flow 73 (a
+                    // `std::list` whose last element the callee reads
+                    // with `back()`): the summary was empty for it, so
+                    // the caller had nothing to say and the flow was
+                    // silent.
+                    //
+                    // The place is named by the shared reader, which
+                    // knows the container vocabulary: `back()` reads the
+                    // element the container's final append filled, and
+                    // `at(2)` reads the third one.
+                    target = call.target();
+                    String name = ParamReads.definedName(call);
+                    if (name == null) continue;
+                    ParamReads.Read read = reads.get(name);
+                    if (read == null) continue;
+                    // The parameter itself is not a place inside it.
+                    if (read.path().isWhole()) continue;
+                    origin = read;
                 }
                 if (origin == null) continue;
                 if (!(target instanceof TacOperand.TacVar tv)) continue;

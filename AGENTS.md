@@ -2887,6 +2887,27 @@ corpus, not with ad-hoc probes.
     矩阵 A/B 显示 R393 的格子**一个没动**（740 个半格里只动了本轮的两格）——
     这条证据是这次改动能成立的前提，不是顺手看一眼。
 
+- **★★★摘要要覆盖「读」的所有形状，少一种，被调方那半就是空的。**
+    被调方摘要（`NullPtrDereferenceChecker.loadedPlacesByParam`）问的是
+    「这个值是从形参的**哪个地方**读出来的」⇒ 读法有几种就要覆盖几种：
+    load（数组元素 / 指针背后）、成员读（`extractvalue`）、**成员调用**（容器的 `back()` / `at(2)`）。
+    R395 实测：`std::list` 的元素在堆上，`back()` 降成**通过成员的调用**，
+    摘要只收 load 与成员读 ⇒ 摘要对它是**空的** ⇒ 调用方那半没有东西可传 ⇒ 流 73 整族沉默。
+- **★★两侧的载体可以不同，对上的是同一个元素。**
+    调用方 append、被调方下标读（流 72）；调用方下标写、被调方 append 读（反过来也会有）。
+    ⇒ 判断两边对不对上，要比**元素**，不要比「读法一样吗」。
+- **★★容器的元素用序号命名，`back()` 读的是「最后一次 append 填的那个」。**
+    `ContainerElements.readerKey`：`back()` ⇒ `i:last`，`front()` ⇒ `i:0`，
+    `at(2)` / `operator[](2)` ⇒ `i:2`；调用方那边第 k 次 append 填元素 k
+    ⇒ 调用方填 null 的位置与被调方读的位置必须**逐个相等**。
+- **★★流变体的载体不能按容器类型猜，要按 TAC 读。**
+    实测（`tmp/r395` 的引擎 TAC）：`std::map` 的 `m[k] = v` 降成 **gep + store**，
+    不是 append ⇒ 流 74 走的是「数组元素」那条载体，只有流 72 是「容器 append」。
+    R394 的文档把 74 写成 append，本轮订正。
+- **★共享读取器已经会读这一形状时，不要另写一份。**
+    `ParamReads.readOf` 早就有 `Call` 那一支（容器读取器），
+    检查器没调用它而已 ⇒ 修法是**接上去**，不是重写。
+
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or

@@ -114,6 +114,7 @@ import org.fathom.dfa.minicases.R391MatrixCases;
 import org.fathom.dfa.minicases.R392MatrixCases;
 import org.fathom.dfa.minicases.R393MatrixCases;
 import org.fathom.dfa.minicases.R394MatrixCases;
+import org.fathom.dfa.minicases.R395MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -243,7 +244,10 @@ class MatrixRegressionTest {
             "c476-r393-address-two-copies",
             "c476-r394-array-element",
             "c476-r394-array-mismatch",
-            "c476-r394-array-local");
+            "c476-r394-array-local",
+            "c476-r395-list-back",
+            "c476-r395-list-last",
+            "c476-r395-vector-element");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -298,8 +302,10 @@ class MatrixRegressionTest {
      *  callee loads out of it, however many copies it made on the way.
      *  R394: three more - a PLACE inside the object the caller hands
      *  over is a path, and the two sides of the call have to name the
-     *  same one. */
-    private static final int MATRIX_CELLS = 362;
+     *  same one.
+     *  R395: three more - the element of a container the callee reads
+     *  with a CALL is a place too, and it has to be the same one. */
+    private static final int MATRIX_CELLS = 365;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -927,6 +933,32 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r394-array-element", 1);
         assertCellGreen("c476-r394-array-mismatch", 1);
         assertCellGreen("c476-r394-array-local", 1);
+    }
+
+    @Test
+    @DisplayName("the eighty-first edition's container cells are green on both halves")
+    void theEightyFirstEditionCellsAreGreen() {
+        // A standard-library container keeps its elements on the heap, so
+        // the TAC shows no load: `v.back()` of a `std::list` is a CALL
+        // through a member, and `v[2]` of a `std::vector` is a pointer
+        // arithmetic step.  The summary of what a callee reads out of its
+        // parameters knew the load and the member read and nothing else,
+        // so for the list it was EMPTY - and the flow was silent.
+        //
+        // The first cell is the shape: the caller puts a null into the
+        // list and the callee reads the last element of it.
+        //
+        // The second cell pins the PLACE: its two halves differ in one
+        // thing only - where the null sits.  `back()` reads the element
+        // the container's FINAL append filled, so a null in the first
+        // element does not travel.
+        //
+        // The third cell is the CONTROL: the same family read the other
+        // way - a subscript, which is a load.  That shape worked before
+        // the round, and the cell pins that the fix does not change it.
+        assertCellGreen("c476-r395-list-back", 1);
+        assertCellGreen("c476-r395-list-last", 1);
+        assertCellGreen("c476-r395-vector-element", 1);
     }
 
     @Test
@@ -1869,6 +1901,7 @@ class MatrixRegressionTest {
         out.addAll(R392MatrixCases.all());
         out.addAll(R393MatrixCases.all());
         out.addAll(R394MatrixCases.all());
+        out.addAll(R395MatrixCases.all());
         return out;
     }
 
