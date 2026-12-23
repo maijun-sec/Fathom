@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1393
-as-expected=1361
+cases=1399
+as-expected=1367
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -1349,6 +1349,10 @@ case=c78-r416-funcptr-addr-file-scope-quiet AS_EXPECTED 0
 case=c78-r416-funcptr-addr-file-scope-report AS_EXPECTED 1
 case=c78-r416-funcptr-addr-local-control-quiet AS_EXPECTED 0
 case=c78-r416-funcptr-addr-local-control-report AS_EXPECTED 1
+case=c78-r417-funcptr-addr-direct-file-scope-quiet AS_EXPECTED 0
+case=c78-r417-funcptr-addr-direct-file-scope-report AS_EXPECTED 1
+case=c78-r417-funcptr-addr-local-control-quiet AS_EXPECTED 0
+case=c78-r417-funcptr-addr-local-control-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
@@ -1368,6 +1372,8 @@ case=c78-ret-xtu-callee-report AS_EXPECTED 1
 case=c78-ret-xtu-source-report AS_EXPECTED 1
 case=c78-taint-array-report AS_EXPECTED 1
 case=c78-taint-fopen-report AS_EXPECTED 1
+case=c78-taint-funcptr-addr-direct-file-scope-quiet AS_EXPECTED 0
+case=c78-taint-funcptr-addr-direct-file-scope-report AS_EXPECTED 1
 case=c78-taint-funcptr-addr-direct-quiet AS_EXPECTED 0
 case=c78-taint-funcptr-addr-direct-report AS_EXPECTED 1
 case=c78-taint-funcptr-addr-file-scope-quiet AS_EXPECTED 0

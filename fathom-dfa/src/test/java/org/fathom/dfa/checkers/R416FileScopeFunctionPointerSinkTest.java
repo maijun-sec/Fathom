@@ -123,22 +123,21 @@ class R416FileScopeFunctionPointerSinkTest {
     }
 
     /**
-     * The DIRECT declarator form of the same declaration stays silent - on
-     * purpose, and this test pins it.
+     * The DIRECT declarator form of the same declaration is REPORTED -
+     * the gap this test pinned as a silence is closed.
      *
-     * <p>That form is a different mechanism: the front end registers the
-     * global but records no initializer for it (there is no enclosing
-     * function to hold one), so the binding is not in the program yet.
-     * That is a gap of its own - the front end would have to record the
-     * initializer of a file-scope function pointer - and it is left open
-     * on purpose.</p>
+     * <p>That form is a different mechanism: the front end registered the
+     * global but recorded no initializer for it (there is no enclosing
+     * function to hold one), so the binding was not in the program yet.
+     * R417 records the initializer, and the silence this test pinned
+     * became a finding.</p>
      */
     @Test
-    @DisplayName("the direct declarator at file scope stays silent - no initializer yet")
-    void theDirectDeclaratorAtFileScopeStaysSilentNoInitializerYet() {
+    @DisplayName("the direct declarator at file scope is reported - the initializer is recorded")
+    void theDirectDeclaratorAtFileScopeIsReportedTheInitializerIsRecorded() {
         MiniCase c = MiniCase.builder("r416-funcptr-direct-file-scope",
                 "CWE-78", TaintChecker.class)
-                .expect(0)
+                .expect(1)
                 .file("r416direct.c", PREAMBLE
                         + "int (*r416_fp)(const char *) = &system;\n"
                         + "void r416_apply(void) {\n"
@@ -148,10 +147,8 @@ class R416FileScopeFunctionPointerSinkTest {
                         + "}\n")
                 .build();
         List<Finding> findings = MiniCases.run(c);
-        assertEquals(0, findings.size(),
-                "the front end records no initializer for a file-scope "
-                        + "function pointer of the direct declarator form, so "
-                        + "the binding is not in the program yet - this gap "
-                        + "is left open on purpose, got: " + findings);
+        assertEquals(1, findings.size(),
+                "the file-scope pointer holds the address of a sink and the "
+                        + "tainted buffer reaches it, got: " + findings);
     }
 }

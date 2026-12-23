@@ -192,8 +192,18 @@ public final class TacProgram implements Serializable {
      * whole declaration was lost - with it the binding the pointer holds.
      * The program gained a binding for that shape, so the version
      * follows.</p>
+     *
+     * <p>R417: a file-scope pointer-to-function declaration keeps its
+     * initializer.  The recovery of that declaration registers the
+     * variable as a global, but the file-scope branch emitted no value
+     * for it - the initializer of a file-scope object has no instruction
+     * to live in - so the binding the pointer holds was not in the
+     * program.  The global's record now carries it, as the address of
+     * the function it holds, which is the shape the typedef form of the
+     * same declaration already used.  The program gained a binding for
+     * that shape, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r415";
+    public static final String IR_VERSION = "r416";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

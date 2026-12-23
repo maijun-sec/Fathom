@@ -136,6 +136,7 @@ import org.fathom.dfa.minicases.R413MatrixCases;
 import org.fathom.dfa.minicases.R414MatrixCases;
 import org.fathom.dfa.minicases.R415MatrixCases;
 import org.fathom.dfa.minicases.R416MatrixCases;
+import org.fathom.dfa.minicases.R417MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -424,7 +425,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 427;
+    private static final int MATRIX_CELLS = 429;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1584,6 +1585,22 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-third edition's direct-declarator cells are green on both halves")
+    void theHundredAndThirdEditionCellsAreGreen() {
+        // The pointer is a FILE-SCOPE object of the DIRECT declarator
+        // form.  The front end registered the global but emitted no
+        // value for it - there is no function body to hold an
+        // assignment - so the binding the pointer holds was not in the
+        // program and a call through it reached no sink.
+        //
+        // The first cell is the shape: the direct declarator at file
+        // scope.  The second is the control: the same declarator in a
+        // local, which R415 covered.
+        assertCellGreen("c78-r417-funcptr-addr-direct-file-scope", 1);
+        assertCellGreen("c78-r417-funcptr-addr-local-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2545,6 +2562,7 @@ class MatrixRegressionTest {
         out.addAll(R414MatrixCases.all());
         out.addAll(R415MatrixCases.all());
         out.addAll(R416MatrixCases.all());
+        out.addAll(R417MatrixCases.all());
         return out;
     }
 

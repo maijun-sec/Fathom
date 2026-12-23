@@ -125,22 +125,21 @@ class R415FunctionPointerDirectAddressSinkTest {
     }
 
     /**
-     * The file-scope shape of the same declarator stays silent - on
-     * purpose, and this test pins it.
+     * The file-scope shape of the same declarator is REPORTED - the gap
+     * this test pinned as a silence is closed.
      *
-     * <p>At file scope the declaration is registered as a global, but no
-     * assignment is emitted for its initializer (there is no enclosing
-     * function to hold one), so the binding the pointer holds is not in
-     * the program yet.  That is a gap of its own - the front end would
-     * have to record the initializer of a file-scope function pointer -
-     * and it is left open on purpose.</p>
+     * <p>At file scope the declaration used to be registered as a global
+     * with no initializer for it (there is no enclosing function to hold
+     * one), so the binding the pointer holds was not in the program and
+     * the call through the pointer reached no sink.  R417 records the
+     * initializer, and the silence this test pinned became a finding.</p>
      */
     @Test
-    @DisplayName("the file-scope shape stays silent - the initializer is deferred")
-    void theFileScopeShapeStaysSilentTheInitializerIsDeferred() {
+    @DisplayName("the file-scope shape is reported - the initializer is no longer deferred")
+    void theFileScopeShapeIsReportedTheInitializerIsNoLongerDeferred() {
         MiniCase c = MiniCase.builder("r415-funcptr-addr-direct-global",
                 "CWE-78", TaintChecker.class)
-                .expect(0)
+                .expect(1)
                 .file("r415global.c", PREAMBLE
                         + "int (*fp)(const char *) = &system;\n"
                         + "void r415_apply(void) {\n"
@@ -150,9 +149,8 @@ class R415FunctionPointerDirectAddressSinkTest {
                         + "}\n")
                 .build();
         List<Finding> findings = MiniCases.run(c);
-        assertEquals(0, findings.size(),
-                "the initializer of a file-scope function pointer is deferred, "
-                        + "so the binding is not in the program yet - this gap "
-                        + "is left open on purpose, got: " + findings);
+        assertEquals(1, findings.size(),
+                "the file-scope pointer holds the address of a sink and the "
+                        + "tainted buffer reaches it, got: " + findings);
     }
 }

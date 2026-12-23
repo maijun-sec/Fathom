@@ -490,6 +490,65 @@ public final class TacBuilderContext {
     }
 
     /**
+     * R417: record a file-scope variable together with its constant
+     * initializer.
+     *
+     * <p>The linkage, the const qualification and the volatile
+     * qualification keep the values the one-argument form records, so
+     * a global that only gains an initializer does not change its
+     * scope.</p>
+     *
+     * @param global      the variable
+     * @param initializer the constant value it starts with, or null
+     */
+    public void addGlobal(TacOperand.TacVar global, TacOperand initializer) {
+        addGlobal(global, initializer, org.fathom.tac.ir.TacProgram.Linkage.EXTERNAL,
+                false, false);
+    }
+
+    /**
+     * R417: whether the name is a file-scope VARIABLE of this unit - and
+     * not a FUNCTION the unit declares.
+     *
+     * <p>At file scope there is no function to ask about a name, so this is
+     * the question that tells a function from a variable there: a name that
+     * is a file-scope variable is a value the program reads, and a name
+     * that is not one is a function the program calls.</p>
+     *
+     * <p>The exclusion matters, because the table of file-scope names
+     * holds the <em>declarations of functions</em> as well: a function
+     * declaration is a file-scope declaration like any other, and it has
+     * no storage - but the front end records it in the global table like a
+     * variable (R413), so the table of file-scope names has it too.  A
+     * name that is a declared function is a function, whatever the table
+     * of file-scope names says.</p>
+     *
+     * @param name the name to test
+     * @return whether the unit declares a file-scope variable of that name
+     */
+    public boolean isFileScopeVariable(String name) {
+        if (name == null || name.isEmpty()) return false;
+        if (isDeclaredFunction(name)) return false;
+        if (fileScopeVars.containsKey(name)) return true;
+        String leaf = leafOf(name);
+        return leaf != null && !leaf.isEmpty() && fileScopeVars.containsKey(leaf);
+    }
+
+    /**
+     * R417: whether the unit DECLARES a function of that name.
+     *
+     * <p>The list of declared functions is the program own (R413): it says
+     * which of the file-scope names are functions.</p>
+     *
+     * @param name the name to test
+     * @return whether the unit declares a function of that name
+     */
+    public boolean isDeclaredFunction(String name) {
+        if (name == null || name.isEmpty()) return false;
+        return program.declaredFunctions().contains(name);
+    }
+
+    /**
      * R269: record a file-scope variable together with its constant
      * initializer, its {@code const} qualification and its {@code volatile}
      * qualification.

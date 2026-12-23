@@ -334,6 +334,35 @@ public final class TaintMiniCases {
                         + "  read(0, buf, 64); r416_fp(buf); }\n")
                 .build());
 
+        // ── CWE-78: the sink is reached through a FILE-SCOPE
+        //    function pointer of the DIRECT declarator form ──
+        // The front end registered that global but emitted no value
+        // for it, so the binding the pointer holds was not in the
+        // program.  R417 keeps the initializer in the global's record.
+        out.add(MiniCase.builder("c78-taint-funcptr-addr-direct-file-scope-report", "CWE-78", TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "int (*r417_fp)(const char *) = &system;\n"
+                        + "void f(void) { char buf[64];\n"
+                        + "  read(0, buf, 64); r417_fp(buf); }\n")
+                .build());
+
+        // ── CWE-78: the same shape, but the pointer holds the
+        //    address of a target that is not a sink ──
+        // The pair is the other half: the same program with a
+        // different target, and the target is what says whether
+        // the call reaches a sink.
+        out.add(MiniCase.builder("c78-taint-funcptr-addr-direct-file-scope-quiet", "CWE-78", TaintChecker.class)
+                .expect(0)
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "static int safe(const char *cmd) { return 0; }\n"
+                        + "int (*r417_fp)(const char *) = &safe;\n"
+                        + "void f(void) { char buf[64];\n"
+                        + "  read(0, buf, 64); r417_fp(buf); }\n")
+                .build());
+
         // ── CWE-78: the taint goes through a sanitized path ─────────
         // The path sanitizer is the only sanitizer family the taint
         // checker knows, so this is the shape where the taint has to be

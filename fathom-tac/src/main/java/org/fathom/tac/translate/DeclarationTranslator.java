@@ -598,7 +598,30 @@ public final class DeclarationTranslator {
                         // we can't emit an Assign at file scope (no
                         // enclosing function entry).
                         TacOperand.TacVar g0 = ctx.freshVersion(name, fpType);
-                        ctx.addGlobal(g0);
+                        // R417: the INITIALIZER of a file-scope function
+                        // pointer is a constant value - the address of
+                        // the function it holds - so it belongs in the
+                        // global's own record, the way the typedef
+                        // form's initializer does.  Without it the
+                        // pointer has no binding and a call through it
+                        // reaches no sink.
+                        //
+                        // The shape is the ADDRESS, the same one the
+                        // typedef form uses: the reader of a file-scope
+                        // binding asks the address's name whether it
+                        // names a FUNCTION, so `&notAFunction` is not
+                        // taken for a binding.
+                        //
+                        // A COPY is the other case: `int (*fp)(...) =
+                        // other;` hands over whatever `other` holds, not
+                        // the address of the variable - so nothing is
+                        // recorded when the name is a file-scope
+                        // variable.
+                        ctx.addGlobal(g0, ctx.isFileScopeVariable(info.initRhs())
+                                ? null
+                                : new TacOperand.TacConst(
+                                        new TacOperand.AddressOf(info.initRhs(), ""),
+                                        fpType));
                         // R296: a file-scope function pointer is a
                         // file-scope variable like any other.
                         // R412: the linkage is the DECLARATION's own - a
