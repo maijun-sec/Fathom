@@ -123,9 +123,12 @@ public final class GlobalSlotFacts {
      *
      * @param store  the program's TAC store
      * @param scopes the scope table of the program's file-scope variables
+     * @param copies the file-scope variables that are copies of another
+     *               one
      * @return the facts
      */
-    public static GlobalSlotFacts of(GlobalTACStore store, GlobalVarScopes scopes) {
+    public static GlobalSlotFacts of(GlobalTACStore store, GlobalVarScopes scopes,
+                                      GlobalCopies copies) {
         Map<String, String> pointsTo = new HashMap<>();
         Map<String, Value> values = new HashMap<>();
         // What the assignments write, per variable.  A variable whose
@@ -134,6 +137,10 @@ public final class GlobalSlotFacts {
         if (store == null) return new GlobalSlotFacts(pointsTo, values);
 
         readInitializers(store, scopes, pointsTo, values);
+        // R421: a COPY holds what the variable it copies holds - and it
+        // took that value when the program started, so the fact is read
+        // before the writes decide anything.
+        if (copies != null) readCopies(copies, pointsTo, values);
         readAssignments(store, scopes, writes);
 
         for (Map.Entry<String, Set<Value>> e : writes.entrySet()) {
@@ -245,6 +252,43 @@ public final class GlobalSlotFacts {
                 String key = scopes.keyOfInFile(g.name(), file);
                 if (key == null || withValue.contains(key)) continue;
                 values.putIfAbsent(key, Value.NULL);
+            }
+        }
+    }
+
+    /**
+     * R421: a COPY holds what the variable it copies holds.
+     *
+     * <p>The copy took that value when the program started - the
+     * initializer of a file-scope object runs before the program does -
+     * so the fact is the <em>initial</em> value of the variable at the
+     * bottom of the chain, and the writes the program makes later do
+     * not change it.  A copy of a variable that is set to null later
+     * still holds the value it started with.</p>
+     *
+     * <p>Two facts travel along the edge: the value of the slot, and
+     * the place that value designates.  A copy of a pointer to a
+     * variable that holds the null pointer points at that variable too,
+     * and a copy of a pointer that holds a value that is not null holds
+     * one too.</p>
+     *
+     * @param copies   the file-scope variables that are copies
+     * @param pointsTo the place each variable's value designates
+     * @param values   the value of each variable's own slot
+     */
+    private static void readCopies(GlobalCopies copies,
+                                   Map<String, String> pointsTo,
+                                   Map<String, Value> values) {
+        for (String key : copies.copyKeys()) {
+            String source = copies.sourceOf(key);
+            if (source == null) continue;
+            Value sourceValue = values.get(source);
+            if (sourceValue != null) {
+                values.put(key, sourceValue);
+            }
+            String sourcePoint = pointsTo.get(source);
+            if (sourcePoint != null) {
+                pointsTo.put(key, sourcePoint);
             }
         }
     }

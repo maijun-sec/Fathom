@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1425
-as-expected=1393
+cases=1435
+as-expected=1403
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -528,6 +528,8 @@ case=c467-r331-copy-pointer-report AS_EXPECTED 1
 case=c467-r331-memset-data-quiet AS_EXPECTED 0
 case=c467-r331-memset-data-report AS_EXPECTED 1
 case=c467-report AS_EXPECTED 1
+case=c476-globalcopy-quiet AS_EXPECTED 0
+case=c476-globalcopy-report AS_EXPECTED 1
 case=c476-quiet AS_EXPECTED 0
 case=c476-r301-cross-file-quiet AS_EXPECTED 0
 case=c476-r301-cross-file-report AS_EXPECTED 1
@@ -807,6 +809,14 @@ case=c476-r412-funcptr-global-cross-function-quiet AS_EXPECTED 0
 case=c476-r412-funcptr-global-cross-function-report AS_EXPECTED 1
 case=c476-r412-funcptr-global-same-function-quiet AS_EXPECTED 0
 case=c476-r412-funcptr-global-same-function-report AS_EXPECTED 1
+case=c476-r421-global-copy-load-quiet AS_EXPECTED 0
+case=c476-r421-global-copy-load-report AS_EXPECTED 1
+case=c476-r421-global-copy-points-to-quiet AS_EXPECTED 0
+case=c476-r421-global-copy-points-to-report AS_EXPECTED 1
+case=c476-r421-global-copy-value-quiet AS_EXPECTED 0
+case=c476-r421-global-copy-value-report AS_EXPECTED 1
+case=c476-r421-global-points-to-control-quiet AS_EXPECTED 0
+case=c476-r421-global-points-to-control-report AS_EXPECTED 1
 case=c476-report KNOWN_GAP 0
 case=c476narrow-quiet AS_EXPECTED 0
 case=c476narrow-report KNOWN_GAP 0

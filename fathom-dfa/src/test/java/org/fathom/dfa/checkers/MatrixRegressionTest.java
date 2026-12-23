@@ -140,6 +140,7 @@ import org.fathom.dfa.minicases.R417MatrixCases;
 import org.fathom.dfa.minicases.R418MatrixCases;
 import org.fathom.dfa.minicases.R419MatrixCases;
 import org.fathom.dfa.minicases.R420MatrixCases;
+import org.fathom.dfa.minicases.R421MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -322,7 +323,11 @@ class MatrixRegressionTest {
             "c476-r412-funcptr-global-cross-function-guarded",
             "c476-r412-funcptr-global-apart",
             "c476-r412-funcptr-global-cross-file",
-            "c476-r412-funcptr-global-same-function");
+            "c476-r412-funcptr-global-same-function",
+            "c476-r421-global-copy-points-to",
+            "c476-r421-global-copy-value",
+            "c476-r421-global-copy-load",
+            "c476-r421-global-points-to-control");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -428,7 +433,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 439;
+    private static final int MATRIX_CELLS = 443;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1626,6 +1631,30 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-seventh edition's global-copy cells are green on both halves")
+    void theHundredAndSeventhEditionCellsAreGreen() {
+        // A file-scope pointer may be initialised from another one - and
+        // the initializer names the variable whose value the copy takes.
+        // R420 put that fact into the IR; the NULL side never read it, so
+        // the program-wide slot table gave the copy the value UNKNOWN:
+        // a copy of a pointer to the null pointer pointed at nothing,
+        // and a copy of a pointer that holds a value that is not null
+        // looked like a pointer of unknown provenance - so it was
+        // reported as a null dereference.
+        //
+        // The first cell is the PLACE: a copy points at the same variable
+        // the pointer it copies points at.  The second is the VALUE: the
+        // slot a copy owns holds what the variable it copies holds.  The
+        // third is the NON-NULL direction: the copy of a pointer that is
+        // not null is not a null dereference.  The fourth is the CONTROL:
+        // the same shapes without the copy, which R323 covered.
+        assertCellGreen("c476-r421-global-copy-points-to", 1);
+        assertCellGreen("c476-r421-global-copy-value", 1);
+        assertCellGreen("c476-r421-global-copy-load", 1);
+        assertCellGreen("c476-r421-global-points-to-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2591,6 +2620,7 @@ class MatrixRegressionTest {
         out.addAll(R418MatrixCases.all());
         out.addAll(R419MatrixCases.all());
         out.addAll(R420MatrixCases.all());
+        out.addAll(R421MatrixCases.all());
         return out;
     }
 

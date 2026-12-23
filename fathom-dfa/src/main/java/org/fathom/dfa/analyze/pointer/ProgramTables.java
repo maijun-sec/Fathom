@@ -79,6 +79,7 @@ public final class ProgramTables {
     private GlobalVarScopes scopes;
     private PointsToEngine pointsTo;
     private HeapModel heap;
+    private GlobalCopies globalCopies;
     private GlobalNullFacts globalNullFacts;
     private GlobalSlotFacts globalSlotFacts;
     private FunctionPointerTargets functionPointerTargets;
@@ -120,13 +121,25 @@ public final class ProgramTables {
     }
 
     /**
+     * R421: the file-scope variables that are copies of another one.
+     *
+     * <p>The table needs the scope table, so it is built after it.</p>
+     */
+    public synchronized GlobalCopies globalCopies() {
+        if (globalCopies == null) {
+            globalCopies = GlobalCopies.of(store, scopes());
+        }
+        return globalCopies;
+    }
+
+    /**
      * R320: the null facts about the program's file-scope variables.
      *
      * <p>The table needs the scope table, so it is built after it.</p>
      */
     public synchronized GlobalNullFacts globalNullFacts() {
         if (globalNullFacts == null) {
-            globalNullFacts = GlobalNullFacts.of(store, scopes());
+            globalNullFacts = GlobalNullFacts.of(store, scopes(), globalCopies());
         }
         return globalNullFacts;
     }
@@ -138,7 +151,7 @@ public final class ProgramTables {
      */
     public synchronized GlobalSlotFacts globalSlotFacts() {
         if (globalSlotFacts == null) {
-            globalSlotFacts = GlobalSlotFacts.of(store, scopes());
+            globalSlotFacts = GlobalSlotFacts.of(store, scopes(), globalCopies());
         }
         return globalSlotFacts;
     }

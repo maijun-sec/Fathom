@@ -95,12 +95,15 @@ public final class GlobalNullFacts {
      *
      * @param store  the program's TAC store
      * @param scopes the scope table of the program's file-scope variables
+     * @param copies the file-scope variables that are copies of another
+     *               one
      * @return the facts
      */
-    public static GlobalNullFacts of(GlobalTACStore store, GlobalVarScopes scopes) {
+    public static GlobalNullFacts of(GlobalTACStore store, GlobalVarScopes scopes,
+                                     GlobalCopies copies) {
         GlobalNullFacts facts = new GlobalNullFacts();
         if (store == null) return facts;
-        facts.readInitializers(store, scopes);
+        facts.readInitializers(store, scopes, copies);
         facts.readNullAssignments(store, scopes);
         return facts;
     }
@@ -112,8 +115,17 @@ public final class GlobalNullFacts {
      * global, and the scope key is the one the defining unit uses - so
      * a unit that only declares the global agrees with the unit that
      * defines it.</p>
+     *
+     * <p>R421: a COPY of another file-scope variable starts out holding
+     * what that variable holds - the initializer of a file-scope object
+     * runs before the program does - so a copy of a global whose
+     * initializer is not null starts out not null too.  The fact the
+     * program states about the copy is not "the initializer is a
+     * constant" but "the initializer is the value of that variable",
+     * and the two meet here.</p>
      */
-    private void readInitializers(GlobalTACStore store, GlobalVarScopes scopes) {
+    private void readInitializers(GlobalTACStore store, GlobalVarScopes scopes,
+                                  GlobalCopies copies) {
         for (TUCatalogEntry tu : store.allTUs()) {
             if (tu == null || tu.program() == null) continue;
             String file = tu.sourceFile();
@@ -123,6 +135,12 @@ public final class GlobalNullFacts {
                 String key = scopes.keyOfInFile(g.name(), file);
                 if (key != null) nonNullInitial.add(key);
             }
+        }
+        if (copies == null) return;
+        for (String key : copies.copyKeys()) {
+            String source = copies.sourceOf(key);
+            if (source == null) continue;
+            if (nonNullInitial.contains(source)) nonNullInitial.add(key);
         }
     }
 

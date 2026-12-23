@@ -363,6 +363,31 @@ public final class RuleMiniCases {
                 NullPtrDereferenceChecker.class,
                 "void f(void) { int x = 1; int *p = &x; *p = 1; }\n"));
 
+        // ── CWE-476: the COPY of a FILE-SCOPE pointer ─────────────
+        // A file-scope pointer initialised from another one holds what
+        // that pointer holds, and points at what it points at - so the
+        // copy of a pointer to the null pointer is a null pointer too.
+        out.add(MiniCase.one("c476-globalcopy-report", "CWE-476",
+                NullPtrDereferenceChecker.class,
+                "static char *c476_g_null = 0;\n"
+                + "static char **c476_g_pp = &c476_g_null;\n"
+                + "static char **c476_g_copy = c476_g_pp;\n"
+                + "void f(void) {\n"
+                + "  char **q = c476_g_copy;\n"
+                + "  char *p = *q;\n"
+                + "  *p = 1;\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c476-globalcopy-quiet", "CWE-476",
+                NullPtrDereferenceChecker.class,
+                "static char *c476_g_real = \"abc\";\n"
+                + "static char **c476_g_pp = &c476_g_real;\n"
+                + "static char **c476_g_copy = c476_g_pp;\n"
+                + "void f(void) {\n"
+                + "  char **q = c476_g_copy;\n"
+                + "  char *p = *q;\n"
+                + "  *p = 1;\n"
+                + "}\n"));
+
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the
