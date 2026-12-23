@@ -76,6 +76,22 @@ import org.fathom.tac.ir.TacProgram;
  * bindings are keyed by the scope key the rest of the engine uses
  * ({@link GlobalVarScopes}).  A name is not an object, and the key says
  * which object a binding belongs to.</p>
+ *
+ * <p><b>R418: the COPY.</b>  A pointer may hold the value of ANOTHER
+ * pointer - {@code cmd_fn p = g_addr;} - and that is not one of the
+ * shapes above: the value is whatever the source holds, and the reader
+ * of a binding value cannot tell that from the address of a function.
+ * So the copy is recorded as an EDGE to the pointer it copies, and the
+ * lookup follows the edge: the copy reaches the same functions the
+ * source reaches, and the chain is bounded by the names already
+ * visited, so a cycle cannot make the lookup spin.</p>
+ *
+ * <p>The copy of a FILE-SCOPE pointer that is initialised from another
+ * one - {@code static cmd_fn g_copy = g_addr;} - is a different
+ * mechanism: the initializer of that declaration is not in the IR at
+ * all, because the front end records no value for it.  That gap is
+ * R419's, and this reader has nothing to read until the front end
+ * emits it.</p>
  */
 public final class FunctionPointerTargets {
 
@@ -85,6 +101,33 @@ public final class FunctionPointerTargets {
 
     /** The bindings of the FILE-SCOPE pointers, by their scope key. */
     private final Map<String, Set<String>> fileTargets = new LinkedHashMap<>();
+
+    /**
+     * R418: the LOCAL pointers that hold the value of ANOTHER pointer.
+     *
+     * <p>A copy is not a binding.  The value of {@code cmd_fn p = g_addr;}
+     * is whatever {@code g_addr} holds, and the reader of a binding value
+     * cannot tell that from the address of a function - so a copy is
+     * recorded as an EDGE to the pointer it copies, and the lookup
+     * follows the edge.</p>
+     *
+     * <p>The edge of a LOCAL is keyed by the function that holds it: a
+     * local belongs to that function, so two functions may both name
+     * their local {@code p} and the two are two edges.</p>
+     */
+    private final Map<GlobalFunctionId, Map<String, String>> localCopies =
+            new LinkedHashMap<>();
+
+    /**
+     * R418: the FILE-SCOPE pointers that hold the value of another one.
+     *
+     * <p>Keyed by the scope key of the destination; the value is the
+     * scope key of the source.  A file-scope pointer is one object of the
+     * whole program, and the assignment that copies it may sit in
+     * another function than the call - so the edge is not keyed by the
+     * function that holds it.</p>
+     */
+    private final Map<String, String> fileCopies = new LinkedHashMap<>();
 
     /**
      * The names that are functions: the program's own definitions and the
@@ -161,12 +204,35 @@ public final class FunctionPointerTargets {
      * lookup only falls back when the name really is a file-scope object
      * that the caller can see.</p>
      *
+     * <p>R418: a COPY is followed.  The pointer holds the value of
+     * another pointer, so the lookup asks the source - and the source may
+     * be a copy as well.</p>
+     *
      * @param fid  the function the question is asked in
      * @param name the pointer variable's base name
      * @return the target names, or null when the pointer is unknown
      */
     public Set<String> targetsOf(GlobalFunctionId fid, String name) {
+        return targetsOf(fid, name, new HashSet<>());
+    }
+
+    /**
+     * R418: the functions the pointer may hold, following the copies.
+     *
+     * <p>The chain is bounded by the names already visited, so a cycle -
+     * {@code p = q; q = p;} - cannot make the lookup spin, and a pointer
+     * that copies itself resolves to nothing rather than to itself.</p>
+     *
+     * @param fid      the function the question is asked in
+     * @param name     the pointer variable's base name
+     * @param visited  the names already asked, to stop a cycle
+     * @return the target names, or null when the pointer is unknown
+     */
+    private Set<String> targetsOf(GlobalFunctionId fid, String name,
+                                  Set<String> visited) {
         if (name == null) return null;
+        if (!visited.add(String.valueOf(fid) + "::" + name)) return null;
+        // The LOCAL bindings.
         if (fid != null) {
             Map<String, Set<String>> byVar = localTargets.get(fid);
             if (byVar != null) {
@@ -174,10 +240,48 @@ public final class FunctionPointerTargets {
                 if (local != null) return local;
             }
         }
-        if (scopes == null || fid == null) return null;
-        String scopeKey = scopes.keyOfInFile(name, StorageScopes.fileOf(fid));
+        // The FILE-SCOPE bindings, and the copy of another file-scope one.
+        if (scopes != null && fid != null) {
+            String scopeKey = scopes.keyOfInFile(name, StorageScopes.fileOf(fid));
+            if (scopeKey != null) {
+                Set<String> file = fileTargetsOf(scopeKey, visited);
+                if (file != null) return file;
+            }
+        }
+        // R418: the COPY of a local pointer.
+        if (fid != null) {
+            Map<String, String> copies = localCopies.get(fid);
+            if (copies != null) {
+                String src = copies.get(name);
+                if (src != null) return targetsOf(fid, src, visited);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R418: the functions a file-scope pointer may hold, following the
+     * copies of file-scope pointers.
+     *
+     * <p>The chain is followed to the end: a file-scope pointer that is
+     * copied from another file-scope pointer that is itself copied -
+     * {@code g_a = g_b; g_b = &system;} - reaches the same functions the
+     * last one of the chain reaches.  The names already visited stop a
+     * cycle, so {@code g_a = g_b; g_b = g_a;} resolves to nothing rather
+     * than to itself.</p>
+     *
+     * @param scopeKey the scope key of the pointer
+     * @param visited  the keys already asked, to stop a cycle
+     * @return the target names, or null when the pointer is unknown
+     */
+    private Set<String> fileTargetsOf(String scopeKey, Set<String> visited) {
         if (scopeKey == null) return null;
-        return fileTargets.get(scopeKey);
+        Set<String> file = fileTargets.get(scopeKey);
+        if (file != null) return file;
+        String srcScopeKey = fileCopies.get(scopeKey);
+        if (srcScopeKey == null) return null;
+        if (!visited.add(srcScopeKey)) return null;
+        return fileTargetsOf(srcScopeKey, visited);
     }
 
     /**
@@ -225,6 +329,14 @@ public final class FunctionPointerTargets {
      *                                          // assignment to be a
      *                                          // binding
      * </pre>
+     *
+     * <p>R418: a fourth form is not a binding but a COPY - the value is
+     * what the SOURCE pointer holds - and it is recorded as an edge
+     * instead:</p>
+     *
+     * <pre>
+     *   Assign   funcPtr = otherPtr;           // a copy of another pointer
+     * </pre>
      */
     private void scan(GlobalFunctionId fid, TacFunction fn) {
         for (TacBasicBlock block : fn.blocks()) {
@@ -249,13 +361,23 @@ public final class FunctionPointerTargets {
                 }
                 if (dst == null || src == null) continue;
                 String targetName = targetNameOf(src);
-                if (targetName == null) continue;
                 // R401: a pointer is an OBJECT, and the key says which
                 // object.  A local belongs to the function that HOLDS
                 // it, so two functions' locals of the same name do not
                 // share one table entry.
                 String scopeKey = scopes == null ? null
                         : scopes.keyOfInFile(dst.name(), StorageScopes.fileOf(fid));
+                if (targetName == null) {
+                    // R418: a COPY.  The value is what the other pointer
+                    // holds - it is neither the address of a function nor
+                    // a reference to one - so it is not a binding.  The
+                    // edge to the source is recorded, and the lookup
+                    // follows it.
+                    if (src instanceof TacOperand.TacVar srcVar) {
+                        recordCopy(fid, dst.name(), srcVar.name(), scopeKey);
+                    }
+                    continue;
+                }
                 if (scopeKey != null) {
                     // A file-scope variable is one object of the whole
                     // program: the assignment may sit in another
@@ -270,6 +392,39 @@ public final class FunctionPointerTargets {
                 }
             }
         }
+    }
+
+    /**
+     * R418: the edge of a copy.
+     *
+     * <p>Three shapes copy a pointer, and they are the three the reader
+     * of a binding value already knows: an assignment, an assignment
+     * with a type cast, and a store through a pointer.  The source of a
+     * store is the VALUE that goes into the memory the address
+     * designates - and that memory is what the pointer points at, so the
+     * edge names the pointer as well.</p>
+     *
+     * @param fid      the function the copy sits in
+     * @param dstName  the base name of the pointer that is copied into
+     * @param srcName  the base name of the pointer that is copied from
+     * @param scopeKey the scope key of the destination, or null when the
+     *                 destination is a local
+     */
+    private void recordCopy(GlobalFunctionId fid, String dstName, String srcName,
+                            String scopeKey) {
+        if (scopeKey != null) {
+            // A file-scope pointer is one object of the whole program:
+            // the edge is keyed by the scope key the rest of the engine
+            // uses, and the source is named by ITS scope key.
+            String srcScopeKey = scopes == null ? null
+                    : scopes.keyOfInFile(srcName, StorageScopes.fileOf(fid));
+            if (srcScopeKey == null) return;
+            fileCopies.put(scopeKey, srcScopeKey);
+            return;
+        }
+        // A local belongs to the function that holds it.
+        localCopies.computeIfAbsent(fid, k -> new LinkedHashMap<>())
+                .put(dstName, srcName);
     }
 
     /**

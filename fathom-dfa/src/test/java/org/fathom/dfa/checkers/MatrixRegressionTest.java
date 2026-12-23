@@ -137,6 +137,7 @@ import org.fathom.dfa.minicases.R414MatrixCases;
 import org.fathom.dfa.minicases.R415MatrixCases;
 import org.fathom.dfa.minicases.R416MatrixCases;
 import org.fathom.dfa.minicases.R417MatrixCases;
+import org.fathom.dfa.minicases.R418MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -425,7 +426,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 429;
+    private static final int MATRIX_CELLS = 434;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1601,6 +1602,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-fourth edition's copy cells are green on both halves")
+    void theHundredAndFourthEditionCellsAreGreen() {
+        // A pointer may hold the value of ANOTHER pointer - `cmd_fn b = a;`
+        // - and that is not one of the shapes the reader of the program's
+        // function-pointer targets knew: a string constant, the address of
+        // a function, and a variable that names a function.  So the copy
+        // was not a binding, and a call through the copy reached no sink.
+        //
+        // The three cells are the three places a copy can sit: a local
+        // that copies a local, a local that copies a file-scope pointer,
+        // and a file-scope pointer that is copied inside a function.  The
+        // fourth is the CHAIN: the chain of file-scope copies has to be
+        // followed to the end.  The fifth is the control: the shape
+        // R416 and R417 covered.
+        assertCellGreen("c78-r418-funcptr-copy-local", 1);
+        assertCellGreen("c78-r418-funcptr-copy-of-file-scope", 1);
+        assertCellGreen("c78-r418-funcptr-copy-file-scope", 1);
+        assertCellGreen("c78-r418-funcptr-copy-chain", 1);
+        assertCellGreen("c78-r418-funcptr-addr-file-scope-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2563,6 +2586,7 @@ class MatrixRegressionTest {
         out.addAll(R415MatrixCases.all());
         out.addAll(R416MatrixCases.all());
         out.addAll(R417MatrixCases.all());
+        out.addAll(R418MatrixCases.all());
         return out;
     }
 
