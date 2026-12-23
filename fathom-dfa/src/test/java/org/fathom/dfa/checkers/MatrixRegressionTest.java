@@ -142,6 +142,7 @@ import org.fathom.dfa.minicases.R419MatrixCases;
 import org.fathom.dfa.minicases.R420MatrixCases;
 import org.fathom.dfa.minicases.R421MatrixCases;
 import org.fathom.dfa.minicases.R422MatrixCases;
+import org.fathom.dfa.minicases.R423MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -438,7 +439,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 447;
+    private static final int MATRIX_CELLS = 449;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1687,6 +1688,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-ninth edition's string-copy cells are green on both halves")
+    void theHundredAndNinthEditionCellsAreGreen() {
+        // The cross-procedural buffer check asks the CALLEE how many
+        // bytes it writes into each of its formal parameters, and
+        // compares that with the size of the buffer the CALLER passes.
+        // The callee could only say it for a copy whose size is an
+        // ARGUMENT - memcpy with a constant length.  A copy of a
+        // STRING has no length argument: the length is the length of
+        // the source, and the callee knows its own source.  The callee
+        // said nothing, so the caller had nothing to compare, and a
+        // helper that copied a long string into a caller's short buffer
+        // was silent.
+        //
+        // The first cell is the COPY OF A STRING; the second is the
+        // CONTROL: the same shape with a length ARGUMENT, which R318
+        // covered and which has to keep working.
+        assertCellGreen("c119-r423-cross-proc-strlen", 1);
+        assertCellGreen("c119-r423-cross-proc-strlen-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2654,6 +2676,7 @@ class MatrixRegressionTest {
         out.addAll(R420MatrixCases.all());
         out.addAll(R421MatrixCases.all());
         out.addAll(R422MatrixCases.all());
+        out.addAll(R423MatrixCases.all());
         return out;
     }
 

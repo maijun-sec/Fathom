@@ -38,6 +38,7 @@ import org.fathom.dfa.analyze.dataflow.PlaceCapacity;
 import org.fathom.reporter.Finding;
 import org.fathom.reporter.FindingReporter;
 import org.fathom.dfa.analyze.FactKind;
+import org.fathom.dfa.analyze.StringBoundTracker;
 import org.fathom.reporter.format.Severity;
 
 /**

@@ -54,7 +54,7 @@
  * engine runs.</p>
  *
  * <p>{@link org.fathom.dfa.checkers.memory.BufferSizeResolver} and
- * {@link org.fathom.dfa.checkers.memory.StringBoundTracker} are the shared
+ * {@link org.fathom.dfa.analyze.StringBoundTracker} are the shared
  * size readers of this package; they are package-private on purpose.</p>
  */
 package org.fathom.dfa.checkers.memory;

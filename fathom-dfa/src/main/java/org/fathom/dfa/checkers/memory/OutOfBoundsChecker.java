@@ -52,6 +52,7 @@ import org.fathom.tac.ir.ConstDomain;
 import org.fathom.dfa.solver.TacToZ3;
 import org.fathom.dfa.analyze.CommonKinds;
 import org.fathom.dfa.analyze.dataflow.PathCondition;
+import org.fathom.dfa.analyze.StringBoundTracker;
 import org.fathom.reporter.format.Severity;
 import org.fathom.tac.ir.BinaryOperator;
 import org.fathom.tac.ir.UnaryOperator;

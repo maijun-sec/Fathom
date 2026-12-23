@@ -63,6 +63,21 @@ import org.fathom.dfa.analyze.constant.ConstantFacts;
  * wcsncat}. A copy whose size the callee cannot pin down says nothing
  * about the size of the write, and a write of an unknown size is exactly
  * the shape that would turn a sound check into a guessing one.</p>
+ *
+ * <p>R423 adds the family whose size is <b>not an argument</b>:
+ * {@code strcpy} / {@code wcscpy} copy a string, so the number of bytes
+ * they write is the length of their source.  The callee knows its own
+ * source - the string-bound tracker says how long that string is at most
+ * - so the callee can say how many bytes it writes into its parameter,
+ * and the caller can compare it with the size of the buffer it passes.
+ * Before R423 the statement was missing, and the caller had nothing to
+ * compare: a helper that copied a long string into a caller's short
+ * buffer was silent.</p>
+ *
+ * <p>The tracker is a <b>shared reader</b> and it lives in this package
+ * with the summary that asks it: the framework must not depend on the
+ * rules, and the rule that knows a string's length is a reader of the
+ * program, not of a rule.</p>
  */
 public final class ParameterWriteSizes {
 
@@ -86,15 +101,25 @@ public final class ParameterWriteSizes {
         // The constant facts are only needed when a size argument is not
         // a literal, so they are built on demand.
         ConstantFacts[] facts = new ConstantFacts[1];
+        // R423: the string-bound tracker is only needed when a copy's
+        // size is the length of its source, so it is built on demand too.
+        StringBoundTracker[] bounds = new StringBoundTracker[1];
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (!(ins instanceof TacInstruction.Call c)) continue;
                 String name = CalleeTargets.sinkOperandName(c.function());
                 if (name == null) continue;
                 int sizeArg = sizeArgumentOf(name);
-                if (sizeArg < 0) continue;
-                if (c.arguments().size() <= sizeArg) continue;
-                Long size = numberOf(c.arguments().get(sizeArg), facts, fn);
+                Long size;
+                if (sizeArg >= 0) {
+                    if (c.arguments().size() <= sizeArg) continue;
+                    size = numberOf(c.arguments().get(sizeArg), facts, fn);
+                } else {
+                    // R423: a copy whose size is the length of its
+                    // SOURCE.  The callee knows its own source.
+                    size = stringCopySize(name, c, bounds, fn);
+                    if (size == null) continue;
+                }
                 if (size == null || size <= 0) continue;
                 if (c.arguments().isEmpty()) continue;
                 // Where the copy lands: the formal parameter whose buffer
@@ -108,6 +133,49 @@ public final class ParameterWriteSizes {
             }
         }
         return new ParameterWriteSizes(bytes);
+    }
+
+    /**
+     * R423: the bytes a copy of a STRING writes into its destination.
+     *
+     * <p>{@code strcpy} and {@code wcscpy} have no length argument: the
+     * number of bytes they write is the length of the source plus its
+     * terminator.  The tracker of the callee's own body says how long
+     * that source is at most, so the callee can make the statement the
+     * caller needs.</p>
+     *
+     * <p>Only the two functions that <b>overwrite</b> the destination
+     * count.  {@code strcat} appends, so the number of bytes the
+     * destination has to hold also depends on what it holds already -
+     * and that is the caller's business, not the callee's.  Leaving
+     * {@code strcat} out keeps the statement true.</p>
+     *
+     * @param name   the name of the copy
+     * @param c      the call
+     * @param bounds the tracker of this function, built on demand
+     * @param fn     the function
+     * @return the bytes written, or null when the copy's size is not
+     *         known
+     */
+    private static Long stringCopySize(String name, TacInstruction.Call c,
+                                        StringBoundTracker[] bounds,
+                                        TacFunction fn) {
+        boolean wide = name.toLowerCase(java.util.Locale.ROOT)
+                .startsWith("wcscpy");
+        if (!wide && !name.toLowerCase(java.util.Locale.ROOT)
+                .startsWith("strcpy")) {
+            return null;
+        }
+        if (c.arguments().size() < 2) return null;
+        if (bounds[0] == null) bounds[0] = StringBoundTracker.forFunction(fn);
+        TacOperand src = c.arguments().get(1);
+        long bound = wide ? bounds[0].wcslenBoundOf(src)
+                          : bounds[0].strlenBoundOf(src);
+        if (bound == StringBoundTracker.UNKNOWN_BOUND) return null;
+        // The copy writes the string AND its terminator.  A bound that
+        // cannot take one more byte says nothing.
+        if (bound >= Long.MAX_VALUE - 1) return null;
+        return bound + 1;
     }
 
     /**

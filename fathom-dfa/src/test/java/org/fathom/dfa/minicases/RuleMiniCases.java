@@ -31,6 +31,7 @@ import org.fathom.dfa.checkers.quality.AssigningInsteadOfComparingChecker;
 import org.fathom.dfa.checkers.memory.BadAllocStrlenChecker;
 import org.fathom.dfa.checkers.memory.BufferBoundsNarrowChecker;
 import org.fathom.dfa.checkers.memory.OutOfBoundsReadNarrowChecker;
+import org.fathom.dfa.checkers.memory.OutOfBoundsChecker;
 import org.fathom.dfa.checkers.taint.FormatStringNarrowChecker;
 import org.fathom.dfa.checkers.integer.IntegerOverflowNarrowChecker;
 import org.fathom.dfa.checkers.integer.IntegerUnderflowNarrowChecker;
@@ -408,6 +409,41 @@ public final class RuleMiniCases {
                 + "  *p = 1;\n"
                 + "}\n"));
 
+        // ── CWE-119: the LENGTH of a cross-procedural copy ────────
+        // The callee says how many bytes it writes into each of its
+        // formal parameters, and the caller compares that with the
+        // size of the buffer it passes.  The callee could only say it
+        // for a copy whose size is an ARGUMENT - a copy of a STRING
+        // has no length argument, and the length is the length of the
+        // source, which the callee knows and the caller does not.
+        out.add(MiniCase.one("c119-crossprocstrlen-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "static void fill(char *buf) {\n"
+                + "  char src[100];\n"
+                + "  memset(src, 'C', 99);\n"
+                + "  src[99] = '\\0';\n"
+                + "  strcpy(buf, src);\n"
+                + "}\n"
+                + "void f(void) {\n"
+                + "  char buf[10];\n"
+                + "  fill(buf);\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-crossprocstrlen-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "static void fill(char *buf) {\n"
+                + "  char src[100];\n"
+                + "  memset(src, 'C', 99);\n"
+                + "  src[99] = '\\0';\n"
+                + "  strcpy(buf, src);\n"
+                + "}\n"
+                + "void f(void) {\n"
+                + "  char buf[200];\n"
+                + "  fill(buf);\n"
+                + "}\n"));
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the

@@ -19,7 +19,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.fathom.dfa.checkers.memory;
+package org.fathom.dfa.analyze;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -70,10 +70,10 @@ import org.fathom.tac.ir.TacType;
  * per-buffer alloca/malloc size from {@link BufferSizeResolver} -- i.e.
  * the prior behaviour.</p>
  */
-final class StringBoundTracker {
+public final class StringBoundTracker {
 
     /** "No bound" sentinel. Larger than any realistic string. */
-    static final long UNKNOWN_BOUND = Long.MAX_VALUE;
+    public static final long UNKNOWN_BOUND = Long.MAX_VALUE;
 
     /** {@code TacVar.name() -> strlen <= N} (the tightest bound seen so
      *  far). The "0" sentinel is reserved for "look up the source via
@@ -101,7 +101,7 @@ final class StringBoundTracker {
         this.liveness = CfgLiveness.of(ownerFn);
     }
 
-    static StringBoundTracker forFunction(TacFunction fn) {
+    public static StringBoundTracker forFunction(TacFunction fn) {
         StringBoundTracker t = new StringBoundTracker(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
@@ -116,11 +116,11 @@ final class StringBoundTracker {
      * when the pointer has been used in a wide-string context). Returns
      * {@link #UNKNOWN_BOUND} when no bound was recorded.
      */
-    long strlenBoundOf(TacOperand op) {
+    public long strlenBoundOf(TacOperand op) {
         return strlenBoundOf(op, ownerFn, new java.util.HashSet<>(), 0);
     }
 
-    long wcslenBoundOf(TacOperand op) {
+    public long wcslenBoundOf(TacOperand op) {
         return wcslenBoundOf(op, ownerFn, new java.util.HashSet<>(), 0);
     }
 

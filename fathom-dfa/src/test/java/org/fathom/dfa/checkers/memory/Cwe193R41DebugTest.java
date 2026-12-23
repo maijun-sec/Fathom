@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import org.fathom.dfa.solver.SymbolicInterpreter;
 import org.junit.jupiter.api.Test;
 import org.fathom.dfa.analyze.AnalysisEngine;
+import org.fathom.dfa.analyze.StringBoundTracker;
 import org.fathom.dfa.analyze.CheckerRegistry;
 import org.fathom.dfa.cg.GlobalCallGraphBuilder;
 import org.fathom.dfa.store.InMemoryGlobalTACStore;

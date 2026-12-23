@@ -47,7 +47,8 @@
  *       {@link org.fathom.dfa.analyze.CalleeTargets},
  *       {@link org.fathom.dfa.analyze.SinkFamilyRegistry},
  *       {@link org.fathom.dfa.analyze.NullSourceDetector},
- *       {@link org.fathom.dfa.analyze.SafeVarAnalysis}).</li>
+ *       {@link org.fathom.dfa.analyze.SafeVarAnalysis},
+ *       {@link org.fathom.dfa.analyze.StringBoundTracker}).</li>
  * </ol>
  *
  * <p>Two sub-packages specialise the primitives:</p>
