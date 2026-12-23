@@ -35,6 +35,7 @@ import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
 import org.fathom.tac.ir.TacOperand;
+import org.fathom.tac.ir.TacProgram;
 
 /**
  * R413: the functions a function pointer may hold.
@@ -117,6 +118,14 @@ public final class FunctionPointerTargets {
         for (TUCatalogEntry tu : store.allTUs()) {
             if (tu == null || tu.program() == null) continue;
             out.functionNames.addAll(tu.program().declaredFunctions());
+        }
+        // R416: the bindings of the FILE-SCOPE pointers.  A file-scope
+        // function pointer holds its target in the program's global
+        // table - the initializer is a constant value - and not in an
+        // instruction, so the walk of the functions below never sees it.
+        for (TUCatalogEntry tu : store.allTUs()) {
+            if (tu == null || tu.program() == null) continue;
+            out.scanGlobals(tu.sourceFile(), tu.program());
         }
         // The bindings.
         for (GlobalFunctionId fid : store.allFunctionIds()) {
@@ -264,6 +273,39 @@ public final class FunctionPointerTargets {
     }
 
     /**
+     * R416: the bindings of the FILE-SCOPE pointers.
+     *
+     * <p>A file-scope function pointer holds its target in the program's
+     * global table - the initializer is a constant value - and not in an
+     * instruction, so the walk of the functions' instructions never sees
+     * it.  Before R416 a call through such a pointer reached no sink,
+     * whatever the pointer held.</p>
+     *
+     * <p>Only the ADDRESS shape counts.  A global's initializer may also
+     * be a string literal (R321), and the reader of a binding value
+     * cannot tell the literal's text from a function's name - so the
+     * address is the shape read here, and the question "does this name
+     * name a FUNCTION?" is the one the other readers ask too.</p>
+     *
+     * @param file    the file the global belongs to
+     * @param program the program of that file
+     */
+    private void scanGlobals(String file, TacProgram program) {
+        for (TacProgram.GlobalVariable g : program.globals()) {
+            if (g.initializer() == null) continue;
+            String targetName = addressTargetNameOf(g.initializer());
+            if (targetName == null) continue;
+            // A file-scope variable is one object of the whole program:
+            // the key is the one the rest of the engine uses for it.
+            String scopeKey = scopes == null ? null
+                    : scopes.keyOfInFile(g.name(), file);
+            if (scopeKey == null) continue;
+            fileTargets.computeIfAbsent(scopeKey, k -> new LinkedHashSet<>())
+                    .add(targetName);
+        }
+    }
+
+    /**
      * The name of the function the value names, or null when the value
      * does not name a function.
      *
@@ -284,12 +326,10 @@ public final class FunctionPointerTargets {
             // designates; the name then has to name a FUNCTION, the
             // same question the other two shapes ask - an address of a
             // variable (&data) is not a function reference.
-            TacOperand.AddressOf address = TacAddresses.addressOf(cn);
-            if (address != null && address.designatesNamedObject()) {
-                String candidate = address.baseName();
-                if (isFunctionName(candidate)) return candidate;
-            }
-            return null;
+            //
+            // R416: that question now has its own method, because the
+            // reader of a global's initializer asks it too.
+            return addressTargetNameOf(cn);
         }
         if (src instanceof TacOperand.TacVar srcTv) {
             // R322: the name is the BASE name - the SSA version is a
@@ -298,6 +338,27 @@ public final class FunctionPointerTargets {
             String candidate = srcTv.name();
             if (isFunctionName(candidate)) return candidate;
         }
+        return null;
+    }
+
+    /**
+     * R416: the name of the function an ADDRESS designates.
+     *
+     * <p>The address of a function names the same function, so it is a
+     * binding value; the address of a VARIABLE names no function.  The
+     * question is asked here, once: the reader of a binding value and
+     * the reader of a global's initializer both come here.</p>
+     *
+     * @param src the value
+     * @return the function's name, or null when the value is not the
+     *         address of a function
+     */
+    private String addressTargetNameOf(TacOperand src) {
+        if (!(src instanceof TacOperand.TacConst cn)) return null;
+        TacOperand.AddressOf address = TacAddresses.addressOf(cn);
+        if (address == null || !address.designatesNamedObject()) return null;
+        String candidate = address.baseName();
+        if (isFunctionName(candidate)) return candidate;
         return null;
     }
 }

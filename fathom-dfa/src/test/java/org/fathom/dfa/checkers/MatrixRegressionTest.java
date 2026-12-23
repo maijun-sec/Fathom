@@ -135,6 +135,7 @@ import org.fathom.dfa.minicases.R412MatrixCases;
 import org.fathom.dfa.minicases.R413MatrixCases;
 import org.fathom.dfa.minicases.R414MatrixCases;
 import org.fathom.dfa.minicases.R415MatrixCases;
+import org.fathom.dfa.minicases.R416MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -423,7 +424,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 425;
+    private static final int MATRIX_CELLS = 427;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1564,6 +1565,25 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-second edition's file-scope cells are green on both halves")
+    void theHundredAndSecondEditionCellsAreGreen() {
+        // The pointer is a FILE-SCOPE object, so the binding it holds
+        // lives in the program's global table and not in an
+        // instruction.  The reader of the program's function-pointer
+        // targets walked the instructions only, so the binding was
+        // invisible and the call through the pointer reached no sink.
+        //
+        // The first cell is the shape: the pointer is file-scope.  The
+        // second is the control: the same binding in a local, which
+        // R414 covered.  (The direct declarator form of the same
+        // declaration is a different mechanism - the front end records
+        // no initializer for it - so it is pinned by the unit test
+        // instead of by a cell.)
+        assertCellGreen("c78-r416-funcptr-addr-file-scope", 1);
+        assertCellGreen("c78-r416-funcptr-addr-local-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2524,6 +2544,7 @@ class MatrixRegressionTest {
         out.addAll(R413MatrixCases.all());
         out.addAll(R414MatrixCases.all());
         out.addAll(R415MatrixCases.all());
+        out.addAll(R416MatrixCases.all());
         return out;
     }
 
