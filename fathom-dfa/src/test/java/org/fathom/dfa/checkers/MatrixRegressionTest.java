@@ -132,6 +132,7 @@ import org.fathom.dfa.minicases.R409MatrixCases;
 import org.fathom.dfa.minicases.R410MatrixCases;
 import org.fathom.dfa.minicases.R411MatrixCases;
 import org.fathom.dfa.minicases.R412MatrixCases;
+import org.fathom.dfa.minicases.R413MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -416,7 +417,11 @@ class MatrixRegressionTest {
      *  value is that result", the caller says "the target I bind may
      *  return null", and the caller reads the value - so the three
      *  halves meet at the call site.
-    private static final int MATRIX_CELLS = 415;
+     *  R413: four more - the SINK may sit behind a function pointer.
+     *  Then the call carries the name of the POINTER and not the name of
+     *  the sink, so the pointer's value has to be read to know which sink
+     *  the call reaches. */
+    private static final int MATRIX_CELLS = 419;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1496,6 +1501,26 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the ninety-ninth edition's function-pointer sink cells are green on both halves")
+    void theNinetyNinthEditionCellsAreGreen() {
+        // The SINK is behind a function pointer: the call carries the
+        // name of the pointer, so the pointer's value is what says which
+        // sink the call reaches.
+        //
+        // The first cell is the shape: the binding and the call sit in
+        // the same function.  The second is the cross-function shape: the
+        // pointer is a file-scope object, so the binding travels with
+        // the object.  The third is the cross-file shape: the binding
+        // sits in another translation unit.  The fourth is the control:
+        // a direct call to the same sink, which the engine already
+        // covered.
+        assertCellGreen("c78-r413-funcptr-sink-local", 1);
+        assertCellGreen("c78-r413-funcptr-sink-cross-function", 1);
+        assertCellGreen("c78-r413-funcptr-sink-cross-file", 1);
+        assertCellGreen("c78-r413-funcptr-sink-direct", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2453,6 +2478,7 @@ class MatrixRegressionTest {
         out.addAll(R410MatrixCases.all());
         out.addAll(R411MatrixCases.all());
         out.addAll(R412MatrixCases.all());
+        out.addAll(R413MatrixCases.all());
         return out;
     }
 

@@ -42,6 +42,8 @@ import org.fathom.tac.ir.TacFunction;
  *   <li>the heap model over them ({@link HeapModel}).</li>
  *   <li>R320: the null facts about the file-scope variables
  *       ({@link GlobalNullFacts}).</li>
+ *   <li>R413: the functions the function pointers may hold
+ *       ({@link FunctionPointerTargets}).</li>
  * </ul>
  *
  * <p>Each of them is expensive - the points-to analysis is eager and
@@ -79,6 +81,7 @@ public final class ProgramTables {
     private HeapModel heap;
     private GlobalNullFacts globalNullFacts;
     private GlobalSlotFacts globalSlotFacts;
+    private FunctionPointerTargets functionPointerTargets;
     private final Map<TacFunction, IndexBounds> indexBounds = new HashMap<>();
 
     /**
@@ -138,6 +141,19 @@ public final class ProgramTables {
             globalSlotFacts = GlobalSlotFacts.of(store, scopes());
         }
         return globalSlotFacts;
+    }
+
+    /**
+     * R413: the functions the program's function pointers may hold.
+     *
+     * <p>The table needs the scope table - a file-scope pointer is keyed
+     * by its scope key - so it is built after it.</p>
+     */
+    public synchronized FunctionPointerTargets functionPointerTargets() {
+        if (functionPointerTargets == null) {
+            functionPointerTargets = FunctionPointerTargets.of(store, scopes());
+        }
+        return functionPointerTargets;
     }
 
     /**

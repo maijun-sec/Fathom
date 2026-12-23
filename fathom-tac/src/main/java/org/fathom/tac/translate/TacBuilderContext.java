@@ -458,6 +458,20 @@ public final class TacBuilderContext {
     public void addGlobal(TacOperand.TacVar global) { program.addGlobal(global); }
 
     /**
+     * R413: record that this unit DECLARES a function.
+     *
+     * <p>A declaration of a function is a file-scope declaration like any
+     * other, so the global table carries it - but the table does not say
+     * that the name is a function.  This says it.</p>
+     *
+     * @param name the name of the declared function
+     */
+    public void addDeclaredFunction(String name) {
+        if (name == null) return;
+        program.addDeclaredFunction(name);
+    }
+
+    /**
      * R269: record a file-scope variable together with its constant
      * initializer and its {@code const} qualification.
      *

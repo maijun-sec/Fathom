@@ -177,8 +177,15 @@ public final class TacProgram implements Serializable {
      * it and the declaration was lost - and with it the fact that the
      * object is a file-scope one at all.  The global table gained an
      * entry for that shape, so the version follows.</p>
+     *
+     * <p>R413: a unit now says which functions it DECLARES.  A
+     * declaration of a function was recorded in the global table like a
+     * declaration of a variable, so the name did not say what it was -
+     * and a reader that had to tell "this name is a function" from "this
+     * name is a variable" had no way to.  The side table gained an entry
+     * for the same source, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r412";
+    public static final String IR_VERSION = "r413";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
@@ -363,6 +370,52 @@ public final class TacProgram implements Serializable {
 
     public List<GlobalVariable> globals() {
         return Collections.unmodifiableList(globals);
+    }
+
+    /**
+     * R413: the names of the functions this translation unit DECLARES.
+     *
+     * <p><b>Why the program needs to say this.</b>  A function
+     * declaration - {@code extern int system(const char *cmd);} - is
+     * recorded in the global table like a variable declaration, because
+     * that is where the front end puts every file-scope declaration.  The
+     * table therefore says "there is a file-scope object named
+     * {@code system}" and nothing more: the name does not say whether the
+     * object is a function or a variable.</p>
+     *
+     * <p>An analysis that has to tell the two apart cannot rebuild the
+     * fact from the IR.  A declaration of a function is not an object at
+     * all - it has no storage - so the global table is the wrong place
+     * for it, and the "is this name a function?" question has no answer
+     * until the program says so.</p>
+     *
+     * <p><b>What it is used for.</b>  The C front end lowers a reference
+     * to a function to a plain variable: {@code cmd_fn fn = system;}
+     * becomes {@code fn_0 = system_0}.  A reader that asks "which
+     * function does this pointer hold?" reads the name {@code system}
+     * off that variable - but only if it knows that {@code system} names
+     * a function and not an integer.  This list is that fact.</p>
+     *
+     * <p>A function the unit DEFINES is not in this list: the store's
+     * function table already carries it.</p>
+     */
+    private final List<String> declaredFunctions = new ArrayList<>();
+
+    /** R413: record a function this unit declares. */
+    public void addDeclaredFunction(String name) {
+        if (name == null || name.isEmpty() || name.equals("?")) return;
+        if (declaredFunctions.contains(name)) return;
+        declaredFunctions.add(name);
+    }
+
+    /**
+     * R413: the names of the functions this unit declares.
+     *
+     * @return the names, in declaration order; empty when the unit
+     *         declares none
+     */
+    public List<String> declaredFunctions() {
+        return Collections.unmodifiableList(declaredFunctions);
     }
 
     /**

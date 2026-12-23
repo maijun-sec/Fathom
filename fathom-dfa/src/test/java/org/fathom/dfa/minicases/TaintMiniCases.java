@@ -215,15 +215,29 @@ public final class TaintMiniCases {
                 .build());
 
         // ── CWE-78: the sink is reached through a function pointer ──
-        // The engine stays silent: the callee of a call through a
-        // pointer is not read as a name, so the sink is not recognised.
+        // The call carries the name of the POINTER, so the sink is not
+        // recognised - unless the pointer's value is read, and the value
+        // is the name of the function it holds.  R413 reads it.
         out.add(MiniCase.builder("c78-taint-funcptr-report", "CWE-78", TaintChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("Tainted value flows into system")
                 .source("extern int read(int fd, void *buf, unsigned long n);\n"
                         + "extern int system(const char *cmd);\n"
                         + "typedef int (*cmd_fn)(const char *);\n"
                         + "void f(void) { char buf[64]; cmd_fn fn = system;\n"
+                        + "  read(0, buf, 64); fn(buf); }\n")
+                .build());
+
+        // ── CWE-78: the same shape, but the pointer holds a target that
+        //    is not a sink.  The pair is the other half: the same
+        //    program with a different target, and the target is what
+        //    says whether the call reaches a sink.
+        out.add(MiniCase.builder("c78-taint-funcptr-quiet", "CWE-78", TaintChecker.class)
+                .expect(0)
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "static int safe(const char *cmd) { return 0; }\n"
+                        + "typedef int (*cmd_fn)(const char *);\n"
+                        + "void f(void) { char buf[64]; cmd_fn fn = safe;\n"
                         + "  read(0, buf, 64); fn(buf); }\n")
                 .build());
 

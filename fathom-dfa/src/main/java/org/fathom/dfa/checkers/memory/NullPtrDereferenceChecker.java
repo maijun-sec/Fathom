@@ -58,6 +58,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.DerefArguments;
 import org.fathom.dfa.analyze.FunctionPointerForwarding;
 import org.fathom.dfa.analyze.pointer.AddressValues;
+import org.fathom.dfa.analyze.pointer.FunctionPointerTargets;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.NullPlaces;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
@@ -534,8 +535,10 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // R5.E.6: same lazy-once pattern for function pointer
         // assignment tracking -?needed to resolve indirect calls
         // through `funcPtr` to their concrete target names.
-        ensureFuncPtrAssignmentsBuilt(fs.store(),
-                ensureGlobalVarScopesBuilt(fs.context()));
+        //
+        // R413: the table is a reader of the program now, shared with
+        // the taint side.
+        ensureFuncPtrTargetsBuilt(fs.context());
         // R5.E.5: global variable value tracking -?needed to
         // detect Juliet CWE-476 22a/22b "global gating" pattern
         // where a caller sets `badGlobal = 1` before invoking a
@@ -1806,67 +1809,34 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private boolean knownGlobalValuesBuilt = false;
 
     /**
-     * R5.E.6: function pointer assignment tracking. Key =
-     * the function that HOLDS the pointer, then the pointer
-     * variable's {@code TacVar.name()} (SSA-suffix stripped).
-     * Value = set of target function names the pointer may point
-     * to. Built lazily once via
-     * {@link #ensureFuncPtrAssignmentsBuilt} on the first
-     * {@link #initFunction} call. Used by the
-     * {@code initState} Call-arg-null check to apply R5.E.2
-     * logic to indirect calls through function pointers -?     * covers Juliet CWE-476 65a/65b (and similar 44/45
-     * funcptr/static-global patterns).
+     * R413: the functions the program's function pointers may hold.
      *
-     * <p><b>R401: the table belongs to a function, not to the
-     * program.</b>  A function pointer is a LOCAL of the function
-     * that holds it, and two functions may both name their local
-     * {@code funcPtr}.  The table used to be keyed by the pointer
-     * variable's name alone, so the two functions' locals shared one
-     * entry and the entry held the targets of BOTH: a call through
-     * one function's pointer reached the other function's target as
-     * well.  The Juliet CWE-476 flow 44 and 65 families are that
-     * shape - {@code goodB2G} points its {@code funcPtr} at a sink
-     * that checks the pointer, and the table also held the
-     * {@code badSink} of the bad side - so the good side's call was
-     * judged against the bad side's sink, and the good side reported
-     * a null dereference it does not have.</p>
-     *
-     * <p>The pointer's own name is not an object: it is the local of
-     * ONE function.  The key is the function, and the name inside it
-     * is the variable.</p>
+     * <p>The table used to live in this checker, and the taint side
+     * could not see it - so a sink behind a function pointer was not a
+     * sink on the taint side, and the two sides named the same pointer
+     * differently.  It is a reader of the PROGRAM now
+     * ({@link org.fathom.dfa.analyze.pointer.FunctionPointerTargets}),
+     * and this checker asks it.</p>
      */
-    private final Map<GlobalFunctionId, Map<String, Set<String>>> funcPtrAssignments =
-            new LinkedHashMap<>();
-    private boolean funcPtrAssignmentsBuilt = false;
+    private FunctionPointerTargets funcPtrTargets;
 
     /**
-     * R5.E.6: the file-scope function pointers, by the SCOPE KEY of the
-     * pointer variable.
+     * R413: the table of the program's function pointers.
      *
-     * <p><b>R401: a pointer is an object, and the key says which
-     * object.</b>  A local belongs to the function that holds it, so
-     * the local table above is keyed by that function.  A file-scope
-     * variable is one object of the whole program - any function may
-     * assign it and any function may call it - so its entries are
-     * keyed by the scope key the rest of the engine uses
-     * ({@link GlobalVarScopes}): {@code global#name} for external
-     * linkage, {@code static:<file>#name} for internal linkage.</p>
-     *
-     * <p><b>Why the key is a scope key and not a name:</b> a name is
-     * not an object.  A program-wide table keyed by the name alone
-     * would merge the pointers of every translation unit that happens
-     * to use the name, and the call through one of them would reach
-     * the others' targets.  The scope key is what makes two analyses
-     * name the same object the same way, so the two sides of a call
-     * meet.</p>
-     *
-     * <p>Only a file-scope pointer is in this table.  A local is in
-     * {@link #funcPtrAssignments}, which is the function's own - and a
-     * local of one function is not visible from another, so putting it
-     * here would hand another function's target to this one's call.</p>
+     * <p>Built once per run and shared with the other checkers that
+     * ask the same question - the table is a property of the program,
+     * not of the function the analysis happens to be walking.</p>
      */
-    private final Map<String, Set<String>> funcPtrFileAssignments =
-            new LinkedHashMap<>();
+    private FunctionPointerTargets ensureFuncPtrTargetsBuilt(CheckerContext ctx) {
+        FunctionPointerTargets out = funcPtrTargets;
+        if (out != null) return out;
+        synchronized (this) {
+            if (funcPtrTargets == null) {
+                funcPtrTargets = ctx.programTables().functionPointerTargets();
+            }
+            return funcPtrTargets;
+        }
+    }
 
     /**
      * R408: the definitions of the program, by their leaf name.
@@ -2080,21 +2050,12 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
      */
     private Set<String> funcPtrTargetsOf(GlobalFunctionId fid, String name,
                                          GlobalVarScopes scopes) {
-        if (name == null) return null;
-        if (fid != null) {
-            Map<String, Set<String>> byVar = funcPtrAssignments.get(fid);
-            if (byVar != null) {
-                Set<String> local = byVar.get(name);
-                if (local != null) return local;
-            }
-        }
-        // R401: the file-scope view is for a file-scope object.  The
-        // scope key is the one the rest of the engine uses, so the
-        // assignment's side and the call's side name the same object.
-        if (scopes == null || fid == null) return null;
-        String scopeKey = scopes.keyOfInFile(name, StorageScopes.fileOf(fid));
-        if (scopeKey == null) return null;
-        return funcPtrFileAssignments.get(scopeKey);
+        // R413: the table is a reader of the PROGRAM now, and it is
+        // asked the same question it was asked before - so this checker's
+        // verdicts do not change.
+        FunctionPointerTargets targets = funcPtrTargets;
+        if (targets == null) return null;
+        return targets.targetsOf(fid, name);
     }
 
     /**
@@ -3333,134 +3294,19 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     }
 
     /**
-     * R5.E.6: lazily build the {@link #funcPtrAssignments} map
-     * once per engine. Idempotent -?guarded by
-     * {@link #funcPtrAssignmentsBuilt}.
+     * R413: whether the name is a function of the program.
+     *
+     * <p>Used to tell a TacVar function reference from a regular local
+     * variable: the front end lowers a reference to a function to a
+     * variable, and only the name says which of the two it is.  The
+     * reader of the program's function pointers answers it, so this
+     * checker and the taint side ask the same question the same way.</p>
      */
-    private void ensureFuncPtrAssignmentsBuilt(GlobalTACStore store,
-                                                GlobalVarScopes scopes) {
-        if (funcPtrAssignmentsBuilt) return;
-        funcPtrAssignmentsBuilt = true;
-        currentStoreForKnownFunctions = store;
-        for (GlobalFunctionId fid : store.allFunctionIds()) {
-            TacFunction fn = store.function(fid).orElse(null);
-            if (fn == null) continue;
-            scanFuncPtrAssignments(fid, fn, scopes);
-        }
-    }
-
-    /**
-     * R5.E.6: scan a single function body for function pointer
-     * assignments of the form
-     * <pre>
-     *   Assign   funcPtr = TacConst("name");   // direct
-     *   Cast     funcPtr = TacConst("name");   // with type cast
-     *   Store  *funcPtr = TacConst("name");   // via pointer
-     *   Assign   funcPtr = badSink;            // TAC lowers the
-     *                                          // identifier
-     *                                          // `badSink` as a
-     *                                          // TacVar (see
-     *                                          // ExpressionTranslator
-     *                                          // .translateId), so
-     *                                          // we also accept
-     *                                          // TacVar src and
-     *                                          // verify the name
-     *                                          // against the
-     *                                          // known-function
-     *                                          // set
-     * </pre>
-     * Records {@code funcPtrVar.name() -?{name,...}} so the
-     * {@code initState} Call-arg-null check can resolve
-     * {@code Call funcPtr(args)} to {@code Call name(args)} and
-     * apply the R5.E.2 null-unsafe-param logic.
-     */
-    private void scanFuncPtrAssignments(GlobalFunctionId fid, TacFunction fn,
-                                         GlobalVarScopes scopes) {
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                TacOperand.TacVar dst = null;
-                TacOperand src = null;
-                if (ins instanceof TacInstruction.Assign a) {
-                    if (a.target() instanceof TacOperand.TacVar tv) {
-                        dst = tv;
-                    }
-                    src = a.source();
-                } else if (ins instanceof TacInstruction.Cast c) {
-                    if (c.target() instanceof TacOperand.TacVar tv) {
-                        dst = tv;
-                    }
-                    src = c.source();
-                } else if (ins instanceof TacInstruction.Store st) {
-                    if (st.address() instanceof TacOperand.TacVar tv) {
-                        dst = tv;
-                    }
-                    src = st.value();
-                }
-                if (dst == null || src == null) continue;
-                String targetName = null;
-                if (src instanceof TacOperand.TacConst cn
-                        && cn.value() instanceof String s) {
-                    targetName = s;
-                } else if (src instanceof TacOperand.TacVar srcTv) {
-                    // TAC lowers function references as TacVars
-                    // (ExpressionTranslator.translateId). Verify
-                    // against the known-function set.
-                    //
-                    // R322: the name is the BASE name - the SSA version
-                    // is a field of its own - so it is the same string
-                    // the store's function symbols carry.
-                    String candidate = srcTv.name();
-                    if (isKnownFunctionName(candidate)) {
-                        targetName = candidate;
-                    }
-                }
-                if (targetName == null || targetName.isBlank()) continue;
-                // R401: a pointer is an OBJECT, and the key says which
-                // object.  A local belongs to the function that HOLDS
-                // it, so two functions' locals of the same name do not
-                // share one table entry.
-                String scopeKey = scopes == null ? null
-                        : scopes.keyOfInFile(dst.name(),
-                                StorageScopes.fileOf(fid));
-                if (scopeKey != null) {
-                    // A file-scope variable is one object of the whole
-                    // program: the assignment may sit in another
-                    // function than the call, so the entry is keyed by
-                    // the scope key the rest of the engine uses.
-                    funcPtrFileAssignments
-                            .computeIfAbsent(scopeKey, k -> new HashSet<>())
-                            .add(targetName);
-                } else {
-                    funcPtrAssignments
-                            .computeIfAbsent(fid, k -> new LinkedHashMap<>())
-                            .computeIfAbsent(dst.name(), k -> new HashSet<>())
-                            .add(targetName);
-                }
-            }
-        }
-    }
-
-    /** R5.E.6: lazily built set of every function symbol in the
-     *  store. Used to distinguish TacVar function references
-     *  from regular local variables. */
-    private Set<String> knownFunctionNames = null;
-
     private boolean isKnownFunctionName(String name) {
-        if (name == null || name.isBlank()) return false;
-        if (knownFunctionNames == null) {
-            knownFunctionNames = new HashSet<>();
-            for (GlobalFunctionId fid
-                    : currentStoreForKnownFunctions.allFunctionIds()) {
-                knownFunctionNames.add(fid.symbol());
-            }
-        }
-        return knownFunctionNames.contains(name);
+        FunctionPointerTargets targets = funcPtrTargets;
+        if (targets == null) return false;
+        return targets.isFunctionName(name);
     }
-
-    /** Thread-local-ish reference to the store used to build
-     *  {@link #knownFunctionNames}. Set once per
-     *  {@link #ensureFuncPtrAssignmentsBuilt} call. */
-    private GlobalTACStore currentStoreForKnownFunctions = null;
 
     /**
      * Single forward pass over the CFG. For each Block B:

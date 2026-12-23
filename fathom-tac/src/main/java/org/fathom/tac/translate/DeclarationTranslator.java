@@ -701,6 +701,14 @@ public final class DeclarationTranslator {
 
             if (ctx.currentFunction() == null) {
                 // File scope: global variable.
+                //
+                // R413: a declaration of a FUNCTION is not a variable -
+                // it has no storage - but the front end records it in
+                // the global table like one, and the table does not say
+                // which of the two a name is.  The program says it here.
+                if (declaresFunction(dtor)) {
+                    ctx.addDeclaredFunction(name);
+                }
                 TacProgram.Linkage link = declSpecs.inferLinkage(
                         spec instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier s ? s : null);
                 TacOperand.TacVar global = new TacOperand.TacVar(name, 0, varType);
@@ -1278,6 +1286,24 @@ public final class DeclarationTranslator {
         if (!(dtor instanceof IASTFunctionDeclarator)) return false;
         IASTDeclarator nested = dtor.getNestedDeclarator();
         return nested != null && nested.getPointerOperators().length > 0;
+    }
+
+    /**
+     * R413: whether the declarator declares a FUNCTION.
+     *
+     * <p>A declaration of a function and a declaration of a POINTER to a
+     * function are both function declarators in the AST - the difference
+     * is the pointer operator on the nested declarator.  So the two are
+     * told apart by {@link #declaresFunctionPointer}, the reader that
+     * already knows the shape, and not by a second reader that would
+     * have to learn it again.</p>
+     *
+     * @param dtor the declarator of the declaration
+     * @return whether the declarator declares a function
+     */
+    private static boolean declaresFunction(IASTDeclarator dtor) {
+        if (!(dtor instanceof IASTFunctionDeclarator)) return false;
+        return !declaresFunctionPointer(dtor);
     }
 
     /**

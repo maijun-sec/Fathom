@@ -61,6 +61,7 @@ import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.dfa.analyze.constant.ConstantPropagation;
 import org.fathom.dfa.analyze.constant.CrossFunctionConstantPropagation;
 import org.fathom.dfa.analyze.pointer.AddressOfResolver;
+import org.fathom.dfa.analyze.pointer.FunctionPointerTargets;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
 import org.fathom.reporter.format.PathLocation;
@@ -95,6 +96,16 @@ public class TaintChecker extends TaintedChecker {
      *  Reset on every {@code initFunction}, so checker order matters: taint
      *  first, then sink. */
     private final Map<TacFunction, Set<String>> taintedByFunction = new LinkedHashMap<>();
+
+    /**
+     * R413: the program's function-pointer targets.
+     *
+     * <p>The table says which functions a function pointer may hold.  It
+     * is a property of the PROGRAM, so it is built once per run and
+     * shared - and it is the SAME table the null-dereference checker
+     * asks, so the two sides name a pointer's target the same way.</p>
+     */
+    private FunctionPointerTargets funcPtrTargets;
 
     /**
      * R277: per function, the instruction that produced each variable -
@@ -5781,6 +5792,12 @@ public class TaintChecker extends TaintedChecker {
                 if (!(ins instanceof TacInstruction.Call c)) continue;
                 String calleeName = calleeOperandName(c.function());
                 if (calleeName == null) continue;
+                // R413: a call through a function pointer names the
+                // POINTER, and the sink is the function the pointer
+                // holds.  The pointer's bindings are read from the
+                // shared reader, so the taint side and the
+                // null-dereference side name the same target.
+                calleeName = sinkNameOf(fs, c.function(), calleeName, sinkFamily);
                 if (!matchesAnyPrefix(calleeName, sinkFamily)) continue;
                 if (matchesAnyPrefix(calleeName, sanitizerFamily)) continue;
                 // R22: known taint propagators (strcat, strcpy, sprintf,
@@ -6146,7 +6163,13 @@ public class TaintChecker extends TaintedChecker {
                 if (!(ins instanceof TacInstruction.Call cc)) continue;
                 String calleeName = calleeOperandName(cc.function());
                 if (calleeName == null) continue;
-                if (matchesAnyPrefix(calleeName, sinkFamilyForR5)) continue;
+                // R413: a call through a function pointer to a sink is
+                // a sink call, and the direct path above owns it.  So
+                // the guard asks about the SINK and not about the
+                // pointer - otherwise the same call would be reported
+                // twice, once here and once there.
+                if (matchesAnyPrefix(sinkNameOf(fs, cc.function(), calleeName,
+                        sinkFamilyForR5), sinkFamilyForR5)) continue;
                 // R417: function pointer resolution. The Call's
                 // function operand may be a TacVar (e.g. `funcPtr`),
                 // not the actual function name. The R383+ function
@@ -7142,6 +7165,64 @@ public class TaintChecker extends TaintedChecker {
 
         static String calleeOperandName(TacOperand calleeOp) {
         return CalleeTargets.sinkOperandName(calleeOp);
+    }
+
+    /**
+     * R413: the name of the sink a call goes to.
+     *
+     * <p>A direct call names its target, and the name is the callee's
+     * own.  A call through a function pointer names the POINTER - and
+     * the pointer's value is the name of the function it holds, so the
+     * pointer's bindings say which sink the call reaches.</p>
+     *
+     * <p>The bindings come from the shared reader
+     * ({@link org.fathom.dfa.analyze.pointer.FunctionPointerTargets}),
+     * the one the null-dereference checker asks as well: two analyses
+     * that name the same pointer's target differently would report one
+     * defect on one side and not on the other.</p>
+     *
+     * <p>The answer is the callee's own name when that name already
+     * names a sink - a direct call keeps the verdict it always had -
+     * and the pointer's target when that target names a sink.  A call
+     * whose pointer holds no sink keeps the callee's name, and the
+     * caller finds no sink in it.</p>
+     *
+     * @param fs         the state of the function the call sits in
+     * @param callee     the callee operand
+     * @param calleeName the name the callee operand carries
+     * @param sinkFamily the sink family of this checker
+     * @return the name of the sink, or the callee's name when the call
+     *         reaches none
+     */
+    private String sinkNameOf(DfaFunctionState fs, TacOperand callee,
+                              String calleeName, Set<String> sinkFamily) {
+        if (calleeName == null) return null;
+        if (matchesAnyPrefix(calleeName, sinkFamily)) return calleeName;
+        if (fs == null || fs.context() == null) return calleeName;
+        FunctionPointerTargets targets = funcPtrTargets(fs.context());
+        if (targets == null) return calleeName;
+        for (String candidate
+                : targets.calleeNamesOf(fs.functionId(), callee, calleeName)) {
+            if (matchesAnyPrefix(candidate, sinkFamily)) return candidate;
+        }
+        return calleeName;
+    }
+
+    /**
+     * R413: the program's function-pointer targets, asked once per run.
+     *
+     * <p>The table is a property of the PROGRAM, so it is built once and
+     * shared - the same holder the null-dereference checker asks.</p>
+     */
+    private FunctionPointerTargets funcPtrTargets(CheckerContext ctx) {
+        FunctionPointerTargets out = funcPtrTargets;
+        if (out != null) return out;
+        synchronized (this) {
+            if (funcPtrTargets == null) {
+                funcPtrTargets = ctx.programTables().functionPointerTargets();
+            }
+            return funcPtrTargets;
+        }
     }
 
     /**

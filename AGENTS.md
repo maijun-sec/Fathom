@@ -57,8 +57,28 @@ corpus, not with ad-hoc probes.
 - The classpath of the engine under test must be **first**, and the directory
   holding it must be checked for the expected class files before the run.
   A stale directory earlier on the classpath silently measures the wrong code.
+- **The census has to cover the side the round changed.** The 15-family
+  census the rounds inherited wires the NULL-pointer families (their
+  driver runs the null checker), so a round that changes the TAINT side
+  was measuring a corpus that cannot move - and a round that changes the
+  null side had no taint family at all. R413 changed the taint side's
+  sink decision and its 15-family census was byte-for-byte identical on
+  both sides, which said nothing about the round; the family that can
+  move (CWE-78, whose driver wires the taint checker) had to be run
+  separately, in the driver-level measurement. **Name the side the round
+  changed, and run the families of THAT side** - a census of the other
+  side is not evidence of no regression, it is evidence of no measurement.
 - Compare per-family numbers, and refuse to merge two sides whose family sets
   differ - a batch killed by a time limit is not a batch that finished.
+- **Every census file has to carry the completion marker.** A family whose
+  output was cut short (a killed JVM, a host under load, a sibling session
+  taking the CPU) leaves a file that LOOKS like a result - it has the
+  bucket lines of the part that ran - so a byte comparison against it
+  compares a truncated run with a complete one and reports "different".
+  R413's CWE-606 old side was cut short this way; the re-run was
+  byte-for-byte the same as the new side. **Check the marker on both
+  sides, and re-run a family that lost it** - never compare a truncated
+  file.
 - The module compiles with `release 17`. Java 21-only constructs (unconditional
   pattern matching) must not appear.
 - A **cell is the flow number**, not the file-name suffix. One flow has several
@@ -3322,6 +3342,38 @@ corpus, not with ad-hoc probes.
     **矩阵格**（**有**那个定义）是绿的 ⇒ 结论：**单测**自己写错了。
     ★ 判据是**新侧 0 红**；旧侧红是**期望**，两侧都红是**抄错** ⇒ 矩阵格与单测是
     **两份抄写**，其中一份写错了只有跑新侧才看得出来。
+- **★★★一个形状一个读取器 —— 私有的绑定表要提升成**共享读取器**。**
+    R413：函数指针的目标绑定表（变量 → 被指向的函数名）原本是
+    `NullPtrDereferenceChecker` 的**私有**实现 ⇒ 污点侧**看不到**它 ⇒ 经函数指针的
+    调用**不被认成 sink**。
+    修法＝把它提升为 `analyze/pointer/FunctionPointerTargets`（`ProgramTables` 的惰性
+    accessor）⇒ **空指针侧委托**、**污点侧问它** ⇒ 两侧用同一套词汇。
+    ★ 一侧能看见、另一侧看不见的**形状** ⇒ 先问「这个读取器是不是私有的」。
+- **★★★前端把事实**丢了**，要**补一条 IR 事实**，别在分析侧猜。**
+    R413：`extern int system(...)` 被前端记成一个**全局变量**（`type=int`）⇒
+    「**这个名字是个函数**」这条事实 IR 里**没有** ⇒ 分析侧重建不出来。
+    修法＝`TacProgram.declaredFunctions()`（**函数声明没有存储，它不是对象** ⇒
+    放进全局表是**借位** ⇒ 另设一张表）。
+    ★ 借位会污染那张表的语义（它是「有存储的对象」表）⇒ 要问「这个事实有存储吗？」
+- **★★★「这个名字是不是函数」要有**可判定的依据**，不能靠「长得像」。**
+    R413：绑定值是**变量**时，判据＝「程序**定义**的函数 ∪ 程序**声明**过的函数」
+    ⇒ 库函数（`system`）经 `declaredFunctions()` 被认出；非函数变量**不会**被误认。
+    ★ 「可能是什么」不能当判据 ⇒ 宁可沉默，也不要把一个变量认成函数。
+- **★★★同一处判定只能有**一个主人**。**
+    R413：sink 名的解析（直连名 vs 经函数指针的目标名）有两个消费者 ——
+    **直连 sink 路径**与 **R5 暴露摘要守卫** ⇒ 两边各写一份就会**同一调用被报两次**。
+    修法＝一个入口 `TaintChecker.sinkNameOf(...)`，两边都问它。
+    ★ 改一个判定前先数「谁在读它」⇒ 超过一个消费者就抽成**单一入口**。
+- **★★★新加的测试只能用 **HEAD 已有的 API** —— 钉**新 API** 的测试只能编进新侧。**
+    R413：`R413DeclaredFunctionTest` 钉的是 `TacProgram.declaredFunctions()`（**新 API**）
+    ⇒ 旧侧**连编译都过不了** ⇒ 它**不能**进旧侧的测试树 ⇒ 鉴别力（区分新旧）由
+    **分析侧**测试承担（只用 HEAD 的 API ⇒ 旧侧红、新侧绿）。
+    ★ 「两侧都红」和「旧侧编不过」是两回事 ⇒ 后者不是失败，是**设计**。
+- **★★★声明本身就是事实 —— 前端把它记成了变量，事实就丢了。**
+    R413：`extern int system(...)` 这类**函数声明**在前端走的是「变量」路径
+    ⇒ 它进 `globals()`，类型是 `int`，`linkage=EXTERNAL` ⇒ 于是「函数」这个词
+    在 IR 里**不存在**。
+    ★ 修好一个缺陷会露出一个旧缺陷 ⇒ 数出来，不要藏（这一条是 R413 的第二层根因）。
 
 ## Hard constraints
 
