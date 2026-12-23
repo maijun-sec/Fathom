@@ -1903,6 +1903,42 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private final Map<TacFunction, Map<String, Set<String>>> safeBlocksByFunction =
             new LinkedHashMap<>();
 
+    /**
+     * R410: whether the result of the call through one of a definition's
+     * function-pointer parameters reaches a dereference, cached.
+     *
+     * <p>The answer depends on the definition's body and on the program,
+     * and neither changes while the analysis runs - but the question is
+     * asked at every call site that binds a function pointer, and each
+     * ask walks the body.  So the walk is done once per definition and
+     * parameter, not once per call site.</p>
+     */
+    private final Map<TacFunction, Map<Integer, Boolean>> funcPtrResultReach =
+            new LinkedHashMap<>();
+
+    /**
+     * R410: the program's definitions and safe sets, as the walk over a
+     * TRAVELLING result needs them.
+     *
+     * <p>The result of a call through a function pointer may not be read
+     * in the definition that makes the call - it may be handed to
+     * another function that reads it.  Then the place the result arrives
+     * at is that function's own formal parameter, and the walk needs the
+     * program's definitions to follow it there.</p>
+     */
+    private final FunctionPointerForwarding.Facts funcPtrFacts =
+            new FunctionPointerForwarding.Facts() {
+                @Override
+                public List<TacFunction> definitionsOf(String name) {
+                    return definitionsBySymbol.getOrDefault(name, List.of());
+                }
+
+                @Override
+                public Map<String, Set<String>> safeBlocksOf(TacFunction fn) {
+                    return safeBlocksByFunction.getOrDefault(fn, Map.of());
+                }
+            };
+
     /** R408: how many hops of a function-pointer chain are followed. */
     private static final int MAX_FUNC_PTR_HOPS = 8;
 
@@ -2926,14 +2962,42 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     }
 
     /**
+     * R410: whether the result of the call through one of the definition's
+     * function-pointer parameters reaches a dereference.
+     *
+     * <p>The answer is cached per definition and parameter: the walk reads
+     * the body, and the body does not change while the analysis runs -
+     * but the question is asked at every call site that binds a function
+     * pointer, and each ask would walk the body again.</p>
+     *
+     * @param def         the definition the call sits in
+     * @param calleeParam the index of the formal parameter the call goes
+     *                    through
+     * @return whether the result reaches a dereference
+     */
+    private boolean funcPtrResultReaches(TacFunction def, int calleeParam) {
+        if (def == null) return false;
+        Map<Integer, Boolean> byParam = funcPtrResultReach.computeIfAbsent(
+                def, d -> new LinkedHashMap<>());
+        Boolean cached = byParam.get(calleeParam);
+        if (cached != null) return cached;
+        boolean reach = FunctionPointerForwarding.resultReachesDereference(
+                def, calleeParam, funcPtrFacts);
+        byParam.put(calleeParam, reach);
+        return reach;
+    }
+
+    /**
      * R409: the targets a call binds to a function-pointer parameter
-     * whose RESULT the callee dereferences, and which may return null.
+     * whose RESULT reaches a dereference, and which may return null.
      *
      * <p>The fact is <b>split between the two sides of the call</b>:</p>
      *
      * <ul>
-     *   <li>the callee says "I dereference the result of the call
-     *       through my parameter" - that is a fact it CAN state;</li>
+     *   <li>the callee says "the result of the call through my parameter
+     *       reaches a dereference" - that is a fact it CAN state (R410:
+     *       the reading may happen in a function the result is handed
+     *       on to, and then the chain carries the place);</li>
      *   <li>the caller says "the target I bind may return null" - that
      *       is a fact only it can state, because only it knows the
      *       target.</li>
@@ -2962,8 +3026,7 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             for (int k : funcPtrParamsOf(def)) {
                 if (k >= args.size()) continue;
                 // The callee's half.
-                if (!FunctionPointerForwarding.dereferencesResultOf(def, k,
-                        safeBlocksByFunction.get(def))) {
+                if (!funcPtrResultReaches(def, k)) {
                     continue;
                 }
                 // The caller's half.

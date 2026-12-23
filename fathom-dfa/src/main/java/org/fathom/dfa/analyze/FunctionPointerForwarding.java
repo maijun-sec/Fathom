@@ -95,6 +95,49 @@ public final class FunctionPointerForwarding {
                       TacOperand.TacVar result) { }
 
     /**
+     * The facts about the program that the walk over a TRAVELLING result
+     * needs.
+     *
+     * <p>The reader does not own the program - the checker does - so the
+     * two tables the walk reads are handed in: the definitions of a
+     * function by its leaf name, and the variables known non-null per
+     * block of a definition.  Handing them in keeps the reader free of
+     * the checker's state, and it keeps ONE reader for the shape "does
+     * this value reach a dereference".</p>
+     */
+    public interface Facts {
+
+        /**
+         * The definitions of a function of the program.
+         *
+         * @param name the leaf name of the function
+         * @return the definitions, empty when the program has none
+         */
+        List<TacFunction> definitionsOf(String name);
+
+        /**
+         * The variables known non-null per block of a definition.
+         *
+         * @param fn the definition
+         * @return the safe set per block label; empty when there is none
+         */
+        Map<String, Set<String>> safeBlocksOf(TacFunction fn);
+    }
+
+    /**
+     * A call a value is handed to.
+     *
+     * @param calleeName the leaf name of the callee
+     * @param argIndex   the position of the argument the value is at -
+     *                   the <b>place</b> the value arrives at
+     * @param block      the label of the block the call sits in
+     */
+    public record HandOn(String calleeName, int argIndex, String block) { }
+
+    /** How many hops of a travelling result are followed. */
+    private static final int MAX_RESULT_HOPS = 8;
+
+    /**
      * Whether a formal parameter is a FUNCTION POINTER.
      *
      * <p>The type is the fact that carries the chain.  A definition that
@@ -226,6 +269,128 @@ public final class FunctionPointerForwarding {
     }
 
     /**
+     * Whether the RESULT of the call through one of the definition's
+     * formal parameters reaches a dereference - in the definition itself,
+     * or in a function it hands the result on to.
+     *
+     * <p>R409 answered this for the definition's own body.  The result
+     * may <b>travel</b>: the definition hands it to another function and
+     * that function reads it.  Then the definition does not read the
+     * result at all, so "the result reaches a dereference" is not a
+     * statement about its own instructions either - it is a statement
+     * about the function it hands the result to.</p>
+     *
+     * <p>The place the result arrives at is the callee's own formal
+     * parameter, so the walk carries that index.  A chain that forgets
+     * where it is stops after one hop.</p>
+     *
+     * <p>The walk is bounded and breaks on a cycle.</p>
+     *
+     * @param def         the definition to read
+     * @param calleeParam the index of the formal parameter the call goes
+     *                    through
+     * @param facts       the program's definitions and safe sets
+     * @return whether the result reaches a dereference
+     */
+    public static boolean resultReachesDereference(TacFunction def,
+                                                   int calleeParam, Facts facts) {
+        if (def == null || facts == null) return false;
+        // The result is read in the definition itself - R409's shape.
+        if (dereferencesResultOf(def, calleeParam, facts.safeBlocksOf(def))) {
+            return true;
+        }
+        for (Hop hop : hopsOf(def)) {
+            if (hop.calleeParam() != calleeParam) continue;
+            if (hop.result() == null) continue;
+            Set<String> values = new LinkedHashSet<>();
+            collectCopies(def, hop.result(), values, 0);
+            for (HandOn hand : handOnsOf(def, values)) {
+                if (guardedIn(def, hand, values, facts)) continue;
+                for (TacFunction next : facts.definitionsOf(hand.calleeName())) {
+                    if (reachesParam(next, hand.argIndex(), facts, 1,
+                            new LinkedHashSet<>())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the value that arrives as one of the definition's formal
+     * parameters reaches a dereference.
+     *
+     * <p>This is one link of the chain: the value is the definition's own
+     * parameter, and the definition may read it, or hand it on to a
+     * function that reads it.</p>
+     */
+    private static boolean reachesParam(TacFunction def, int paramIndex,
+                                        Facts facts, int depth,
+                                        Set<String> visiting) {
+        if (def == null || facts == null) return false;
+        if (depth > MAX_RESULT_HOPS) return false;
+        List<TacOperand.TacVar> params = def.parameters();
+        if (params == null || paramIndex < 0 || paramIndex >= params.size()) {
+            return false;
+        }
+        String key = def.name() + "#" + paramIndex;
+        if (!visiting.add(key)) return false;
+        Set<String> values = new LinkedHashSet<>();
+        collectCopies(def, params.get(paramIndex), values, 0);
+        if (isDereferencedIn(def, values, facts.safeBlocksOf(def))) return true;
+        for (HandOn hand : handOnsOf(def, values)) {
+            if (guardedIn(def, hand, values, facts)) continue;
+            for (TacFunction next : facts.definitionsOf(hand.calleeName())) {
+                if (reachesParam(next, hand.argIndex(), facts, depth + 1,
+                        visiting)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The calls of a definition that one of the values is handed to.
+     *
+     * <p>The argument position is the PLACE the value arrives at: it is
+     * the callee's own formal parameter at that position.</p>
+     */
+    private static List<HandOn> handOnsOf(TacFunction fn, Set<String> values) {
+        List<HandOn> out = new ArrayList<>();
+        if (fn == null || values == null || values.isEmpty()) return out;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call call)) continue;
+                List<TacOperand> args = call.arguments();
+                if (args == null) continue;
+                String calleeName = CalleeTargets.operandName(call.function());
+                if (calleeName == null || calleeName.isBlank()) continue;
+                for (int i = 0; i < args.size(); i++) {
+                    if (!(args.get(i) instanceof TacOperand.TacVar tv)) continue;
+                    if (!values.contains(tv.toString())) continue;
+                    out.add(new HandOn(calleeName, i, block.label()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether the definition checks the value before it hands it on.
+     *
+     * <p>A value that is known non-null at the call is not a null value,
+     * so whatever the callee does with it is safe.</p>
+     */
+    private static boolean guardedIn(TacFunction fn, HandOn hand,
+                                     Set<String> values, Facts facts) {
+        Map<String, Set<String>> safeBlocks = facts.safeBlocksOf(fn);
+        if (safeBlocks == null) return false;
+        return guarded(values, safeBlocks.get(hand.block()));
+    }
+
+    /**
      * Whether a value is read through - the value itself, or a copy of
      * it - without a guard in front of it.
      */
@@ -234,6 +399,20 @@ public final class FunctionPointerForwarding {
                                           Map<String, Set<String>> safeBlocks) {
         Set<String> values = new LinkedHashSet<>();
         collectCopies(fn, result, values, 0);
+        return isDereferencedIn(fn, values, safeBlocks);
+    }
+
+    /**
+     * Whether one of the values is read through, without a guard in front
+     * of it.
+     *
+     * @param fn         the definition the values live in
+     * @param values     the names of the variables that hold the value
+     * @param safeBlocks the variables known non-null per block
+     * @return whether the value is read through
+     */
+    private static boolean isDereferencedIn(TacFunction fn, Set<String> values,
+                                            Map<String, Set<String>> safeBlocks) {
         for (TacBasicBlock block : fn.blocks()) {
             Set<String> safeHere = safeBlocks == null
                     ? null : safeBlocks.get(block.label());

@@ -129,6 +129,7 @@ import org.fathom.dfa.minicases.R406MatrixCases;
 import org.fathom.dfa.minicases.R407MatrixCases;
 import org.fathom.dfa.minicases.R408MatrixCases;
 import org.fathom.dfa.minicases.R409MatrixCases;
+import org.fathom.dfa.minicases.R410MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -298,7 +299,11 @@ class MatrixRegressionTest {
             "c476-r408-funcptr-param-local-bind",
             "c476-r409-funcptr-result-param",
             "c476-r409-funcptr-result-guarded",
-            "c476-r409-funcptr-result-local");
+            "c476-r409-funcptr-result-local",
+            "c476-r410-funcptr-result-travel",
+            "c476-r410-funcptr-result-travel-guarded",
+            "c476-r410-funcptr-result-travel-two-hops",
+            "c476-r410-funcptr-result-travel-local");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -390,8 +395,12 @@ class MatrixRegressionTest {
      *  PARAMETER may be null, and the fact is split between the two sides
      *  of the call: the callee says "I dereference the result", the caller
      *  says "the target may return null", so the two have to meet at the
-     *  call site. */
-    private static final int MATRIX_CELLS = 402;
+     *  call site.
+     *  R410: four more - the result may TRAVEL ON: the callee does not
+     *  read it, it hands it to another function that reads it.  Then the
+     *  place the result arrives at is that function's own formal
+     *  parameter, and the chain has to carry that index. */
+    private static final int MATRIX_CELLS = 406;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1396,6 +1405,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the ninety-sixth edition's travelling-result cells are green on both halves")
+    void theNinetySixthEditionCellsAreGreen() {
+        // The RESULT of a call through a function pointer PARAMETER may
+        // be null, and it may TRAVEL ON: the callee does not read it, it
+        // hands it to another function that reads it.  Then the place the
+        // result arrives at is that function's own formal parameter, and
+        // the chain has to carry that index - a chain that forgets where
+        // it is stops after one hop.
+        //
+        // The first cell is the shape.  The second is the narrowness
+        // guard: the callee CHECKS the result before it hands it on, so a
+        // null result is harmless.  The third is the chain: the result
+        // travels through two functions before anybody reads it.  The
+        // fourth is the control: the pointer is the caller's own local,
+        // which R401 already covered and which has to keep working.
+        assertCellGreen("c476-r410-funcptr-result-travel", 1);
+        assertCellGreen("c476-r410-funcptr-result-travel-guarded", 1);
+        assertCellGreen("c476-r410-funcptr-result-travel-two-hops", 1);
+        assertCellGreen("c476-r410-funcptr-result-travel-local", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2350,6 +2381,7 @@ class MatrixRegressionTest {
         out.addAll(R407MatrixCases.all());
         out.addAll(R408MatrixCases.all());
         out.addAll(R409MatrixCases.all());
+        out.addAll(R410MatrixCases.all());
         return out;
     }
 
