@@ -139,6 +139,7 @@ import org.fathom.dfa.minicases.R416MatrixCases;
 import org.fathom.dfa.minicases.R417MatrixCases;
 import org.fathom.dfa.minicases.R418MatrixCases;
 import org.fathom.dfa.minicases.R419MatrixCases;
+import org.fathom.dfa.minicases.R420MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -427,7 +428,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 436;
+    private static final int MATRIX_CELLS = 439;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2589,6 +2590,7 @@ class MatrixRegressionTest {
         out.addAll(R417MatrixCases.all());
         out.addAll(R418MatrixCases.all());
         out.addAll(R419MatrixCases.all());
+        out.addAll(R420MatrixCases.all());
         return out;
     }
 

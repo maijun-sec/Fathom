@@ -627,8 +627,17 @@ public final class DeclarationTranslator {
                         // the address of the variable - so nothing is
                         // recorded when the name is a file-scope
                         // variable.
+                        // R420: a COPY of a file-scope pointer is a fact
+                        // the program states - the initializer names the
+                        // file-scope variable whose value it takes - and
+                        // the initializer of a file-scope object has no
+                        // instruction to live in, so the global's own
+                        // record carries it: as the VARIABLE it copies.
+                        // The reader of the program's function-pointer
+                        // targets reads that shape as the edge it already
+                        // knows from a local copy.
                         ctx.addGlobal(g0, ctx.isFileScopeVariable(info.initRhs())
-                                ? null
+                                ? ctx.currentVersion(info.initRhs(), fpType)
                                 : new TacOperand.TacConst(
                                         new TacOperand.AddressOf(info.initRhs(), ""),
                                         fpType));
@@ -750,7 +759,16 @@ public final class DeclarationTranslator {
                 // analysis can resolve the global's value. A global
                 // whose initializer is not a literal keeps a null
                 // initializer, which means "value unknown".
-                ctx.addGlobal(global, constantInitializer(init, varType),
+                // R420: the initializer of a COPY of a file-scope
+                // pointer is not a constant - it is the value of another
+                // file-scope variable - and the initializer of a
+                // file-scope object has no instruction to live in, so
+                // the global's own record carries it.
+                TacOperand globalInit = constantInitializer(init, varType);
+                if (globalInit == null) {
+                    globalInit = fileScopeCopy(init, varType);
+                }
+                ctx.addGlobal(global, globalInit,
                         link, isConstSpec(spec), isVolatileSpec(spec));
                 // R296: remember that this name is a file-scope
                 // variable, so a use of it inside a function can be
@@ -1165,6 +1183,49 @@ public final class DeclarationTranslator {
             if (text != null) return text;
         }
         return null;
+    }
+
+    /**
+     * R420: the initializer of a COPY of a file-scope variable, or
+     * {@code null} when the declaration is not a copy.
+     *
+     * <p>A copy's value is the value of the variable it copies, so the
+     * global's record carries the VARIABLE - and the reader of the
+     * program's function-pointer targets reads that shape as the edge it
+     * already knows from a local copy.</p>
+     *
+     * <p>The shape is a copy of a FILE-SCOPE VARIABLE, and the front end
+     * does not narrow it further: the type of a function pointer that
+     * comes from a typedef is not a function-pointer type in the IR (the
+     * typedef resolves to a plain pointer), so a type test would drop
+     * the very shape the reader asks about.</p>
+     *
+     * @param init    the declaration's initializer
+     * @param varType the global's type
+     * @return the variable the copy takes its value from, or null
+     */
+    private TacOperand fileScopeCopy(IASTInitializer init, TacType varType) {
+        if (init == null) return null;
+        org.eclipse.cdt.core.dom.ast.IASTInitializerClause clause = null;
+        if (init instanceof org.eclipse.cdt.core.dom.ast.IASTEqualsInitializer eq) {
+            clause = eq.getInitializerClause();
+        }
+        if (!(clause instanceof org.eclipse.cdt.core.dom.ast.IASTExpression e)) {
+            return null;
+        }
+        if (!(e instanceof org.eclipse.cdt.core.dom.ast.IASTIdExpression id)) {
+            return null;
+        }
+        org.eclipse.cdt.core.dom.ast.IASTName name = id.getName();
+        if (name == null) return null;
+        // The DOM has no simple-name accessor on the name (javap of
+        // IASTName: toString and getLastName only), and the source name
+        // of a C++ namespace member is the QUALIFIED one - which is the
+        // name the global table and the scope table use.
+        String source = name.toString();
+        if (source == null || source.isEmpty()) return null;
+        if (!ctx.isFileScopeVariable(source)) return null;
+        return ctx.currentVersion(source, varType);
     }
 
     /** R269: whether the declaration specifier is {@code const}. */

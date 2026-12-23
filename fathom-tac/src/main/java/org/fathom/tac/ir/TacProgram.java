@@ -212,8 +212,17 @@ public final class TacProgram implements Serializable {
      * reference now, the shape the typedef form of the same declaration
      * already used.  The program gained that shape, so the version
      * follows.</p>
+     *
+     * <p>R420: the initializer of a file-scope COPY of a function pointer
+     * is no longer dropped.  The initializer of a file-scope object has no
+     * instruction to live in, so the global's own record carries it - and
+     * a copy was carried as nothing, so the fact that the copy holds the
+     * value of another file-scope pointer was not in the program at all.
+     * The record now carries the VARIABLE the copy takes its value from,
+     * which is the shape a local copy has.  The program gained that shape,
+     * so the version follows.</p>
      */
-    public static final String IR_VERSION = "r419";
+    public static final String IR_VERSION = "r420";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

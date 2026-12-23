@@ -23,7 +23,6 @@ package org.fathom.tac.translate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -60,8 +59,10 @@ import org.junit.jupiter.api.Test;
  *   <li>the direct declarator at file scope keeps its initializer;</li>
  *   <li>the typedef form at file scope keeps the one it always had -
  *       the same shape;</li>
- *   <li>a COPY records nothing: the value is whatever the other pointer
- *       holds, not the address of the variable;</li>
+ *   <li>a COPY records the VARIABLE it takes its value from: R420 changed
+ *       this - the copy used to record nothing, so the fact that the copy
+ *       holds the value of another file-scope pointer was not in the IR at
+ *       all;</li>
  *   <li>the LOCAL form is unchanged - it still carries a name, not an
  *       address.</li>
  * </ul>
@@ -100,16 +101,24 @@ class R417FileScopeInitializerTest {
     }
 
     @Test
-    @DisplayName("a copy records nothing - the value is what the other pointer holds")
-    void aCopyRecordsNothing() {
+    @DisplayName("a copy records the variable it takes its value from")
+    void aCopyRecordsTheVariableItTakesItsValueFrom() {
         TacProgram prog = build(
                 "extern int system(const char *cmd);\n"
                 + "int (*other)(const char *) = &system;\n"
                 + "int (*fp)(const char *) = other;\n");
-        assertNull(initializerOf(prog, "fp"),
-                "a copy hands over whatever the other pointer holds, not the "
-                        + "address of the variable - so the global should carry "
-                        + "no initializer; the global table is " + describe(prog));
+        TacOperand value = initializerOf(prog, "fp");
+        assertNotNull(value,
+                "a copy hands over whatever the other pointer holds - so the "
+                        + "global should carry the VARIABLE it takes its value "
+                        + "from (R420 changed this: the fact was not in the IR "
+                        + "at all before); the global table is " + describe(prog));
+        assertTrue(value instanceof TacOperand.TacVar,
+                "the copy carries the variable, not the address of the "
+                        + "variable; the value is " + value);
+        assertEquals("other", ((TacOperand.TacVar) value).name(),
+                "the variable the copy takes its value from is the one the "
+                        + "initializer names; the value is " + value);
     }
 
     @Test

@@ -448,6 +448,19 @@ public final class FunctionPointerTargets {
     private void scanGlobals(String file, TacProgram program) {
         for (TacProgram.GlobalVariable g : program.globals()) {
             if (g.initializer() == null) continue;
+            // R420: a COPY of a file-scope pointer is the VARIABLE it
+            // copies, and the edge to that variable is what the lookup
+            // follows - the same edge a local copy is.
+            if (g.initializer() instanceof TacOperand.TacVar srcVar) {
+                String dstKey = scopes == null ? null
+                        : scopes.keyOfInFile(g.name(), file);
+                String srcKey = scopes == null ? null
+                        : scopes.keyOfInFile(srcVar.name(), file);
+                if (dstKey != null && srcKey != null) {
+                    fileCopies.put(dstKey, srcKey);
+                }
+                continue;
+            }
             String targetName = addressTargetNameOf(g.initializer());
             if (targetName == null) continue;
             // A file-scope variable is one object of the whole program:
