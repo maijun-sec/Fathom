@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -88,11 +89,22 @@ import org.fathom.tac.ir.TacType;
  */
 public final class GlobalSlotFacts {
 
-    /** The three states of a slot's content. */
+    /**
+     * The three states of a slot's content.
+     *
+     * <p>R422: the states are the states of the slot, and a slot that
+     * the program writes into may hold different values at different
+     * points.  NULL therefore says the slot <em>may</em> hold the null
+     * pointer - it holds it after a write of the null pointer, and it
+     * may hold something else before that write runs.  The question
+     * "does the slot hold null <em>wherever the program is</em>" is a
+     * different one, and {@link GlobalSlotFacts#nullThroughoutGlobals()}
+     * is its answer.</p>
+     */
     public enum Value {
-        /** The slot holds the null pointer. */
+        /** The slot may hold the null pointer. */
         NULL,
-        /** The slot holds a value that is not the null pointer. */
+        /** The slot never holds the null pointer. */
         NON_NULL,
         /** Nothing is known about the slot's content. */
         UNKNOWN
@@ -112,10 +124,57 @@ public final class GlobalSlotFacts {
     /** The value of each file-scope variable's own slot. */
     private final Map<String, Value> values;
 
+    /**
+     * R422: the scope keys of the variables whose slot holds the null
+     * pointer THROUGHOUT the program.
+     *
+     * <p>It is a question the merged value cannot answer.  The merged
+     * value answers "may this slot hold null": a variable that starts
+     * out holding an address and is set to null in another function
+     * holds null <em>somewhere</em>, and the merged value says so.  This
+     * set answers the stricter question - "does this slot hold null
+     * wherever the program is" - and it is the one a reader of the
+     * variable can rely on: a copy of such a variable is the null
+     * pointer, wherever the copy is made.</p>
+     */
+    private final Set<String> nullThroughout;
+
     private GlobalSlotFacts(Map<String, String> pointsTo,
-                            Map<String, Value> values) {
+                            Map<String, Value> values,
+                            Set<String> nullThroughout) {
         this.pointsTo = pointsTo;
         this.values = values;
+        this.nullThroughout = nullThroughout;
+    }
+
+    /**
+     * R422: the variables whose slot holds the null pointer throughout.
+     *
+     * <p>The slot holds null at every point of the program when its
+     * initializer is the null pointer - or it has no initializer at all,
+     * and an object with static storage duration is zero-initialised -
+     * and every write the program makes into it writes the null pointer
+     * too.  A write of anything else means the slot holds something
+     * else at some point, and the fact is not a fact about every
+     * read.</p>
+     *
+     * @param initialValues the value each slot holds when the program
+     *                      starts
+     * @param writes        what the program writes into each slot
+     * @return the scope keys of the slots that hold null throughout
+     */
+    private static Set<String> nullThroughoutOf(Map<String, Value> initialValues,
+                                                Map<String, Set<Value>> writes) {
+        Set<String> out = new LinkedHashSet<>();
+        for (Map.Entry<String, Value> e : initialValues.entrySet()) {
+            if (e.getValue() != Value.NULL) continue;
+            Set<Value> w = writes.get(e.getKey());
+            if (w == null || w.isEmpty()
+                    || (w.size() == 1 && w.contains(Value.NULL))) {
+                out.add(e.getKey());
+            }
+        }
+        return Collections.unmodifiableSet(out);
     }
 
     /**
@@ -134,7 +193,9 @@ public final class GlobalSlotFacts {
         // What the assignments write, per variable.  A variable whose
         // writes disagree is unknown.
         Map<String, Set<Value>> writes = new HashMap<>();
-        if (store == null) return new GlobalSlotFacts(pointsTo, values);
+        if (store == null) {
+            return new GlobalSlotFacts(pointsTo, values, Set.of());
+        }
 
         readInitializers(store, scopes, pointsTo, values);
         // R421: a COPY holds what the variable it copies holds - and it
@@ -142,6 +203,11 @@ public final class GlobalSlotFacts {
         // before the writes decide anything.
         if (copies != null) readCopies(copies, pointsTo, values);
         readAssignments(store, scopes, writes);
+
+        // R422: the strict answer - "this slot holds null wherever the
+        // program is" - is read BEFORE the merge, because the merge
+        // replaces the initial values with the merged ones.
+        Set<String> nullThroughout = nullThroughoutOf(values, writes);
 
         for (Map.Entry<String, Set<Value>> e : writes.entrySet()) {
             String key = e.getKey();
@@ -164,7 +230,7 @@ public final class GlobalSlotFacts {
                 values.put(key, Value.UNKNOWN);
             }
         }
-        return new GlobalSlotFacts(pointsTo, values);
+        return new GlobalSlotFacts(pointsTo, values, nullThroughout);
     }
 
     /**
@@ -352,6 +418,29 @@ public final class GlobalSlotFacts {
     public Value valueOf(String scopeKey) {
         if (scopeKey == null) return Value.UNKNOWN;
         return values.getOrDefault(scopeKey, Value.UNKNOWN);
+    }
+
+    /**
+     * R422: the scope keys of the variables whose slot holds the null
+     * pointer throughout the program.
+     *
+     * <p>A slot that holds the null pointer holds it wherever the
+     * program is: its initializer is the null pointer (or it has no
+     * initializer at all, and an object with static storage duration
+     * is zero-initialised) and nothing ever writes a value that is not
+     * null into it.  A reader of such a variable therefore reads the
+     * null pointer - and a copy of it is the null pointer too.</p>
+     *
+     * <p>The set is the difference between the two halves of the null
+     * bridge: a variable that is <em>written</em> null somewhere may or
+     * may not be null when it is read, and a variable whose slot holds
+     * null is null when it is read.  The first is the caller's business
+     * ({@link GlobalNullFacts}); the second is the slot's.</p>
+     *
+     * @return the scope keys of the variables whose slot holds null
+     */
+    public Set<String> nullThroughoutGlobals() {
+        return nullThroughout;
     }
 
     /** The states no variable has - the set a reader can compare against. */

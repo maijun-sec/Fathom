@@ -388,6 +388,26 @@ public final class RuleMiniCases {
                 + "  *p = 1;\n"
                 + "}\n"));
 
+        // ── CWE-476: the SLOT of a FILE-SCOPE pointer ───────────────
+        // A file-scope pointer whose slot holds the null pointer holds
+        // it wherever the program is, so the copy of it is the null
+        // pointer too - and the simplest null dereference in C was
+        // silent.
+        out.add(MiniCase.one("c476-globalslot-report", "CWE-476",
+                NullPtrDereferenceChecker.class,
+                "static char *c476_g_null = 0;\n"
+                + "void f(void) {\n"
+                + "  char *p = c476_g_null;\n"
+                + "  *p = 1;\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c476-globalslot-quiet", "CWE-476",
+                NullPtrDereferenceChecker.class,
+                "static char *c476_g_real = \"abc\";\n"
+                + "void f(void) {\n"
+                + "  char *p = c476_g_real;\n"
+                + "  *p = 1;\n"
+                + "}\n"));
+
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the

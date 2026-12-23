@@ -59,6 +59,7 @@ import org.fathom.dfa.analyze.DerefArguments;
 import org.fathom.dfa.analyze.FunctionPointerForwarding;
 import org.fathom.dfa.analyze.pointer.AddressValues;
 import org.fathom.dfa.analyze.pointer.FunctionPointerTargets;
+import org.fathom.dfa.analyze.pointer.GlobalSlotFacts;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.NullPlaces;
 import org.fathom.dfa.analyze.pointer.StorageScopes;
@@ -664,7 +665,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
         // Now it runs once per engine run (see
         // ensureNullGlobalsBuilt) and is shared.
         Set<String> nullGlobals = ensureNullGlobalsBuilt(fs.context());
-        if (!nullGlobals.isEmpty()) {
+        // R422: the bridge above answers "this global is WRITTEN null
+        // somewhere in the program".  A global whose INITIALIZER is the
+        // null pointer - or which has no initializer at all, and is
+        // therefore zero-initialised - and that nothing ever writes to
+        // is null at EVERY read, and a copy of it is the null pointer.
+        // The two halves are different facts: the first one says the
+        // global MAY be null when it is read, the second one says it
+        // IS.  The slot's own table holds the second one.
+        Set<String> nullSlots = fs.context().programTables().globalSlotFacts()
+                .nullThroughoutGlobals();
+        if (!nullGlobals.isEmpty() || !nullSlots.isEmpty()) {
             // Fold nullGlobals into this function's nulls set via
             // an extra pass: any local assigned from a null global
             // is itself null. The "no propagation" effect is
@@ -685,7 +696,8 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                             && asg.target() instanceof TacOperand.TacVar dst
                             && asg.source() instanceof TacOperand.TacVar src) {
                         String key = scopes.keyOfInFunction(fn.name(), src.name());
-                        if (key != null && nullGlobals.contains(key)) {
+                        if (key != null && (nullGlobals.contains(key)
+                                || nullSlots.contains(key))) {
                             nulls.add(dst.name());
                         }
                     }

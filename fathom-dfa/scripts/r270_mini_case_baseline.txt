@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1435
-as-expected=1403
+cases=1445
+as-expected=1413
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -530,6 +530,8 @@ case=c467-r331-memset-data-report AS_EXPECTED 1
 case=c467-report AS_EXPECTED 1
 case=c476-globalcopy-quiet AS_EXPECTED 0
 case=c476-globalcopy-report AS_EXPECTED 1
+case=c476-globalslot-quiet AS_EXPECTED 0
+case=c476-globalslot-report AS_EXPECTED 1
 case=c476-quiet AS_EXPECTED 0
 case=c476-r301-cross-file-quiet AS_EXPECTED 0
 case=c476-r301-cross-file-report AS_EXPECTED 1
@@ -817,6 +819,14 @@ case=c476-r421-global-copy-value-quiet AS_EXPECTED 0
 case=c476-r421-global-copy-value-report AS_EXPECTED 1
 case=c476-r421-global-points-to-control-quiet AS_EXPECTED 0
 case=c476-r421-global-points-to-control-report AS_EXPECTED 1
+case=c476-r422-global-slot-copy-quiet AS_EXPECTED 0
+case=c476-r422-global-slot-copy-report AS_EXPECTED 1
+case=c476-r422-global-slot-null-quiet AS_EXPECTED 0
+case=c476-r422-global-slot-null-report AS_EXPECTED 1
+case=c476-r422-global-slot-zero-quiet AS_EXPECTED 0
+case=c476-r422-global-slot-zero-report AS_EXPECTED 1
+case=c476-r422-global-written-control-quiet AS_EXPECTED 0
+case=c476-r422-global-written-control-report AS_EXPECTED 1
 case=c476-report KNOWN_GAP 0
 case=c476narrow-quiet AS_EXPECTED 0
 case=c476narrow-report KNOWN_GAP 0

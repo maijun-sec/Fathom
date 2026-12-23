@@ -141,6 +141,7 @@ import org.fathom.dfa.minicases.R418MatrixCases;
 import org.fathom.dfa.minicases.R419MatrixCases;
 import org.fathom.dfa.minicases.R420MatrixCases;
 import org.fathom.dfa.minicases.R421MatrixCases;
+import org.fathom.dfa.minicases.R422MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -327,7 +328,11 @@ class MatrixRegressionTest {
             "c476-r421-global-copy-points-to",
             "c476-r421-global-copy-value",
             "c476-r421-global-copy-load",
-            "c476-r421-global-points-to-control");
+            "c476-r421-global-points-to-control",
+            "c476-r422-global-slot-null",
+            "c476-r422-global-slot-zero",
+            "c476-r422-global-slot-copy",
+            "c476-r422-global-written-control");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -433,7 +438,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 443;
+    private static final int MATRIX_CELLS = 447;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1655,6 +1660,33 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-eighth edition's global-slot cells are green on both halves")
+    void theHundredAndEighthEditionCellsAreGreen() {
+        // Reading a file-scope pointer into a local lowers to an
+        // ASSIGNMENT, and the checker's global bridge answered one
+        // question about it: "is this global WRITTEN null somewhere in
+        // the program".  A global that holds the null pointer because of
+        // its INITIALIZER, and that nothing ever writes to, is not
+        // written null anywhere - so the copy of it was not a null
+        // pointer either, and the simplest null dereference in C was
+        // silent.
+        //
+        // A slot that holds the null pointer holds it wherever the
+        // program is, so the copy of it is the null pointer wherever the
+        // copy is made.  The first cell is the INITIALIZER that is the
+        // null pointer; the second is the slot with NO initializer, which
+        // an object with static storage duration makes zero-initialised;
+        // the third is the COPY of such a variable.  The fourth is the
+        // CONTROL: the bridge that was already there - a global that is
+        // written null somewhere - keeps working, and it is the other
+        // half of the distinction: "may hold null" is not "holds null".
+        assertCellGreen("c476-r422-global-slot-null", 1);
+        assertCellGreen("c476-r422-global-slot-zero", 1);
+        assertCellGreen("c476-r422-global-slot-copy", 1);
+        assertCellGreen("c476-r422-global-written-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2621,6 +2653,7 @@ class MatrixRegressionTest {
         out.addAll(R419MatrixCases.all());
         out.addAll(R420MatrixCases.all());
         out.addAll(R421MatrixCases.all());
+        out.addAll(R422MatrixCases.all());
         return out;
     }
 
