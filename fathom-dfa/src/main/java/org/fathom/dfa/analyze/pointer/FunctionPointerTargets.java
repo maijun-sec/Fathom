@@ -30,6 +30,7 @@ import java.util.Set;
 import org.fathom.dfa.store.GlobalFunctionId;
 import org.fathom.dfa.store.GlobalTACStore;
 import org.fathom.dfa.store.TUCatalogEntry;
+import org.fathom.tac.ir.TacAddresses;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
 import org.fathom.tac.ir.TacInstruction;
@@ -272,8 +273,23 @@ public final class FunctionPointerTargets {
      * holds an integer holds no function.</p>
      */
     private String targetNameOf(TacOperand src) {
-        if (src instanceof TacOperand.TacConst cn && cn.value() instanceof String s) {
-            return s;
+        if (src instanceof TacOperand.TacConst cn) {
+            if (cn.value() instanceof String s) {
+                return s;
+            }
+            // R414: the ADDRESS of a function is a value inside a
+            // constant too, so it reaches this reader as a constant
+            // whose payload is not a String.  The reader that already
+            // recognises addresses says which object the constant
+            // designates; the name then has to name a FUNCTION, the
+            // same question the other two shapes ask - an address of a
+            // variable (&data) is not a function reference.
+            TacOperand.AddressOf address = TacAddresses.addressOf(cn);
+            if (address != null && address.designatesNamedObject()) {
+                String candidate = address.baseName();
+                if (isFunctionName(candidate)) return candidate;
+            }
+            return null;
         }
         if (src instanceof TacOperand.TacVar srcTv) {
             // R322: the name is the BASE name - the SSA version is a

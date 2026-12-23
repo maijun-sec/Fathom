@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1371
-as-expected=1339
+cases=1381
+as-expected=1349
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -1333,6 +1333,14 @@ case=c78-r413-funcptr-sink-direct-quiet AS_EXPECTED 0
 case=c78-r413-funcptr-sink-direct-report AS_EXPECTED 1
 case=c78-r413-funcptr-sink-local-quiet AS_EXPECTED 0
 case=c78-r413-funcptr-sink-local-report AS_EXPECTED 1
+case=c78-r414-funcptr-addr-cross-file-quiet AS_EXPECTED 0
+case=c78-r414-funcptr-addr-cross-file-report AS_EXPECTED 1
+case=c78-r414-funcptr-addr-cross-function-quiet AS_EXPECTED 0
+case=c78-r414-funcptr-addr-cross-function-report AS_EXPECTED 1
+case=c78-r414-funcptr-addr-local-quiet AS_EXPECTED 0
+case=c78-r414-funcptr-addr-local-report AS_EXPECTED 1
+case=c78-r414-funcptr-plain-control-quiet AS_EXPECTED 0
+case=c78-r414-funcptr-plain-control-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
@@ -1352,6 +1360,8 @@ case=c78-ret-xtu-callee-report AS_EXPECTED 1
 case=c78-ret-xtu-source-report AS_EXPECTED 1
 case=c78-taint-array-report AS_EXPECTED 1
 case=c78-taint-fopen-report AS_EXPECTED 1
+case=c78-taint-funcptr-addr-quiet AS_EXPECTED 0
+case=c78-taint-funcptr-addr-report AS_EXPECTED 1
 case=c78-taint-funcptr-quiet AS_EXPECTED 0
 case=c78-taint-funcptr-report AS_EXPECTED 1
 case=c78-taint-getenv-report AS_EXPECTED 1

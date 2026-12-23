@@ -133,6 +133,7 @@ import org.fathom.dfa.minicases.R410MatrixCases;
 import org.fathom.dfa.minicases.R411MatrixCases;
 import org.fathom.dfa.minicases.R412MatrixCases;
 import org.fathom.dfa.minicases.R413MatrixCases;
+import org.fathom.dfa.minicases.R414MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -421,7 +422,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 419;
+    private static final int MATRIX_CELLS = 423;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1521,6 +1522,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundredth edition's function-address cells are green on both halves")
+    void theHundredthEditionCellsAreGreen() {
+        // The function pointer holds the ADDRESS of the sink.  In
+        // the IR an address is a VALUE inside a constant - the
+        // operand kinds are only variables and constants - so the
+        // reader of the program's function-pointer targets did not
+        // know the shape and the binding was never recorded.
+        //
+        // The first cell is the shape: the binding and the call sit
+        // in the same function.  The second is the cross-function
+        // shape: the pointer is a file-scope object, so the binding
+        // travels with the object.  The third is the cross-file
+        // shape: the binding sits in another translation unit.  The
+        // fourth is the control: the same shape without the
+        // address-of, which R413 covered.
+        assertCellGreen("c78-r414-funcptr-addr-local", 1);
+        assertCellGreen("c78-r414-funcptr-addr-cross-function", 1);
+        assertCellGreen("c78-r414-funcptr-addr-cross-file", 1);
+        assertCellGreen("c78-r414-funcptr-plain-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2479,6 +2502,7 @@ class MatrixRegressionTest {
         out.addAll(R411MatrixCases.all());
         out.addAll(R412MatrixCases.all());
         out.addAll(R413MatrixCases.all());
+        out.addAll(R414MatrixCases.all());
         return out;
     }
 

@@ -241,6 +241,36 @@ public final class TaintMiniCases {
                         + "  read(0, buf, 64); fn(buf); }\n")
                 .build());
 
+        // ── CWE-78: the sink is reached through a function pointer that
+        //    holds the ADDRESS of the sink ──
+        // The address of an object is a VALUE inside a constant in
+        // the IR, so the reader of the program's function-pointer
+        // targets saw a constant it did not know - and the binding
+        // was never recorded.  R414 reads it.
+        out.add(MiniCase.builder("c78-taint-funcptr-addr-report", "CWE-78", TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "typedef int (*cmd_fn)(const char *);\n"
+                        + "void f(void) { char buf[64]; cmd_fn fn = &system;\n"
+                        + "  read(0, buf, 64); fn(buf); }\n")
+                .build());
+
+        // ── CWE-78: the same shape, but the pointer holds the
+        //    address of a target that is not a sink ──
+        // The pair is the other half: the same program with a
+        // different target, and the target is what says whether
+        // the call reaches a sink.
+        out.add(MiniCase.builder("c78-taint-funcptr-addr-quiet", "CWE-78", TaintChecker.class)
+                .expect(0)
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "static int safe(const char *cmd) { return 0; }\n"
+                        + "typedef int (*cmd_fn)(const char *);\n"
+                        + "void f(void) { char buf[64]; cmd_fn fn = &safe;\n"
+                        + "  read(0, buf, 64); fn(buf); }\n")
+                .build());
+
         // ── CWE-78: the taint goes through a sanitized path ─────────
         // The path sanitizer is the only sanitizer family the taint
         // checker knows, so this is the shape where the taint has to be
