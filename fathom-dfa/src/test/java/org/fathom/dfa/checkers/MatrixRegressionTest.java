@@ -127,6 +127,7 @@ import org.fathom.dfa.minicases.R404MatrixCases;
 import org.fathom.dfa.minicases.R405MatrixCases;
 import org.fathom.dfa.minicases.R406MatrixCases;
 import org.fathom.dfa.minicases.R407MatrixCases;
+import org.fathom.dfa.minicases.R408MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -288,7 +289,12 @@ class MatrixRegressionTest {
             "c476-r406-override",
             "c476-r407-same-file",
             "c476-r407-out-of-line",
-            "c476-r407-single-class");
+            "c476-r407-single-class",
+            "c476-r408-funcptr-param",
+            "c476-r408-funcptr-param-chain",
+            "c476-r408-funcptr-param-cross-file",
+            "c476-r408-funcptr-param-own-local",
+            "c476-r408-funcptr-param-local-bind");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -371,8 +377,12 @@ class MatrixRegressionTest {
      *  R407: three more - two methods of the same name in ONE file are
      *  two functions, so the identity of a definition has to carry the
      *  class it belongs to; and a method defined OUT of line carries the
-     *  class in its qualified name, so both shapes have to be read. */
-    private static final int MATRIX_CELLS = 394;
+     *  class in its qualified name, so both shapes have to be read.
+     *  R408: five more - a function pointer that arrives as a PARAMETER
+     *  can only be bound at the call site, so the target of the pointer
+     *  has to be resolved where the caller states it, and the chain has
+     *  to be followed when the helper only hands the pointer on. */
+    private static final int MATRIX_CELLS = 399;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1324,6 +1334,35 @@ class MatrixRegressionTest {
         assertCellGreen("c476-r407-same-file", 1);
         assertCellGreen("c476-r407-out-of-line", 1);
         assertCellGreen("c476-r407-single-class", 1);
+    }
+
+    @Test
+    @DisplayName("the ninety-fourth edition's function-pointer cells are green on both halves")
+    void theNinetyFourthEditionCellsAreGreen() {
+        // A function pointer that arrives as a FORMAL PARAMETER is the one
+        // shape a callee cannot speak about: the callee holds the pointer
+        // and calls through it, but it does not know which function the
+        // pointer holds - only the caller that bound it does.
+        //
+        // The fact therefore belongs to the CALL SITE, and the verdict
+        // lands on the caller - the function that owns the null pointer.
+        // It is also per call site: the same helper, called with two
+        // different targets, gets two different verdicts.
+        //
+        // The first cell is the shape: the pointer is the parameter of the
+        // helper.  The second is the chain: the helper only HANDS the
+        // pointer on, so the binding has to be followed down.  The third
+        // is the cross-file shape: the helper and the callers sit in
+        // different translation units.
+        //
+        // In each cell the quiet half is the twin of the report half: the
+        // same sinks, the same helper, the same pointer - and the one
+        // value that differs.
+        assertCellGreen("c476-r408-funcptr-param", 1);
+        assertCellGreen("c476-r408-funcptr-param-chain", 1);
+        assertCellGreen("c476-r408-funcptr-param-cross-file", 1);
+        assertCellGreen("c476-r408-funcptr-param-own-local", 1);
+        assertCellGreen("c476-r408-funcptr-param-local-bind", 1);
     }
 
     @Test
@@ -2279,6 +2318,7 @@ class MatrixRegressionTest {
         out.addAll(R405MatrixCases.all());
         out.addAll(R406MatrixCases.all());
         out.addAll(R407MatrixCases.all());
+        out.addAll(R408MatrixCases.all());
         return out;
     }
 

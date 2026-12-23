@@ -21,6 +21,7 @@
  */
 package org.fathom.dfa.checkers.memory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -55,6 +56,7 @@ import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.DerefArguments;
+import org.fathom.dfa.analyze.FunctionPointerForwarding;
 import org.fathom.dfa.analyze.pointer.AddressValues;
 import org.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import org.fathom.dfa.analyze.pointer.NullPlaces;
@@ -1867,6 +1869,34 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             new LinkedHashMap<>();
 
     /**
+     * R408: the definitions of the program, by their leaf name.
+     *
+     * <p>A function pointer's target is NAMED - the IR carries the name
+     * of the function the pointer holds - and the name has to reach the
+     * definition that says what the target does with its parameters.
+     * Without this table the name is a string and the hops are nowhere
+     * to be found.</p>
+     *
+     * <p>Two definitions may share a leaf name (R398: two classes in one
+     * file, or two overrides of one method), so the table holds a LIST
+     * and the caller asks all of them.</p>
+     */
+    private Map<String, List<TacFunction>> definitionsBySymbol = Map.of();
+
+    /**
+     * R408: the hops of a definition, cached.
+     *
+     * <p>The hops are read again at every call site that binds a
+     * function pointer, and the body of a definition does not change -
+     * so the walk is done once per definition.</p>
+     */
+    private final Map<TacFunction, List<FunctionPointerForwarding.Hop>> funcPtrHops =
+            new LinkedHashMap<>();
+
+    /** R408: how many hops of a function-pointer chain are followed. */
+    private static final int MAX_FUNC_PTR_HOPS = 8;
+
+    /**
      * R5.E.5: lazily build the {@link #knownGlobalValues} map
      * by scanning every function in the store for assignments
      * to global variables with literal values. Idempotent.
@@ -2349,6 +2379,18 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             // INHERITS the method reaches.
             classHierarchy =
                     org.fathom.dfa.cg.ClassHierarchyIndex.of(store);
+            // R408: the definitions of the program, by their leaf name.
+            // A function pointer's target is named, and the name has to
+            // reach the definition that says what the target does with
+            // its parameters.
+            Map<String, List<TacFunction>> bySymbol = new LinkedHashMap<>();
+            for (GlobalFunctionId fid : store.allFunctionIds()) {
+                TacFunction fn = store.function(fid).orElse(null);
+                if (fn == null) continue;
+                bySymbol.computeIfAbsent(fn.name(), k -> new ArrayList<>())
+                        .add(fn);
+            }
+            definitionsBySymbol = bySymbol;
             for (GlobalFunctionId fid : store.allFunctionIds()) {
                 TacFunction fn = store.function(fid).orElse(null);
                 if (fn == null) continue;
@@ -2689,6 +2731,225 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         out.add(new ForwardingCall(callee, i, args.get(i),
                                 safeHere, override));
                     }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R408: the hops of a definition, cached.
+     *
+     * <p>The hops are read again at every call site that binds a
+     * function pointer, and a definition's body does not change - so
+     * the walk is done once per definition.</p>
+     */
+    private List<FunctionPointerForwarding.Hop> hopsOf(TacFunction def) {
+        if (def == null) return List.of();
+        List<FunctionPointerForwarding.Hop> cached = funcPtrHops.get(def);
+        if (cached == null) {
+            cached = FunctionPointerForwarding.hopsOf(def);
+            funcPtrHops.put(def, cached);
+        }
+        return cached;
+    }
+
+    /**
+     * R408: the formal parameters of a definition that are FUNCTION
+     * POINTERS - the parameters it may call through.
+     *
+     * <p>Two facts say so, and the TYPE is the one that carries the
+     * chain: a definition that only HANDS the pointer on to another
+     * function does not call through it itself, so "the body calls
+     * through it" cannot say that the parameter is a function pointer
+     * at all.  The type can - a parameter of type {@code void (*)(int *)}
+     * is one.</p>
+     */
+    private Set<Integer> funcPtrParamsOf(TacFunction def) {
+        Set<Integer> out = new LinkedHashSet<>();
+        List<TacOperand.TacVar> params = def.parameters();
+        if (params == null) return out;
+        for (int i = 0; i < params.size(); i++) {
+            if (FunctionPointerForwarding.isFunctionPointer(params.get(i))) {
+                out.add(i);
+            }
+        }
+        // The body calling through a parameter says the same thing, and
+        // it catches the case where the front end could not name the
+        // type.
+        for (FunctionPointerForwarding.Hop hop : hopsOf(def)) {
+            if (hop.calleeParam() >= 0) out.add(hop.calleeParam());
+        }
+        return out;
+    }
+
+    /**
+     * R408: the functions an argument denotes.
+     *
+     * <p>Three shapes name a function:</p>
+     *
+     * <ul>
+     *   <li>a string constant - the IR keeps the name of the function the
+     *       pointer holds;</li>
+     *   <li>a variable whose name IS a function of the program - the C
+     *       front end lowers a function reference to a variable;</li>
+     *   <li>a variable that holds a function pointer - the table of
+     *       R401/R5.E.6 says which functions it may hold.</li>
+     * </ul>
+     *
+     * <p>An argument that denotes no function at all yields the empty
+     * set - and an empty set means "nothing is bound here", so the
+     * caller stays silent instead of guessing.</p>
+     */
+    private Set<String> pointerTargetsOf(GlobalFunctionId fid, TacOperand arg,
+                                         GlobalVarScopes scopes) {
+        Set<String> out = new LinkedHashSet<>();
+        if (arg == null) return out;
+        if (arg instanceof TacOperand.TacConst cn
+                && cn.value() instanceof String s) {
+            out.add(s);
+            return out;
+        }
+        if (arg instanceof TacOperand.TacVar tv) {
+            if (isKnownFunctionName(tv.name())) {
+                out.add(tv.name());
+                return out;
+            }
+            Set<String> local = funcPtrTargetsOf(fid, tv.name(), scopes);
+            if (local != null) out.addAll(local);
+        }
+        return out;
+    }
+
+    /**
+     * R408: the argument positions of a call that reach a null-unsafe
+     * position of the function one of the callee's function-pointer
+     * PARAMETERS denotes.
+     *
+     * <p>A function pointer that arrives as a formal parameter is the one
+     * shape a callee cannot speak about: the callee holds the pointer
+     * and calls through it, but it does not know which function the
+     * pointer holds - only the caller does.  So the fact "the pointer I
+     * hand over is dereferenced" is not a summary of the callee; it
+     * belongs to the call site that binds the pointer.  This is the same
+     * line R301 draws between a callee's statement about itself and a
+     * caller's statement about one call.</p>
+     *
+     * <p>So the binding happens HERE, at the call site:</p>
+     *
+     * <ol>
+     *   <li>the caller's own argument says which function the pointer
+     *       holds;</li>
+     *   <li>the hops of the callee's body say which of the callee's own
+     *       parameters ride on that pointer;</li>
+     *   <li>the target's own null-unsafe set says which of the target's
+     *       parameters it dereferences.</li>
+     * </ol>
+     *
+     * <p>The verdict lands on the CALLER - the function that owns the
+     * null pointer - and it is domain-sensitive: two callers of one
+     * helper that bind the pointer to different functions get different
+     * verdicts.</p>
+     *
+     * @param fid    the id of the function the call sits in
+     * @param call   the call
+     * @param scopes the program's scope table
+     * @return the positions of the call's arguments that are null-unsafe
+     *         because of a function pointer parameter
+     */
+    private Set<Integer> funcPtrUnsafePositions(GlobalFunctionId fid,
+                                                TacInstruction.Call call,
+                                                GlobalVarScopes scopes) {
+        Set<Integer> out = new LinkedHashSet<>();
+        if (call == null) return out;
+        List<TacOperand> args = call.arguments();
+        if (args == null || args.isEmpty()) return out;
+        String calleeName = CalleeTargets.operandName(call.function());
+        if (calleeName == null || calleeName.isBlank()) return out;
+        for (TacFunction def : definitionsBySymbol.getOrDefault(calleeName,
+                List.of())) {
+            for (int k : funcPtrParamsOf(def)) {
+                if (k >= args.size()) continue;
+                for (String target : pointerTargetsOf(fid, args.get(k), scopes)) {
+                    out.addAll(funcPtrNullUnsafeParams(def, k, target, 0,
+                            new LinkedHashSet<>()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R408: the parameters of {@code def} that reach a null-unsafe
+     * position of {@code target}, when {@code def}'s formal parameter
+     * {@code k} denotes {@code target}.
+     *
+     * <p>The walk goes DOWN the chain of calls, because the target is
+     * known at the top and the parameter that carries it travels down:</p>
+     *
+     * <ul>
+     *   <li>a call <b>through</b> the parameter hands one of the
+     *       definition's own parameters to the target at some position -
+     *       when the target dereferences that position, the definition's
+     *       parameter is null-unsafe;</li>
+     *   <li>a call that <b>hands the parameter on</b> to a named callee
+     *       makes the callee's own parameter at that position denote the
+     *       same function - so the walk continues into the callee, and
+     *       the callee's answer is mapped back onto the definition's
+     *       parameters.</li>
+     * </ul>
+     *
+     * <p>A cycle stops the walk instead of running forever, and the
+     * depth is bounded.</p>
+     *
+     * @param def      the definition to read
+     * @param k        the index of the formal parameter that denotes the
+     *                 target
+     * @param target   the name of the function the parameter denotes
+     * @param depth    how many hops have been taken
+     * @param visiting the chains the walk is inside of
+     * @return the parameter positions of {@code def}
+     */
+    private Set<Integer> funcPtrNullUnsafeParams(TacFunction def, int k,
+            String target, int depth, Set<String> visiting) {
+        Set<Integer> out = new LinkedHashSet<>();
+        if (def == null || target == null) return out;
+        if (depth > MAX_FUNC_PTR_HOPS) return out;
+        String key = def.name() + "#" + k + "#" + target;
+        if (!visiting.add(key)) return out;
+        Set<Integer> targetUnsafe = calleeNullUnsafeParams.get(target);
+        if (targetUnsafe == null || targetUnsafe.isEmpty()) return out;
+        for (FunctionPointerForwarding.Hop hop : hopsOf(def)) {
+            List<Integer> src = hop.sourceParams();
+            if (hop.calleeParam() >= 0) {
+                // A call through a function pointer.  Only the pointer
+                // this walk is about matters - a call through another
+                // pointer is a different chain.
+                if (hop.calleeParam() != k) continue;
+                for (int p = 0; p < src.size(); p++) {
+                    if (!targetUnsafe.contains(p)) continue;
+                    if (src.get(p) >= 0) out.add(src.get(p));
+                }
+                continue;
+            }
+            // A call that names its target.  It continues the chain when
+            // it hands the pointer on: the callee's own parameter at
+            // that position denotes the same function.
+            if (hop.calleeName() == null) continue;
+            int q = -1;
+            for (int i = 0; i < src.size(); i++) {
+                if (src.get(i) == k) {
+                    q = i;
+                    break;
+                }
+            }
+            if (q < 0) continue;
+            for (TacFunction g : definitionsBySymbol.getOrDefault(
+                    hop.calleeName(), List.of())) {
+                Set<Integer> sub = funcPtrNullUnsafeParams(g, q, target,
+                        depth + 1, visiting);
+                for (int p : sub) {
+                    if (p < src.size() && src.get(p) >= 0) out.add(src.get(p));
                 }
             }
         }
@@ -3083,6 +3344,24 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                     Set<Integer> override = overrideUnsafeParams(
                             s.functionState().function(), call);
                     if (override != null) unsafe = override;
+                    // R408: a function pointer that arrives as a
+                    // PARAMETER.  The callee cannot say which function
+                    // the pointer holds - the CALLER binds it - so the
+                    // positions the pointer's target dereferences are
+                    // worked out here, at the call site, and the
+                    // verdict lands on the caller.
+                    Set<Integer> viaFuncPtr = funcPtrUnsafePositions(
+                            s.functionState().functionId(), call,
+                            ensureGlobalVarScopesBuilt(
+                                    s.functionState().context()));
+                    if (viaFuncPtr != null && !viaFuncPtr.isEmpty()) {
+                        // The set that came from the map is SHARED - it
+                        // must not be mutated.
+                        Set<Integer> merged = new LinkedHashSet<>();
+                        if (unsafe != null) merged.addAll(unsafe);
+                        merged.addAll(viaFuncPtr);
+                        unsafe = merged;
+                    }
                     // R327: the call the engine cannot see inside.  A
                     // library call has no body, so the summary above
                     // cannot be built for it - the catalogue says which
