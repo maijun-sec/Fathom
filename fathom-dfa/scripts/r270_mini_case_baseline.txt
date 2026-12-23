@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1411
-as-expected=1379
+cases=1417
+as-expected=1385
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -1363,6 +1363,10 @@ case=c78-r418-funcptr-copy-local-quiet AS_EXPECTED 0
 case=c78-r418-funcptr-copy-local-report AS_EXPECTED 1
 case=c78-r418-funcptr-copy-of-file-scope-quiet AS_EXPECTED 0
 case=c78-r418-funcptr-copy-of-file-scope-report AS_EXPECTED 1
+case=c78-r419-funcptr-copy-direct-declarator-quiet AS_EXPECTED 0
+case=c78-r419-funcptr-copy-direct-declarator-report AS_EXPECTED 1
+case=c78-r419-funcptr-copy-typedef-control-quiet AS_EXPECTED 0
+case=c78-r419-funcptr-copy-typedef-control-report AS_EXPECTED 1
 case=c78-report AS_EXPECTED 1
 case=c78-ret-constant-quiet AS_EXPECTED 0
 case=c78-ret-copied-local-report AS_EXPECTED 1
@@ -1390,6 +1394,8 @@ case=c78-taint-funcptr-addr-file-scope-quiet AS_EXPECTED 0
 case=c78-taint-funcptr-addr-file-scope-report AS_EXPECTED 1
 case=c78-taint-funcptr-addr-quiet AS_EXPECTED 0
 case=c78-taint-funcptr-addr-report AS_EXPECTED 1
+case=c78-taint-funcptr-copy-direct-declarator-quiet AS_EXPECTED 0
+case=c78-taint-funcptr-copy-direct-declarator-report AS_EXPECTED 1
 case=c78-taint-funcptr-copy-local-quiet AS_EXPECTED 0
 case=c78-taint-funcptr-copy-local-report AS_EXPECTED 1
 case=c78-taint-funcptr-quiet AS_EXPECTED 0

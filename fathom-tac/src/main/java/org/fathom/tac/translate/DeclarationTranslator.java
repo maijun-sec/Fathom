@@ -584,7 +584,17 @@ public final class DeclarationTranslator {
                         // would be invisible to everything that reads
                         // the assignment.
                         TacOperand initValue;
-                        if (ctx.hasVisibleDefinition(info.initRhs())) {
+                        // R419: the initializer may name a FILE-SCOPE
+                        // VARIABLE of this unit.  The front end cannot see
+                        // one as a visible definition unless the function
+                        // read it before, so the fallback wrote the NAME
+                        // down as a string constant - and the reader of a
+                        // binding value cannot tell that name from the
+                        // name of a function.  The file-scope variables are
+                        // known (R417's `isFileScopeVariable`), so the copy
+                        // is resolved to the variable instead.
+                        if (ctx.hasVisibleDefinition(info.initRhs())
+                                || ctx.isFileScopeVariable(info.initRhs())) {
                             initValue = ctx.currentVersion(info.initRhs(), fpType);
                         } else {
                             initValue = new TacOperand.TacConst(info.initRhs(), fpType);

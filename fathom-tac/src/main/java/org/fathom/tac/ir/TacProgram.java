@@ -202,8 +202,18 @@ public final class TacProgram implements Serializable {
      * the function it holds, which is the shape the typedef form of the
      * same declaration already used.  The program gained a binding for
      * that shape, so the version follows.</p>
+     *
+     * <p>R419: the recovery of a pointer-to-function declaration resolves
+     * a FILE-SCOPE VARIABLE.  The initializer of a local copy of such a
+     * pointer was written down as the NAME of the source - a string
+     * constant - because the front end could not see the variable as a
+     * visible definition; a reader of a binding value cannot tell that
+     * name from the name of a function.  The copy is a variable
+     * reference now, the shape the typedef form of the same declaration
+     * already used.  The program gained that shape, so the version
+     * follows.</p>
      */
-    public static final String IR_VERSION = "r416";
+    public static final String IR_VERSION = "r419";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

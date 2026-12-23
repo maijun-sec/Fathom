@@ -397,6 +397,39 @@ public final class TaintMiniCases {
                         + "  read(0, buf, 64); b(buf); }\n")
                 .build());
 
+        // ── CWE-78: the sink is reached through the COPY of a
+        //    file-scope pointer, in the DIRECT declarator form ──
+        // The front end could not read the variable out of a
+        // function-typed declarator, so it wrote the NAME of the source
+        // down as a string constant - and the reader could not tell that
+        // name from the name of a function.  R419 resolves the
+        // file-scope variable instead.
+        out.add(MiniCase.builder("c78-taint-funcptr-copy-direct-declarator-report", "CWE-78", TaintChecker.class)
+                .expect(1)
+                .message("Tainted value flows into system")
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "extern int system(const char *cmd);\n"
+                        + "int (*r419_g)(const char *) = &system;\n"
+                        + "void f(void) { char buf[64];\n"
+                        + "  int (*b)(const char *) = r419_g;\n"
+                        + "  read(0, buf, 64); b(buf); }\n")
+                .build());
+
+        // ── CWE-78: the same shape, but the copy holds the address of
+        //    a target that is not a sink ──
+        // The pair is the other half: the same program with a
+        // different target, and the target is what says whether
+        // the call reaches a sink.
+        out.add(MiniCase.builder("c78-taint-funcptr-copy-direct-declarator-quiet", "CWE-78", TaintChecker.class)
+                .expect(0)
+                .source("extern int read(int fd, void *buf, unsigned long n);\n"
+                        + "static int safe(const char *cmd) { return 0; }\n"
+                        + "int (*r419_g)(const char *) = &safe;\n"
+                        + "void f(void) { char buf[64];\n"
+                        + "  int (*b)(const char *) = r419_g;\n"
+                        + "  read(0, buf, 64); b(buf); }\n")
+                .build());
+
         // ── CWE-78: the taint goes through a sanitized path ─────────
         // The path sanitizer is the only sanitizer family the taint
         // checker knows, so this is the shape where the taint has to be
