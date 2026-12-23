@@ -1917,6 +1917,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             new LinkedHashMap<>();
 
     /**
+     * R411: whether a definition RETURNS the result of the call it makes
+     * through one of its function-pointer parameters, cached.
+     *
+     * <p>The answer depends on the definition's body alone, and the body
+     * does not change while the analysis runs - but the question is asked
+     * at every call site that binds a function pointer.</p>
+     */
+    private final Map<TacFunction, Map<Integer, Boolean>> funcPtrReturnsResult =
+            new LinkedHashMap<>();
+
+    /**
      * R410: the program's definitions and safe sets, as the walk over a
      * TRAVELLING result needs them.
      *
@@ -2141,6 +2152,17 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 ensureGlobalVarScopesBuilt(fs.context()));
         if (candidates.isEmpty()) return false;
 
+        // R411: the callee RETURNS the result of the call it makes through
+        // one of its function-pointer parameters.  Whether that result is
+        // null is the TARGET's business, and the target is the CALLER's -
+        // the callee holds the pointer but does not know which function it
+        // holds.  So the binding is read HERE, at the call site.
+        //
+        // This answer does NOT go into the name-keyed cache below: the
+        // same callee can be bound to another target at another call
+        // site, and then the answer is the other way round.
+        if (returnsCallbackResult(callOrInvoke, fs)) return true;
+
         // Resolve the callee in the store.
         GlobalTACStore store = fs.store();
         for (String calleeName : candidates) {
@@ -2182,6 +2204,62 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             }
             nullReturnCache.put(calleeName, result);
             if (result) return true;
+        }
+        return false;
+    }
+
+    /**
+     * R411: whether the result of the call may be null because the callee
+     * RETURNS the result of the call it makes through one of its
+     * function-pointer parameters.
+     *
+     * <p>The callee does not read the result - it hands it back:</p>
+     *
+     * <pre>
+     *   int *r411_apply(int *(*get)(void)) {
+     *       return get();              // the return value IS the result
+     *   }
+     * </pre>
+     *
+     * <p>Whether that result is null is the <b>target's</b> business, and
+     * the target is the <b>caller's</b>: the callee holds the pointer but
+     * does not know which function it holds.  So the three facts - "my
+     * return value is the result of the call through my parameter", "the
+     * target I bind may return null", and "the caller reads the value" -
+     * all meet at the call site, and the verdict lands on the caller.</p>
+     *
+     * <p>The answer depends on the CALLER's binding, so it is not put in
+     * the name-keyed cache of "may this callee return null": the same
+     * callee can be bound to another target at another call site.</p>
+     *
+     * @param callOrInvoke the call
+     * @param fs           the state of the function the call sits in
+     * @return whether the result of the call may be null
+     */
+    private boolean returnsCallbackResult(TacInstruction callOrInvoke,
+                                           DfaFunctionState fs) {
+        TacOperand calleeOp = callOrInvoke instanceof TacInstruction.Call c
+                ? c.function()
+                : ((TacInstruction.Invoke) callOrInvoke).function();
+        List<TacOperand> args = callOrInvoke instanceof TacInstruction.Call c
+                ? c.arguments()
+                : ((TacInstruction.Invoke) callOrInvoke).arguments();
+        if (args == null || args.isEmpty()) return false;
+        String calleeName = CalleeTargets.operandName(calleeOp);
+        if (calleeName == null || calleeName.isBlank()) return false;
+        GlobalVarScopes scopes = ensureGlobalVarScopesBuilt(fs.context());
+        for (TacFunction def : definitionsBySymbol.getOrDefault(calleeName,
+                List.of())) {
+            for (int k : funcPtrParamsOf(def)) {
+                if (k >= args.size()) continue;
+                // The callee's half: my return value is that result.
+                if (!funcPtrReturnsResultOf(def, k)) continue;
+                // The caller's half: the target I bind may return null.
+                for (String target : pointerTargetsOf(fs.functionId(),
+                        args.get(k), scopes)) {
+                    if (mayReturnNull(target)) return true;
+                }
+            }
         }
         return false;
     }
@@ -2959,6 +3037,30 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             }
         }
         return out;
+    }
+
+    /**
+     * R411: whether the definition RETURNS the result of the call it makes
+     * through one of its function-pointer parameters.
+     *
+     * <p>The answer is cached per definition and parameter: the walk reads
+     * the body, and the body does not change while the analysis runs.</p>
+     *
+     * @param def         the definition the call sits in
+     * @param calleeParam the index of the formal parameter the call goes
+     *                    through
+     * @return whether the definition returns the result
+     */
+    private boolean funcPtrReturnsResultOf(TacFunction def, int calleeParam) {
+        if (def == null) return false;
+        Map<Integer, Boolean> byParam = funcPtrReturnsResult.computeIfAbsent(
+                def, d -> new LinkedHashMap<>());
+        Boolean cached = byParam.get(calleeParam);
+        if (cached != null) return cached;
+        boolean returns = FunctionPointerForwarding.returnsResultOfParam(
+                def, calleeParam);
+        byParam.put(calleeParam, returns);
+        return returns;
     }
 
     /**

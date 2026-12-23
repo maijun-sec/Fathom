@@ -130,6 +130,7 @@ import org.fathom.dfa.minicases.R407MatrixCases;
 import org.fathom.dfa.minicases.R408MatrixCases;
 import org.fathom.dfa.minicases.R409MatrixCases;
 import org.fathom.dfa.minicases.R410MatrixCases;
+import org.fathom.dfa.minicases.R411MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -303,7 +304,11 @@ class MatrixRegressionTest {
             "c476-r410-funcptr-result-travel",
             "c476-r410-funcptr-result-travel-guarded",
             "c476-r410-funcptr-result-travel-two-hops",
-            "c476-r410-funcptr-result-travel-local");
+            "c476-r410-funcptr-result-travel-local",
+            "c476-r411-funcptr-result-returned",
+            "c476-r411-funcptr-result-returned-copy",
+            "c476-r411-funcptr-result-returned-guarded",
+            "c476-r411-funcptr-result-returned-local");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -399,8 +404,13 @@ class MatrixRegressionTest {
      *  R410: four more - the result may TRAVEL ON: the callee does not
      *  read it, it hands it to another function that reads it.  Then the
      *  place the result arrives at is that function's own formal
-     *  parameter, and the chain has to carry that index. */
-    private static final int MATRIX_CELLS = 406;
+     *  parameter, and the chain has to carry that index.
+     *  R411: four more - the callee may RETURN the result to the caller
+     *  instead of reading it.  Then the callee can only say "my return
+     *  value is that result", the caller says "the target I bind may
+     *  return null", and the caller reads the value - so the three
+     *  halves meet at the call site. */
+    private static final int MATRIX_CELLS = 410;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1427,6 +1437,30 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the ninety-seventh edition's returned-result cells are green on both halves")
+    void theNinetySeventhEditionCellsAreGreen() {
+        // The RESULT of a call through a function pointer PARAMETER may be
+        // null, and the callee may RETURN it instead of reading it.  Then
+        // the callee cannot say "the result may be null" - the target
+        // decides, and the target is the caller's.  What the callee CAN
+        // say is "my return value is the result of the call through my
+        // parameter", and the caller says the rest: "the target I bind may
+        // return null" and "I read the value".  All three halves meet at
+        // the call site, and the verdict lands on the caller.
+        //
+        // The first cell is the shape.  The second is the copy: the
+        // callee returns the result through a local, so the reader has to
+        // follow the copy chain.  The third is the narrowness guard: the
+        // CALLER checks the value before it reads it.  The fourth is the
+        // control: the pointer is the caller's own local, which R401
+        // already covered.
+        assertCellGreen("c476-r411-funcptr-result-returned", 1);
+        assertCellGreen("c476-r411-funcptr-result-returned-copy", 1);
+        assertCellGreen("c476-r411-funcptr-result-returned-guarded", 1);
+        assertCellGreen("c476-r411-funcptr-result-returned-local", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2382,6 +2416,7 @@ class MatrixRegressionTest {
         out.addAll(R408MatrixCases.all());
         out.addAll(R409MatrixCases.all());
         out.addAll(R410MatrixCases.all());
+        out.addAll(R411MatrixCases.all());
         return out;
     }
 

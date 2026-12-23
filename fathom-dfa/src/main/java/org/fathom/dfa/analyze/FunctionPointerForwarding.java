@@ -269,6 +269,53 @@ public final class FunctionPointerForwarding {
     }
 
     /**
+     * Whether the definition <b>returns</b> the result of the call it makes
+     * through one of its formal parameters.
+     *
+     * <p>The callee does not read the result - it hands it back.  Whether
+     * that result is null is the <b>target's</b> business, and the target
+     * is the caller's: the callee holds the pointer but does not know
+     * which function it holds.  So the callee can only say "my return
+     * value IS the result of the call through my parameter", and the
+     * caller says the rest.</p>
+     *
+     * <p>A copy of the result is still the result: {@code return p;} where
+     * {@code p = get();} returns it.</p>
+     *
+     * @param fn          the definition to read
+     * @param calleeParam the index of the formal parameter the call goes
+     *                    through
+     * @return whether the definition returns the result
+     */
+    public static boolean returnsResultOfParam(TacFunction fn, int calleeParam) {
+        if (fn == null) return false;
+        for (Hop hop : hopsOf(fn)) {
+            if (hop.calleeParam() != calleeParam) continue;
+            if (hop.result() == null) continue;
+            Set<String> values = new LinkedHashSet<>();
+            collectCopies(fn, hop.result(), values, 0);
+            if (returnsOneOf(fn, values)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether the definition returns one of the values.
+     */
+    private static boolean returnsOneOf(TacFunction fn, Set<String> values) {
+        if (fn == null || values == null || values.isEmpty()) return false;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Return ret)) continue;
+                TacOperand value = ret.value();
+                if (!(value instanceof TacOperand.TacVar tv)) continue;
+                if (values.contains(tv.toString())) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether the RESULT of the call through one of the definition's
      * formal parameters reaches a dereference - in the definition itself,
      * or in a function it hands the result on to.
