@@ -1893,6 +1893,16 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
     private final Map<TacFunction, List<FunctionPointerForwarding.Hop>> funcPtrHops =
             new LinkedHashMap<>();
 
+    /**
+     * R409: the variables known non-null per block of each function.
+     *
+     * <p>The safe set is an O(blocks^2) walk over the CFG, and it is
+     * needed by the null-unsafe summary and by the R409 reader alike -
+     * so it is computed once per function and kept.</p>
+     */
+    private final Map<TacFunction, Map<String, Set<String>>> safeBlocksByFunction =
+            new LinkedHashMap<>();
+
     /** R408: how many hops of a function-pointer chain are followed. */
     private static final int MAX_FUNC_PTR_HOPS = 8;
 
@@ -2138,6 +2148,37 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
             if (result) return true;
         }
         return false;
+    }
+
+    /**
+     * R409: whether a function of the program may return null.
+     *
+     * <p>The same question {@link #isCalleeReturningNull} asks about the
+     * body it is about to read - so the answer comes from the same
+     * place, and the cache is the same one: the answer depends on the
+     * body alone, not on who calls it.</p>
+     *
+     * @param name the leaf name of the function
+     * @return whether the function may return null
+     */
+    private boolean mayReturnNull(String name) {
+        if (name == null || name.isBlank()) return false;
+        Boolean cached = nullReturnCache.get(name);
+        if (cached != null) return cached;
+        boolean result = false;
+        if (isAllocationEntryPoint(name)) {
+            result = true;
+        } else {
+            for (TacFunction body : definitionsBySymbol.getOrDefault(name,
+                    List.of())) {
+                if (isBodyMayReturnNull(body)) {
+                    result = true;
+                    break;
+                }
+            }
+        }
+        nullReturnCache.put(name, result);
+        return result;
     }
 
     /** Strip the trailing {@code _N} (SSA version) from a var
@@ -2401,6 +2442,11 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 // It is computed ONCE here and handed to both.
                 Map<String, Set<String>> safeBlocks = computeSafeByBlock(fn);
                 safeByFunction.put(fn, safeBlocks);
+                // R409: the same safe set answers the question "does the
+                // definition dereference the result of the call through
+                // its function-pointer parameter, and does it check it
+                // first".
+                safeBlocksByFunction.put(fn, safeBlocks);
                 Set<Integer> unsafe =
                         scanCalleeNullUnsafeParams(fn, safeBlocks);
                 // R397: the same summary also has to know about the
@@ -2873,6 +2919,57 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                 for (String target : pointerTargetsOf(fid, args.get(k), scopes)) {
                     out.addAll(funcPtrNullUnsafeParams(def, k, target, 0,
                             new LinkedHashSet<>()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R409: the targets a call binds to a function-pointer parameter
+     * whose RESULT the callee dereferences, and which may return null.
+     *
+     * <p>The fact is <b>split between the two sides of the call</b>:</p>
+     *
+     * <ul>
+     *   <li>the callee says "I dereference the result of the call
+     *       through my parameter" - that is a fact it CAN state;</li>
+     *   <li>the caller says "the target I bind may return null" - that
+     *       is a fact only it can state, because only it knows the
+     *       target.</li>
+     * </ul>
+     *
+     * <p>Neither side can say the whole thing, so the two statements
+     * meet HERE, at the call site - and the verdict lands on the
+     * caller, the function that chose the target.</p>
+     *
+     * @param fid    the id of the function the call sits in
+     * @param call   the call
+     * @param scopes the program's scope table
+     * @return the names of the targets that may return null
+     */
+    private List<String> funcPtrNullResultTargets(GlobalFunctionId fid,
+                                                  TacInstruction.Call call,
+                                                  GlobalVarScopes scopes) {
+        List<String> out = new ArrayList<>();
+        if (call == null) return out;
+        List<TacOperand> args = call.arguments();
+        if (args == null || args.isEmpty()) return out;
+        String calleeName = CalleeTargets.operandName(call.function());
+        if (calleeName == null || calleeName.isBlank()) return out;
+        for (TacFunction def : definitionsBySymbol.getOrDefault(calleeName,
+                List.of())) {
+            for (int k : funcPtrParamsOf(def)) {
+                if (k >= args.size()) continue;
+                // The callee's half.
+                if (!FunctionPointerForwarding.dereferencesResultOf(def, k,
+                        safeBlocksByFunction.get(def))) {
+                    continue;
+                }
+                // The caller's half.
+                for (String target : pointerTargetsOf(fid, args.get(k), scopes)) {
+                    if (!mayReturnNull(target)) continue;
+                    if (!out.contains(target)) out.add(target);
                 }
             }
         }
@@ -3438,6 +3535,28 @@ public final class NullPtrDereferenceChecker extends DfaChecker {
                         }
                     }
                 }
+            }
+            // R409: the RESULT of a call through a function pointer
+            // PARAMETER may be null.  The fact is split between the two
+            // sides of the call: the callee says "I dereference the
+            // result of the call through my parameter", and the caller
+            // says "the target I bind may return null" - and neither
+            // side can say it alone.  So the two statements meet HERE,
+            // at the call site, and the verdict lands on the caller -
+            // the function that chose the target.
+            for (String target : funcPtrNullResultTargets(
+                    s.functionState().functionId(), call,
+                    ensureGlobalVarScopesBuilt(
+                            s.functionState().context()))) {
+                s.addSuspiciousPath(new SuspiciousPath(
+                        this,
+                        pointerUseKind,
+                        maybeNullKind,
+                        "null_result_of_" + target + "_via_" + calleeName,
+                        null,
+                        java.util.List.of(),
+                        Condition.ANY,
+                        SuspiciousPath.PathFlags.NONE));
             }
             return;
         }

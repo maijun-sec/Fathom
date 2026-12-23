@@ -128,6 +128,7 @@ import org.fathom.dfa.minicases.R405MatrixCases;
 import org.fathom.dfa.minicases.R406MatrixCases;
 import org.fathom.dfa.minicases.R407MatrixCases;
 import org.fathom.dfa.minicases.R408MatrixCases;
+import org.fathom.dfa.minicases.R409MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -294,7 +295,10 @@ class MatrixRegressionTest {
             "c476-r408-funcptr-param-chain",
             "c476-r408-funcptr-param-cross-file",
             "c476-r408-funcptr-param-own-local",
-            "c476-r408-funcptr-param-local-bind");
+            "c476-r408-funcptr-param-local-bind",
+            "c476-r409-funcptr-result-param",
+            "c476-r409-funcptr-result-guarded",
+            "c476-r409-funcptr-result-local");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -381,8 +385,13 @@ class MatrixRegressionTest {
      *  R408: five more - a function pointer that arrives as a PARAMETER
      *  can only be bound at the call site, so the target of the pointer
      *  has to be resolved where the caller states it, and the chain has
-     *  to be followed when the helper only hands the pointer on. */
-    private static final int MATRIX_CELLS = 399;
+     *  to be followed when the helper only hands the pointer on.
+     *  R409: three more - the RESULT of a call through a function pointer
+     *  PARAMETER may be null, and the fact is split between the two sides
+     *  of the call: the callee says "I dereference the result", the caller
+     *  says "the target may return null", so the two have to meet at the
+     *  call site. */
+    private static final int MATRIX_CELLS = 402;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1366,6 +1375,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the ninety-fifth edition's function-pointer result cells are green on both halves")
+    void theNinetyFifthEditionCellsAreGreen() {
+        // The RESULT of a call through a function pointer PARAMETER may be
+        // null, and the fact is SPLIT between the two sides of the call:
+        // the callee says "I dereference the result of the call through my
+        // parameter", and the caller says "the target I bind may return
+        // null".  Neither side can say the whole thing, so the two
+        // statements have to meet at the call site - and the verdict
+        // lands on the caller, the function that chose the target.
+        //
+        // The first cell is the shape.  The second is the narrowness
+        // guard: the callee CHECKS the result before it reads it, so a
+        // null result is harmless.  The third is the control: the pointer
+        // is the caller's own local, which R401 already covered and which
+        // has to keep working.
+        assertCellGreen("c476-r409-funcptr-result-param", 1);
+        assertCellGreen("c476-r409-funcptr-result-guarded", 1);
+        assertCellGreen("c476-r409-funcptr-result-local", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2319,6 +2349,7 @@ class MatrixRegressionTest {
         out.addAll(R406MatrixCases.all());
         out.addAll(R407MatrixCases.all());
         out.addAll(R408MatrixCases.all());
+        out.addAll(R409MatrixCases.all());
         return out;
     }
 
