@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1352
-as-expected=1319
+cases=1362
+as-expected=1329
 known-gaps=26
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -797,6 +797,16 @@ case=c476-r411-funcptr-result-returned-local-quiet AS_EXPECTED 0
 case=c476-r411-funcptr-result-returned-local-report AS_EXPECTED 1
 case=c476-r411-funcptr-result-returned-quiet AS_EXPECTED 0
 case=c476-r411-funcptr-result-returned-report AS_EXPECTED 1
+case=c476-r412-funcptr-global-apart-quiet AS_EXPECTED 0
+case=c476-r412-funcptr-global-apart-report AS_EXPECTED 1
+case=c476-r412-funcptr-global-cross-file-quiet AS_EXPECTED 0
+case=c476-r412-funcptr-global-cross-file-report AS_EXPECTED 1
+case=c476-r412-funcptr-global-cross-function-guarded-quiet AS_EXPECTED 0
+case=c476-r412-funcptr-global-cross-function-guarded-report AS_EXPECTED 1
+case=c476-r412-funcptr-global-cross-function-quiet AS_EXPECTED 0
+case=c476-r412-funcptr-global-cross-function-report AS_EXPECTED 1
+case=c476-r412-funcptr-global-same-function-quiet AS_EXPECTED 0
+case=c476-r412-funcptr-global-same-function-report AS_EXPECTED 1
 case=c476-report KNOWN_GAP 0
 case=c476narrow-quiet AS_EXPECTED 0
 case=c476narrow-report KNOWN_GAP 0

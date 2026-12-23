@@ -170,8 +170,15 @@ public final class TacProgram implements Serializable {
      * the heap" from "the object sits in a stack buffer", so the
      * release of the latter stayed silent.  The instruction gained a
      * component, so the version follows.</p>
+     *
+     * <p>R412: a file-scope POINTER-to-function declaration is no longer
+     * dropped.  The declarator of {@code int *(*fp)(void)} carries its
+     * name on a nested declarator, so the outer-name reader could not see
+     * it and the declaration was lost - and with it the fact that the
+     * object is a file-scope one at all.  The global table gained an
+     * entry for that shape, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r370";
+    public static final String IR_VERSION = "r412";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

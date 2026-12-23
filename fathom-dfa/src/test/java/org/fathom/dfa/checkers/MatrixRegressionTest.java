@@ -131,6 +131,7 @@ import org.fathom.dfa.minicases.R408MatrixCases;
 import org.fathom.dfa.minicases.R409MatrixCases;
 import org.fathom.dfa.minicases.R410MatrixCases;
 import org.fathom.dfa.minicases.R411MatrixCases;
+import org.fathom.dfa.minicases.R412MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -308,7 +309,12 @@ class MatrixRegressionTest {
             "c476-r411-funcptr-result-returned",
             "c476-r411-funcptr-result-returned-copy",
             "c476-r411-funcptr-result-returned-guarded",
-            "c476-r411-funcptr-result-returned-local");
+            "c476-r411-funcptr-result-returned-local",
+            "c476-r412-funcptr-global-cross-function",
+            "c476-r412-funcptr-global-cross-function-guarded",
+            "c476-r412-funcptr-global-apart",
+            "c476-r412-funcptr-global-cross-file",
+            "c476-r412-funcptr-global-same-function");
 
     /** How many cells the matrix has, over all of its rounds. */
     /** R366: two cells are added - the receiver's class has to be
@@ -409,8 +415,8 @@ class MatrixRegressionTest {
      *  instead of reading it.  Then the callee can only say "my return
      *  value is that result", the caller says "the target I bind may
      *  return null", and the caller reads the value - so the three
-     *  halves meet at the call site. */
-    private static final int MATRIX_CELLS = 410;
+     *  halves meet at the call site.
+    private static final int MATRIX_CELLS = 415;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1461,6 +1467,35 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the ninety-eighth edition's file-scope callback cells are green on both halves")
+    void theNinetyEighthEditionCellsAreGreen() {
+        // A function pointer that is a FILE-SCOPE variable is ONE object of
+        // the whole program, so the binding may sit in a function that has
+        // nothing to do with the call - or in another translation unit
+        // altogether.  The engine had been silent on that shape, and the
+        // reason was in the FRONT END: the declarator of a pointer to a
+        // function carries its name on a nested declarator, so the
+        // declaration was dropped, and with it the fact that the object is
+        // a file-scope one at all.  Without that fact the scope table had
+        // no key for the name, so the binding was filed as a local one and
+        // only the function that made it could see it.
+        //
+        // The first cell is the shape: the binding sits in another
+        // function.  The second is the narrowness guard: the caller CHECKS
+        // the result before it reads it.  The third is the binding in a
+        // function that is neither the caller nor the callee.  The fourth
+        // is the cross-file shape: the callback has external linkage, so
+        // it is one object for the whole program.  The fifth is the
+        // control: the binding and the call sit in the same function,
+        // which the engine already covered.
+        assertCellGreen("c476-r412-funcptr-global-cross-function", 1);
+        assertCellGreen("c476-r412-funcptr-global-cross-function-guarded", 1);
+        assertCellGreen("c476-r412-funcptr-global-apart", 1);
+        assertCellGreen("c476-r412-funcptr-global-cross-file", 1);
+        assertCellGreen("c476-r412-funcptr-global-same-function", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2417,6 +2452,7 @@ class MatrixRegressionTest {
         out.addAll(R409MatrixCases.all());
         out.addAll(R410MatrixCases.all());
         out.addAll(R411MatrixCases.all());
+        out.addAll(R412MatrixCases.all());
         return out;
     }
 

@@ -601,8 +601,14 @@ public final class DeclarationTranslator {
                         ctx.addGlobal(g0);
                         // R296: a file-scope function pointer is a
                         // file-scope variable like any other.
-                        ctx.noteFileScopeVar(name,
-                                org.fathom.tac.ir.TacProgram.Linkage.EXTERNAL);
+                        // R412: the linkage is the DECLARATION's own - a
+                        // `static` file-scope function pointer is one
+                        // object per translation unit, not one object for
+                        // the whole program, and the scope table keys the
+                        // object by that.
+                        ctx.noteFileScopeVar(name, declSpecs.inferLinkage(
+                                spec instanceof org.eclipse.cdt.core.dom.ast.IASTSimpleDeclSpecifier s
+                                        ? s : null));
                         ctx.recordGlobalLocation(name, dtor);
                         ctx.recordVariableLocation(g0, dtor);
                         ctx.recordDeclaredType(name, fpType);
@@ -624,8 +630,22 @@ public final class DeclarationTranslator {
                 if (translateMisparsedCall(sd, dtor, spec, declSpecName)) {
                     continue;
                 }
-                ctx.emitComment("anonymous declarator: " + dtor.getRawSignature());
-                continue;
+                // R412: a POINTER-to-function declaration carries its name
+                // on a NESTED declarator, so the outer-name reader cannot
+                // see it - and the declaration was DROPPED.  At file scope
+                // the declaration is the only thing that can make the
+                // object known to the program: without it the variable
+                // never reaches the global table, the scope table has no
+                // key for it, and an analysis that asks "which function
+                // does this pointer hold?" cannot reach a binding that
+                // another function made.
+                String nestedName = fileScopeFunctionPointerName(dtor);
+                if (nestedName != null) {
+                    name = nestedName;
+                } else {
+                    ctx.emitComment("anonymous declarator: " + dtor.getRawSignature());
+                    continue;
+                }
             }
 
             // Wrap the base type with any pointer/array modifiers
@@ -1211,6 +1231,53 @@ public final class DeclarationTranslator {
         // Init RHS: currently only support simple identifier (function name)
         if (!initRhs.matches("[A-Za-z_][A-Za-z0-9_]*")) return null;
         return new FuncPtrInfo(varName, initRhs);
+    }
+
+    /**
+     * R412: the name of a file-scope POINTER-to-function declaration, when
+     * the outer-name reader cannot see it.
+     *
+     * <p>The declarator of {@code int *(*fp)(void)} arrives as a function
+     * declarator whose nested declarator carries the name and the pointer
+     * operator (the R276 shape), so the name of the OUTER node is empty and
+     * the declaration used to be dropped.  The chain reader
+     * {@link DeclaratorTranslator#declaratorName(IASTDeclarator)} finds the
+     * name, and the declaration is a variable like any other.</p>
+     *
+     * <p>Only FILE scope is recovered.  At block scope the assignment that
+     * uses the pointer introduces the name anyway, so nothing is lost
+     * there - while declaring it would renumber the SSA versions of every
+     * program that has such a local.</p>
+     *
+     * @param dtor the declarator of the declaration
+     * @return the name of the variable, or null when the declaration is not
+     *         a file-scope pointer-to-function one
+     */
+    private String fileScopeFunctionPointerName(IASTDeclarator dtor) {
+        if (ctx.currentFunction() != null) return null;
+        if (!declaresFunctionPointer(dtor)) return null;
+        String nested = DeclaratorTranslator.declaratorName(dtor);
+        if (nested == null || nested.isEmpty() || nested.equals("?")) return null;
+        return nested;
+    }
+
+    /**
+     * R412: whether the declarator declares a POINTER to a function.
+     *
+     * <p>The shape is the one {@link DeclaratorTranslator#wrapType} reads as
+     * a function-pointer type: the outer node is a function declarator and
+     * the nested one carries the pointer operator.  The declarator of an
+     * ordinary function holds no pointer operator in its chain, and the
+     * declarator of an ordinary pointer is not a function declarator - so
+     * neither of them is mistaken for this one.</p>
+     *
+     * @param dtor the declarator of the declaration
+     * @return whether the declarator declares a pointer to a function
+     */
+    private static boolean declaresFunctionPointer(IASTDeclarator dtor) {
+        if (!(dtor instanceof IASTFunctionDeclarator)) return false;
+        IASTDeclarator nested = dtor.getNestedDeclarator();
+        return nested != null && nested.getPointerOperators().length > 0;
     }
 
     /**
