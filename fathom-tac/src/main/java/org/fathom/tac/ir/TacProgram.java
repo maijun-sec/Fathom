@@ -184,8 +184,16 @@ public final class TacProgram implements Serializable {
      * and a reader that had to tell "this name is a function" from "this
      * name is a variable" had no way to.  The side table gained an entry
      * for the same source, so the version follows.</p>
+     *
+     * <p>R415: a pointer-to-function declaration initialised with the
+     * ADDRESS of a function is no longer dropped.  The recovery of that
+     * declaration accepted a plain identifier only, so
+     * {@code int (*fp)(const char *) = &amp;system;} did not match and the
+     * whole declaration was lost - with it the binding the pointer holds.
+     * The program gained a binding for that shape, so the version
+     * follows.</p>
      */
-    public static final String IR_VERSION = "r413";
+    public static final String IR_VERSION = "r415";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 

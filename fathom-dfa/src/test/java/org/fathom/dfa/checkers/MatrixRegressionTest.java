@@ -134,6 +134,7 @@ import org.fathom.dfa.minicases.R411MatrixCases;
 import org.fathom.dfa.minicases.R412MatrixCases;
 import org.fathom.dfa.minicases.R413MatrixCases;
 import org.fathom.dfa.minicases.R414MatrixCases;
+import org.fathom.dfa.minicases.R415MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -422,7 +423,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 423;
+    private static final int MATRIX_CELLS = 425;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1544,6 +1545,25 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-first edition's direct-declarator cells are green on both halves")
+    void theHundredAndFirstEditionCellsAreGreen() {
+        // The pointer has a DIRECT declarator and holds the
+        // ADDRESS of the sink.  The recovery of that declaration
+        // accepts a plain identifier only, so the address did not
+        // match and the whole declaration was dropped - with it
+        // the binding the pointer holds.
+        //
+        // The first cell is the shape: a local pointer.  The
+        // second is the control: the same declarator without the
+        // address-of, which R413 covered.  (The file-scope shape
+        // of the same declarator is a pure negative - the binding
+        // is not in the program there - so it is pinned by the unit
+        // test instead of by a cell.)
+        assertCellGreen("c78-r415-funcptr-addr-direct-local", 1);
+        assertCellGreen("c78-r415-funcptr-plain-direct-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2503,6 +2523,7 @@ class MatrixRegressionTest {
         out.addAll(R412MatrixCases.all());
         out.addAll(R413MatrixCases.all());
         out.addAll(R414MatrixCases.all());
+        out.addAll(R415MatrixCases.all());
         return out;
     }
 

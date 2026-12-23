@@ -1236,7 +1236,17 @@ public final class DeclarationTranslator {
         int eqIdx = raw.indexOf('=', closeParen);
         if (eqIdx < 0) return null;
         String initRhs = raw.substring(eqIdx + 1).trim();
-        // Init RHS: currently only support simple identifier (function name)
+        // R415: the ADDRESS of a function names the same function, so it
+        // is the same binding value - `&system` binds the pointer to
+        // `system`.  Strip the '&' and the identifier that follows is
+        // the name.  (The address of a VARIABLE names no function; the
+        // reader of the program's function-pointer targets asks that
+        // question for itself, and a name that is not a sink reaches no
+        // sink.)
+        if (initRhs.startsWith("&")) {
+            initRhs = initRhs.substring(1).trim();
+        }
+        // Init RHS: a simple identifier (the function's name).
         if (!initRhs.matches("[A-Za-z_][A-Za-z0-9_]*")) return null;
         return new FuncPtrInfo(varName, initRhs);
     }
