@@ -90,7 +90,7 @@ Curl / rsa unchanged from R224 (no behavior change):
 
 ## Files modified
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R225ReverseValidateWiringTest.java` (NEW, 11 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R225ReverseValidateWiringTest.java` (NEW, 11 tests)
 
 No production code modified. The existing R209 / R210 / R212
 implementation is verified to work correctly.

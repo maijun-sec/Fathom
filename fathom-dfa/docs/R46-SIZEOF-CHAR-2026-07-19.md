@@ -34,7 +34,7 @@ breaks:
 
 ## Fix
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
 
 The pre-existing `tryEvaluateTypeIdSizeof` had three
 paths (declared-type registry, TypeMapper via

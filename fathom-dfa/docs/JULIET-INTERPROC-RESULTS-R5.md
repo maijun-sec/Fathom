@@ -114,9 +114,9 @@ if (freedLocally) {
 
 ## 文件改动清单
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`：R5.D attribution 修复
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DoubleFreeChecker.java`：R5.B 跨函数
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UseAfterFreeChecker.java`：R5.C isReallocatedAfter 修复
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`：R5.D attribution 修复
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DoubleFreeChecker.java`：R5.B 跨函数
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UseAfterFreeChecker.java`：R5.C isReallocatedAfter 修复
 - `fathom-dfa/docs/JULIET-INTERPROC-ANALYSIS-R5.md`：R5 计划
 - `fathom-dfa/docs/JULIET-INTERPROC-RESULTS-R5.md`：本文件
 

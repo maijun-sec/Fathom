@@ -24,12 +24,12 @@ R117 closes this gap with six native Java checkers, all integrated into the exis
 Two parallel enums exist — `fathom-reporter/Finding.Kind` and `fathom-rules/Finding.Kind`. R117 added the same five new values to both:
 
 ```java
-// fathom-reporter/src/main/java/org/fathom/reporter/Finding.java
+// fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/Finding.java
 public enum Kind {
     ..., DEADCODE, UNREACHABLE, UNUSED_VALUE, NO_EFFECT, USELESS_CALL
 }
 
-// fathom-rules/src/main/java/org/fathom/rules/Finding.java
+// fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/Finding.java
 public enum Kind {
     ..., DEADCODE, UNREACHABLE, UNUSED_VALUE, NO_EFFECT, USELESS_CALL
 }
@@ -242,19 +242,19 @@ variable proof.
 ## Files Added / Modified
 
 **New files** (R117-1 through R117-6):
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DeadCodeChecker.java` (6.3 KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnreachableChecker.java` (4.3 KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/InfiniteLoopChecker.java` (8.7 KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java` (6.7 KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UselessCallChecker.java` (6.0 KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NoEffectChecker.java` (7.0 KB)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/CodeQualityCheckerTest.java` (13 tests)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DeadCodeChecker.java` (6.3 KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnreachableChecker.java` (4.3 KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/InfiniteLoopChecker.java` (8.7 KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java` (6.7 KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UselessCallChecker.java` (6.0 KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NoEffectChecker.java` (7.0 KB)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/CodeQualityCheckerTest.java` (13 tests)
 
 **Modified files**:
-- `fathom-reporter/src/main/java/org/fathom/reporter/Finding.java` (5 new `Kind` values)
-- `fathom-rules/src/main/java/org/fathom/rules/Finding.java` (5 new `Kind` values)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java` (exhaustive `ruleIdForKind` switch arms)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (6 new `addClass` calls in `all()`; `codeQualityOnly()` factory)
+- `fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/Finding.java` (5 new `Kind` values)
+- `fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/Finding.java` (5 new `Kind` values)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java` (exhaustive `ruleIdForKind` switch arms)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (6 new `addClass` calls in `all()`; `codeQualityOnly()` factory)
 
 ## Cumulative Wins (R5 → R117)
 

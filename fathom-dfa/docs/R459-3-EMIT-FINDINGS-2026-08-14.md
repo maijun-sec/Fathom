@@ -46,7 +46,7 @@ path-sensitive code path in shadow mode.
 
 ## Files modified
 
-- `src/main/java/org/fathom/dfa/analyze/dataflow/PathConditionTaintTransfer.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/PathConditionTaintTransfer.java`
   (MODIFIED) — added
   `isSinkReachableWithTaintedPathFact(facts)`:
   returns true iff at least one path-fact in
@@ -54,7 +54,7 @@ path-sensitive code path in shadow mode.
   phase 1 stub `isSinkReachable(facts)` is
   preserved as a backward-compatible alias
   for pre-flight checks.
-- `src/main/java/org/fathom/dfa/checkers/R459TaintProductionChecker.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/R459TaintProductionChecker.java`
   (MODIFIED) — `checkFunction` now walks the
   function for sink calls, looks up the
   path-fact set of each sink arg, and emits
@@ -65,7 +65,7 @@ path-sensitive code path in shadow mode.
   `SinkFamilyRegistry.defaults().family("taint.sinks")`,
   since the parent's `sinkFamily` field is
   private).
-- `src/test/java/org/fathom/dfa/checkers/R459TaintProductionCheckerTest.java`
+- `src/test/java/io/github/maijunsec/fathom/dfa/checkers/R459TaintProductionCheckerTest.java`
   (MODIFIED) — added
   `taintPathFactReturnsTrueWhenAnyFactTainted`
   test that exercises

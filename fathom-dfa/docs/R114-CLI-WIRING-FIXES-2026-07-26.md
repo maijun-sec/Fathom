@@ -46,7 +46,7 @@ this.entryOrder = new ArrayList<>(closure);
 
 ### Fix 2. `RuleDef.severity` 5-level → `report.Severity` 3-level
 
-**Bug**：`RuleDef.severity()` 是 `Finding.Severity`（5 档：INFO/LOW/MEDIUM/HIGH/CRITICAL），但 `org.fathom.reporter.format.Severity` 是 3 档（HIGH/MEDIUM/LOW）。`Severity.valueOf("CRITICAL")` 抛 `IllegalArgumentException`。
+**Bug**：`RuleDef.severity()` 是 `Finding.Severity`（5 档：INFO/LOW/MEDIUM/HIGH/CRITICAL），但 `io.github.maijunsec.fathom.reporter.format.Severity` 是 3 档（HIGH/MEDIUM/LOW）。`Severity.valueOf("CRITICAL")` 抛 `IllegalArgumentException`。
 
 **Fix**：加 `severityToReporter()` 助手，CRITICAL/HIGH→HIGH、MEDIUM→MEDIUM、LOW/INFO→LOW。
 

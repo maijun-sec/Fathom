@@ -144,14 +144,14 @@ oob-domain-two-callers：small 交 10 字节、big 交 64 字节
 
 | 文件 | 改动 |
 |---|---|
-| `org/fathom/dfa/analyze/ParameterTargets.java`（新） | **共享 reader**：「这个写入落到哪个形参」。原样搬自 `ParamWriteTaintCauses`（R277/R278），污点侧改为调用它 |
-| `org/fathom/dfa/analyze/ParameterWriteSizes.java`（新） | 被调方对自己的陈述：每个形参上被拷贝写入多少字节 |
-| `org/fathom/dfa/analyze/ParamWriteTaintCauses.java` | 改为调用共享 reader（行为逐字不变） |
-| `org/fathom/dfa/analyze/ReverseTaintWalker.java` | `resolveCallee` 由包内可见改为 `public`（跨 TU 解析被调方的共享入口） |
-| `org/fathom/dfa/checkers/BufferSizeSummary.java` | 新增 `bytesByName` / `bytesOfNamed`；`elementByteSize` 收拢到此处 |
-| `org/fathom/dfa/checkers/OutOfBoundsChecker.java` | 调用点判定 `checkCalleeWriteSize`；`elementByteSize` 改为委托 |
+| `io/github/maijunsec/fathom/dfa/analyze/ParameterTargets.java`（新） | **共享 reader**：「这个写入落到哪个形参」。原样搬自 `ParamWriteTaintCauses`（R277/R278），污点侧改为调用它 |
+| `io/github/maijunsec/fathom/dfa/analyze/ParameterWriteSizes.java`（新） | 被调方对自己的陈述：每个形参上被拷贝写入多少字节 |
+| `io/github/maijunsec/fathom/dfa/analyze/ParamWriteTaintCauses.java` | 改为调用共享 reader（行为逐字不变） |
+| `io/github/maijunsec/fathom/dfa/analyze/ReverseTaintWalker.java` | `resolveCallee` 由包内可见改为 `public`（跨 TU 解析被调方的共享入口） |
+| `io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java` | 新增 `bytesByName` / `bytesOfNamed`；`elementByteSize` 收拢到此处 |
+| `io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java` | 调用点判定 `checkCalleeWriteSize`；`elementByteSize` 改为委托 |
 
-测试侧：`org/fathom/dfa/minicases/R301CapabilityMatrixCases.java`（新，29 格
+测试侧：`io/github/maijunsec/fathom/dfa/minicases/R301CapabilityMatrixCases.java`（新，29 格
 × 2 = 58 个用例）、`MiniCase` 新增可选的 `expectedFunction`、
 `MiniCaseSuiteTest` 增加落点断言、`MiniCases` 注册。
 

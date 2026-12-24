@@ -119,9 +119,9 @@ runner 改成**按类去重**：一条规则声明的类已经建过就不再建
 
 用例文件：
 
-- `fathom-main/src/test/java/org/fathom/scan/R309AttributionTest.java` —— 行为闸门，
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/R309AttributionTest.java` —— 行为闸门，
   只用命令行 ⇒ **旧引擎可编译** ⇒ 旧侧跑出 5 红；
-- `fathom-main/src/test/java/org/fathom/scan/R309RuleResolutionTest.java` —— 解析器
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/R309RuleResolutionTest.java` —— 解析器
   单测（新 API，只能在新侧编译）。
 
 用例的源码是自写的多函数 C 源：守卫不成立的解引用、指针穿过 helper、释放后读取、
@@ -149,7 +149,7 @@ runner 改成**按类去重**：一条规则声明的类已经建过就不再建
 | `fathom-dfa` | **2055 条 / 0 失败 / 0 错误 / 3 跳过** | 相同（R308：2055/0/0/3） |
 | `fathom-main` | **92 条 / 0 失败** | R308 是 76 条，本轮多了 16 条（7 条行为闸门 + 9 条解析器单测） |
 
-mini-case 套件在 `fathom-dfa` 的套件里（`org.fathom.dfa.minicases.MiniCaseSuiteTest`），
+mini-case 套件在 `fathom-dfa` 的套件里（`io.github.maijunsec.fathom.dfa.minicases.MiniCaseSuiteTest`），
 随套件一起绿。
 
 ### 5.3 语料抽样 A/B

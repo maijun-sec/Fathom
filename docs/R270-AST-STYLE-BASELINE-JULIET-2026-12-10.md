@@ -15,8 +15,8 @@
 
 - 日期：2026-12-10
 - 语料：`D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master\C\testcases`（118 个家族，101,231 个 `.c`/`.cpp`）
-- 工具：`fathom-style/src/main/java/org/fathom/style/ast/AstCorpusBaseline.java`
-- 命令：`java -cp <fathom-style classes> org.fathom.style.ast.AstCorpusBaseline <corpus> <threads> <report>`
+- 工具：`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstCorpusBaseline.java`
+- 命令：`java -cp <fathom-style classes> io.github.maijunsec.fathom.style.ast.AstCorpusBaseline <corpus> <threads> <report>`
 
 ## 口径
 

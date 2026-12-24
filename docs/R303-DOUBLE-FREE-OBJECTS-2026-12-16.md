@@ -209,7 +209,7 @@ Plumb 的对象通道是 `PointsToSolver`：`pts: VarKey → Set<Obj>`，`Obj` �
 
 ### 6.1 永久用例（主证据）
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R303DoubleFreeCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R303DoubleFreeCases.java`：
 8 格 × 2（会报 + 安静）= 16 例；R302 的两个重复释放缺口格从 `KNOWN_GAP` 翻成 `AS_EXPECTED`。
 
 | 侧 | tests | failures | 用例 | as-expected | known-gaps | known-false-positives |

@@ -214,8 +214,8 @@ it; R89-7 closes the loop by removing the Juliet-specific hardcode.
 
 | File | Lines | Change |
 |---|---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` | 320-340 | UNCHANGED in R89-3 (R88A-1 baseline preserved) |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | 96-141 | Javadoc-only update on `JULIET_65_FAMILY_RULES` (preserved) |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` | 320-340 | UNCHANGED in R89-3 (R88A-1 baseline preserved) |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | 96-141 | Javadoc-only update on `JULIET_65_FAMILY_RULES` (preserved) |
 | `fathom-dfa/docs/R89-3-CROSS-FUNCTION-2026-07-22.md` | (this file) | NEW |
 
 No source code in the production engine (`fathom-dfa/src/main/`)

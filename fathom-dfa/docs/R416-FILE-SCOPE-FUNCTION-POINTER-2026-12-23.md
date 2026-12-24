@@ -48,7 +48,7 @@ static int (*g_direct)(const char *) = &system;   // ← 直接声明器写法
 
 ## 2. 诊断：共享读取器只读**指令**
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FunctionPointerTargets.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FunctionPointerTargets.java`
 的 `FunctionPointerTargets.of(store, scopes)` 扫的是：
 
 - `store.allFunctionIds()` ⇒ 每个函数的**指令**（`Assign` / `Cast` / `Store`）；

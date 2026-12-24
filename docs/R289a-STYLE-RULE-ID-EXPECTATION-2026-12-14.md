@@ -12,7 +12,7 @@ DFA 会话在 R288 收尾时反馈：整仓 `mvn -o test` 红 6 个，失败点�
 |---|---|
 | 失败的测试 | 6（`StyleEndToEndTest` 5 个 + `MixedPipelineEndToEndTest` 1 个） |
 | 失败存在的时间 | **自 R270 起**（不是 R288 引入的，见 §2） |
-| 改动的文件 | 2（都在 `fathom-main/src/test/java/org/fathom/cdtmain/`） |
+| 改动的文件 | 2（都在 `fathom-main/src/test/java/io/github/maijunsec/fathom/cdtmain/`） |
 | 两个测试类 | **10 通过 / 0 失败** |
 | 整仓 `mvn -o test` | 见 §5 |
 | 引擎行为 | **零改动** —— 一行产品代码都没动 |
@@ -52,14 +52,14 @@ DFA 会话在 R288 收尾时反馈：整仓 `mvn -o test` 红 6 个，失败点�
 
 ## 4. 改动清单
 
-### 4.1 `fathom-main/src/test/java/org/fathom/cdtmain/StyleEndToEndTest.java`
+### 4.1 `fathom-main/src/test/java/io/github/maijunsec/fathom/cdtmain/StyleEndToEndTest.java`
 
 - 辅助方法 `hasRuleId(findings, prefix)`（前缀匹配）改为 `hasRule(findings, ruleId)`（精确匹配）。前缀匹配在内容派生 id 下没有意义 —— 精确匹配才能断「这个 id 是不是这一条规则」。
 - 5 处断言改为内容派生 id：`dangerous-function`（gets、strcpy、snprintf 的否定断言各一处）、`missing-default-case`、`infinite-loop`、`unchecked-malloc`。
 - 断言消息同步改写（原来写的是 `CWE-676 DangerousFunction finding` 这类）。
 - 类 javadoc 写清约定：style finding 的 `ruleId` 是触发它的那条规则的名字，标准在 id 旁边。
 
-### 4.2 `fathom-main/src/test/java/org/fathom/cdtmain/MixedPipelineEndToEndTest.java`
+### 4.2 `fathom-main/src/test/java/io/github/maijunsec/fathom/cdtmain/MixedPipelineEndToEndTest.java`
 
 - style 断言 `fathom:CWE-676` → `dangerous-function`。
 - data-flow 断言 `fathom:CWE-401` **保持不变** —— 那是 data-flow 管线自己的约定，改它就改错了东西。

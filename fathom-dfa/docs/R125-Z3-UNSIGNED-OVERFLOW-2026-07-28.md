@@ -206,8 +206,8 @@ patterns).
 
 | File | Change |
 |------|--------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` | 2 methods (`confirmOverflowViaZ3` + `confirmOverflowViaZ3Path`) now compute `destUnsigned` from the target type and pass the right signedness to the Z3 overflow predicates. MINUS path uses `mkBVSubNoUnderflow(l, r, false)` for unsigned instead of the `l + (-r)` rewrite. ~30 lines net change. |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R125Z3UnsignedOverflowTest.java` | New test file: 3 tests (unsigned_int_fscanf_add, unsigned_int_fscanf_sub, signed int64_t_max regression). |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` | 2 methods (`confirmOverflowViaZ3` + `confirmOverflowViaZ3Path`) now compute `destUnsigned` from the target type and pass the right signedness to the Z3 overflow predicates. MINUS path uses `mkBVSubNoUnderflow(l, r, false)` for unsigned instead of the `l + (-r)` rewrite. ~30 lines net change. |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R125Z3UnsignedOverflowTest.java` | New test file: 3 tests (unsigned_int_fscanf_add, unsigned_int_fscanf_sub, signed int64_t_max regression). |
 
 ## 5. 对标文档更新
 

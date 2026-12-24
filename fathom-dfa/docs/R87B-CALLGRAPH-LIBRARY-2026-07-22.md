@@ -33,7 +33,7 @@ resolution heuristic:
 
 ### 2.1 `LibraryCallClassifier`
 
-`org.fathom.dfa.cg.LibraryCallClassifier` is a small named-function
+`io.github.maijunsec.fathom.dfa.cg.LibraryCallClassifier` is a small named-function
 recogniser. The default set covers the C89 / C99 / POSIX-1 /
 C++17 surface that the Juliet 1.3 corpus actually calls (about
 130 names including `printf`, `fopen`, `malloc`, `free`, the
@@ -86,8 +86,8 @@ remain green.
 
 ## 4. Files changed
 
-- **new** `fathom-dfa/src/main/java/org/fathom/dfa/cg/LibraryCallClassifier.java`
-- **new** `fathom-dfa/src/test/java/org/fathom/dfa/cg/R87BLibraryCallClassifierTest.java`
-- `fathom-dfa/src/main/java/org/fathom/dfa/cg/CallSite.java` — new `LIBRARY` kind
-- `fathom-dfa/src/main/java/org/fathom/dfa/cg/GlobalCallGraphBuilder.java`
+- **new** `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/LibraryCallClassifier.java`
+- **new** `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/cg/R87BLibraryCallClassifierTest.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/CallSite.java` — new `LIBRARY` kind
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/GlobalCallGraphBuilder.java`
   — opt-in library classification, qualified-name resolution

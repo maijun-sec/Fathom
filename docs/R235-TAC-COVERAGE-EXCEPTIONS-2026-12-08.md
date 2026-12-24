@@ -27,7 +27,7 @@
 
 ### 1.1 量具的两个盲点
 
-`fathom-clang/src/test/java/org/fathom/clang/R618FeatureMatrix.java` 里的 `analyse` 原来是这样判「体是否为空」的：
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R618FeatureMatrix.java` 里的 `analyse` 原来是这样判「体是否为空」的：
 
 ```java
 boolean bodyNonEmpty = false;
@@ -51,7 +51,7 @@ for (TacFunction fn : program.functions()) {
 
 ### 1.2 于是 Clang 后端的 try/catch 是这样消失的
 
-`fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py` 的 `translate_stmt` 里，C++ 的 try 语句原本是这样处理的：
+`fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py` 的 `translate_stmt` 里，C++ 的 try 语句原本是这样处理的：
 
 ```python
 if k == _CK.CXX_TRY_STMT:
@@ -66,7 +66,7 @@ if k == _CK.CXX_TRY_STMT:
 
 这不是「少报」，是**「报得比应该报的少，而且结论还是错的」**：try 体里的一次 `strcpy` 不会进入 TAC，污点传播也就不会经过它。
 
-实测（`fathom-clang/src/test/resources/org/fathom/clang/features2/cxx/cpp98_try_catch_throw.cpp`）在修复前的 TAC：
+实测（`fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/cxx/cpp98_try_catch_throw.cpp`）在修复前的 TAC：
 
 ```
 function feat_cpp98_try_catch_throw(x_0) {
@@ -196,7 +196,7 @@ field i: ordinal 0
 
 不只是 union。任何**布局未知**的属主（匿名的 struct/union 成员、C++ 基类成员没被采集到、侧车没见过的记录）都会让成员的序号解析失败，于是**这个属主的每一个成员**都落到序号 0，互相别名。
 
-本轮把 fallback 从「常量 0」换成**按 (属主, 成员名) 分配的合成序号**（`fathom-tac/src/main/java/org/fathom/tac/ir/FieldOrdinals.java`）：合成序号从 `1_000_000` 起，不会与真实序号相撞；同一个成员的读与写拿到同一个序号（所以「写 `a` 之后读 `a` 仍然是已初始化」这条判据继续成立），而两个不同的未解析成员**不再共用一个格子**。
+本轮把 fallback 从「常量 0」换成**按 (属主, 成员名) 分配的合成序号**（`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/FieldOrdinals.java`）：合成序号从 `1_000_000` 起，不会与真实序号相撞；同一个成员的读与写拿到同一个序号（所以「写 `a` 之后读 `a` 仍然是已初始化」这条判据继续成立），而两个不同的未解析成员**不再共用一个格子**。
 
 这条改动同时落在两侧：`TypeMapper.resolvedFieldOrdinal`（CDT）与 `ClangTypeMapper.fieldOrdinalOf`（Clang）。
 
@@ -251,7 +251,7 @@ function feat_cpp20_coro_fn(n_0) {
 | `isConstructorOrDestructor`（新增） | 构造函数与析构函数不参与空体判定：它们**允许**空体（`~X() {}`、委托构造） |
 | 同名即类 | 一个符号**既是一个类又是一个函数**时，它是那个类的成员（构造函数），同样不参与空体判定 |
 
-`fathom-clang/src/test/resources/org/fathom/clang/features2/gaps.tsv` 随之重生成（由 `fathom-clang/scripts/gen_gaps.py`）：**删掉两行**——
+`fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/gaps.tsv` 随之重生成（由 `fathom-clang/scripts/gen_gaps.py`）：**删掉两行**——
 
 - `CPP98.EXCEPTION_SPEC cdt weak`（CDT 的 `throw` 不再变成常量 0）
 - `CPP98.TRY_CATCH_THROW cdt weak`（同上）
@@ -292,7 +292,7 @@ CDT 少了一个解析失败：`CPP98.TRY_CATCH_THROW` 之前是「降级」（`
 
 ```bash
 # 覆盖矩阵（两个后端各 187 条语料）
-java -cp <cp> org.fathom.clang.R618FeatureMatrix tmp/matrix.tsv
+java -cp <cp> io.github.maijunsec.fathom.clang.R618FeatureMatrix tmp/matrix.tsv
 
 # 门禁（缺口清单必须与实测一致）
 mvn -o -pl fathom-clang -am -Dtest=R618SyntaxCoverageTest test

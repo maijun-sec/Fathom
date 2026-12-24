@@ -69,7 +69,7 @@ for (Checker c : registry.checkers()) {
     tasks.add(bbPool.submit(() -> {
         Runnable r = () -> safeCall(c.id(), hookName, () -> hook.accept(c));
         if (z3Pool != null) {
-            org.fathom.dfa.solver.Z3Solver.withContext(z3Pool,
+            io.github.maijunsec.fathom.dfa.solver.Z3Solver.withContext(z3Pool,
                 () -> { r.run(); return null; });
         } else {
             r.run();
@@ -120,9 +120,9 @@ bb-level dispatch instead of the post-pass.
 
 ## 5. Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`
   (2 patches, ~10 lines)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R171b2Z3ContextPoolTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R171b2Z3ContextPoolTest.java`
   (new, 3 tests, 6.4KB)
 
 ## 6. Next

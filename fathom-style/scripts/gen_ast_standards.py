@@ -23,8 +23,8 @@ Writes the two files that the AST rule set reads at run time.
 
 1. ``fathom-rules/src/main/resources/ast-standards.properties``
    The mapping from a content-derived rule id to the standards the rule
-   belongs to. Loaded by ``org.fathom.rules.RuleStandardsRegistry``; the
-   enrichment step in ``org.fathom.style.ast.AstRuleSet`` attaches the
+   belongs to. Loaded by ``io.github.maijunsec.fathom.rules.RuleStandardsRegistry``; the
+   enrichment step in ``io.github.maijunsec.fathom.style.ast.AstRuleSet`` attaches the
    resolved standards to every finding.
 
    Structured form: one ``standard <rule-id> { ... }`` block per rule, with
@@ -77,8 +77,8 @@ HEADER = """#
 # MISRA C:2012 Rule 7.1 and MISRA C++:2023 Rule 5.13.3 lists both, and the
 # CWE the weakness belongs to as well.
 #
-# Loaded by org.fathom.rules.RuleStandardsRegistry; consumed by
-# org.fathom.style.ast.AstRuleSet via FindingEnricher.
+# Loaded by io.github.maijunsec.fathom.rules.RuleStandardsRegistry; consumed by
+# io.github.maijunsec.fathom.style.ast.AstRuleSet via FindingEnricher.
 #
 # Structured form:
 #

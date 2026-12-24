@@ -189,9 +189,9 @@ mini-case 套件：**617 条 / 0 失败**（615 个用例：576 as-expected + 32
 
 ### 新增
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R308FindingRuleAttributionTest.java`（3 条）
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R308ProducerContextTest.java`（5 条）
-- `fathom-main/src/test/java/org/fathom/scan/R308RuleAttributionTest.java`（3 条）
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R308FindingRuleAttributionTest.java`（3 条）
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R308ProducerContextTest.java`（5 条）
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/R308RuleAttributionTest.java`（3 条）
 
 ### 测试改动（代理跟着改，意图不变）
 

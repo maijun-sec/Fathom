@@ -168,13 +168,13 @@ Cwe674 cumulative (R156 + R156+):
 ## Files
 
 ### Modified
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnboundedRecursionChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnboundedRecursionChecker.java`
   - Added `isUnboundedEntryCall` method (R156+ heuristic, ~45 lines)
   - Modified `initFunction` to call `isUnboundedEntryCall` after
     `hasBaseCase` check (~10 line change)
 
 ### New
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/UnboundedRecursionCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/UnboundedRecursionCheckerTest.java`
   - Added `julietUnboundedRecursiveCallEmitsFinding` (R156+ E2E)
   - Now 7 tests total (was 6 in R156)
 

@@ -57,7 +57,7 @@ key（`Box.data`）。构造与析构是同一个类的两个方法，成员是�
 
 ## 改法
 
-只动一个文件：`fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/FreeNonHeapChecker.java`。
+只动一个文件：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/FreeNonHeapChecker.java`。
 
 1. **记下构造函数的字段写**：`classFieldWritesByFunction`，键是 class-field key，值是
    被写入的值来自哪个变量。只在**构造函数**上记（判据是已有的 `ctorFirstAssignField()`

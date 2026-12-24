@@ -206,7 +206,7 @@ one-line refactor. (2) is a strict-mode toggle.
 
 | File | Change |
 |---|---|
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | R89-3 / R89-7 note Javadoc on `JULIET_65_FAMILY_RULES`; controlled experiment was a temporary comment-out of the patterns, restored after the experiment. The patterns are unchanged from R88A-1. |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | R89-3 / R89-7 note Javadoc on `JULIET_65_FAMILY_RULES`; controlled experiment was a temporary comment-out of the patterns, restored after the experiment. The patterns are unchanged from R88A-1. |
 | `fathom-dfa/docs/R89-7-VERIFY-READINESS-2026-07-23.md` | (this file) NEW. |
 
 No source code in the production engine

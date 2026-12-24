@@ -8,7 +8,7 @@
 ## 1. 缺口定位（实测，不是推理）
 
 R291 把 CWE-762 的形态判定做对了之后，还剩 **4020 条 FN**。用归属探针
-（`tmp/r291/probe/org/fathom/dfa/checkers/juliet/R291BucketAttribution.java`）
+（`tmp/r291/probe/io/github/maijunsec/fathom/dfa/checkers/juliet/R291BucketAttribution.java`）
 逐个 bucket 重放归属，这 4020 条分成两类：
 
 | 类别 | FN 条数 | 证据 |
@@ -59,7 +59,7 @@ R453 试过把 bucket 里文件实际声明的短名灌进 `FamilyFile.shortName
 
 ## 2. 改动
 
-**`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`**
+**`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`**
 
 1. 新增 `SPLIT_MARKERS = {"_b", "_c", "_d", "_e"}`。
 
@@ -89,7 +89,7 @@ if (ENTRY_POINT_NAME.matcher(name).matches()) {
 
 ### 3.1 归属探针（两侧对照）
 
-`tmp/r292/probe/org/fathom/dfa/checkers/juliet/R292RunnerAttribution.java`
+`tmp/r292/probe/io/github/maijunsec/fathom/dfa/checkers/juliet/R292RunnerAttribution.java`
 按 runner 的**原步骤**重放归属：同样的 bucket 分组、同样的短名采集、
 同样的 `canonicalEntryNames`、同样的 `expandFamilyNames`，然后问
 「引擎的 finding 在不在展开集合里」。

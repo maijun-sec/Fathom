@@ -18,7 +18,7 @@ default cap of 1000 is not over- or under-provisioned.
 
 ## Implementation
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`:
 
 1. **Per-dispatch instrumentation** (R181 cap tuning):
    * `maxPerThreadZ3Count: AtomicInteger` — max per-thread

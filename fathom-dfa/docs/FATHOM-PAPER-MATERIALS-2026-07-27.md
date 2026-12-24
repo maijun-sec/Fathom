@@ -245,7 +245,7 @@ not structural.
    (STRING / NUMERIC / POINTER / MIXED / UNKNOWN) classifies
    source and sink; cross-domain pair (NUMERIC source +
    STRING sink) is suppressed. Default off; opt-in via
-   `-Dorg.fathom.dfa.strictMode=true`.
+   `-Dio.github.maijunsec.fathom.dfa.strictMode=true`.
 
 **Result.** No metric regression. The 65-family `goodG2BSink`
 suppression is no longer a hardcode — it is *derived* from

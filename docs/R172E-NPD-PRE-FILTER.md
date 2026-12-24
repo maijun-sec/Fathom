@@ -114,10 +114,10 @@ pre-filter to skip the Z3 call.
 
 ## 6. Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/SymbolicInterpreter.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/SymbolicInterpreter.java`
   (+~25 lines, 2 pre-filters promoted to Z3 path + new
   `sinkVarIsNpdUnreachable` helper)
-- `fathom-dfa/src/test/java/org/fathom/dfa/solver/SymbolicInterpreterTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/solver/SymbolicInterpreterTest.java`
   (+2 R172e tests, 3 → 5 tests)
 
 ## 7. Next

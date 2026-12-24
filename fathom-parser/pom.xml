@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.fathom</groupId>
+        <groupId>io.github.maijunsec.fathom</groupId>
         <artifactId>fathom</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
@@ -26,7 +26,7 @@
 
     <properties>
         <!-- entry point used by exec:java and the shaded jar -->
-        <main.class>org.fathom.cdtparser.ParserExample</main.class>
+        <main.class>io.github.maijunsec.fathom.cdtparser.ParserExample</main.class>
 
         <!--
             Eclipse release + p2 build stamp used as a single source of
@@ -200,7 +200,7 @@
             fathom-rules.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-rules</artifactId>
             <version>${project.version}</version>
         </dependency>

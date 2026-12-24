@@ -83,7 +83,7 @@ call_18 = badSink_0(dataVector_0)
 
 ```java
 // AbstractJulietTestRunner.runFamily
-org.fathom.tac.translate.TacBuilder.setPreserveMemberCallNameForTU(null);
+io.github.maijunsec.fathom.tac.translate.TacBuilder.setPreserveMemberCallNameForTU(null);
 ```
 
 （`setPreserveMemberCallNameForTU` 的参数其实是个 `IASTTranslationUnit`，方法忽略它、直接把线程局部置 TRUE ⇒ 传 `null` 就是「开」。开关是**一次 build 生效**的，`build()` 结尾会 `remove()` 它，所以驱动必须逐文件设置。）
@@ -145,7 +145,7 @@ record ExtractValue(TacOperand.TacVar target, TacOperand aggregate,
 
 ### 4.2 分析层：容器词汇表
 
-新增 `org.fathom.dfa.analyze.ContainerElements`，只放**词表**（跟 Plumb 的 `AccessPathBuilder` / `TacAccessPath` 同形：键是下标的文本形式，键的已知程度是键的一部分）：
+新增 `io.github.maijunsec.fathom.dfa.analyze.ContainerElements`，只放**词表**（跟 Plumb 的 `AccessPathBuilder` / `TacAccessPath` 同形：键是下标的文本形式，键的已知程度是键的一部分）：
 
 | 成员 | 归类 | 元素 |
 | --- | --- | --- |

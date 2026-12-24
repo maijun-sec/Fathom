@@ -15,7 +15,7 @@ piece of the R91 long-term project for the 65-family FP fix.
 
 ### New: `CrossFunctionConstantPropagation.java`
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
 (NEW, 8.9 KB)
 
 Algorithm (3 steps):
@@ -62,7 +62,7 @@ and call `ConstantValue.of(value)` directly.
 
 ## Tests
 
-`fathom-dfa/src/test/java/org/fathom/dfa/analyze/R91CrossFunctionConstantPropagationTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R91CrossFunctionConstantPropagationTest.java`
 (8 tests):
 
 - `intConstantPropagatesToCalleeParam` — `int x = 5; g(x);` →
@@ -144,7 +144,7 @@ constraint from R89+.
 
 ## File summary
 
-- NEW: `fathom-dfa/src/main/java/org/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
+- NEW: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
   (8.9 KB)
-- NEW: `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R91CrossFunctionConstantPropagationTest.java`
+- NEW: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R91CrossFunctionConstantPropagationTest.java`
   (8 tests, 7.4 KB)

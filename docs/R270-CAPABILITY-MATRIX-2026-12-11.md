@@ -53,7 +53,7 @@ R270 先把四个基准的规模与 Fathom 的能力摆到一张表上，再回�
 | MISRA C++:2023 段号 id | 179（其中 119 个在 AST 规则上可达） |
 
 **普查新发现的一个真缺口：MISRA 规则集是 standalone 的。**
-`MisraCpp2023FlowRuleSet`（`fathom-dfa/src/main/java/org/fathom/dfa/misra/`）
+`MisraCpp2023FlowRuleSet`（`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/misra/`）
 没有被 `DefaultCheckerRegistry.all()` 注册，只被它自己的单元测试
 `MisraCpp2023FlowRuleSetTest` 实例化；也就是说**生产扫描路径跑不到这 4 条
 MISRA 流规则**。348 条 AST 规则走的是风格扫描器那条路
@@ -174,7 +174,7 @@ SSA 版本的 Phi。否则「不报」可能只是因为 TAC 不再发合并，�
 
 ### 7.2 套件的形状
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/`：
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/`：
 
 | 文件 | 作用 |
 | --- | --- |

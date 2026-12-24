@@ -339,8 +339,8 @@ LF 与 CRLF 编译两次，两个类文件**逐字节
 相同**：
 
 ```
-org/fathom/cdtparser/preprocess/MacroTextualExpander.class LF=b68c0db269e0 CRLF=b68c0db269e0 SAME
-org/fathom/tac/ir/TacProgram.class                       LF=3c4803a15b6a CRLF=3c4803a15b6a SAME
+io/github/maijunsec/fathom/cdtparser/preprocess/MacroTextualExpander.class LF=b68c0db269e0 CRLF=b68c0db269e0 SAME
+io/github/maijunsec/fathom/tac/ir/TacProgram.class                       LF=3c4803a15b6a CRLF=3c4803a15b6a SAME
 ```
 
 ⚠ 但记在这里：下一轮建两侧快照时，
@@ -369,10 +369,10 @@ org/fathom/tac/ir/TacProgram.class                       LF=3c4803a15b6a CRLF=3c
 
 | 文件 | 动 |
 | --- | --- |
-| `fathom-parser/src/main/java/org/fathom/cdtparser/preprocess/MacroTextualExpander.java` | 分词器：宽**字符**前缀与字面量读成**一个** token |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacProgram.java` | `IR_VERSION` `r420` → `r429`（缓存键） |
-| `fathom-parser/src/test/java/org/fathom/cdtparser/preprocess/R429WideCharLiteralTest.java` | 新增：分词器 6 例 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R429MatrixCases.java` | 新增：矩阵 3 格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线（两个列表都要接） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | 闸门用例一对 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 463 → 466 + 本轮断言 |
+| `fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/preprocess/MacroTextualExpander.java` | 分词器：宽**字符**前缀与字面量读成**一个** token |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacProgram.java` | `IR_VERSION` `r420` → `r429`（缓存键） |
+| `fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/preprocess/R429WideCharLiteralTest.java` | 新增：分词器 6 例 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R429MatrixCases.java` | 新增：矩阵 3 格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线（两个列表都要接） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | 闸门用例一对 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 463 → 466 + 本轮断言 |

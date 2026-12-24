@@ -39,7 +39,7 @@ python tmp\r338\census.py tmp\r338\cp_old <family-dir> ... tag=old
 
 ### 1.3 改法：一个读取器
 
-新增 `fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/IndexBounds.java`：
+新增 `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/IndexBounds.java`：
 **「这个下标可证在界内吗？」** 由两个事实回答：
 
 **（a）路径条件** —— CFG 上的前向数据流：

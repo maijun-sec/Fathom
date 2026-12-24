@@ -77,7 +77,7 @@ b_0 = "g_direct"     ← 前端写下了名字，而不是变量
 
 ## 2. 诊断：共享读取器只认识三种形状
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FunctionPointerTargets.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FunctionPointerTargets.java`
 的 `targetNameOf` 认识三种绑定的形状：
 
 | 形状 | 例子 | 读法 |

@@ -7,10 +7,10 @@
 | **Goal** | Add a dedicated CWE-787 narrow-whitelist checker (8 CVEs from R160 NVD 2024-2025 C/C++ catalog) for the **write-side** mirror of R162. |
 | **Pattern** | narrow-whitelist (1 pattern) + 4-rule FP suppression (R162 pipeline reuse) |
 | **Foundation** | R160 NVD CVE catalog (8 CWE-787 CVEs); R162 4-rule FP suppression pipeline |
-| **Files added** | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java` (~430 lines) |
-| | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe787OutOfBoundsWriteCheckerTest.java` (10383 bytes, 16 tests) |
-| **Files modified** | `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (added `CWE_787_OUT_OF_BOUNDS_WRITE` builtin + `def(...)`) |
-| | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe787OutOfBoundsWriteChecker.class)`) |
+| **Files added** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java` (~430 lines) |
+| | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe787OutOfBoundsWriteCheckerTest.java` (10383 bytes, 16 tests) |
+| **Files modified** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (added `CWE_787_OUT_OF_BOUNDS_WRITE` builtin + `def(...)`) |
+| | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe787OutOfBoundsWriteChecker.class)`) |
 | **Test results** | **519 total / 0 fail / 0 error / 1 skip** (16 new R165 tests + 503 pre-existing) |
 | **Reactor build** | `mvn -o install -DskipTests` — BUILD SUCCESS |
 | **R165 metric win** | **8 CWE_787_OUT_OF_BOUNDS_WRITE findings across 8/8 CVE-grounded test files** |
@@ -236,10 +236,10 @@ R165 deliberately does not handle:
 
 ## 11. Files (R165)
 
-- New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java` (17604 bytes, ~430 lines)
-- New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe787OutOfBoundsWriteCheckerTest.java` (10383 bytes, 16 tests, 1.69s)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
+- New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java` (17604 bytes, ~430 lines)
+- New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe787OutOfBoundsWriteCheckerTest.java` (10383 bytes, 16 tests, 1.69s)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
 - Test data: `D:\work\benchmarks\r165_cwe787\project\0[1-8]_*.c` (8 CVE-grounded files, ~3955 bytes total)
 - FP data: `D:\work\benchmarks\r165_cwe787\fp_check\0[1-3]_*.c` (3 canonical-safe files, ~1151 bytes total)
 - Doc: `D:\work\workspace\idea\engine\Fathom\docs/R165-CWE787-OOB-WRITE-NARROW-WHITELIST.md` (this file)

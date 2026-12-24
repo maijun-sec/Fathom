@@ -52,7 +52,7 @@ void ..._fopen_11_bad()
 
 ## 三、读法：一个形状一个读取器
 
-新读取器：`fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/LostAllocations.java`
+新读取器：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/LostAllocations.java`
 
 | 步 | 判据 | 为什么 |
 | --- | --- | --- |

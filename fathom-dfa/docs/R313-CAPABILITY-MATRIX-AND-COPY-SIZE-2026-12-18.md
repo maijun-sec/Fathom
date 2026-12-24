@@ -21,7 +21,7 @@ R301 已经写过第一版矩阵（6 维 × 4 类），但**地图只覆盖有�
 2. 逐格实测，把「引擎答不上来」的格子写成 `KNOWN_GAP`，把「引擎答错了」的格子写成 `KNOWN_FALSE_POSITIVE` —— 缺口要变成数字，不是表格里的洞；
 3. 修掉其中最有价值的一个洞。
 
-矩阵文件：`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R313MatrixCases.java`
+矩阵文件：`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R313MatrixCases.java`
 （已并入 `MiniCases.all()`，随 `MiniCaseSuiteTest` 一起跑）
 
 ---
@@ -157,7 +157,7 @@ SAME 67 / CHANGED 3 / TOTAL 70
 
 ### 5.3 行为闸门（新用例必须在旧侧红）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R313CopySizeTest.java`（只用 HEAD 存在的 API，两侧都能编译）
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R313CopySizeTest.java`（只用 HEAD 存在的 API，两侧都能编译）
 
 | 侧 | 结果 |
 |---|---|

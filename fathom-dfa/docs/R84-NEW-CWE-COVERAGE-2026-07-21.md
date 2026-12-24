@@ -51,7 +51,7 @@ addressed in a follow-up).
 
 ## What was implemented
 
-### DFA checkers (`fathom-dfa/src/main/java/org/fathom/dfa/checkers/`)
+### DFA checkers (`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/`)
 
 #### 1. CWE-23 / CWE-36 (Relative/Absolute Path Traversal) — `TaintChecker`
 
@@ -183,7 +183,7 @@ addressed in a follow-up).
   (the IR-ambiguous `new[]`+`delete` cases) and (b) the 408
   in the 8x virtual-dispatch family (81a/84a).
 
-### AST-based checker (`fathom-style/src/main/java/org/fathom/style/checks/`)
+### AST-based checker (`fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/`)
 
 #### 7. CWE-676 (Unbounded `cin >>` Extraction) — `CinUnboundedChecker`
 
@@ -249,40 +249,40 @@ addressed in a follow-up).
 
 ## Files changed
 
-* `fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java` —
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java` —
   CWE-761/762 detection rewrite (C++ delete/delete[] ambiguity,
   Free+MALLOC, free+new, advanced-var self-tracking,
   pointer-arithmetic arg detection).
-* `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` —
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` —
   CWE-23/36 buffer-arg propagation via `baseVarsOf(arg,
   producerByName)`.
-* `fathom-dfa/src/main/java/org/fathom/dfa/checkers/WeakCryptoChecker.java` —
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/WeakCryptoChecker.java` —
   CWE-327/328 CALG detection (WEAK_CALG, STRONG_CALG,
   CRYPTO_API_FNS, calgName, calgFromInt).
-* `fathom-dfa/src/main/java/org/fathom/dfa/checkers/HardcodedCredentialChecker.java` —
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/HardcodedCredentialChecker.java` —
   CWE-259/321 SENSITIVE_NAME expansion + STRING_COPY_FNS set +
   callee-name extraction.
-* `fathom-dfa/src/main/java/org/fathom/dfa/checkers/ReturnStackAddressChecker.java` —
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/ReturnStackAddressChecker.java` —
   CWE-562 Pattern 2 (Return(TacVar) on a non-static Alloca).
-* `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` —
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` —
   C++ Juliet test runner fix (fall back to shortNamePattern()
   when funcNameRegex() returns no bad/good names).
-* `fathom-tac/src/main/java/org/fathom/tac/ir/TacInstruction.java` —
+* `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacInstruction.java` —
   added `boolean staticLocal` to the `Alloca` record.
-* `fathom-tac/src/main/java/org/fathom/tac/translate/DeclSpecTranslator.java` —
+* `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclSpecTranslator.java` —
   added `isStatic(IASTDeclSpecifier)`.
-* `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java` —
+* `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java` —
   pass `declSpecs.isStatic(spec)` to `Alloca`.
-* `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilderContext.java` —
+* `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilderContext.java` —
   updated `Alloca` construction site.
-* `fathom-tac/src/main/java/org/fathom/tac/text/TacTextCodec.java` —
+* `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/text/TacTextCodec.java` —
   updated `Alloca` construction site (text round-trip).
-* `fathom-style/src/main/java/org/fathom/style/checks/CinUnboundedChecker.java` —
+* `fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/CinUnboundedChecker.java` —
   CWE-676 AST visitor (IASTBinaryExpression + IASTFunctionCallExpression
   shapes, IASTIdExpression + IASTFieldReference for member calls).
-* `fathom-style/src/main/java/org/fathom/style/StyleCheckRunner.java` —
+* `fathom-style/src/main/java/io/github/maijunsec/fathom/style/StyleCheckRunner.java` —
   add `CinUnboundedChecker` to `withDefaultCheckers()`.
-* `fathom-style/src/test/java/org/fathom/style/StyleCheckerTest.java` —
+* `fathom-style/src/test/java/io/github/maijunsec/fathom/style/StyleCheckerTest.java` —
   two new unit tests for CWE-676.
 
 ## Re-validation command

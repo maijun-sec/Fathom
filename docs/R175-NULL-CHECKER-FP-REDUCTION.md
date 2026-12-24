@@ -32,10 +32,10 @@ private static boolean isLikelyPublicApiEntry(TacFunction fn) {
     if (params.size() != 1) return false;  // 单 param
     TacOperand.TacVar p = params.get(0);
     if (p == null) return false;
-    org.fathom.tac.ir.TacType t = p.type();
+    io.github.maijunsec.fathom.tac.ir.TacType t = p.type();
     if (t == null) return false;
-    return t instanceof org.fathom.tac.ir.TacType.Pointer
-            || t instanceof org.fathom.tac.ir.TacType.Array;  // 是 pointer/array 类型
+    return t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Pointer
+            || t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Array;  // 是 pointer/array 类型
 }
 ```
 

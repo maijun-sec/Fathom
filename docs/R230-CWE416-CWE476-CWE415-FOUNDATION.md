@@ -216,19 +216,19 @@ rsa timing is unchanged or slightly faster.
 
 ## Files modified (production code only)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe416UseAfterFreeChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe416UseAfterFreeChecker.java`
   - +2 FactKind fields (`UafUseSink`, `UafFreeSource`)
   - +`declareKinds(useSinkKind, freeSourceKind)` in constructor
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java`
   - +2 FactKind fields (`NullDerefSink`, `NullSource`)
   - +`declareKinds(derefSinkKind, nullSourceKind)` in constructor
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe415DoubleFreeChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe415DoubleFreeChecker.java`
   - +2 FactKind fields (`DoubleFreeSink`, `DoubleFreeSource`)
   - +`declareKinds(doubleFreeSinkKind, doubleFreeSourceKind)` in constructor
 
 ## Files added (test code)
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R230Cwe416Cwe476Cwe415FoundationTest.java` (NEW, 7 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R230Cwe416Cwe476Cwe415FoundationTest.java` (NEW, 7 tests)
 
 ## Carry-forward to R231+
 

@@ -148,7 +148,7 @@ to capture the real TPs without the new FPs.
 
 ## Files changed
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilderContext.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilderContext.java`
   - `emit(Branch|Goto)` auto-wires successor edges
     via a `pendingWires` queue.
   - `sealCurrentBlock(newLabel)` drains `pendingWires`
@@ -161,9 +161,9 @@ to capture the real TPs without the new FPs.
   - `blockExitDefs` snapshot of the previous
     block's exit defs (preserved for the disabled
     Phi pass).
-- `fathom-tac/src/main/java/org/fathom/tac/translate/Mem2Reg.java` —
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/Mem2Reg.java` —
   unchanged (already uses TacVar version correctly).
-- `fathom-dfa/src/main/java/org/fathom/dfa/analysis/SparseConstantPropagation.java` —
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analysis/SparseConstantPropagation.java` —
   `transfer` no longer routes through Phi; the
   `transferFromPhi` method is preserved but
   commented out.

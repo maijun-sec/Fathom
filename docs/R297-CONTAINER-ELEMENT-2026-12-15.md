@@ -87,7 +87,7 @@ call_9 = badSink_0(dataVector_0)                 /* 容器过一手 */
 
 ### 1.3 词表已经有了（别再造一套）
 
-污点侧 R281 早就写好了这套词汇表：`org.fathom.dfa.analyze.ContainerElements`
+污点侧 R281 早就写好了这套词汇表：`io.github.maijunsec.fathom.dfa.analyze.ContainerElements`
 
 | 成员 | 作用 |
 |---|---|
@@ -100,7 +100,7 @@ call_9 = badSink_0(dataVector_0)                 /* 容器过一手 */
 **复用它**，而不是另写一套 —— 两个分析说同一种话。
 
 成员调用的读法也在别处写了一份（`TaintChecker.memberCallOf`），
-本轮把它抽成共享的 `org.fathom.dfa.analyze.MemberCalls`，两边都用它。
+本轮把它抽成共享的 `io.github.maijunsec.fathom.dfa.analyze.MemberCalls`，两边都用它。
 
 ---
 
@@ -195,9 +195,9 @@ gep_0 = gep dataMap_0, 0
 
 | 文件 | 内容 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/MemberCalls.java` | 成员调用的读法（两种下降都认），从 `TaintChecker` 抽出来共享 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R297ContainerElementCases.java` | 21 条用例（§4） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java` | 桶级归因探针：`JulietBucketVerdictProbe` 只跑污点家族，这个跑内存释放家族（§5.4） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/MemberCalls.java` | 成员调用的读法（两种下降都认），从 `TaintChecker` 抽出来共享 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R297ContainerElementCases.java` | 21 条用例（§4） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java` | 桶级归因探针：`JulietBucketVerdictProbe` 只跑污点家族，这个跑内存释放家族（§5.4） |
 
 ### 3.2 改动
 
@@ -356,7 +356,7 @@ runner 的归属是**桶级**的：一个桶里的文件共用一个 `FindingRep
 一条落在坏名字函数上的发现把**整个桶**变成真阳性。
 所以要分两个数说。
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java`
 （重放归因，把每条发现按它落在哪个函数上分类）：
 
 | 家族（flow 72/73/74） | 旧侧 | 新侧 |

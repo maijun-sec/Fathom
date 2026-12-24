@@ -259,9 +259,9 @@ GEP / ArrayLoad / ArrayStore 路径改用它。
 
 | 文件 | 改动 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/BufferSizeSummary.java` | `arrayLength` 指针解引用限制；新增 `sizesBySsa` / `ssaKey`；`castSourceSize` 优先精确 SSA；新增 `phiSourceSize` 并接入 `sizeOfInternal` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java` | 新增 `elementBound`，GEP/数组访问路径改用元素口径的 bound；删除 3 处遗留的 R55 调试写入器（写死绝对路径） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R615Cwe121StructBoundTest.java` | **新增**门禁，6 个用例 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java` | `arrayLength` 指针解引用限制；新增 `sizesBySsa` / `ssaKey`；`castSourceSize` 优先精确 SSA；新增 `phiSourceSize` 并接入 `sizeOfInternal` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java` | 新增 `elementBound`，GEP/数组访问路径改用元素口径的 bound；删除 3 处遗留的 R55 调试写入器（写死绝对路径） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R615Cwe121StructBoundTest.java` | **新增**门禁，6 个用例 |
 
 ---
 
@@ -485,9 +485,9 @@ $full="$root\fathom-clang\target\classes;$root\fathom-tac\target\classes;$root\f
 
 ```powershell
 # 修复后
-& "$jdk\java.exe" -Xmx4g -cp "$tmp\r615\cls;$fullT" org.fathom.dfa.checkers.juliet.JulietDriver Cwe121
+& "$jdk\java.exe" -Xmx4g -cp "$tmp\r615\cls;$fullT" io.github.maijunsec.fathom.dfa.checkers.juliet.JulietDriver Cwe121
 # 修复前（用本地仓库里的旧 jar 顶替 classpath —— 必须在 mvn install 之前做）
-& "$jdk\java.exe" -Xmx4g -cp "$jar;$tmp\r615\cls;$fullT" org.fathom.dfa.checkers.juliet.JulietDriver Cwe121
+& "$jdk\java.exe" -Xmx4g -cp "$jar;$tmp\r615\cls;$fullT" io.github.maijunsec.fathom.dfa.checkers.juliet.JulietDriver Cwe121
 ```
 
 ### 9.4 门禁

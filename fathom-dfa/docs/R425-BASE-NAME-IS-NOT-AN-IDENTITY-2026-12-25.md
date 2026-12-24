@@ -307,10 +307,10 @@ GATE PASSED: the suite is green and nothing moved
 
 | 文件 | 作用 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/StringBoundTracker.java` | 循环守卫与长度表改用**带版本**的身份；带版本的表**先问**，基名那张**兜底** |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R425MatrixCases.java` | **新**：矩阵第一百一十二版（2 格） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R425BaseNameIsNotAnIdentityTest.java` | **新**：本轮的定向用例（6 例） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | CWE-119 规则用例（大小是**分配点**的长度） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 454→456、本轮绿断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/StringBoundTracker.java` | 循环守卫与长度表改用**带版本**的身份；带版本的表**先问**，基名那张**兜底** |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R425MatrixCases.java` | **新**：矩阵第一百一十二版（2 格） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R425BaseNameIsNotAnIdentityTest.java` | **新**：本轮的定向用例（6 例） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | CWE-119 规则用例（大小是**分配点**的长度） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 454→456、本轮绿断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 闸门基线 |

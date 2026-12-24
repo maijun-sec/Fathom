@@ -7,10 +7,10 @@
 | **Goal** | Add a dedicated CWE-125 narrow-whitelist checker with **aggressive FP suppression** (per user hard constraint "误报的情况要尽量减少") drawn from the R160 NVD 2024-2025 C/C++ catalog's 7 CWE-125 entries. |
 | **Pattern** | narrow-whitelist (2 patterns) + 4-rule FP suppression |
 | **Foundation** | R160 NVD CVE catalog (7 CWE-125 CVEs); R164/R165 path-condition capture template |
-| **Files added** | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java` (~430 lines) |
-| | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadCheckerTest.java` (13462 bytes, 18 tests) |
-| **Files modified** | `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (added `CWE_125_OUT_OF_BOUNDS_READ` builtin + `def(...)`) |
-| | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe125OutOfBoundsReadChecker.class)`) |
+| **Files added** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java` (~430 lines) |
+| | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadCheckerTest.java` (13462 bytes, 18 tests) |
+| **Files modified** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (added `CWE_125_OUT_OF_BOUNDS_READ` builtin + `def(...)`) |
+| | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe125OutOfBoundsReadChecker.class)`) |
 | **Test results** | **476 total / 0 fail / 0 error / 1 skip** (18 new R162 tests + 458 pre-existing) |
 | **Reactor build** | `mvn -o install -DskipTests` — BUILD SUCCESS |
 | **R162 metric win** | **7 CWE_125_OUT_OF_BOUNDS_READ findings across 7/7 CVE-grounded test files** |
@@ -307,10 +307,10 @@ R162 deliberately does not handle:
 
 ## 11. Files (R162)
 
-- New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java` (~430 lines, ~16KB)
-- New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadCheckerTest.java` (13462 bytes, 18 tests, 1.31s)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
+- New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java` (~430 lines, ~16KB)
+- New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadCheckerTest.java` (13462 bytes, 18 tests, 1.31s)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
 - Test data: `D:\work\benchmarks\r162_cwe125\project\0[1-7]_*.c` (7 CVE-grounded files, ~4400 bytes total)
 - FP data: `D:\work\benchmarks\r162_cwe125\fp_check\0[1-3]_*.c` (3 canonical-safe files, ~840 bytes total)
 - Doc: `D:\work\workspace\idea\engine\Fathom\docs/R162-CWE125-OOB-READ-NARROW-WHITELIST.md` (this file)

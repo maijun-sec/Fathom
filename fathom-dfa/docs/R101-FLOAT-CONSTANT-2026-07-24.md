@@ -19,19 +19,19 @@ so the `isConstNonZero` helper handles `0.0F` and
 
 ## Files Changed
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ConstantPropagation.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ConstantPropagation.java`
   - Added `FLOAT` to the `Kind` enum.
   - Added `floatValue(double v)` static factory
     (NaN folds to `UNKNOWN`).
   - Updated `of(Object v)` to handle `Float` and
     `Double` literals.
   - Updated the Javadoc to document R101.
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DivideByZeroChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DivideByZeroChecker.java`
   - `isDivisorConstNonZero`: when the r91 value's kind is
     `FLOAT`, run the same `isConstNonZero` check as
     `INT` (the existing helper handles `Double`
     uniformly).
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R91ConstantPropagationTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R91ConstantPropagationTest.java`
   - 4 new tests: float literal, double literal, 0.0F
     literal, and `of(Object)` for `Float` / `Double` /
     `NaN`.

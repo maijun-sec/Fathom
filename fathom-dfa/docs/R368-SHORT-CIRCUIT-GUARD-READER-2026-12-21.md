@@ -84,7 +84,7 @@ merge: result = phi(rhs -> b', skip -> 0)
 
 ### 一个带极性的共享读取器
 
-新增 `fathom-dfa/src/main/java/org/fathom/dfa/analyze/BranchComparisons.java`：
+新增 `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/BranchComparisons.java`：
 
 - `behind(fn, condition, requiredTruth)` → 这个条件背后是哪个比较、那个比较**必须成立
   （true）还是不成立（false）**。
@@ -113,7 +113,7 @@ merge: result = phi(rhs -> b', skip -> 0)
 
 ## 用例
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R368MatrixCases.java`：3 格，
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R368MatrixCases.java`：3 格，
 每格两半。报告半各 2 条发现，安静半各 0 条。
 
 | 格子 | 旧侧 | 新侧 |

@@ -173,9 +173,9 @@ The fallback will fire in scenarios like:
 
 | File | Lines | Change |
 |---|---|---|
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacFunction.java` | 132-167 (after the existing `computeMangledName`) | NEW `computeMangledNameForCall` overload |
-| `fathom-dfa/src/main/java/org/fathom/dfa/cg/GlobalCallGraphBuilder.java` | (whole file) | NEW `buildMangledIndex`, `mangledKeyForCall`, `resolveByMangledName`, `addMangledNameFallback`, `argTypesOf`; modified `collectCallSites` to build the index and call the fallback |
-| `fathom-dfa/src/test/java/org/fathom/dfa/cg/GlobalCallGraphBuilderTest.java` | 405-505 (R89-5 block) | NEW 3 unit tests pinning the mangled-name contract |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacFunction.java` | 132-167 (after the existing `computeMangledName`) | NEW `computeMangledNameForCall` overload |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/GlobalCallGraphBuilder.java` | (whole file) | NEW `buildMangledIndex`, `mangledKeyForCall`, `resolveByMangledName`, `addMangledNameFallback`, `argTypesOf`; modified `collectCallSites` to build the index and call the fallback |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/cg/GlobalCallGraphBuilderTest.java` | 405-505 (R89-5 block) | NEW 3 unit tests pinning the mangled-name contract |
 | `fathom-dfa/docs/R89-5-MANGLED-CROSS-TU-2026-07-23.md` | (this file) | NEW |
 
 The mangled name field added in R89-4 is unchanged. The

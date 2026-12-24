@@ -97,11 +97,11 @@ corpus, not with ad-hoc probes.
   `83_goodG2B`), so **one engine detection is worth four TP rows**. When a
   round reports a gain, say both numbers - "N buckets, each 1 finding" is the
   engine-level truth, "N x 4 files" is the runner-level number.
-  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietBucketVerdictProbe.java`
+  `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietBucketVerdictProbe.java`
   replays that attribution and classifies every finding by the function it
   landed on; use it before quoting a TP number. It runs the **taint-only**
   registry, so for the memory-leak families use
-  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java`
+  `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/FreeNonHeapBucketProbe.java`
   - and copy the bucket's **short** helper names (`badSink`) into the bad /
   good sets the way `countFile` does, or every finding lands in `OTHER` and
   the probe reports silence for a bucket that in fact fired. The number of
@@ -173,8 +173,8 @@ corpus, not with ad-hoc probes.
   that HEAD does not have, and let the build script refuse to continue if the
   two trees differ in anything but the code under test.
 - **The old-side helper has to copy the classes of a module PER PACKAGE.**
-  A module holds several packages (`fathom-tac` holds `org.fathom.tac.ir` and
-  `org.fathom.tac.translate`), and a helper that copies only the classes of the
+  A module holds several packages (`fathom-tac` holds `io.github.maijunsec.fathom.tac.ir` and
+  `io.github.maijunsec.fathom.tac.translate`), and a helper that copies only the classes of the
   FIRST changed file's package leaves the rest of the module on the NEW side.
   The old side then is a **hybrid** - the new builder against HEAD's IR class -
   and every function it lowers comes out **empty**: the suite shows hundreds of
@@ -444,7 +444,7 @@ corpus, not with ad-hoc probes.
   a kind of value, check that the naming function knows it.
 - **Share a reader instead of writing a second one.** `TaintChecker.memberCallOf`
   was a private helper; the memory-leak checker needed the same reading of a
-  member call, so it became `org.fathom.dfa.analyze.MemberCalls` and both call
+  member call, so it became `io.github.maijunsec.fathom.dfa.analyze.MemberCalls` and both call
   it. The same applies to the taint side's container vocabulary
   (`ContainerElements`) - the allocation-kind side now speaks it too, instead of
   inventing a second way to name a container's element.
@@ -3838,6 +3838,55 @@ corpus, not with ad-hoc probes.
   ★ R428 的 §3.7 列了两条候选修法，R429 的探针**证实其中一条不成立**
   （终止符的值是未定义的变量）⇒ **先证伪，再动手**。
 
+- **★★★一个**上界**只能**加，**不能**减。**
+  R430：拷贝的大小常写成「**长度 + 常量**」（`strlen(src) + 1`
+  —— 多出来的那一个字节是**终止符**）。长度是**上界** ⇒
+  **加上**一个非负常量**仍然是**上界 ⇒ 可以折。
+  ★ 而**减法**不行：长度是 `size_t`，`0 - 1` 是一个**巨大的数**
+  ⇒ 折出来的**不是上界** ⇒ 一个**不是上界**的界比**没有界**更坏
+  （它会把真的缺陷**藏起来**）⇒ **只折加法**。
+  ★ 判据：折出来的数**还是**一个上界吗？不是 ⇒ 不折。
+- **★★★探针的**路径**也是**测量的一部分。**
+  R430：探针脚本里的快照路径是**上一轮**的（复制脚本时没改全）
+  ⇒ 所谓「**新侧**」跑的是**上一轮**的引擎 ⇒ 探针说「没报」，
+  而矩阵说「报了」—— 两边**互相矛盾**，而且**矛盾的那一边是错的**。
+  ★ 判据：探针跑之前**先打印它用的快照路径**；
+  两侧的**类摘要**必须与建快照时**核对过**的那一份**一致**
+  （`build_sides.py` 打印的 digest 就是那张对账单）。
+  ★ **矩阵**与**探针**对同一形状给出**不同**结论时，
+  先查**两边跑的是不是同一个引擎**，再查**形状**。
+- **★★★「拷贝」有两个**尺寸**的形状：显式的与隐式的。**
+  显式：`memcpy(dest, src, strlen(src) + 1)`（R430 修的这条）；
+  隐式：`strcpy(dest, src)` —— **没有**尺寸实参，拷贝写的是
+  **长度 + 终止符**（`ParameterWriteSizes` 早就知道这件事，
+  检查器的那条路径却**只**用长度）⇒ 两个**形状**、两个**读取器**
+  ⇒ **分开数**、**分开修**。
+  ★ 判据：语料里 `cpy` 家族与 `memcpy` 家族**同时**沉默
+  ⇒ 多半是**两个**缺口，不是一个。
+- **★★★回退一个**搬移**之前，先看**目标**里有什么。**
+  R430：全仓改包名（`org.fathom` → `io.github.maijunsec.fathom`）要搬
+  `src/*/resources` 下的**包路径**（见下一条）。第一次搬错了层级
+  （落到 `src/io/...` 而不是 `src/main/resources/io/...`），
+  回退时「把误建的空目录删掉」这一步**把已经搬好的资源一起删了** ——
+  资源是 **git 跟踪**的文件，删了就只能从 HEAD 捞回来。
+  ⇒ 搬错了要**回退**时，先**列**目标目录的内容，
+  再决定删什么；`shutil.rmtree` 之前先 `os.listdir`。
+  ⇒ 删目录的脚本要写成「**只删空的**」，非空就报告并放过。
+- **★★★改包名要搬的**不止**源码目录**：**资源**也是**包路径**的一部分。**
+  R430：代码里 `getResource("/io/github/maijunsec/fathom/clang/sample.c")`
+  指向新包名，而资源文件还在 `src/test/resources/org/fathom/clang/`
+  ⇒ **运行期**失败、**编译期**无感（最阴的一种）。
+  ⇒ 判据：改包名时，把 `src/*/resources` 下**跟着包名走的目录**
+  一并搬走，并**核对代码里的资源路径字面量**。
+- **★★★字面量替换**看不见**拼接**。**
+  R430：改名是「把 `org/fathom` 这个字面量换掉」，
+  而 `os.path.join(..., 'org', 'fathom', ...)` **不是**字面量
+  ⇒ 换不掉 ⇒ 脚本指向**不存在的目录**。
+  ★ 而且**跨行**的拼接最容易被漏掉：
+  `os.path.join(ROOT, ..., 'java', 'org',\n             'fathom', ...)`
+  —— 同行的替换模式匹配不到它。
+  ⇒ 扫描要用**正则**（`'org'\s*,\s*'fathom'`，`\s` 会吃掉换行），
+  修复也要用**同一个正则**；扫不到的那一处，**单独**查一遍。
 ## Hard constraints
 
 - **No commercial tool names** (vendor, product, internal format, or
@@ -3857,7 +3906,7 @@ mvn -o -pl fathom-dfa -am -DskipTests test-compile
 # run one test class
 java -jar D:\cache\mvn_repo\org\junit\platform\junit-platform-console-standalone\1.11.4\junit-platform-console-standalone-1.11.4.jar `
   --class-path="fathom-dfa\target\test-classes;fathom-dfa\target\classes;fathom-tac\target\classes;<deps>" `
-  --select-class=org.fathom.dfa.analyze.R267FormatPositionAndExposureChainTest --details=summary --disable-ansi-colors
+  --select-class=io.github.maijunsec.fathom.dfa.analyze.R267FormatPositionAndExposureChainTest --details=summary --disable-ansi-colors
 ```
 
 Round documents live in `docs/` and carry the measurement tables.

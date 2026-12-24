@@ -167,7 +167,7 @@ Call: call_0 = funcPtr_0(data_1)
 
 ### 5.2 GlobalSsaNumbering 类
 
-**文件**：`fathom-dfa/src/main/java/org/fathom/dfa/analyze/GlobalSsaNumbering.java`
+**文件**：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/GlobalSsaNumbering.java`
 
 **API**：
 - `GlobalSsaNumbering(store)` — 构造时一次性构建

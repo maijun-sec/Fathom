@@ -29,7 +29,7 @@ Changed Cwe191's tag from `cwe-191` to `cwe-191-r218` in `RuleRegistry.java`:
 ```java
 .add(def(Builtins.CWE_191_INTEGER_UNDERFLOW,
         "CWE_191_INTEGER_UNDERFLOW",
-        "org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker",
+        "io.github.maijunsec.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker",
         "CWE-191 integer underflow (R218 sub-only "
                 + "narrow-whitelist, focused a>=b guard).",
         Finding.Severity.MEDIUM,
@@ -72,7 +72,7 @@ The `r218` suffix is unique to Cwe191. ScanRunner's CWE-based resolution (line 6
 
 ## 五、File changes (1 file, +5 -1 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`:
   - Changed Cwe191's tag from `cwe-191` to `cwe-191-r218`
 
 ## 六、Design decisions & 踩坑

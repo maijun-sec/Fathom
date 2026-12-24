@@ -119,18 +119,18 @@ S3 / S4 widening suppression actually fire.
 
 ## Files modified in R223
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclSpecTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclSpecTranslator.java`
   - +imports (Collections, HashMap, Map)
   - +`STANDARD_TYPEDEFS` map (11 entries)
   - +`standardTypedef(String)` helper
   - +call site in `translateNamed`
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
   - +`ctx.recordDeclaredType(pname, ptype)` for each parameter
-- `fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
   - +`widenByArithmeticOperands(...)` helper
   - +`widerPrimitive(...)` helper
   - +call site after `translate(l) / translate(r)`
-- `fathom-tac/src/test/java/org/fathom/tac/translate/R223StandardTypedefTest.java` (NEW, 15 tests)
+- `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R223StandardTypedefTest.java` (NEW, 15 tests)
 
 ## Carry-forward to R224+
 

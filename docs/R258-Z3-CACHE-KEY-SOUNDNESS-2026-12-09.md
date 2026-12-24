@@ -51,8 +51,8 @@ CWE-190 仍是 **TP 5399 / FP 3021 / FN 397 / TN 2775**，与单独跑**逐项�
 
 | runner | 位置 | `cweSlug` | `registry()` | `funcNameRegex()` | `includePaths()` |
 |---|---|---|---|---|---|
-| `R449Cwe190FpscandumpTest` | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/` | `CWE190_Integer_Overflow` | `DefaultCheckerRegistry.integerOverflowOnly()` | `(CWE190_Integer_Overflow__[A-Za-z0-9_]+?)_(bad\|good\w*)\(` | `JulietSupport.julietIncludePaths()` |
-| `JulietTestRunnerCwe190` | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/` | 同上 | 同上 | 同上 | 同上 |
+| `R449Cwe190FpscandumpTest` | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/` | `CWE190_Integer_Overflow` | `DefaultCheckerRegistry.integerOverflowOnly()` | `(CWE190_Integer_Overflow__[A-Za-z0-9_]+?)_(bad\|good\w*)\(` | `JulietSupport.julietIncludePaths()` |
+| `JulietTestRunnerCwe190` | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/` | 同上 | 同上 | 同上 | 同上 |
 
 两者都继承 `AbstractJulietTestRunner`，走同一套分桶 → 解析 → 建 store → 建调用图 → 跑引擎 → 计分流程。
 
@@ -180,7 +180,7 @@ keysEqual = false
 
 ## 6. 门禁
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R458Z3CacheSoundnessTest.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R458Z3CacheSoundnessTest.java`：
 
 | 测项 | 钉住什么 |
 |---|---|

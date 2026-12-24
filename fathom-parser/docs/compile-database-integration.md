@@ -146,11 +146,11 @@ gson（2.11.0）已在 `fathom-parser/pom.xml` 声明，无需新增依赖；其
 # 1) 跑内置样例（用 compile_commands.json 也能演示）：
 mvn -pl fathom-parser -am package -DskipTests
 java -cp fathom-parser/target/fathom-parser-1.0.0-SNAPSHOT-standalone.jar \
-     org.fathom.cdtparser.compiledb.CompileDbParserExample
+     io.github.maijunsec.fathom.cdtparser.compiledb.CompileDbParserExample
 
 # 2) 给一份真 compile_commands.json：
 java -cp fathom-parser/target/fathom-parser-1.0.0-SNAPSHOT-standalone.jar \
-     org.fathom.cdtparser.compiledb.CompileDbParserExample \
+     io.github.maijunsec.fathom.cdtparser.compiledb.CompileDbParserExample \
      /path/to/compile_commands.json
 ```
 

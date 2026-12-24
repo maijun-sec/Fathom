@@ -131,10 +131,10 @@ while 循环携带值            →  无回归（出口仍是 s_1）
 `TacConst` 的载荷。`&data` → `AddressOf("data", "")`；`&s.f` → `AddressOf("s", ".f")`；
 `&arr[3]` → `AddressOf("arr", "[3]")`；`&*p` 直接折叠成 `p`（解引用抵消取地址）。
 
-**识别层**：`org.fathom.tac.ir.TacAddresses` 是**唯一**的识别点，同时懂
+**识别层**：`io.github.maijunsec.fathom.tac.ir.TacAddresses` 是**唯一**的识别点，同时懂
 新形状和旧的 `"&name"` 字符串形状（手写 IR / 老版本 TAC 文本仍要能读）。
 
-**下游层**：`org.fathom.dfa.analyze.AddressOfResolver` 在识别点之上补上
+**下游层**：`io.github.maijunsec.fathom.dfa.analyze.AddressOfResolver` 在识别点之上补上
 **生产者链**（Cast / BinaryOp / GetElementPtr），所以 `(char*)&data` 能解析回 `data`。
 8 处字符串匹配全部收敛到这一个解析器，`fathom-dfa` 主源码里已经**没有**
 `startsWith("&")` 了。
@@ -250,10 +250,10 @@ DFA 的分派全是 `if/else-if instanceof` 链、**没有 default**，未知指
 
 ```
 java.lang.StackOverflowError
-    at org.fathom.dfa.checkers.OutOfBoundsChecker.findSingleDef(OutOfBoundsChecker.java:1776)
-    at org.fathom.dfa.checkers.OutOfBoundsChecker.resolveIndexConst(OutOfBoundsChecker.java:1594)
-    at org.fathom.dfa.checkers.OutOfBoundsChecker.resolveIndexConst(OutOfBoundsChecker.java:1618)
-    at org.fathom.dfa.checkers.OutOfBoundsChecker.resolveIndexConst(OutOfBoundsChecker.java:1618)
+    at io.github.maijunsec.fathom.dfa.checkers.OutOfBoundsChecker.findSingleDef(OutOfBoundsChecker.java:1776)
+    at io.github.maijunsec.fathom.dfa.checkers.OutOfBoundsChecker.resolveIndexConst(OutOfBoundsChecker.java:1594)
+    at io.github.maijunsec.fathom.dfa.checkers.OutOfBoundsChecker.resolveIndexConst(OutOfBoundsChecker.java:1618)
+    at io.github.maijunsec.fathom.dfa.checkers.OutOfBoundsChecker.resolveIndexConst(OutOfBoundsChecker.java:1618)
     ... （同一个帧重复上千次）
 ```
 
@@ -681,7 +681,7 @@ F6+F3-lite 之后（1197 绿）、**F7 崩溃修复之后（1200 绿）**。
 ## 10. 涉及文件
 
 ```
-fathom-tac/src/main/java/org/fathom/tac/
+fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/
   ir/TacOperand.java                  + AddressOf 值对象、TacConst 渲染
   ir/TacAddresses.java                (新) 唯一的地址识别点
   ir/TypeMapper.java                  + AST 布局采集、字段序号、共享映射
@@ -692,7 +692,7 @@ fathom-tac/src/main/java/org/fathom/tac/
   translate/DeclarationTranslator.java+ typedef 不建变量、类成员不泄漏成全局、
                                             声明走 declareVariable
   translate/DeclSpecTranslator.java   + 共享 TypeMapper、优先 harvested 布局
-fathom-dfa/src/main/java/org/fathom/dfa/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/
   analyze/AddressOfResolver.java      (新) 生产者链解析
   analyze/TaintChecker.java           + 委派解析器、LoopPhi 分支
   analyze/ConstantPropagation.java    + 用 TacAddresses 取代字符串解析
@@ -724,6 +724,6 @@ Eval18.java   打印某个 (name, version) 的全部定义点及其指令类型
 新增测试：
 
 ```
-fathom-tac/src/test/java/org/fathom/tac/translate/R607ShadowingDeclTest.java   (新, 5)
-fathom-dfa/src/test/java/org/fathom/dfa/checkers/R607DefChainCycleTest.java    (新, 3)
+fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R607ShadowingDeclTest.java   (新, 5)
+fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R607DefChainCycleTest.java    (新, 3)
 ```

@@ -127,8 +127,8 @@ public Optional<SourceLocation> currentLocation() { ... }
 
 | 文件 | 覆盖 |
 |---|---|
-| `fathom-clang/src/test/resources/org/fathom/clang/features/features_c.c` | F01–F28 |
-| `fathom-clang/src/test/resources/org/fathom/clang/features/features_cpp.cpp` | F30–F55 |
+| `fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features/features_c.c` | F01–F28 |
+| `fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features/features_cpp.cpp` | F30–F55 |
 
 `ClangFeatureCoverageTest` 断言：
 

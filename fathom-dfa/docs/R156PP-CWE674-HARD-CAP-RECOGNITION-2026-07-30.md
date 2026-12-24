@@ -162,7 +162,7 @@ known R156+ over-fire.
 ## Files
 
 ### Modified
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnboundedRecursionChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnboundedRecursionChecker.java`
   - Added `hasHardCap` method (~60 行 + 1 helper)
   - Added `SANE_CAP_THRESHOLD` constant (1024)
   - Added `isHardCapCompare` / `isHardCapBinaryOp` / `constLongValue` helpers
@@ -171,7 +171,7 @@ known R156+ over-fire.
   - Refactored `hasBaseCase` to use new `paramNames` helper
 
 ### Modified (test)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/UnboundedRecursionCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/UnboundedRecursionCheckerTest.java`
   - Added `suppressesFunctionWithHardCapEvenWhenCalledWithHugeConstant`
   - Added `firesForBaseCaseOnlyAndHugeEntryCall`
   - Updated `julietUnboundedRecursiveCallEmitsFinding` to assert

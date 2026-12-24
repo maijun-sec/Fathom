@@ -93,7 +93,7 @@ CWE-762 合计 **444** 条；CWE-590 另有同形状的 flow 44 / 65a / 65b（**
 
 ### 2.1 抽出共享的「调用目标解析」
 
-**新增 `fathom-dfa/src/main/java/org/fathom/dfa/checkers/CalleeTargets.java`**
+**新增 `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/CalleeTargets.java`**
 
 R44 给内存泄漏检查器写过同一套解析（顺着 `Assign` 链找 `funcPtr = <函数名>`），
 但它是 `MemoryLeakChecker` 的私有方法。R294 把它提到共享的一处，
@@ -102,7 +102,7 @@ R44 给内存泄漏检查器写过同一套解析（顺着 `Assign` 链找 `func
 
 ### 2.2 `FreeNonHeapChecker` 的两条新边
 
-**`fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java`**
+**`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java`**
 
 1. **调用点解析函数指针**：记录调用点时用
    `CalleeTargets.resolveCalleeNames(call, fn)` 取代 `calleeName(call.function())`。
@@ -131,7 +131,7 @@ R44 给内存泄漏检查器写过同一套解析（顺着 `Assign` 链找 `func
 
 ### 3.1 mini-case 基准
 
-新增 8 条（`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R294IndirectCallReferenceCases.java`）：
+新增 8 条（`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R294IndirectCallReferenceCases.java`）：
 
 | 用例 | 期望 |
 |---|---|

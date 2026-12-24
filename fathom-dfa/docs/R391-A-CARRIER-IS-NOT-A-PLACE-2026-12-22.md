@@ -218,12 +218,12 @@ cases 1230 → **1238**，as-expected 1197 → **1205**，known-gaps 26、known-
 
 ## 八、文件
 
-* `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/LostAllocations.java`（改）——
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/LostAllocations.java`（改）——
   新增 `Carriers` 记录（`all` / `places`），`carriersOf` 返回它，
   `overwriteOf` 与 `allOverwritten` 改问地方。
-* `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R391MatrixCases.java`（新）—— 4 格 × 两态。
-* `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java`（改）—— 两处接线。
-* `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java`（改）——
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R391MatrixCases.java`（新）—— 4 格 × 两态。
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java`（改）—— 两处接线。
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java`（改）——
   import、`matrixCases()` 接线、`MATRIX_CELLS` 349 → 353、
   新方法 `theSeventySeventhEditionCellsAreGreen`。
 * `fathom-dfa/scripts/r270_mini_case_baseline.txt`（改）—— 闸门基线。

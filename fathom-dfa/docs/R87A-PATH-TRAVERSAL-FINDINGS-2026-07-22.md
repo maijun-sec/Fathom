@@ -133,16 +133,16 @@ actually load-bearing.
 
 ## 5. Files touched and then rolled back
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
   (reverted)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`
   (reverted)
 - `fathom-dfa/src/main/resources/sink-families.properties`
   (reverted)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietSupport.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietSupport.java`
   (reverted)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R87AIfstreamSinkTest.java` (removed)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R87AIfstreamTraceTest.java` (removed)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R87AIfstreamSinkTest.java` (removed)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R87AIfstreamTraceTest.java` (removed)
 
 R86 baseline is preserved; 35-CWE Juliet still reports
 TP=30306, FP=9987, P=75.2%, R=53.1%.

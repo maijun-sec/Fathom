@@ -91,7 +91,7 @@ If Candidate A doesn't recover the 12, fall back to Candidate C
 
 ## Test artifacts
 
-- `src/test/java/org/fathom/dfa/checkers/R413Cwe190UnsignedIntMaxInvestigationTest.java`
+- `src/test/java/io/github/maijunsec/fathom/dfa/checkers/R413Cwe190UnsignedIntMaxInvestigationTest.java`
 - 24.0s runtime, 1 test method, all 49+ variants iterated
 - Output: `R413 fired: [40 variants], missed: [12 variants]`
 

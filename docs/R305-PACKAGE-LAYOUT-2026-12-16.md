@@ -21,15 +21,15 @@ R304 之后用户提出三条诉求，本轮处理第 2 条：
 脚本 `tmp/r305/census2.py` 对仓库内全部 Java 文件做**按 import 精确统计**（含通配符 import 与内联全限定名）。
 
 > **口径一**：不能按类名统计。两个包各有一个 `BufferSizeSummary`（`checkers` 与 `analyze.dataflow`），按类名会把两个分析混成一个。
-> **口径二**：`import a.b.*` 覆盖 `a.b` 的全部类型，不覆盖 `a.b.c`；内联全限定名（`org.fathom.dfa.analyze.MixedEnumsChecker.class`）也不是 import。三种都要算。
+> **口径二**：`import a.b.*` 覆盖 `a.b` 的全部类型，不覆盖 `a.b.c`；内联全限定名（`io.github.maijunsec.fathom.dfa.analyze.MixedEnumsChecker.class`）也不是 import。三种都要算。
 
 结果（主源码）：
 
 | 包 | 顶层类型 | 被主代码引用 | 仅被测试引用 | 无引用 |
 |---|---|---|---|---|
-| `org.fathom.dfa.checkers` | 55 | 54 | 0 | 1 |
-| `org.fathom.dfa.analyze` | 48 | 43 | 3 | 2 |
-| `org.fathom.dfa.analyze.dataflow` | 26 | 23 | 3 | 0 |
+| `io.github.maijunsec.fathom.dfa.checkers` | 55 | 54 | 0 | 1 |
+| `io.github.maijunsec.fathom.dfa.analyze` | 48 | 43 | 3 | 2 |
+| `io.github.maijunsec.fathom.dfa.analyze.dataflow` | 26 | 23 | 3 | 0 |
 
 ### 2.2 纠正 R303 文档里的一句话
 
@@ -67,7 +67,7 @@ R303 的文档里写过「R460 框架未被生产检查器使用」。**这句�
 
 `checkers.BufferSizeSummary`（包私有，扁平 map）与 `analyze.dataflow.BufferSizeSummary`（public，`Size` 记录）**同名**。
 
-`OobProductionChecker` / `OobShadowChecker` 显式 `import org.fathom.dfa.analyze.dataflow.BufferSizeSummary;`，而它们本来就在 `org.fathom.dfa.checkers` 包里 —— **import 遮蔽了同包的类**。读者看到 `BufferSizeSummary` 两个字，无法判断说的是哪一个。
+`OobProductionChecker` / `OobShadowChecker` 显式 `import io.github.maijunsec.fathom.dfa.analyze.dataflow.BufferSizeSummary;`，而它们本来就在 `io.github.maijunsec.fathom.dfa.checkers` 包里 —— **import 遮蔽了同包的类**。读者看到 `BufferSizeSummary` 两个字，无法判断说的是哪一个。
 
 ### 2.6 死代码
 
@@ -81,18 +81,18 @@ R303 的文档里写过「R460 框架未被生产检查器使用」。**这句�
 ### 3.1 分层
 
 ```
-org.fathom.dfa.analyze                  框架 SPI + 共享词汇 + 原语
-org.fathom.dfa.analyze.pointer          指向 / 堆 / null / 地方
-org.fathom.dfa.analyze.constant         常量传播
-org.fathom.dfa.analyze.dataflow         通用跨过程数据流框架
-org.fathom.dfa.checkers                 注册表入口
-org.fathom.dfa.checkers.memory          内存安全与对象生命周期
-org.fathom.dfa.checkers.integer         整数运算
-org.fathom.dfa.checkers.taint           污点
-org.fathom.dfa.checkers.resource        资源生命周期与错误处理
-org.fathom.dfa.checkers.quality         代码质量与正确性
-org.fathom.dfa.checkers.crypto          密码学与密钥
-org.fathom.dfa.checkers.platform        平台 API 陷阱
+io.github.maijunsec.fathom.dfa.analyze                  框架 SPI + 共享词汇 + 原语
+io.github.maijunsec.fathom.dfa.analyze.pointer          指向 / 堆 / null / 地方
+io.github.maijunsec.fathom.dfa.analyze.constant         常量传播
+io.github.maijunsec.fathom.dfa.analyze.dataflow         通用跨过程数据流框架
+io.github.maijunsec.fathom.dfa.checkers                 注册表入口
+io.github.maijunsec.fathom.dfa.checkers.memory          内存安全与对象生命周期
+io.github.maijunsec.fathom.dfa.checkers.integer         整数运算
+io.github.maijunsec.fathom.dfa.checkers.taint           污点
+io.github.maijunsec.fathom.dfa.checkers.resource        资源生命周期与错误处理
+io.github.maijunsec.fathom.dfa.checkers.quality         代码质量与正确性
+io.github.maijunsec.fathom.dfa.checkers.crypto          密码学与密钥
+io.github.maijunsec.fathom.dfa.checkers.platform        平台 API 陷阱
 ```
 
 依赖方向（箭头 = 依赖）：
@@ -312,12 +312,12 @@ OK   resolveFunctionPointer: TaintChecker.resolveFunctionPointer delegates to Ca
 
 规则注册表用**字符串**写死 checker 的类名（`RuleRegistry.withBuiltinDefaults()`）。搬包漏掉一个字符串 ⇒ 规则在运行期找不到类 ⇒ **静默不接线**，编译与单测都不会报。
 
-`tmp/r305/verify_classnames.py` 扫全仓的 `org.fathom.dfa.*` 字符串字面量，逐个对快照里的 class 文件：
+`tmp/r305/verify_classnames.py` 扫全仓的 `io.github.maijunsec.fathom.dfa.*` 字符串字面量，逐个对快照里的 class 文件：
 
 ```
-distinct org.fathom.dfa.* string literals: 51
+distinct io.github.maijunsec.fathom.dfa.* string literals: 51
   class names that resolve : 48
-  package prefixes / keys   : 3  org.fathom.dfa.checkers, org.fathom.dfa.checkers.juliet., org.fathom.dfa.strictMode
+  package prefixes / keys   : 3  io.github.maijunsec.fathom.dfa.checkers, io.github.maijunsec.fathom.dfa.checkers.juliet., io.github.maijunsec.fathom.dfa.strictMode
 OK: every class name spelled out as a string exists in the snapshot
 ```
 

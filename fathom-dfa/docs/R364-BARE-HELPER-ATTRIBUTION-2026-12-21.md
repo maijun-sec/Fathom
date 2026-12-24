@@ -48,7 +48,7 @@ R283 的「裸入口点 ⇒ helper 形态」分支本来是给这件事准备的
 
 ## 改法（1 个文件，测试层）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
 
 `expandFamilyNames` 的 R30 裸尾名分支里，**尾 kind 本身是入口点**时
 （`bad` / `good` / `goodG2B` / `goodB2G` 及编号变体），把它展开成它的
@@ -87,7 +87,7 @@ R453 试过把源文件里声明的裸名灌进名字集合（`shortNames.addAll
 
 ## 新增测试
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R364BareHelperAttributionTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R364BareHelperAttributionTest.java`
 
 端到端地跑**真实 runner**（`runFamily`）在一个单文件桶上：坏侧与好侧各带一个
 **裸名 sink helper**（`badSink` / `goodSink`），canonical 坏/好带前缀。

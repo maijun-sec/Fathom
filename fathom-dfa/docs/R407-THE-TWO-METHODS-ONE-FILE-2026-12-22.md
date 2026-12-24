@@ -119,7 +119,7 @@ C++ 方法的类有两种放法（R405 的账）：
 
 ### 3.4 一个读取器：`FunctionIds`
 
-新文件 `fathom-dfa/src/main/java/org/fathom/dfa/store/FunctionIds.java`：
+新文件 `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/store/FunctionIds.java`：
 
 ```java
 public static Set<String> ambiguousLeafNames(TacProgram program);   // 文件里有几个同名定义
@@ -159,7 +159,7 @@ public static GlobalFunctionId of(String sourceFile, TacFunction fn,
 
 ## 4. 矩阵：第九十三版，三格
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R407MatrixCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R407MatrixCases.java`：
 
 | 格 | 形状 | 角色 |
 |---|---|---|
@@ -173,7 +173,7 @@ public static GlobalFunctionId of(String sourceFile, TacFunction fn,
 `MatrixRegressionTest`：格数 391 → **394**，新增断言
 `theNinetyThirdEditionCellsAreGreen`（三格各 expect 1）。
 
-另加单测 `fathom-dfa/src/test/java/org/fathom/dfa/store/R407StoreIdentityTest.java`
+另加单测 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/store/R407StoreIdentityTest.java`
 （**只用 HEAD 已有的 API** ⇒ 旧侧能编译、能跑、**必然红**）：
 注册两个同名方法 ⇒ store 里**两条** id，且**两条都取得到**
 （用**限定名集合**断言 ⇒ 与 id 的具体拼法无关）；

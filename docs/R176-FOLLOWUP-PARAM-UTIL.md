@@ -24,7 +24,7 @@ SSA-stripped match).
 
 ## Implementation
 
-`fathom-dfa/src/main/java/org/fathom\dfa\checkers\util/ParamUtil.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom\dfa\checkers\util/ParamUtil.java`
 (new, ~120 lines): a single static utility class with 4
 public methods:
 
@@ -55,7 +55,7 @@ with `ParamUtil.isParameterByName`.
 
 ## Tests
 
-`fathom-dfa/src/test/java/org/fathom\dfa\checkers/util/ParamUtilTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom\dfa\checkers/util/ParamUtilTest.java`
 (new, ~150 lines, 8 tests):
 
 1. `isParameterStripsSsaVersion` — bare-name match after

@@ -93,7 +93,7 @@ R612 修的是**宏**（target 三元组 ⇒ `__MINGW32__` / `__STDC__`），那
 
 ### 2.3 修法：把编译器自己的头搜索路径交给 libclang
 
-新增 `fathom-clang/src/main/java/org/fathom/clang/parse/CompilerIncludePaths.java`：
+新增 `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/CompilerIncludePaths.java`：
 
 - 用 `<cc> -E -Wp,-v -x c <空文件>` 触发编译器打印自己的 include 搜索列表，
   解析 stderr 里 `#include <...> search starts here:` 那一段（尖括号段才是系统
@@ -397,7 +397,7 @@ worker 的类型编码改动（§3）**没有动**这条基线 —— 因为 Jav
 
 ## 7. 新增门禁
 
-`fathom-clang/src/test/java/org/fathom/clang/ClangSystemHeaderAlignmentTest.java`
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangSystemHeaderAlignmentTest.java`
 （10 个用例，自足，不依赖外部语料）：
 
 | 用例 | 断言 |
@@ -423,18 +423,18 @@ worker 的类型编码改动（§3）**没有动**这条基线 —— 因为 Jav
 产品代码：
 
 ```
-fathom-clang/src/main/java/org/fathom/clang/parse/CompilerIncludePaths.java   （新增）
-fathom-clang/src/main/java/org/fathom/clang/parse/CompileCommandTranslator.java  （加 -isystem）
-fathom-clang/src/main/java/org/fathom/clang/parse/ClangProjectParser.java       （真实头 vs 模型、-ferror-limit=0）
-fathom-clang/src/main/java/org/fathom/clang/parse/ModeledHeaders.java          （模型降级为 fallback 的说明）
-fathom-clang/src/main/java/org/fathom/clang/ast/AstTranslationUnit.java         （诊断带 file/system）
-fathom-clang/src/main/java/org/fathom/clang/parse/ClangParseResult.java        （诊断带 file/system）
-fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java      （clang-system 前缀）
-fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py       （诊断分类+封顶、命名记录不内联展开）
-fathom-clang/src/test/java/org/fathom/clang/ClangSystemHeaderAlignmentTest.java（新增 10 用例）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/CompilerIncludePaths.java   （新增）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/CompileCommandTranslator.java  （加 -isystem）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/ClangProjectParser.java       （真实头 vs 模型、-ferror-limit=0）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/ModeledHeaders.java          （模型降级为 fallback 的说明）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/ast/AstTranslationUnit.java         （诊断带 file/system）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/ClangParseResult.java        （诊断带 file/system）
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java      （clang-system 前缀）
+fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py       （诊断分类+封顶、命名记录不内联展开）
+fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangSystemHeaderAlignmentTest.java（新增 10 用例）
 
-fathom-parser/src/main/java/org/fathom/cdtparser/project/CdtProjectParser.java（定义 FATHOM_MODELLED_SKIP_WCHAR_T）
-fathom-parser/src/main/resources/org/fathom/cdtparser/project/modeled_system_headers.h（wchar_t 守卫）
+fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/project/CdtProjectParser.java（定义 FATHOM_MODELLED_SKIP_WCHAR_T）
+fathom-parser/src/main/resources/io/github/maijunsec/fathom/cdtparser/project/modeled_system_headers.h（wchar_t 守卫）
 ```
 
 探针 / 量尺侧（不进产品）：

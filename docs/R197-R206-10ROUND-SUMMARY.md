@@ -46,7 +46,7 @@ without the fold).
 
 ### R198: Z3 method name regression test (`R198Z3MethodNameRegressionTest.java`)
 
-3 new tests in `fathom-dfa/src/test/java/org/fathom/dfa/solver/`:
+3 new tests in `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/solver/`:
 
 1. **`r198_z3BinaryOpMethods_allResolveNonNull`** &mdash; calls every
    `mkBV*` / `mk*` method in `TacToZ3`'s dispatch list and asserts
@@ -213,19 +213,19 @@ This document.
 
 ## Files modified across R197-R206
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/TacToZ3.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/TacToZ3.java`
   (R197: Z3_lbool enum fix in isZ3True/isZ3False)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`
   (R203: SlowFn record, setDfaProgressTopN, emitSlowestReport)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
   (R200: reverseValidatePath override + regex)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UseAfterFreeChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UseAfterFreeChecker.java`
   (R201: reverseValidatePath override)
-- `fathom-main/src/main/java/org/fathom/scan/ScanConfig.java`
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanConfig.java`
   (R203: dfaProgressTopN; R204: contextK)
-- `fathom-main/src/main/java/org/fathom/scan/ScanMain.java`
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanMain.java`
   (R203: --dfa-progress-top; R204: --context-k; help text)
-- `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java`
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java`
   (R203: dfaProgressTopN wiring; R204: AnalysisConfig from cfg.contextK())
 
 ## New test code (R197-R206)

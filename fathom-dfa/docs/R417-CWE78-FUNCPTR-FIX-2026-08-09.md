@@ -73,7 +73,7 @@ Per-family (sample): char_connect_socket 220 → 235
 
 ## Code changes
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`:
 
 ```java
 /**

@@ -129,7 +129,7 @@ CHANGED c476-r322-indirect-global-report   old=1 new=0
 
 ## 5. 矩阵：第八十七版，两格
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R401MatrixCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R401MatrixCases.java`：
 
 | 格 | 形状 |
 |---|---|

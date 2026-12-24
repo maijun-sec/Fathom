@@ -164,7 +164,7 @@ Plus existing test suites:
   (all pass, no regression)
 
 ## Files modified
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
   - Added `r448TaintWrittenCache` static field (~30 lines
     incl. comment)
   - Added `r448TaintWrittenCache.remove(fn)` in `initFunction`

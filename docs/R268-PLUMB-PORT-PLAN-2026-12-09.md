@@ -14,7 +14,7 @@
 | 保留项 | 位置 | 理由 |
 |---|---|---|
 | TAC IR 与下降 | `fathom-tac` | 指令集是 clang 风格的，与 Plumb 的字节码 TAC 不同构 |
-| CWE / MISRA 规则定义与 checker 前端 | `fathom-dfa/src/main/java/org/fathom/dfa/checkers`、`fathom-rules` | 规则内容是 C/C++ 的 |
+| CWE / MISRA 规则定义与 checker 前端 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers`、`fathom-rules` | 规则内容是 C/C++ 的 |
 
 **其余模块一律以 Plumb 为准**：新写一个分析模块之前，先在 Plumb 里找对应实现，读它，然后拷过来，只在 TAC 边界上做替换。Java 特有的东西（反射、字节码库、框架注解、javac AST）在 C/C++ 里没有对应概念，**丢弃而不是翻译**。
 
@@ -75,19 +75,19 @@
 
 | Plumb | Fathom | 说明 |
 |---|---|---|
-| `org.plumb.tac.ir.TacOperand.TacVar` | `org.fathom.tac.ir.TacOperand.TacVar` | 仅改名 |
-| `org.plumb.tac.ir.TacOperand.Const` | `org.fathom.tac.ir.TacOperand.TacConst` | **嵌套类型改名** |
-| `org.plumb.tac.ir.TacType` | `org.fathom.tac.ir.TacType` | **结构不同**：Plumb 有 `Kind` 枚举 + `className()`；Fathom 是 sealed record（`Primitive`/`Pointer`/`Struct`/`Array`/`Enum`），**没有 `Kind`** |
-| `org.plumb.tac.ir.TacInstruction` | `org.fathom.tac.ir.TacInstruction` | 同名；Fathom 是 sealed record（`Call`/`BinaryOp`/`Branch`/`Goto`/`Return`/`Assign`/`Cast`/`Load`） |
-| `org.plumb.tac.ir.TacAccessPath` | `org.fathom.dfa.context.AccessPath` | **能力不同**：Fathom 只有 root + 字段名列表，没有数组下标 / map key 选择子，也没有前缀覆盖语义 |
-| `org.plumb.tac.ir.SourceLanguage` | `org.fathom.tac.ir.SourceLanguage` | Fathom 只有 `C` / `CPP` |
-| `org.plumb.tac.ir.BinaryOperator` | `org.fathom.tac.ir.BinaryOperator` | 仅改名 |
+| `org.plumb.tac.ir.TacOperand.TacVar` | `io.github.maijunsec.fathom.tac.ir.TacOperand.TacVar` | 仅改名 |
+| `org.plumb.tac.ir.TacOperand.Const` | `io.github.maijunsec.fathom.tac.ir.TacOperand.TacConst` | **嵌套类型改名** |
+| `org.plumb.tac.ir.TacType` | `io.github.maijunsec.fathom.tac.ir.TacType` | **结构不同**：Plumb 有 `Kind` 枚举 + `className()`；Fathom 是 sealed record（`Primitive`/`Pointer`/`Struct`/`Array`/`Enum`），**没有 `Kind`** |
+| `org.plumb.tac.ir.TacInstruction` | `io.github.maijunsec.fathom.tac.ir.TacInstruction` | 同名；Fathom 是 sealed record（`Call`/`BinaryOp`/`Branch`/`Goto`/`Return`/`Assign`/`Cast`/`Load`） |
+| `org.plumb.tac.ir.TacAccessPath` | `io.github.maijunsec.fathom.dfa.context.AccessPath` | **能力不同**：Fathom 只有 root + 字段名列表，没有数组下标 / map key 选择子，也没有前缀覆盖语义 |
+| `org.plumb.tac.ir.SourceLanguage` | `io.github.maijunsec.fathom.tac.ir.SourceLanguage` | Fathom 只有 `C` / `CPP` |
+| `org.plumb.tac.ir.BinaryOperator` | `io.github.maijunsec.fathom.tac.ir.BinaryOperator` | 仅改名 |
 | `org.plumb.tac.ir.TacFunction.params()` | `TacFunction.parameters()` | 方法名不同 |
 | `org.plumb.tac.ir.TacFunction.signature()` | `qualifiedName()` / `mangledName()` | 方法名不同 |
-| `org.plumb.dfa.cg.FunctionSignature` | `org.fathom.dfa.store.GlobalFunctionId` | 无对应类型 |
-| `org.plumb.dfa.engine.AnalysisContext` | `org.fathom.dfa.analyze.CheckerContext` + `context/AnalysisConfig` | Fathom 版薄得多：无 `FactBag`、无 `GuardStore`、无 `PointsToSolver` 槽位 |
-| `org.plumb.dfa.summary.FunctionSummary` / `Operation` / `FieldOp` | `org.fathom.dfa.context.FunctionSummary` / `SummaryBuilder` | **形状不同**：Fathom 的是「形参 → 输出」布尔规则，不是 shape 模型 |
-| `org.plumb.dfa.taint.TaintDomain` | `org.fathom.dfa.analyze.TaintChecker.TaintDomain` | 同名不同层 |
+| `org.plumb.dfa.cg.FunctionSignature` | `io.github.maijunsec.fathom.dfa.store.GlobalFunctionId` | 无对应类型 |
+| `org.plumb.dfa.engine.AnalysisContext` | `io.github.maijunsec.fathom.dfa.analyze.CheckerContext` + `context/AnalysisConfig` | Fathom 版薄得多：无 `FactBag`、无 `GuardStore`、无 `PointsToSolver` 槽位 |
+| `org.plumb.dfa.summary.FunctionSummary` / `Operation` / `FieldOp` | `io.github.maijunsec.fathom.dfa.context.FunctionSummary` / `SummaryBuilder` | **形状不同**：Fathom 的是「形参 → 输出」布尔规则，不是 shape 模型 |
+| `org.plumb.dfa.taint.TaintDomain` | `io.github.maijunsec.fathom.dfa.analyze.TaintChecker.TaintDomain` | 同名不同层 |
 | `org.plumb.reporter.trace.*` / `FlowStep` | 无 | Fathom 的报告器没有流路径模型 |
 
 **Plumb 的 fact 框架**（`Fact` / `FactKind` / `FactBag` / `FactKindRegistry` / `BuiltinFactKinds`）在 Fathom 里**没有对应的一组**：Fathom 有 `analyze/Fact`、`analyze/FactKind`，但形状不同（Plumb 的 `Fact` = kind + operand + value + origin；Fathom 的 = kind + 指令来源 + memoryOffset + ArgInfo + userData），`FactBag` 与 `FactKindRegistry` 不存在。移植 `SummaryApplier` / `SideEffectConsumer` 时要么补齐，要么改挂到 `CheckerContext` 上。

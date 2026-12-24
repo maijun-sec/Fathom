@@ -28,7 +28,7 @@ pair can dominate.
 
 ## Implementation
 
-`fathom-dfa/src/main/java/org/fathom/dfa/solver/Z3Solver.java`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/Z3Solver.java`:
 
 1. **Per-thread state** (R181 new fields):
    * `z3QueryCountByThread: ThreadLocal<AtomicInteger>`
@@ -54,7 +54,7 @@ pair can dominate.
    global budget. Both counters are incremented on
    success. `freshSolver()` rolls back both on failure.
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`:
 
 * `dispatchCheckerHook` saves the current per-thread
   budget, sets it to `R181_BUDGET_PER_CHECKER_FN = 1000`,
@@ -66,7 +66,7 @@ pair can dominate.
 
 ## Tests
 
-`fathom-dfa/src/test/java/org/fathom/dfa/solver/Z3SolverTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/solver/Z3SolverTest.java`
 (+3 tests, 8 → 11):
 
 1. **`perThreadBudgetIsMoreRestrictiveThanGlobal`** —

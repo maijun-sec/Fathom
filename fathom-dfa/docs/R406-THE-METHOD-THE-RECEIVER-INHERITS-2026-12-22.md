@@ -129,7 +129,7 @@ private static TacFunction definitionOf(String cls, String name,
 
 ## 4. 矩阵：第九十二版，两格
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R406MatrixCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R406MatrixCases.java`：
 
 | 格 | 形状 | 角色 |
 |---|---|---|

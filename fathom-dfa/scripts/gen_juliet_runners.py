@@ -24,7 +24,7 @@
 
 The Juliet Test Suite v1.3 ships 118 CWE directories. Until R619 only
 42 of them had a driver class in
-``fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet``; the other
+``fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet``; the other
 76 CWEs were never analysed at all, so the corpus coverage was stuck at
 ~86%. This script generates one driver class per missing CWE so that
 every corpus directory has a runner.
@@ -112,8 +112,8 @@ FOCUSED = {
         '(SizeofMismatchChecker for the sizeof-on-pointer confusion and '
         'BadAllocStrlenChecker for the allocation-size confusion it '
         'causes), so the driver runs exactly those two',
-        ['org.fathom.dfa.checkers.BadAllocStrlenChecker',
-         'org.fathom.dfa.checkers.SizeofMismatchChecker'],
+        ['io.github.maijunsec.fathom.dfa.checkers.BadAllocStrlenChecker',
+         'io.github.maijunsec.fathom.dfa.checkers.SizeofMismatchChecker'],
     ),
     481: (
         'DefaultCheckerRegistry.of(AssigningInsteadOfComparingChecker.class)',
@@ -121,14 +121,14 @@ FOCUSED = {
         'the engine has a dedicated checker for this weakness class '
         '(AssigningInsteadOfComparingChecker), so the driver runs '
         'exactly that one',
-        ['org.fathom.dfa.checkers.AssigningInsteadOfComparingChecker'],
+        ['io.github.maijunsec.fathom.dfa.checkers.AssigningInsteadOfComparingChecker'],
     ),
     674: (
         'DefaultCheckerRegistry.of(UnboundedRecursionChecker.class)',
         'UnboundedRecursionChecker',
         'the engine has a dedicated checker for this weakness class '
         '(UnboundedRecursionChecker), so the driver runs exactly that one',
-        ['org.fathom.dfa.checkers.UnboundedRecursionChecker'],
+        ['io.github.maijunsec.fathom.dfa.checkers.UnboundedRecursionChecker'],
     ),
     690: (
         'DefaultCheckerRegistry.nullPointerOnly()',
@@ -264,14 +264,14 @@ def render(slug, nfiles, subdirs):
     imports = ['import java.util.List;',
                'import java.util.regex.Pattern;',
                '',
-               'import org.fathom.dfa.analyze.CheckerRegistry;',
-               'import org.fathom.dfa.checkers.DefaultCheckerRegistry;']
+               'import io.github.maijunsec.fathom.dfa.analyze.CheckerRegistry;',
+               'import io.github.maijunsec.fathom.dfa.checkers.DefaultCheckerRegistry;']
     for imp in extra_imports:
         imports.append('import %s;' % imp)
 
     body = '''%s
 
-package org.fathom.dfa.checkers.juliet;
+package io.github.maijunsec.fathom.dfa.checkers.juliet;
 
 %s
 

@@ -500,7 +500,7 @@ Clang 侧类型正确 ⇒ 规则触发。
 ## 11. 改动清单
 
 ```
-fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py
+fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py
   · _value_child()                       新增：转型/隐式转换取「值」而非类型引用
   · CSTYLE_CAST_EXPR / CXX_*_CAST_EXPR   改用 _value_child
   · UNEXPOSED_EXPR / cast_name()          改用 _value_child
@@ -508,18 +508,18 @@ fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py
   · GOTO_STMT                             目标改从 LABEL_REF 子节点取
   · parse_request()                       统一加 -fno-delayed-template-parsing
 
-fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java
   · function(...)                          无函数体的声明不再降成 TAC 函数
   · case "Goto"                           裸标签名 + goto 后封块（after_goto）
   · case "Label"                          裸标签名 + 落边 goto（对齐 CDT）
 
-fathom-dfa/src/main/java/org/fathom/dfa/analyze/GuardCollector.java
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/GuardCollector.java
   · branchGuardsAnyVar()                  只把关系比较当边界守卫，排除等值比较
   · isBoundComparison()                   新增
 
-fathom-clang/src/test/java/org/fathom/clang/ClangBackendParityTest.java
-fathom-clang/src/test/resources/org/fathom/clang/parity.c
-fathom-clang/src/test/java/org/fathom/clang/ClangFeatureCoverageTest.java
+fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangBackendParityTest.java
+fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/parity.c
+fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangFeatureCoverageTest.java
 ```
 
 ---

@@ -2,7 +2,7 @@
 
 **Date**: 2026-07-13
 **Target**: CWE190 (Int Overflow), CWE191 (Int Underflow)
-**File touched**: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+**File touched**: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
 
 ## Motivation
 

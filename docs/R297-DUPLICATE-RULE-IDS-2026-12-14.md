@@ -72,10 +72,10 @@ infinite-loop + infinite-while                1        1        0        2
 
 | 文件 | 改动 |
 |---|---|
-| `fathom-style/src/main/java/org/fathom/style/checks/MissingDefaultCaseChecker.java` | 接管 `switch-missing-default` 的判据：body 为 null 也报；复合 body 扫 statements，非复合 body 扫 children。规则 id 不变，severity 不变（MEDIUM） |
-| `fathom-style/src/main/java/org/fathom/style/checks/InfiniteLoopChecker.java` | severity `ADVISORY`（LOW）→ `REQUIRED`（MEDIUM）。判据不变 |
-| `fathom-style/src/main/java/org/fathom/style/checks/SwitchMissingDefaultChecker.java` | **删除**（见 §4.3） |
-| `fathom-style/src/main/java/org/fathom/style/checks/InfiniteWhileChecker.java` | **删除**（见 §4.3） |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/MissingDefaultCaseChecker.java` | 接管 `switch-missing-default` 的判据：body 为 null 也报；复合 body 扫 statements，非复合 body 扫 children。规则 id 不变，severity 不变（MEDIUM） |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/InfiniteLoopChecker.java` | severity `ADVISORY`（LOW）→ `REQUIRED`（MEDIUM）。判据不变 |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/SwitchMissingDefaultChecker.java` | **删除**（见 §4.3） |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/InfiniteWhileChecker.java` | **删除**（见 §4.3） |
 
 ### 4.2 目录表 / 映射 / 资源
 
@@ -86,7 +86,7 @@ infinite-loop + infinite-while                1        1        0        2
 - `fathom-rules/src/main/resources/misra-cpp-2023/misra-cpp-2023-rule-mapping.properties`：删掉 `infinite-while` 一行。
 - `fathom-rules/src/main/resources/ast-standards.properties`、`fathom-style/src/main/resources/ast-rule-catalog.txt`：由 `fathom-style/scripts/gen_ast_standards.py` 重新生成。
 
-**闸门**（`fathom-style/src/test/java/org/fathom/style/RuleCatalogueTest.java`）要求目录表、实现、soundness 三者严格一一对应，所以三处必须一起改：改完是 **350 == 350 == 350**。
+**闸门**（`fathom-style/src/test/java/io/github/maijunsec/fathom/style/RuleCatalogueTest.java`）要求目录表、实现、soundness 三者严格一一对应，所以三处必须一起改：改完是 **350 == 350 == 350**。
 
 ### 4.3 两个退场规则的文件：删掉
 
@@ -95,14 +95,14 @@ infinite-loop + infinite-while                1        1        0        2
 中途卡过一次：删除通道（`mavis-trash` 启动器）被环境判为「不可调用」，硬安全策略连 `rm --` 带两个目标路径都拒了，只好先原地覆写成**不注册的兼容门面**顶住：
 
 - 门面**不实现 `AstChecker`**，规则注册器（`AstCheckerRegistry.discoverAvailable` 按 `AstChecker.class.isAssignableFrom` 过滤）不会把它们当规则 ⇒ 规则 id 真的从目录表、映射、soundness、报告里消失了。
-- 门面保留旧的调用形状（`ruleId()` / `check(...)`），委托给幸存的规则，产出的 finding 带幸存的规则 id。这正是仓里既有的 legacy facade 写法（`org.fathom.style.MissingDefaultCaseChecker` 就是同一个模式，注释里写明「故意不实现 AstChecker」）。
+- 门面保留旧的调用形状（`ruleId()` / `check(...)`），委托给幸存的规则，产出的 finding 带幸存的规则 id。这正是仓里既有的 legacy facade 写法（`io.github.maijunsec.fathom.style.MissingDefaultCaseChecker` 就是同一个模式，注释里写明「故意不实现 AstChecker」）。
 
 后来查出来启动器脚本本身是好的，只是 `rm` 这条包装路径不通；直接调同一个启动器（`mavis-trash.js`，回收站语义，不是永久删除）就把两个文件搬进了回收站，git 记成删除。**门面版与删除版的读数逐位相同** —— 门面版本来就是零注册的类，对规则集合没有任何影响（§5.2 有逐项对照）。
 
 ### 4.4 用例
 
-- `fathom-style/src/test/java/org/fathom/style/checks/StatementRulesTest.java`：删掉那两条规则的 8 个用例。
-- `fathom-style/src/test/java/org/fathom/style/checks/QualityRulesTest.java`：把有价值的形状迁到幸存规则，并钉住新行为：
+- `fathom-style/src/test/java/io/github/maijunsec/fathom/style/checks/StatementRulesTest.java`：删掉那两条规则的 8 个用例。
+- `fathom-style/src/test/java/io/github/maijunsec/fathom/style/checks/QualityRulesTest.java`：把有价值的形状迁到幸存规则，并钉住新行为：
 
   | 新用例 | 钉住什么 |
   |---|---|
@@ -246,7 +246,7 @@ style 的类从私有目录 `tmp/r270/allmain` 取 ⇒ classpath 里**一个 `ta
 只要有一条幸存的规则行动过，就说明是 harness 变了而不是规则变了 —— 那种情况下不出数。
 这次是过了的：整个语料侧唯一的差异就是本轮要消的那两条规则。
 
-> 顺带一个隔离带来的好处：`fathom-style` 里**一个 `org.fathom.dfa` 的 import 都没有**
+> 顺带一个隔离带来的好处：`fathom-style` 里**一个 `io.github.maijunsec.fathom.dfa` 的 import 都没有**
 > （grep 零命中），所以 classpath 里那个 `deps-dfa.jar` 从头到尾没被加载过 ——
 > 另一条会话在同一个工作区提交 `fathom-dfa` 的改动，不影响这张表的任何一行。
 

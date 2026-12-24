@@ -3,9 +3,9 @@
 **Status:** SHIPPED
 **Tests:** 6 new (R46023TaintProductionTest), 0 regression
 **Files:**
-- `src/main/java/org/fathom/dfa/checkers/R460TaintProductionChecker.java` (new, 10718 bytes)
-- `src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (modified, +1 addClass)
-- `src/test/java/org/fathom/dfa/checkers/R46023TaintProductionTest.java` (new, 7390 bytes)
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/R460TaintProductionChecker.java` (new, 10718 bytes)
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (modified, +1 addClass)
+- `src/test/java/io/github/maijunsec/fathom/dfa/checkers/R46023TaintProductionTest.java` (new, 7390 bytes)
 
 ## Goal
 

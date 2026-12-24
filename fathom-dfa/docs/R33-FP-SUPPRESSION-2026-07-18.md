@@ -85,7 +85,7 @@ no-free-needed = alloca,__builtin_alloca,ALLOCA,_alloca,strdupa,strndupa
 
 ## 单元测试
 
-`fathom-dfa/src/test/java/org/fathom/dfa/analysis/SparseConstantPropagationTest.java` —— 14 个测试全过：
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analysis/SparseConstantPropagationTest.java` —— 14 个测试全过：
 - literal 0 / literal 1L 传播
 - juliet goodG2B 模式 (`data = 2; result = data + 1;`)
 - 多跳链 (`a=1; b=a; c=b; d=c+5;` ⇒ d=6)
@@ -108,13 +108,13 @@ no-free-needed = alloca,__builtin_alloca,ALLOCA,_alloca,strdupa,strndupa
 
 | 改动 | 位置 |
 |------|------|
-| 稀疏常量传播 | `fathom-dfa/src/main/java/org/fathom/dfa/analysis/SparseConstantPropagation.java` (重写) |
-| ConstantFacts wrapper | `fathom-dfa/src/main/java/org/fathom/dfa/analysis/ConstantFacts.java` (新) |
-| DfaFunctionState 缓存 | `fathom-dfa/src/main/java/org/fathom/dfa/analyze/DfaFunctionState.java` (+constFacts) |
+| 稀疏常量传播 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analysis/SparseConstantPropagation.java` (重写) |
+| ConstantFacts wrapper | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analysis/ConstantFacts.java` (新) |
+| DfaFunctionState 缓存 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/DfaFunctionState.java` (+constFacts) |
 | no-free-needed 家族 | `fathom-dfa/src/main/resources/sink-families.properties` |
-| IntegerOverflowChecker 抑制 | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` (isOverflow + noCallBetweenDefAndUse) |
-| MemoryLeakChecker alloca skip | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/MemoryLeakChecker.java` (isNoFreeNeededCall) |
-| 单测 | `fathom-dfa/src/test/java/org/fathom/dfa/analysis/SparseConstantPropagationTest.java` (新, 14 测试) |
+| IntegerOverflowChecker 抑制 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` (isOverflow + noCallBetweenDefAndUse) |
+| MemoryLeakChecker alloca skip | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/MemoryLeakChecker.java` (isNoFreeNeededCall) |
+| 单测 | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analysis/SparseConstantPropagationTest.java` (新, 14 测试) |
 
 ## R34 候选（按 ROI 排序）
 

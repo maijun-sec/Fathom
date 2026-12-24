@@ -99,7 +99,7 @@ strcat(buf, src);       /* 追加：写多少取决于 buf 【已经】有多少
 
 ## 3. 修法（**读取器** + 一次搬家，IR 版本不动）
 
-- **`StringBoundTracker` 搬到 `org.fathom.dfa.analyze`**：
+- **`StringBoundTracker` 搬到 `io.github.maijunsec.fathom.dfa.analyze`**：
   - 它是**共享读取器**（三个检查器在用）⇒ 按 R305 的布局，读取器住 `analyze`；
   - 类变 `public`、`forFunction` / `strlenBoundOf` / `wcslenBoundOf` 变 `public`、
     `UNKNOWN_BOUND` 变 `public`；
@@ -287,17 +287,17 @@ GATE PASSED: the suite is green and nothing moved
 
 | 文件 | 作用 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/StringBoundTracker.java` | **搬**：`checkers.memory` → `analyze`；类与方法变 `public`（纯搬家） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ParameterWriteSizes.java` | 新增 `stringCopySize`：拷贝的大小不是参数时，问**源串**的上界 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/OutOfBoundsChecker.java` | 只补 import（读取器搬家） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/BufferBoundsNarrowChecker.java` | 只补 import（读取器搬家） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/BufferSizeResolver.java` | 只补 import（读取器搬家） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/package-info.java` | 共享读取器清单里加上跟踪器 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/package-info.java` | 文档里的链接跟到新位置 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R423MatrixCases.java` | **新**：矩阵第一百零九版（2 格） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R423CrossProcStringCopyTest.java` | **新**：本轮的定向用例（6 例） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/memory/Cwe193R41DebugTest.java` | import 跟着读取器搬家 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | CWE-119 规则用例（跨过程字符串拷贝） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 447→449、本轮绿断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/StringBoundTracker.java` | **搬**：`checkers.memory` → `analyze`；类与方法变 `public`（纯搬家） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ParameterWriteSizes.java` | 新增 `stringCopySize`：拷贝的大小不是参数时，问**源串**的上界 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/OutOfBoundsChecker.java` | 只补 import（读取器搬家） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/BufferBoundsNarrowChecker.java` | 只补 import（读取器搬家） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/BufferSizeResolver.java` | 只补 import（读取器搬家） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/package-info.java` | 共享读取器清单里加上跟踪器 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/package-info.java` | 文档里的链接跟到新位置 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R423MatrixCases.java` | **新**：矩阵第一百零九版（2 格） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R423CrossProcStringCopyTest.java` | **新**：本轮的定向用例（6 例） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/memory/Cwe193R41DebugTest.java` | import 跟着读取器搬家 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | CWE-119 规则用例（跨过程字符串拷贝） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 447→449、本轮绿断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 闸门基线 |

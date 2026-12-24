@@ -168,8 +168,8 @@ attribution ruleId differs.
 
 ## 7. Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` (+132 lines, 6 skip sites)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R176IntOverflowParamSkipTest.java` (new, 7 tests, 12.6KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` (+132 lines, 6 skip sites)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R176IntOverflowParamSkipTest.java` (new, 7 tests, 12.6KB)
 
 ## 8. Next
 

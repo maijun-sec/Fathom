@@ -38,7 +38,7 @@ private static boolean typeIsWider(TacOperand target) {
 }
 ```
 
-But `TacType` (see `fathom-tac/src/main/java/org/fathom/tac/ir/TacType.java`):
+But `TacType` (see `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacType.java`):
 
 | Type    | tag() returns  |
 |---------|----------------|
@@ -238,14 +238,14 @@ full reactor tests pass (R221 was 1130; +6 R222 tests).
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe191IntegerUnderflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe191IntegerUnderflowChecker.java`
   - 1 import added (TacType)
   - Javadoc updated (4 rules → 5 rules; +S5 description)
   - `isUnderflowingSub`: +S5 call, +operand widening for S3
   - `typeIsWider`: rewritten to use TacType structural instanceof
   - `targetIsUnsigned`: rewritten to use PrimitiveKind enum
   - new `targetIsPointer` (S5) helper
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R218Cwe191IntegerUnderflowCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R218Cwe191IntegerUnderflowCheckerTest.java`
   - 6 new tests appended (r222Suppresses* / r222CrossBlock*)
 
 ## Backups

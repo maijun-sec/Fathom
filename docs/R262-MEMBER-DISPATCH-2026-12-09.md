@@ -167,7 +167,7 @@ call_11 = "action"(data_1) [this=baseObject_0]
 
 ### 3.2 门禁
 
-`fathom-dfa/src/test/java/org/fathom/dfa/cg/R262MemberDispatchTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/cg/R262MemberDispatchTest.java`
 （走真实 CDT 前端 + 真实引擎，不是手工搭的 TAC）5 项：
 
 1. 成员调用带接收者，接收者的类型点名静态类；

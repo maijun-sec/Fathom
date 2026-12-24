@@ -143,13 +143,13 @@ scope for R460-38 — only the first index is consulted.
 
 ## Files modified
 
-- `src/main/java/org/fathom/dfa/analyze/dataflow/BufferSizeComputer.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/BufferSizeComputer.java`
   - Pass 1: added `Alloc` branch → `parseAllocTypeNameSize`
   - Pass 2: added `Cast` branch → copy edge to source
   - `allocatorSizeFromCall`: split `realloc` to read size
     from `args.get(1)` (was `args.get(0)`)
   - New helpers: `parseAllocTypeNameSize`, `primitiveSizeOf`
-- `src/main/java/org/fathom/dfa/checkers/R460OOBShadowChecker.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/R460OOBShadowChecker.java`
   - `checkFunction`: added `GetElementPtr` branch
   - Rule id bumped from `bu-0901-cwe119-shadow` to
     `bu-0901-cwe122-shadow` (the checker now covers both

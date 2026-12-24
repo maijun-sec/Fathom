@@ -145,16 +145,16 @@ match the legacy taint's cross-function mechanism.
 
 | File | Size | Role |
 |------|------|------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintedScalarChecker.java` | ~16 KB | The new checker |
-| `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R124TaintedScalarCheckerTest.java` | ~17 KB | 11 unit tests |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintedScalarChecker.java` | ~16 KB | The new checker |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R124TaintedScalarCheckerTest.java` | ~17 KB | 11 unit tests |
 
 ### 3.2 Files modified
 
 | File | Change |
 |------|--------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` | Added `protected Set<String> taintedSet(TacFunction)` accessor (small blast radius: the field stays `private`, the contract is the protected accessor). Changed `matchesAnyPrefix` from `private` to `protected` so the subclass can reuse the case-insensitive family lookup. |
-| `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` | Added `Builtins.TAINTED_SCALAR` UUID `6f8a9b0c-1d2e-3f4a-5b6c-7d8e9f0a1b2c` and the `TAINTED_SCALAR` rule def (severity HIGH, CWE tags `cwe-129` `cwe-805` `cwe-121` `cwe-122`). |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` | Registered `TaintedScalarChecker.class` in `all()`; added `taintedScalarOnly()` for focused tests. |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` | Added `protected Set<String> taintedSet(TacFunction)` accessor (small blast radius: the field stays `private`, the contract is the protected accessor). Changed `matchesAnyPrefix` from `private` to `protected` so the subclass can reuse the case-insensitive family lookup. |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` | Added `Builtins.TAINTED_SCALAR` UUID `6f8a9b0c-1d2e-3f4a-5b6c-7d8e9f0a1b2c` and the `TAINTED_SCALAR` rule def (severity HIGH, CWE tags `cwe-129` `cwe-805` `cwe-121` `cwe-122`). |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` | Registered `TaintedScalarChecker.class` in `all()`; added `taintedScalarOnly()` for focused tests. |
 | `fathom-dfa/src/main/resources/sink-families.properties` | Added the new `taint.scalar-sinks` family entry with 32 function names covering glibc + Win32 + C++ common cases. |
 
 ### 3.3 Zero IR / TAC / engine changes

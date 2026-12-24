@@ -180,7 +180,7 @@ R450 的类字段链接建立在一条**结构启发式**上：构造函数的**
 
 | 产物 | 位置 | 入库 |
 |---|---|---|
-| bucket 归属探针 | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietBucketVerdictProbe.java` | **是** |
+| bucket 归属探针 | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietBucketVerdictProbe.java` | **是** |
 | 本文件 | `docs/R287-CORPUS-NUMBERS-2026-12-14.md` | **是** |
 | 语料 A/B 驱动 | `tmp/r287_corpus_ab.py` | 否（`tmp/` 被 `.gitignore` 忽略） |
 | 单桶探针 | `tmp/r287/ProbeR287Bucket.java` | 否（同上） |

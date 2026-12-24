@@ -461,16 +461,16 @@ problem statement（`CPPASTProblemStatement`）⇒ 整条语句从 IR 里**消�
 
 | 文件 | 动 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/GlobalLengthSource.java` | 新增：程序级长度的**契约**（接口） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/GlobalStringLengths.java` | 新增：程序级表（作用域键 → 最紧的长度），**解到不动点** |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/StringBoundTracker.java` | 走链的**最后**一步问程序 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/ProgramTables.java` | 注册这张表（**按需**建） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/OutOfBoundsChecker.java` | 把表接到跟踪器上（**第一个问题**时才建表） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R428MatrixCases.java` | 新增：矩阵 3 格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R428GlobalLengthTest.java` | 新增：单元用例 7 例 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线（两个列表都要接） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | 闸门用例一对 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 460 → 463 + 本轮断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/GlobalLengthSource.java` | 新增：程序级长度的**契约**（接口） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/GlobalStringLengths.java` | 新增：程序级表（作用域键 → 最紧的长度），**解到不动点** |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/StringBoundTracker.java` | 走链的**最后**一步问程序 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/ProgramTables.java` | 注册这张表（**按需**建） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/OutOfBoundsChecker.java` | 把表接到跟踪器上（**第一个问题**时才建表） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R428MatrixCases.java` | 新增：矩阵 3 格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R428GlobalLengthTest.java` | 新增：单元用例 7 例 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线（两个列表都要接） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | 闸门用例一对 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 460 → 463 + 本轮断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 闸门基线 |
 
 ★ **IR 版本不动**（`r420`）：本轮只改**读取器**，

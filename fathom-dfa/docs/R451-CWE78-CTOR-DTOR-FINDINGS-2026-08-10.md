@@ -114,15 +114,15 @@ should recover the _84 sub-variant portion of those 60 FNs.
 
 ## Files in R451
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R451Cwe78Flow84RegressionTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R451Cwe78Flow84RegressionTest.java`
   (new) — regression test, asserts dtor finding count >= 1
-- `fathom-dfa/src/test/java/org/fathom\dfa\checkers\R399Cwe78Flow84DiagnosticTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom\dfa\checkers\R399Cwe78Flow84DiagnosticTest.java`
   (modified) — also counts dtor findings (was bad-only)
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
   — R450 ctor field recording + dtor arg rewrite (pre-existing, verified)
-- `fathom-tac/src/main/java/org/fathom/tac/ir/TacFunction.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacFunction.java`
   — `ctorFirstAssignField` + `classFieldKeys` (pre-existing, verified)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`
   — `precomputeClassFieldTaint` + bypass in
   `functionHasReachableSinkSource` (pre-existing, verified)
 

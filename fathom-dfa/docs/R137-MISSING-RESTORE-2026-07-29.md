@@ -65,7 +65,7 @@ the catalog entry.
 
 ## 2. Files
 
-### 2.1 New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/SignalHandlerErrnoChecker.java`
+### 2.1 New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/SignalHandlerErrnoChecker.java`
 
 ~270 lines incl. Javadoc. Two passes:
 
@@ -99,7 +99,7 @@ Added 1 new family:
 signal.handler = signal,signal_handler,sigaction
 ```
 
-### 2.3 Modified: `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+### 2.3 Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
 
 Added the `MISSING_RESTORE` Builtin UUID
 (`d3e4f5a6-b7c8-9012-def0-123456789012`) and the
@@ -110,7 +110,7 @@ corresponding rule def in `withBuiltinDefaults()` with
 
 Added `SignalHandlerErrnoChecker` to the `all()` registry.
 
-### 2.5 New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/SignalHandlerErrnoCheckerTest.java`
+### 2.5 New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/SignalHandlerErrnoCheckerTest.java`
 
 3 unit tests locking in the save-errno invariant:
 
@@ -216,17 +216,17 @@ would catch a wider range of registration patterns.
 ## 5. Files
 
 * New:
-  `fathom-dfa/src/main/java/org/fathom/dfa/checkers/SignalHandlerErrnoChecker.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/SignalHandlerErrnoChecker.java`
   (~270 lines incl. Javadoc).
 * New:
-  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/SignalHandlerErrnoCheckerTest.java`
+  `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/SignalHandlerErrnoCheckerTest.java`
   (~120 lines, 3 unit tests).
 * Modified:
   `fathom-dfa/src/main/resources/sink-families.properties`
   (1 new family added: `signal.handler`).
 * Modified:
-  `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   (1 new Builtin UUID + rule def).
 * Modified:
-  `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`
   (1 new checker added to `all()`).

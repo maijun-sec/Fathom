@@ -145,7 +145,7 @@ and the test corpus is small).
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java`:
   - Cache field type changed to
     `ConcurrentHashMap<ContextSensitiveCallGraph.Instance, CallerSummary>`
   - New fields: `contextAnalyzerHandle`, `lastSeenStore`
@@ -156,7 +156,7 @@ and the test corpus is small).
   - New helper: `paramIndicesKnownNullInContext(FunctionSummary)` (R29 lookup)
   - Pre-fetch at top of `initFunction` updated to use Instance key
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R180bPlusPlusContextSensitiveCallerCacheTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R180bPlusPlusContextSensitiveCallerCacheTest.java`
   (NEW, 3 tests)
 
 ## Test count

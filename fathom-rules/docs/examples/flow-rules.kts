@@ -12,8 +12,8 @@
 // loader uses, so the same rule content can live in
 // either form.
 
-import org.fathom.rules.Finding
-import org.fathom.rules.RuleType
+import io.github.maijunsec.fathom.rules.Finding
+import io.github.maijunsec.fathom.rules.RuleType
 
 // ──── SQL Injection (CWE-89) ────
 

@@ -127,7 +127,7 @@ contribution is the `goodB2G` family: dynamic input + guard.
 
 ## Tests
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/GuardCollectorR35DebugTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/GuardCollectorR35DebugTest.java`:
   3 IR scenarios × 1 Z3 query each, prints collected path conditions and
   the Z3 status.
 - `NewCheckersTest` (14/14) still passes, including

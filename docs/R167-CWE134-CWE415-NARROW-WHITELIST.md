@@ -94,9 +94,9 @@ be flagged.
 ## Test results
 
 ```
-[INFO] Running org.fathom.dfa.checkers.Cwe134FormatStringCheckerTest
+[INFO] Running io.github.maijunsec.fathom.dfa.checkers.Cwe134FormatStringCheckerTest
 [INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.349 s
-[INFO] Running org.fathom.dfa.checkers.Cwe415DoubleFreeCheckerTest
+[INFO] Running io.github.maijunsec.fathom.dfa.checkers.Cwe415DoubleFreeCheckerTest
 [INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.620 s
 ```
 
@@ -197,34 +197,34 @@ be flagged.
 
 ### New
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe134FormatStringChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe134FormatStringChecker.java`
   (~7.8 KB, ~210 lines, 1 pattern + 2 suppression rules +
   19-entry printf-family index map)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe415DoubleFreeChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe415DoubleFreeChecker.java`
   (~9.3 KB, ~240 lines, 1 pattern + 2 suppression rules +
   per-SSA-TacVar freed tracking)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe134FormatStringCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe134FormatStringCheckerTest.java`
   (~8 KB, 11 tests, 1.35s)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe415DoubleFreeCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe415DoubleFreeCheckerTest.java`
   (~8.9 KB, 11 tests, 1.62s)
 
 ### Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   (added `Builtins.CWE_134_FORMAT_STRING` UUID
   `07b8c9d0-e1f2-3456-bcde-f78901234567` and
   `Builtins.CWE_415_DOUBLE_FREE` UUID
   `18c9d0e1-f2a3-4567-cdef-890123456789`, with
   `def(... UPPER_SNAKE_CASE)`)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`
   (`.addClass(Cwe134FormatStringChecker.class)` + 
    `.addClass(Cwe415DoubleFreeChecker.class)`)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`
   (added `case FORMAT_STRING -> "fathom:CWE-134";` to
    `ruleIdForKind` switch)
-- `fathom-reporter/src/main/java/org/fathom/reporter/Finding.java`
+- `fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/Finding.java`
   (added `FORMAT_STRING` to `Kind` enum)
-- `fathom-rules/src/main/java/org/fathom/rules/Finding.java`
+- `fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/Finding.java`
   (added `FORMAT_STRING` to `Kind` enum, must match reporter)
 
 ### Backup

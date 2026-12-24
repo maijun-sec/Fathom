@@ -47,7 +47,7 @@ Plumb 的 `FunctionSummary` 对返回值记两件事：
 
 关键在于**这两个答案要分开问**。只答第一个，会漏掉「被调者自己读源再返回」的 helper；只答第二个，会把程序里每一个 `malloc` 出来的指针都染脏。
 
-Fathom 这一侧新增 `org.fathom.dfa.analyze.ReturnTaintCauses`：
+Fathom 这一侧新增 `io.github.maijunsec.fathom.dfa.analyze.ReturnTaintCauses`：
 
 ```java
 record Shape(Set<Integer> paramCauses, boolean fromElsewhere)
@@ -139,11 +139,11 @@ record Shape(Set<Integer> paramCauses, boolean fromElsewhere)
 
 ### 6.4 单元测试
 
-新增 `org.fathom.dfa.analyze.R274ReturnTaintCausesTest`（9 条），直接问摘要本身：形参位置、返回常量、返回新缓冲、自己读源、返回另一个函数的值、被污染的全局、环。
+新增 `io.github.maijunsec.fathom.dfa.analyze.R274ReturnTaintCausesTest`（9 条），直接问摘要本身：形参位置、返回常量、返回新缓冲、自己读源、返回另一个函数的值、被污染的全局、环。
 
 ## 7. 用例
 
-- **新增 17 条**：`fathom-dfa/src/test/java/org/fathom/dfa/minicases/ReturnValueTaintMiniCases.java`（返回形参、返回源、返回常量、返回新缓冲、两/三/六层、形参位置对/不对、返回值再拷贝、跨文件两种）。
+- **新增 17 条**：`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/ReturnValueTaintMiniCases.java`（返回形参、返回源、返回常量、返回新缓冲、两/三/六层、形参位置对/不对、返回值再拷贝、跨文件两种）。
 - **关闭 4 个已知洞**（判定从 `KNOWN_GAP` 改成 `AS_EXPECTED`，期望 0 → 1）：
   | 用例 | 原先为什么沉默 |
   | --- | --- |
@@ -158,7 +158,7 @@ record Shape(Set<Integer> paramCauses, boolean fromElsewhere)
 
 第一批问的是「污点能不能穿过返回值」。第二批问的是「值在到达 sink 之前还要穿过几层」：指针后面还有指针、值在结构体成员里、sink 在函数指针后面、同一个 helper 被两个调用者以不同实参调用、返回值进循环、递归把值带回来、源 / helper / sink 分在三个编译单元，以及穿过返回值回来的缓冲区（越界与拷贝）。
 
-新增 18 条（`fathom-dfa/src/test/java/org/fathom/dfa/minicases/LayeredMiniCases.java`），其中 **10 条报、7 条不报、1 条该沉默的安静**。不报的那 7 条按 `KNOWN_GAP` 钉住——它们就是下一轮要修的目标（§9 第 7、8 条），写下来是为了让「还差多少」看得见，而不是靠记性。
+新增 18 条（`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/LayeredMiniCases.java`），其中 **10 条报、7 条不报、1 条该沉默的安静**。不报的那 7 条按 `KNOWN_GAP` 钉住——它们就是下一轮要修的目标（§9 第 7、8 条），写下来是为了让「还差多少」看得见，而不是靠记性。
 
 | 形状 | 结果 |
 | --- | --- |
@@ -197,8 +197,8 @@ record Shape(Set<Integer> paramCauses, boolean fromElsewhere)
 
 | 类 | old | new | 为什么动 |
 | --- | --- | --- | --- |
-| `org.fathom.dfa.minicases.MiniCaseSuiteTest` | 180 项 / 0 失败 | 215 项 / 0 失败 | 本轮新增的用例（+35 = 17 + 18） |
-| `org.fathom.dfa.checkers.MemorySafetyCheckersTest` | 10 项 / **1 失败** | 12 项 / 0 失败 | 见 §8.2 |
+| `io.github.maijunsec.fathom.dfa.minicases.MiniCaseSuiteTest` | 180 项 / 0 失败 | 215 项 / 0 失败 | 本轮新增的用例（+35 = 17 + 18） |
+| `io.github.maijunsec.fathom.dfa.checkers.MemorySafetyCheckersTest` | 10 项 / **1 失败** | 12 项 / 0 失败 | 见 §8.2 |
 
 其余 281 个类读数**逐项完全一致**：既没有新的真阳性，也没有新的误报。
 

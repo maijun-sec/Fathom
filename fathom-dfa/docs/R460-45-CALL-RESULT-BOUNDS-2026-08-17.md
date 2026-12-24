@@ -209,7 +209,7 @@ will be suppressed.
 
 ## Files changed
 
-- **EDIT** `src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- **EDIT** `src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - `findSingleDefForVarOOB` — added `Call` branch
     (line 2599+)
   - `collectIndexPathBounds` — appended call-result
@@ -234,7 +234,7 @@ will be suppressed.
   - Symbolic no-Z3 emission site — added
     `isSymbolicIndexBounded` forward-pass drop
     (line 389+)
-- **NEW** `src/test/java/org/fathom/dfa/checkers/juliet/R46045CallResultBoundsTest.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R46045CallResultBoundsTest.java`:
   - 2 unit tests, ~10 KB
 
 ## Test counts

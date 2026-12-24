@@ -45,7 +45,7 @@ the dependency tree and cannot import it. R86 moves the entire
 
 **Before (R85):**
 ```
-fathom-tac/src/main/java/org/fathom/tac/preprocess/
+fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/preprocess/
   ├── MacroExpander.java
   ├── FunctionLikeMacro.java
   ├── HeaderMacroExtractor.java
@@ -56,14 +56,14 @@ fathom-tac/src/main/java/org/fathom/tac/preprocess/
 
 **After (R86):**
 ```
-fathom-parser/src/main/java/org/fathom/cdtparser/preprocess/
+fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/preprocess/
   ├── MacroExpander.java
   ├── FunctionLikeMacro.java   (infinite-recursion bug fixed: `isVariadic()` was self-referencing)
   ├── HeaderMacroExtractor.java
   ├── CompilerBuiltinMacros.java
   └── MacroTextualExpander.java   (extended: ScannerInfo map support, see §3)
 
-fathom-tac/src/main/java/org/fathom/tac/preprocess/
+fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/preprocess/
   └── MacroAugmentedParser.java   (now imports from fathom-parser)
 ```
 

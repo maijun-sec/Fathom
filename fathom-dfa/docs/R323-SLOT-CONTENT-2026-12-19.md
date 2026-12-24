@@ -246,11 +246,11 @@ CHANGED c476-r323-slot-chain-quiet        old=2 new=0   ← 误报消失
 
 | 文件 | 作用 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/GlobalSlotFacts.java` | **新**：程序级的槽位事实（别名 + 三态内容） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/NullPlaces.java` | `Kind.GLOBAL`、文件作用域槽位、按 SSA 版本的结论 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/ProgramTables.java` | 程序级表持有者多一张 `globalSlotFacts()` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/GlobalNullFacts.java` | `isNonNullConstant` 改成包内可见（一个形状一个读者） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | sink 改问「这个值」，自己的事实与模型的结论分开记 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R323MatrixCases.java` | **新**：矩阵第十版（3 格） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R322MatrixCases.java` | 债务格的安静半边转绿 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格子数 130→133、债务集合清空、第十版断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/GlobalSlotFacts.java` | **新**：程序级的槽位事实（别名 + 三态内容） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/NullPlaces.java` | `Kind.GLOBAL`、文件作用域槽位、按 SSA 版本的结论 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/ProgramTables.java` | 程序级表持有者多一张 `globalSlotFacts()` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/GlobalNullFacts.java` | `isNonNullConstant` 改成包内可见（一个形状一个读者） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | sink 改问「这个值」，自己的事实与模型的结论分开记 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R323MatrixCases.java` | **新**：矩阵第十版（3 格） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R322MatrixCases.java` | 债务格的安静半边转绿 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格子数 130→133、债务集合清空、第十版断言 |

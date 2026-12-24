@@ -19,7 +19,7 @@ R209 is a **foundation round**: extract the regex + logic to `OobReverseValidate
 
 ### 2.1 `OobReverseValidate.isProvablyInBounds(sourceName)` — new shared utility
 
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/OobReverseValidate.java` (NEW, 3.1KB):
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OobReverseValidate.java` (NEW, 3.1KB):
 
 ```java
 public static final Pattern OOB_CONST_BOUND_RE = Pattern.compile(
@@ -74,7 +74,7 @@ The method is reachable from the R188a post-pass only when the checker emits a `
 
 ## 三、测试 (R209OobReverseValidateTest, 11 tests)
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R209OobReverseValidateTest.java` (NEW, 3KB):
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R209OobReverseValidateTest.java` (NEW, 3KB):
 
 | # | Test | Verifies |
 |---|------|----------|
@@ -107,15 +107,15 @@ R200 test count was 690; R209 +11 = 710 (matches). R200 tests still pass (R200 l
 
 ## 五、文件改动 (5 files, +90 -25 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OobReverseValidate.java` (NEW, 3.1KB, +90 lines)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OobReverseValidate.java` (NEW, 3.1KB, +90 lines)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - `reverseValidatePath` simplified to 4 lines (delegating)
   - Inlined regex `OOB_CONST_BOUND_RE` removed
-- `fathom-dfa/src/main/java/org/fathom/dfa\checkers\Cwe125OutOfBoundsReadChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa\checkers\Cwe125OutOfBoundsReadChecker.java`:
   - New `reverseValidatePath` override (+15 lines, no behavior change today)
-- `fathom-dfa/src/main/java/org/fathom/dfa\checkers\Cwe787OutOfBoundsWriteChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa\checkers\Cwe787OutOfBoundsWriteChecker.java`:
   - New `reverseValidatePath` override (+15 lines, no behavior change today)
-- `fathom-dfa/src/test/java/org/fathom/dfa\checkers\R209OobReverseValidateTest.java` (NEW, 3KB, 11 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa\checkers\R209OobReverseValidateTest.java` (NEW, 3KB, 11 tests)
 
 ## 六、设计决策 & 踩坑
 

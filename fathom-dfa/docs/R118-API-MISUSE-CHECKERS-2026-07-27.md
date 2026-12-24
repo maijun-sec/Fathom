@@ -21,7 +21,7 @@ R118-1/2 are native DFA checkers; R118-3 is a properties extension to the existi
 Two parallel enums — `fathom-reporter/Finding.Kind` and `fathom-rules/Finding.Kind` — gained the same two new values:
 
 ```java
-// fathom-reporter/src/main/java/org/fathom/reporter/Finding.java
+// fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/Finding.java
 public enum Kind {
     ..., DEADCODE, UNREACHABLE, UNUSED_VALUE, NO_EFFECT, USELESS_CALL,
     // R118-1
@@ -143,17 +143,17 @@ operand, or (b) extend `MemoryLeakChecker` with a
 ## Files Added / Modified
 
 **New files** (R118-1 / R118-2 / R118-3):
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/SizeofMismatchChecker.java` (9.2 KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/BadAllocStrlenChecker.java` (7.0 KB)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/SizeofMismatchCheckerTest.java` (5.2 KB, 4 tests)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/BadAllocStrlenCheckerTest.java` (4.9 KB, 4 tests)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R118OstreamMutexLeakTest.java` (4.5 KB, 3 tests)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/SizeofMismatchChecker.java` (9.2 KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/BadAllocStrlenChecker.java` (7.0 KB)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/SizeofMismatchCheckerTest.java` (5.2 KB, 4 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/BadAllocStrlenCheckerTest.java` (4.9 KB, 4 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R118OstreamMutexLeakTest.java` (4.5 KB, 3 tests)
 
 **Modified files**:
-- `fathom-reporter/src/main/java/org/fathom/reporter/Finding.java` (2 new `Kind` values: `SIZEOF_MISMATCH`, `BAD_ALLOC_STRLEN`)
-- `fathom-rules/src/main/java/org/fathom/rules/Finding.java` (parallel mirror)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java` (per-arm exhaustive switch)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (`all()` + new `r118Only()` factory)
+- `fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/Finding.java` (2 new `Kind` values: `SIZEOF_MISMATCH`, `BAD_ALLOC_STRLEN`)
+- `fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/Finding.java` (parallel mirror)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java` (per-arm exhaustive switch)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (`all()` + new `r118Only()` factory)
 - `fathom-dfa/src/main/resources/sink-families.properties` (R118-3 pthread_mutex + POSIX file creation)
 
 ## Bug-Fix Highlights (R118-8)

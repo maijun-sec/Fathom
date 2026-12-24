@@ -68,7 +68,7 @@ function get() {
 
 ### 3.1 IR：一条独立的接收者通道
 
-`fathom-tac/src/main/java/org/fathom/tac/ir/TacInstruction.java` 的 `Call` 多了一个组件：
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacInstruction.java` 的 `Call` 多了一个组件：
 
 ```java
 record Call(TacOperand target, TacOperand function, List<TacOperand> arguments,
@@ -86,7 +86,7 @@ record Call(TacOperand target, TacOperand function, List<TacOperand> arguments,
 
 ### 3.2 IR：接收者参数
 
-`fathom-tac/src/main/java/org/fathom/tac/ir/TacFunction.java` 多了一个字段：
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacFunction.java` 多了一个字段：
 
 ```java
 private TacOperand.TacVar receiverParameter;
@@ -97,7 +97,7 @@ private TacOperand.TacVar receiverParameter;
 
 ### 3.3 Clang 后端
 
-`fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java`：
+`fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java`：
 
 - `function` 给方法建一个接收者参数（名字 `this`，类型是该类的类型），挂到函数上；
 - 接收者参数在 `ctx.enterFunction(f)` **之后**建：它得是函数入口就有的定义，
@@ -135,7 +135,7 @@ public void declareReceiverParameter(TacOperand.TacVar v) {
 
 ### 3.5 未初始化检查：接收者由调用者初始化
 
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java` 的 `buildIndex`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java` 的 `buildIndex`
 把接收者参数列为**初始化证据**：
 
 ```java
@@ -150,7 +150,7 @@ if (receiver != null) {
 
 ### 3.6 跨函数数据流：接收者传下去
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/DataFlowEngine.java`：
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/DataFlowEngine.java`：
 调用点的接收者绑定到被调方的接收者参数上。这条绑定**独立于实参绑定**，
 所以实参的位置约定一点没动。
 
@@ -252,7 +252,7 @@ function use() {
 
 ## 6. 测试
 
-新增 `fathom-clang/src/test/java/org/fathom/clang/R237ReceiverTest.java`（5 项）：
+新增 `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R237ReceiverTest.java`（5 项）：
 
 | 测试 | 钉住什么 |
 |---|---|
@@ -262,7 +262,7 @@ function use() {
 | `anInheritedMethodCallPassesTheEnclosingObject` | 继承来的方法调用传的是外层对象 |
 | `anOrdinaryCallCarriesNoReceiver` | 普通调用不带接收者 |
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/R237ReceiverBindingTest.java`（2 项）：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R237ReceiverBindingTest.java`（2 项）：
 
 | 测试 | 钉住什么 |
 |---|---|

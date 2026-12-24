@@ -11,7 +11,7 @@ The Kotlin DSL is the structured-rule backend for
 `.properties` rule file is run by the JSR-223
 `KotlinScriptEngine`; the snippet's last expression is
 the boolean verdict. The matcher is a
-[`KotlinScriptStyleMatcher`](../../src/main/java/org/fathom/rules/KotlinScriptStyleMatcher.java).
+[`KotlinScriptStyleMatcher`](../../src/main/java/io/github/maijunsec/fathom/rules/KotlinScriptStyleMatcher.java).
 
 ## Bindings the engine injects
 

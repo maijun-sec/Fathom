@@ -103,14 +103,14 @@ target to INT.
 
 ## Files modified in R222
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe191IntegerUnderflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe191IntegerUnderflowChecker.java`
   - 1 import added (TacType)
   - Javadoc: 4 rules → 5 rules
   - `isUnderflowingSub`: +S5 call, +operand widening for S3
   - `typeIsWider`: rewritten to TacType structural instanceof
   - `targetIsUnsigned`: rewritten to PrimitiveKind enum
   - new `targetIsPointer` (S5)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R218Cwe191IntegerUnderflowCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R218Cwe191IntegerUnderflowCheckerTest.java`
   - 7 new tests appended
 
 ## Carry-forward to R223+

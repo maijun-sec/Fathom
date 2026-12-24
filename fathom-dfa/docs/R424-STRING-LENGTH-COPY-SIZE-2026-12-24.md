@@ -396,12 +396,12 @@ GATE PASSED: the suite is green and nothing moved
 
 | 文件 | 作用 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/LengthCalls.java` | **新**：长度调用这个形状的唯一读取器 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/StringBoundTracker.java` | 走链认 `Call`；由调用定义的值长度问那次调用；`wmemset` 的个数也记进**宽的**那张表；**宽数组**的容量也进宽表 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/OutOfBoundsChecker.java` | 乘法分支复活；路径条件那一侧改问共享读取器 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R424MatrixCases.java` | **新**：矩阵第一百一十版（5 格） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R424StringLengthCopySizeTest.java` | **新**：本轮的定向用例（11 例） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | CWE-119 规则用例（大小是长度 × 元素大小） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 449→454、本轮绿断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/LengthCalls.java` | **新**：长度调用这个形状的唯一读取器 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/StringBoundTracker.java` | 走链认 `Call`；由调用定义的值长度问那次调用；`wmemset` 的个数也记进**宽的**那张表；**宽数组**的容量也进宽表 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/OutOfBoundsChecker.java` | 乘法分支复活；路径条件那一侧改问共享读取器 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R424MatrixCases.java` | **新**：矩阵第一百一十版（5 格） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R424StringLengthCopySizeTest.java` | **新**：本轮的定向用例（11 例） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | CWE-119 规则用例（大小是长度 × 元素大小） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 449→454、本轮绿断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 闸门基线 |

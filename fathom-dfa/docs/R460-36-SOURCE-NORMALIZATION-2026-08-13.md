@@ -154,7 +154,7 @@ cache).
 
 ## Files
 
-- `src/main/java/org/fathom/dfa/analyze/dataflow/TaintSourceScanner.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/TaintSourceScanner.java`
   (modified, R460-36 source normalization in `scan`)
 - `src/main/resources/sink-families.properties`
   (modified, R460-36 added `_wpopen` to

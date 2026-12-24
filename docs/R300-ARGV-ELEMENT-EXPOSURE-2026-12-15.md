@@ -173,7 +173,7 @@ flow 63 的好侧也报。⇒ 改的是**摘要里写的位置**，不是**匹�
 
 ### 5.1 自写用例（主证据）
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R300ArgvElementExposureCases.java`，
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R300ArgvElementExposureCases.java`，
 7 条，已在 `MiniCases` 注册：
 
 | 用例 | 形状 | 期望 |

@@ -75,7 +75,7 @@ public void emit(TacInstruction ins) {
     if (!astStack.isEmpty()) {
         IASTNode ast = astStack.peek();
         if (ast != null && ast.getFileLocation() != null) {
-            SourceLocation loc = org.fathom.tac.ir.SourceMap.fromAst(ast);
+            SourceLocation loc = io.github.maijunsec.fathom.tac.ir.SourceMap.fromAst(ast);
             if (loc != null) {
                 program.sourceMap().recordInstruction(ins, loc);
             }
@@ -103,7 +103,7 @@ public void translate(IASTStatement stmt) {
         if (stmt instanceof IASTCompoundStatement cs)     { translateCompound(cs);      return; }
         if (stmt instanceof IASTDeclarationStatement ds)  { translateDeclStatement(ds); return; }
         if (stmt instanceof IASTExpressionStatement es)   { translateExprStatement(es); return; }
-        if (stmt instanceof IASTNullStatement)            { ctx.emit(new TacInstruction.Nop(), org.fathom.tac.ir.SourceMap.fromAst(stmt)); return; }
+        if (stmt instanceof IASTNullStatement)            { ctx.emit(new TacInstruction.Nop(), io.github.maijunsec.fathom.tac.ir.SourceMap.fromAst(stmt)); return; }
         if (stmt instanceof IASTIfStatement ifs)          { translateIf(ifs);            return; }
         if (stmt instanceof IASTSwitchStatement sw)       { translateSwitch(sw);         return; }
         // ... 16 个 dispatch arm
@@ -171,7 +171,7 @@ public void emitFromAst(TacInstruction ins, IASTNode astNode) {
 
 ## 三、测试 (R178BuilderSourceLocationTest, 5 个 + R159 fix)
 
-`fathom-tac/src/test/java/org/fathom/tac/translate/R178BuilderSourceLocationTest.java` (5 个 test, 11KB):
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R178BuilderSourceLocationTest.java` (5 个 test, 11KB):
 
 ### 3.1 `branchInsideIfHasIfLocation`
 ```java
@@ -316,13 +316,13 @@ R178 思路也适用 Plumb Java R256/R257 fold 端到端:
 
 ## 九、文件改动 (3 files, +150 -30)
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilderContext.java` (+~100 lines):
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilderContext.java` (+~100 lines):
   - import `IASTNode`
   - 新 field `Deque<IASTNode> astStack` with R178 javadoc
   - `enterFunction` 加 `astStack.clear()`
   - `emit(ins)` 加 auto-record block (R178.x perf: 用 `ast.getFileLocation() != null` 而不是 `!sourceMap().instructions().containsKey(ins)`)
   - 4 个新 method: `pushAstNode`, `popAstNode`, `currentAstNode`, `withAstNode` (with javadoc)
-- `fathom-tac/src/main/java/org/fathom\tac\translate\StatementTranslator.java` (+5 -20 lines):
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom\tac\translate\StatementTranslator.java` (+5 -20 lines):
   - `translate(IASTStatement)` 包裹 `pushAstNode(stmt); try { dispatch; } finally { popAstNode(); }`
   - 删除 `private void stamp(IASTNode)` 方法
   - 删除 9 个 `stamp(stmt);` 调用

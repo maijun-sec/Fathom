@@ -53,7 +53,7 @@ void good() { goodG2B(); goodB2G(); }
 
 ### 2.1 runner：多文件桶加「短名兜底」，并把规则收到桶级
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
 
 1. **桶级前置判定**：先把桶里所有源文件读出来，用同一条 CWE 前缀正则扫一遍，
    得出「这个桶里有没有任何一个文件带 CWE 前缀名字」。

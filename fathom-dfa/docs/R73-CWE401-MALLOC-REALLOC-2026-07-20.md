@@ -287,7 +287,7 @@ R73 scope.
 
 ## File diff summary
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/MemoryLeakChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/MemoryLeakChecker.java`:
   - `AllocInfo` record extended with `selfRealloc` flag.
   - New `isRealloc(c)` and `isReallocInst(ins)` helpers
     (callee-name prefix match against `realloc`).

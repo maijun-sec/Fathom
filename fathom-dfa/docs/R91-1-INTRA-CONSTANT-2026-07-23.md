@@ -23,7 +23,7 @@ to remove the `juliet-suppressions.properties` rules.
 ## What was built
 
 **One new class** in
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/`:
 
 - **`ConstantPropagation`** with the public API:
   ```java
@@ -134,9 +134,9 @@ will keep the auto-taint step (preserving the TP).
 ## File map
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/analyze/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/
   ConstantPropagation.java       (NEW, 12K)
-fathom-dfa/src/test/java/org/fathom/dfa/analyze/
+fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/
   R91ConstantPropagationTest.java (NEW, 10K, 12 tests)
 ```
 

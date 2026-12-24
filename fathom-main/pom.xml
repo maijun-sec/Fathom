@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.fathom</groupId>
+        <groupId>io.github.maijunsec.fathom</groupId>
         <artifactId>fathom</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
@@ -17,14 +17,14 @@
         End-to-end pipeline entry point: parses a C/C++ project with
         {@code fathom-parser}, lowers the AST to TAC IR with {@code fathom-tac},
         and writes the resulting IR to disk. Also retains the legacy
-        AST-catalog demo under {@code org.fathom.cdtast}.
+        AST-catalog demo under {@code io.github.maijunsec.fathom.cdtast}.
     </description>
 
     <properties>
         <!-- R113: the unified CLI entry is fathom-scan; the
              legacy cdtmain.Main is still available for
              TAC-only runs. -->
-        <main.class>org.fathom.scan.ScanMain</main.class>
+        <main.class>io.github.maijunsec.fathom.scan.ScanMain</main.class>
     </properties>
 
     <dependencies>
@@ -37,12 +37,12 @@
             surface — no extra p2 deps are needed here.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-parser</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-tac</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -53,7 +53,7 @@
             for the (default) Clang frontend to work.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-clang</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -66,17 +66,17 @@
             AST-driven style rules on the same C/C++ source.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-dfa</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-reporter</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-style</artifactId>
             <version>${project.version}</version>
         </dependency>

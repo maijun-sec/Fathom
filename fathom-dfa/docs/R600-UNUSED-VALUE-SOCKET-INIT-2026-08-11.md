@@ -50,7 +50,7 @@ auditor sees fewer CWE-563 noise findings in the report.
 
 ## The R600 exemption
 
-**File**: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java`
+**File**: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java`
 
 Added a new exemption in `initFunction` after the existing R117-4
 dead-store exemption:
@@ -143,15 +143,15 @@ R606-1 is therefore dropped from the priority list (the
 ## Files
 
 **Code**:
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java`
   — R600 SOCKET-init exemption (~30 lines added/changed)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/GuardCollector.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/GuardCollector.java`
   — pre-existing, unrelated to R600 (this is the R34
   R441 cross-block BFS path-condition collector; mentioned
   in the R606-0 diag because it appeared in the same dir)
 
 **Tests**:
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R600Cwe563SocketInitExemptionTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R600Cwe563SocketInitExemptionTest.java`
   — 3 cases: SOCKET init exempt, HANDLE init exempt, mid-function
   reset still fires
 

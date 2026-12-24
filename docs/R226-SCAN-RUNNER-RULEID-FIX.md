@@ -24,7 +24,7 @@ The fix eliminates this entirely.
 
 ### Pre-R226
 
-In `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java`,
+In `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java`,
 the `resolveRuleId` method (line 580-640) had this logic:
 
 ```java
@@ -185,7 +185,7 @@ the message-based extraction.
 
 ## Files modified
 
-- `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java`
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java`
   - removed the message-based CWE-XXX extraction loop
     (was lines 614-630 of pre-R226)
   - kept the UUID / name / legacy-ruleId resolution paths

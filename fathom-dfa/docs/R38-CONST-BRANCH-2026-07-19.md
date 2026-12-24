@@ -94,7 +94,7 @@ GuardCollector.
 
 ## Files changed
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/GuardCollector.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/GuardCollector.java`
   - `isReachedOnlyThroughDeadConstBranch(fn, pred, sink)`
     and `isDeadSideOfConstBranch(src, targetLabel)`
     added (preserved for R39+ work; currently

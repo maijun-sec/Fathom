@@ -2,7 +2,7 @@
 
 > 主题：实现 k-CFA（call-string）上下文敏感的跨过程数据流分析。k-limit 可配置（0 = context-insensitive baseline，1-3 = k-CFA）。
 >
-> 范围：`fathom-dfa` 新增 `org.fathom.dfa.context` 子包（5 个核心类）；`AnalysisEngine` 接入 k-limit 配置；`CheckerContext` 暴露给所有 checker；新增 49 个测试。
+> 范围：`fathom-dfa` 新增 `io.github.maijunsec.fathom.dfa.context` 子包（5 个核心类）；`AnalysisEngine` 接入 k-limit 配置；`CheckerContext` 暴露给所有 checker；新增 49 个测试。
 
 ## 1. 动机
 
@@ -68,18 +68,18 @@ R5-R8 的 Juliet 优化已经处理了"跨函数 wrapper"（passthrough / sink e
 ## 3. 关键文件
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/context/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/context/
 ├── ContextKey.java                # call-string 不可变 key
 ├── AnalysisConfig.java             # k-limit 配置
 ├── FunctionSummary.java           # OR-语义传播规则 + 固定点求值
 ├── ContextSensitiveCallGraph.java  # instance graph (BFS from entries)
 └── ContextSensitiveAnalyzer.java   # bottom-up summary 合成
 
-fathom-dfa/src/main/java/org/fathom/dfa/analyze/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/
 ├── AnalysisEngine.java             # +2 构造器, run() 阶段构建 cscg
 └── CheckerContext.java            # +analysisConfig() + contextAnalyzer() getter
 
-fathom-dfa/src/test/java/org/fathom/dfa/context/
+fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/context/
 ├── ContextKeyTest.java                 # 10 tests
 ├── AnalysisConfigTest.java             # 11 tests
 ├── FunctionSummaryTest.java            # 8 tests

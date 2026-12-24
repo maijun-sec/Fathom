@@ -115,10 +115,10 @@ total NULL count is unchanged.
 
 ## 6. Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java`
   (+~70 lines, `callGraph` field + `initEngine` override + R175b
   `isLikelyPublicApiEntry`)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceCheckerTest.java`
   (+2 R175b tests, 15 → 17)
 
 ## 7. Pitfalls fixed

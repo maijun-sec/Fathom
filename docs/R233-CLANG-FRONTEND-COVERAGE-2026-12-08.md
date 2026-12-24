@@ -219,7 +219,7 @@ TAC 审计针对的是 `fathom-tac` 的 CDT 构建器（`ExpressionTranslator` /
 
 | 位置 | 内容 |
 |---|---|
-| `org.fathom.tac.ir.SourceLanguage`（新增） | 语言枚举与判定：驱动 → 强制语言（`-x`）→ 文件名；`clang-cl` **不作决定**（它两种语言都编） |
+| `io.github.maijunsec.fathom.tac.ir.SourceLanguage`（新增） | 语言枚举与判定：驱动 → 强制语言（`-x`）→ 文件名；`clang-cl` **不作决定**（它两种语言都编） |
 | `TacProgram.language` / `setLanguage`（新增） | IR 记录自己建模的是哪种语言，下游（检查器、调用图、类型映射）可以问 |
 | `ClangTranslator.translate` | 把 AST 的语言写进 TAC 程序 |
 | `CompileCommandTranslator.toRequest` | 语言由**驱动**决定（`clang` → C，`clang++` → C++），强制语言覆盖，文件名兜底 |

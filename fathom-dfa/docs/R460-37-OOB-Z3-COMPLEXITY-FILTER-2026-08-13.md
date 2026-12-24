@@ -28,9 +28,9 @@ R460-36 (8/9 Juliet CWE-78 s0X suites) showed:
 
 `jstack` confirmed the hang site:
 ```
-at org.fathom.dfa.solver.Z3Solver.invoke(Z3Solver.java:455)
-at org.fathom.dfa.solver.Z3Solver.checkUgeOverflow(Z3Solver.java:724)
-at org.fathom.dfa.checkers.OutOfBoundsChecker.doZ3UgeOverflowQuery(OutOfBoundsChecker.java:456)
+at io.github.maijunsec.fathom.dfa.solver.Z3Solver.invoke(Z3Solver.java:455)
+at io.github.maijunsec.fathom.dfa.solver.Z3Solver.checkUgeOverflow(Z3Solver.java:724)
+at io.github.maijunsec.fathom.dfa.checkers.OutOfBoundsChecker.doZ3UgeOverflowQuery(OutOfBoundsChecker.java:456)
 ```
 
 `checkUgeOverflow` was called with an index expression
@@ -143,9 +143,9 @@ fathom-dfa module: 1139/0/5 PASS (unchanged, no regression)
 
 ## Files
 
-- `src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
   (modified, +130 lines, R460-37 complexity filter)
-- `src/test/java/org/fathom/dfa/checkers/R46037OobZ3ComplexityFilterTest.java`
+- `src/test/java/io/github/maijunsec/fathom/dfa/checkers/R46037OobZ3ComplexityFilterTest.java`
   (new, 6286 bytes)
 
 ## Future work

@@ -43,9 +43,9 @@ Cwe131IncorrectCalculationCheckerTest went from 10 → 12 (+2 R215).
 
 ## 四、文件改动 (2 files, +50 -5 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe131IncorrectCalculationChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe131IncorrectCalculationChecker.java`:
   - New `reverseValidatePath` override (+20 lines)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe131IncorrectCalculationCheckerTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe131IncorrectCalculationCheckerTest.java`:
   - 2 new R215 tests + helper (+50 lines)
 
 ## 五、累计 (post-R215, **86 rounds, 6 rolled back**)

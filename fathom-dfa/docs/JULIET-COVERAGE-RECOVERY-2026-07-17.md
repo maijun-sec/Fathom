@@ -296,7 +296,7 @@ close. Out of scope for this PR.
 
 ## Files changed (R29 + R30)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`
   - `TaintPropagator`: new `alwaysTainted` field + 2-arg
     constructor.
   - `initEngine`: pre-scan all functions in the store for

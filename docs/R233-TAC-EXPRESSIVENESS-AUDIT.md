@@ -1,6 +1,6 @@
 # TAC IR expressiveness audit — can this three-address-code IR faithfully express C and C++ semantics?
 
-Scope: `fathom-tac/src/main/java/org/fathom/tac/**` (the IR, the CDT-based translators, the text codec).
+Scope: `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/**` (the IR, the CDT-based translators, the text codec).
 Method: read every IR record and every lowering path; classify each C/C++ construct as **yes** (the IR
 represents the semantics faithfully), **approximated** (a node exists but the semantics are weakened), or
 **no** (the construct has no representation or is silently erased). A "node exists" was never accepted as

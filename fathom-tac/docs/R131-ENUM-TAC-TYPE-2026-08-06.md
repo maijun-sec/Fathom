@@ -118,7 +118,7 @@ a `TacType.Enum` with that range.
 ```java
 private TacType resolveEnumType(String enumName) {
     if (enumName == null) return TacType.UNKNOWN;
-    org.fathom.tac.ir.EnumDeclInfo info = ctx.enumDecl(enumName);
+    io.github.maijunsec.fathom.tac.ir.EnumDeclInfo info = ctx.enumDecl(enumName);
     if (info == null) return TacType.UNKNOWN;
     long min = Long.MAX_VALUE, max = Long.MIN_VALUE;
     for (Long v : info.values()) {
@@ -127,7 +127,7 @@ private TacType resolveEnumType(String enumName) {
         if (v > max) max = v;
     }
     if (min > max) return TacType.UNKNOWN;  // empty values list
-    return new org.fathom.tac.ir.TacType.Enum(enumName, min, max);
+    return new io.github.maijunsec.fathom.tac.ir.TacType.Enum(enumName, min, max);
 }
 ```
 
@@ -188,7 +188,7 @@ range-computation logic is single-sourced.
 ## Test plan (11 new tests, all pass)
 
 **Unit tests** in
-`fathom-tac/src/test/java/org/fathom/tac/ir/R131TacTypeEnumTest.java`:
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/ir/R131TacTypeEnumTest.java`:
 
 1. `enumCarriesNameAndRange` — basic constructor
 2. `enumExplicitSizeBytes` — 2-byte enum (C++11 style)
@@ -202,7 +202,7 @@ range-computation logic is single-sourced.
 10. `enumIsATacType` — sealed-permits smoke test
 
 **Integration test** in
-`fathom-tac/src/test/java/org/fathom/tac/DeclarationTranslatorTest.java`:
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/DeclarationTranslatorTest.java`:
 
 11. `enumDeclHasTacTypeEnum` — parse `enum E { A, B=5, C }` then
     `void __test() { enum E e = A; }`; verify the Assign
@@ -242,18 +242,18 @@ Total: 1078 + 11 R131 = 1089 tests, 0 regression.
 ## Files
 
 - Modified:
-  - `fathom-tac/src/main/java/org/fathom/tac/ir/TacType.java`
+  - `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacType.java`
     — added `Enum` record to the sealed permits list + the
     record itself (with `equals` / `hashCode` / `toString`).
-  - `fathom-tac/src/main/java/org/fathom/tac/translate/DeclSpecTranslator.java`
+  - `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclSpecTranslator.java`
     — added `resolveEnumType` helper + the two arms
     (`IASTEnumerationSpecifier` def-site and
     `IASTElaboratedTypeSpecifier (k_enum)` use-site) that
     route to it.
 - New tests:
-  - `fathom-tac/src/test/java/org/fathom/tac/ir/R131TacTypeEnumTest.java`
+  - `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/ir/R131TacTypeEnumTest.java`
     — 10 unit tests for the `TacType.Enum` record.
-  - `fathom-tac/src/test/java/org/fathom/tac/DeclarationTranslatorTest.java`
+  - `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/DeclarationTranslatorTest.java`
     — 1 new integration test
     (`enumDeclHasTacTypeEnum`) appended to the existing class.
 

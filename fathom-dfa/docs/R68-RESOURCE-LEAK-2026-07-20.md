@@ -225,7 +225,7 @@ control flow that the v1 DFA can't follow).
 
 ## Files touched (R68)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/MemoryLeakChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/MemoryLeakChecker.java`:
   - `initFunction` (R68): unions `alloc` and `resource.alloc`
     families. Extends `freeFamily` (was hardcoded
     `Set.of("free", "free_0", "_free", "delete", "operator
@@ -234,14 +234,14 @@ control flow that the v1 DFA can't follow).
 - `fathom-dfa/src/main/resources/sink-families.properties`:
   - Added `resource.alloc` family (50+ entries).
   - Added `resource.free` family (50+ entries).
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
   - `addDefConstraints` (R68 bug fix): re-added the missing
     `if (taintWritten != null && taintWritten.contains(tv.name()))
     return;` skip that was accidentally removed during R67.2
     revert. This restores Cwe190 char_fscanf TP from 259 to
     279.
 - `fathom-dfa/docs/R68-RESOURCE-LEAK-2026-07-20.md` (this file)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R68Z3DebugTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R68Z3DebugTest.java`
   (Z3 direct test for narrowing family validation, not used
   in this round but kept for future debugging)
 

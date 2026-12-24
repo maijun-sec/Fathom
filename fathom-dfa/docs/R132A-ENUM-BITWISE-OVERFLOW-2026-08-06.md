@@ -182,7 +182,7 @@ Z3 / backstop paths unchanged.
 ## Test plan (4 tests, all pass)
 
 `R132EnumBoundedBitwiseTest` lives in
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/`:
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/`:
 
 1. **`enumBitwiseOrIsNotOverflow`** — the canonical
    `enum Flag { F_A=1, F_B=2, ... }; int x = f | F_B;`
@@ -271,13 +271,13 @@ is much wider; future rounds will widen the scope:
 ## Files
 
 - Modified:
-  - `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+  - `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
     — added `enumTypeOf(TacOperand)` and
     `enumBoundedBitwiseAndSafe(TacInstruction.BinaryOp)`;
     added the pre-check call in `isOverflow` right after
     `operandsConstAndSafe`.
 - New tests:
-  - `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R132EnumBoundedBitwiseTest.java`
+  - `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R132EnumBoundedBitwiseTest.java`
     — 4 tests covering BITOR positive, BITAND positive,
     PLUS negative control, non-enum negative control.
 

@@ -24,7 +24,7 @@ Generator for the 168 MISRA C++:2023 style rules.
 
 Produces:
   1. Java checker classes in
-       fathom-style/src/main/java/org/fathom/style/checks/
+       fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/
      with semantic class names (e.g. ``OctalConstantChecker``,
      ``NoRecursionChecker``) — NOT ``MisraCpp_X_Y_X``. Each
      class extends ``AbstractStyleCheck`` and exposes a
@@ -479,7 +479,7 @@ def visitor_visit_method(kind: str) -> str:
 def imports_for_kind(kind: str) -> str:
     base = "import org.eclipse.cdt.core.dom.ast.ASTVisitor;\n" \
            "import org.eclipse.cdt.core.dom.ast.IASTTranslationUnit;\n" \
-           "import org.fathom.dfa.verify.FindingReporter;\n"
+           "import io.github.maijunsec.fathom.dfa.verify.FindingReporter;\n"
     extras = {
         "statement":   "import org.eclipse.cdt.core.dom.ast.IASTStatement;\n",
         "declaration": "import org.eclipse.cdt.core.dom.ast.IASTDeclaration;\n",
@@ -511,9 +511,9 @@ def escape_java_string(s: str) -> str:
 
 def generate_checker(semantic_id: str, class_name: str, description: str, kind: str) -> str:
     description_j = escape_java_string(description)
-    # The generated classes live in org.fathom.style.checks
+    # The generated classes live in io.github.maijunsec.fathom.style.checks
     # so AbstractStyleCheck must be referenced by its FQN.
-    base_class = "org.fathom.style.AbstractStyleCheck"
+    base_class = "io.github.maijunsec.fathom.style.AbstractStyleCheck"
     if kind == "preprocessor":
         body = textwrap.dedent(f'''\
             for (IASTPreprocessorStatement pps : tu.getAllPreprocessorStatements()) {{
@@ -522,7 +522,7 @@ def generate_checker(semantic_id: str, class_name: str, description: str, kind: 
             }}
             ''')
         return textwrap.dedent(f'''\
-            package org.fathom.style.checks;
+            package io.github.maijunsec.fathom.style.checks;
 
             {imports_for_kind(kind)}
             /**
@@ -586,7 +586,7 @@ def generate_checker(semantic_id: str, class_name: str, description: str, kind: 
                 return org.eclipse.cdt.core.dom.ast.ASTVisitor.PROCESS_CONTINUE;
             ''')
     return textwrap.dedent(f'''\
-        package org.fathom.style.checks;
+        package io.github.maijunsec.fathom.style.checks;
 
         {imports_for_kind(kind)}
         /**
@@ -645,14 +645,14 @@ def write_mapping_file(path: str) -> None:
         "# MISRA C++:2023 rule mapping.",
         "#",
         "# Maps each content-derived rule id (the canonical id of",
-        "# a StyleChecker subclass in org.fathom.style.checks) to",
+        "# a StyleChecker subclass in io.github.maijunsec.fathom.style.checks) to",
         "# the corresponding MISRA C++:2023 section id.",
         "#",
         "# Format: <semantic-id> = <misra-id>[, <misra-id>...]",
         "# Example: octal-constant = MisraCpp_5_13_3",
         "#",
         "# Lines starting with '#' are comments. The mapping is",
-        "# loaded by org.fathom.rules.RuleIdMapper and applied",
+        "# loaded by io.github.maijunsec.fathom.rules.RuleIdMapper and applied",
         "# externally by MisraCpp2023StyleRuleSet — the rule's",
         "# source code never references the MISRA id directly.",
         "#",

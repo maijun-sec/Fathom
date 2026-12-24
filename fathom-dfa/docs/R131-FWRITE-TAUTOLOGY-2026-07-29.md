@@ -253,12 +253,12 @@ The 36 FN that R131 closes were all `char_fwrite_*` (18) and
 ## 6. Files
 
 * Modified:
-  `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UncheckedReturnChecker.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UncheckedReturnChecker.java`
   — added `RETURNS_SIZE` enum value (~30 lines of doc), moved 9
   callee-name prefixes to a new routing branch (~10 lines), added
   EQ and LT/LE/GT/GE branches for the new kind (~25 lines).
 * New:
-  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R131FwriteTest.java`
+  `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R131FwriteTest.java`
   — locks in the bad() → CWE-253 finding, good() → no finding
   invariant. 1 test, asserts exact finding count and message.
 

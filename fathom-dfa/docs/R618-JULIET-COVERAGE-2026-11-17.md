@@ -2,7 +2,7 @@
 
 > 生成于 2026-11-17。数据源：D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master\C\testcases
 > 普查脚本：athom-dfa/docs/../ 侧的临时脚本（juliet_census.py），runner 侧取自
-> athom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/。
+> athom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/。
 
 ## 1. 结论先说
 
@@ -41,7 +41,7 @@ Recall    = TP / (TP + FN)
 
 ## 3. 已有 runner 的 41 个 CWE
 
-下表的「runner」列是 athom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/
+下表的「runner」列是 athom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/
 下的类名；JulietTestRunnerCweNNN 是一个 CWE 一个类，Cwe122S01 / Cwe127S01
 等是同一 CWE 的第二个（按 flow variant 拆分）runner。
 

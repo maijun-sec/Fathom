@@ -162,7 +162,7 @@ cross-TU callees are not visible. R460-48+ candidate.
 
 ## Files changed
 
-- **EDIT** `src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- **EDIT** `src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - `initEngine(CheckerContext)` — new override that
     builds the `calleeByName` map (~30 lines)
   - `lookupCallee(String)` — new helper, looks up
@@ -174,7 +174,7 @@ cross-TU callees are not visible. R460-48+ candidate.
     `extractConstantReturnValue` when the def chain
     reaches a Call result (~25 lines)
   - `calleeByName` — new `static` field (~5 lines)
-- **NEW** `src/test/java/org/fathom/dfa/checkers/juliet/R46047CrossFunctionConstTest.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R46047CrossFunctionConstTest.java`:
   - 2 unit tests, ~7 KB
 - **RENAME** `R46047CalleeDumpTest.java` →
   `R46047CalleeDumpTest_old.java.txt` (diagnostic

@@ -293,7 +293,7 @@ TAC-builder improvements). CWE-835 is now
 
 ## 6. Files Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/InfiniteLoopChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/InfiniteLoopChecker.java`
   - `isModuloStepAlwaysTrueCondition` (new): Pattern
     C — modulo step + always-true condition. Called
     *before* the existing Pattern A in the back-edge

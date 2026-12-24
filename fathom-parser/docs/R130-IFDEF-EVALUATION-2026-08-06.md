@@ -168,7 +168,7 @@ preserves the existing fast path.
 ## Test plan (23 tests, all pass)
 
 `R130ConditionalEvaluationTest` lives in
-`fathom-parser/src/test/java/org/fathom/cdtparser/preprocess/`:
+`fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/preprocess/`:
 
 1. **`ifdefDefinedSelectsIfBranch`** — `HAS_FEATURE` in
    scannerInfo; `#ifdef HAS_FEATURE` keeps the if branch.
@@ -275,7 +275,7 @@ The R130+ roadmap from the user's planning call:
 ## Files
 
 - Modified:
-  - `fathom-parser/src/main/java/org/fathom/cdtparser/preprocess/MacroTextualExpander.java`
+  - `fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/preprocess/MacroTextualExpander.java`
     — added `BranchState` record, `containsConditionalDirective`
     regex helper, `evaluateAndStripConditionals` method,
     `reconstructActive` method, recursive-descent `#if`
@@ -283,7 +283,7 @@ The R130+ roadmap from the user's planning call:
     `evalNot` / `evalPrimary`), and the `hasConditionals` guard
     in `expand()` to preserve the pre-R130 fast path.
 - New tests:
-  - `fathom-parser/src/test/java/org/fathom/cdtparser/preprocess/R130ConditionalEvaluationTest.java`
+  - `fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/preprocess/R130ConditionalEvaluationTest.java`
     — 23 tests covering the full conditional grammar
     (`#ifdef` / `#ifndef` / `#if` / `#elif` / `#else` / `#endif`,
     `defined()` / `defined` / `!defined()`,

@@ -17,7 +17,7 @@ the data-flow engine.
 For every `TaintRule` the user declares in
 `default-rules.properties` (or any project override
 file), the engine materialises one
-[`TaintRuleChecker`](../src/main/java/org/fathom/dfa/rule/TaintRuleChecker.java):
+[`TaintRuleChecker`](../src/main/java/io/github/maijunsec/fathom/dfa/rule/TaintRuleChecker.java):
 
 ```
 TaintRule (id, type, sources, sinks, sanitizers, ...)
@@ -50,7 +50,7 @@ LDAP-injection finding in the report.
 ## `RuleType` → default family mapping
 
 The
-[`TaintRuleChecker.defaultFamilyKeys()`](../src/main/java/org/fathom/dfa/rule/TaintRuleChecker.java)
+[`TaintRuleChecker.defaultFamilyKeys()`](../src/main/java/io/github/maijunsec/fathom/dfa/rule/TaintRuleChecker.java)
 method is the single source of truth for the
 `RuleType`-driven default family. The current
 mapping is:
@@ -80,9 +80,9 @@ with an empty field falls back to the type default.
 ## `FlowRule` and the `FlowRuleChecker`
 
 A
-[`FlowRule`](../../fathom-rules/src/main/java/org/fathom/rules/FlowRule.java)
+[`FlowRule`](../../fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/FlowRule.java)
 is the structured superset of `TaintRule`. The
-[`FlowRuleChecker`](../src/main/java/org/fathom/dfa/rule/FlowRuleChecker.java)
+[`FlowRuleChecker`](../src/main/java/io/github/maijunsec/fathom/dfa/rule/FlowRuleChecker.java)
 honours every one of the extra knobs:
 
 - `through` — registered under `rule:<id>:through` and
@@ -102,7 +102,7 @@ honours every one of the extra knobs:
 ## Building a registry from a `RuleSet`
 
 The
-[`DefaultCheckerRegistry.ruleDriven(RuleSet)`](../src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java)
+[`DefaultCheckerRegistry.ruleDriven(RuleSet)`](../src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java)
 factory does the per-rule materialisation for you:
 
 ```java
@@ -121,7 +121,7 @@ up on the same finding.
 
 ## Tests
 
-- [`TaintRuleCheckerTest`](../../fathom-dfa/src/test/java/org/fathom/dfa/rule/TaintRuleCheckerTest.java)
+- [`TaintRuleCheckerTest`](../../fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/rule/TaintRuleCheckerTest.java)
   covers the family-key resolution path.
-- [`DefaultCheckerRegistryRuleDrivenTest`](../../fathom-dfa/src/test/java/org/fathom/dfa/checkers/DefaultCheckerRegistryRuleDrivenTest.java)
+- [`DefaultCheckerRegistryRuleDrivenTest`](../../fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistryRuleDrivenTest.java)
   covers the per-rule materialisation path.

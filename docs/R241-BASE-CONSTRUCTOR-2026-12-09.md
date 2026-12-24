@@ -161,7 +161,7 @@ function Derived(v_0) {
 
 ## 4. 测试
 
-`fathom-clang/src/test/java/org/fathom/clang/R241BaseConstructorTest.java`（4 项）：
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R241BaseConstructorTest.java`（4 项）：
 
 | 测试 | 钉住的事 |
 |---|---|
@@ -205,7 +205,7 @@ function Derived(v_0) {
 
 | 文件 | 改了什么 |
 |---|---|
-| `fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py` | 新增 `_base_name`、`_constructor_calls`；构造函数节点多一个 `ctorInits` |
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java` | 新增 `constructorInitialisers`；在 `memberInitialisers` 之前调用 |
-| `fathom-clang/src/test/java/org/fathom/clang/R241BaseConstructorTest.java` | 新增（4 项） |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r241` |
+| `fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py` | 新增 `_base_name`、`_constructor_calls`；构造函数节点多一个 `ctorInits` |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java` | 新增 `constructorInitialisers`；在 `memberInitialisers` 之前调用 |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R241BaseConstructorTest.java` | 新增（4 项） |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r241` |

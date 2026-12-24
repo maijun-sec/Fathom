@@ -95,7 +95,7 @@ still finds them.
 
 ## Files modified
 
-- `src/main/java/org/fathom/dfa/analyze/dataflow/TaintSourceScanner.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/TaintSourceScanner.java`
   - `SourceDestConvention` now has both
     `destArgIndex: Map<String, Integer>` and
     `returnValueSources: Set<String>`
@@ -110,7 +110,7 @@ still finds them.
     from `destArgIndex` to `returnValueSources`
   - `mktemp` / `mkstemp` remain on `destArgIndex = 0`
     (they are arg 0 in/out, not return-value)
-- `src/test/java/org/fathom/dfa/analyze/dataflow/R46035SourceFamilyWideningTest.java`
+- `src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R46035SourceFamilyWideningTest.java`
   (MODIFIED) — `tmpnamSeedsFirstArg` →
     `tmpnamSeedsCallTarget`: the test now uses
     `tmpnam(NULL)` (the canonical Juliet pattern)

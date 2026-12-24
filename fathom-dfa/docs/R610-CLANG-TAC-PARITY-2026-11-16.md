@@ -75,8 +75,8 @@ CDT  : gep = gep data, 99]         CLANG: gep = gep data, bin]
 
 ## 2. 门禁：跨后端 TAC 一致性测试
 
-新增 `fathom-clang/src/test/java/org/fathom/clang/ClangBackendParityTest.java`
-（5 个用例）+ 夹具 `fathom-clang/src/test/resources/org/fathom/clang/parity.c`。
+新增 `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangBackendParityTest.java`
+（5 个用例）+ 夹具 `fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/parity.c`。
 
 **为什么必须有它**：下游分析是照着 CDT 的 IR 形状写的，而且**允许按临时量名字前缀做启发式**：
 
@@ -280,7 +280,7 @@ statement(s.node("body"));        // ← 整个 switch 体按直线代码走
 ## 7. 本轮改动文件清单
 
 ```
-fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java
+fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java
     · binary() / unary()：常量折叠（§3.1）
     · "binop" / "unop" / "ternary" 命名（§3.2）
     · ternary 块标签 ternary_then/else/merge（§3.2）
@@ -291,10 +291,10 @@ fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java
     · 函数入口注释（§3.5）
     · compoundAssign()：复合赋值注释
 
-fathom-clang/src/test/java/org/fathom/clang/ClangBackendParityTest.java   （新增，5 用例）
-fathom-clang/src/test/resources/org/fathom/clang/parity.c                  （新增）
-fathom-clang/src/test/java/org/fathom/clang/ClangBackendEndToEndTest.java  （断言改名 bin_ → binop_）
-fathom-clang/src/test/java/org/fathom/clang/ClangCppEndToEndTest.java      （同上）
+fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangBackendParityTest.java   （新增，5 用例）
+fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/parity.c                  （新增）
+fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangBackendEndToEndTest.java  （断言改名 bin_ → binop_）
+fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangCppEndToEndTest.java      （同上）
 ```
 
 ---

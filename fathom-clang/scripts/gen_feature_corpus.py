@@ -23,7 +23,7 @@
 """Generate the R618 C/C++ syntax feature corpus.
 
 Every entry becomes one self-contained translation unit under
-``fathom-clang/src/test/resources/org/fathom/clang/features2/`` plus one
+``fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/`` plus one
 row in ``manifest.tsv``.
 
 Why one file per feature
@@ -56,7 +56,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.abspath(os.path.join(HERE, '..', 'src', 'test', 'resources',
-                                   'org', 'fathom', 'clang', 'features2'))
+                                   'io', 'github', 'maijunsec', 'fathom', 'clang', 'features2'))
 
 # --------------------------------------------------------------------------
 # C features

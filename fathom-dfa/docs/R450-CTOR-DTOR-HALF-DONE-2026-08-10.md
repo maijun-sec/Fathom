@@ -125,21 +125,21 @@ To make CWE-78 _84 fire, the analysis side needs:
 
 ## File map (R450 ctor/dtor work)
 
-- `fathom-tac/src/main/java/org/fathom/tac/ir/TacFunction.java`:
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacFunction.java`:
   - `ctorFirstAssignField` field + getter/setter
   - `classFieldKeys` map + `recordClassFieldKey` /
     `classFieldKey` / `classFieldKeys`
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`:
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`:
   - `r450PostTranslateFunction` (post-translate hook)
   - `r450RecordCtorFirstAssignField`
   - `r450RewriteDtorSinkArgs`
   - `r450IsMacroNamedVar`
-- `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilderContext.java`:
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilderContext.java`:
   - `recordCtorFirstAssignField` / `getCtorFirstAssignField`
 
 ## Tests
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R399Cwe78Flow84DiagnosticTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R399Cwe78Flow84DiagnosticTest.java`:
   diagnostic, not a regression test
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R448Cwe78Variant84CtorDtorIrDumpTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R448Cwe78Variant84CtorDtorIrDumpTest.java`:
   IR dump, confirms the IR-side work is reachable

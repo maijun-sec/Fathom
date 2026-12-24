@@ -37,7 +37,7 @@ modifiers correctly folded in.
 
 ### 2.1 `DeclarationTranslator.translateFunction` uses `wrapType`
 
-**File:** `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+**File:** `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
 
 Pre-R129 (after R128, lines 155-157):
 
@@ -98,7 +98,7 @@ to lock in the new (correct) behavior.
 
 ### 3.1 TAC test — `R129DeclaratorWrapTest` (7 tests, all pass)
 
-`fathom-tac/src/test/java/org/fathom/tac/translate/R129DeclaratorWrapTest.java`
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R129DeclaratorWrapTest.java`
 
 1. `voidFunctionReturnTypeIsVoid` — sanity check: `void foo(void)` is still `TacType.Void()` (R129 must not regress R128)
 2. `voidPointerFunctionReturnTypeIsPointerToVoid` — headline fix: `void *foo()` is `TacType.Pointer(TacType.Void)` (not `TacType.Void`)
@@ -110,7 +110,7 @@ to lock in the new (correct) behavior.
 
 ### 3.2 DFA test — `R128UnusedValueVoidCheckTest` updated
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
 
 The pre-R129 test `voidPointerFunctionIsNotReportedAsUnused`
 expected 0 UNUSED_VALUE findings (pre-R129 materialised
@@ -160,16 +160,16 @@ check.
 ## 5. Files
 
 **Modified:**
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
   (~10 lines net: `wrapType` for both return type and parameter
   type, with updated comments)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
   (renamed `voidPointerFunctionIsNotReportedAsUnused` →
   `voidPointerFunctionIsReportedAsUnused`, flipped assertion,
   updated javadoc)
 
 **New tests:**
-- `fathom-tac/src/test/java/org/fathom/tac/translate/R129DeclaratorWrapTest.java`
+- `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R129DeclaratorWrapTest.java`
   (7 tests, ~7 KB)
 
 ---

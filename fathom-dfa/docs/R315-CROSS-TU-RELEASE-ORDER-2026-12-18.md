@@ -40,7 +40,7 @@ R314 的 `globalReleases` 是**访问驱动**的：分析走到哪个函数的�
 **修法**：把「哪些函数释放了哪个文件作用域对象」做成**程序级**的一遍扫描
 （`FileScopeReleases.build`），先知道全部释放点，再判定。
 
-落点：`fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FileScopeReleases.java`（新文件）。
+落点：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FileScopeReleases.java`（新文件）。
 
 ### 2.2 顺序从哪来
 
@@ -91,7 +91,7 @@ R314 的 `globalReleases` 是**访问驱动**的：分析走到哪个函数的�
 释放侧的「这条指令是不是释放 / 释放的是什么」在四个检查器里各读了一遍
 （`isFreeCall` 四份、`isAllocCall` 四份）。
 两个读取器读同一个形状就会漂移，而漂移表现为「一边静默、一边报出来」。
-抽到 `org.fathom.dfa.analyze.pointer.MemoryOps`，`DoubleFreeChecker` 改为委托。
+抽到 `io.github.maijunsec.fathom.dfa.analyze.pointer.MemoryOps`，`DoubleFreeChecker` 改为委托。
 
 **注意**：分配调用名的匹配规则**没有**统一 ——
 漏检检查器的那份还会折叠大小写并剥掉前导下划线，
@@ -116,7 +116,7 @@ different:    4   (DoubleFreeChecker×2 / MiniCases / R313MatrixCases)
 
 ### 3.2 行为闸门（新用例必须在旧侧红）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R315CrossTuReleaseTest.java`（14 例）。
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R315CrossTuReleaseTest.java`（14 例）。
 两个文件只用 HEAD 就有的 API，所以旧引擎能被问同一个问题。
 
 | 侧 | 结果 |
@@ -162,7 +162,7 @@ R313 的 `c415-r313-cross-file-global` 判定跟着更新：
 `r313_alloc_global` 分配了自己的块又释放了它，那是**另一个对象**，
 它给回的对象是它自己分配的那个，不是全局进来时持有的那个。
 
-R315 新增 8 格（`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R315MatrixCases.java`），
+R315 新增 8 格（`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R315MatrixCases.java`），
 每格仍是「报告态 + 安静态」两半。
 
 ### 3.4 模块单元套件

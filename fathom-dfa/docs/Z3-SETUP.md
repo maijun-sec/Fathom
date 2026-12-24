@@ -71,7 +71,7 @@ mvn install:install-file -Dfile=z3-turnkey-1.0.0.jar -DgroupId>com.github.sergey
 2. 跑 `mvn -pl fathom-dfa -Dtest=JulietTestRunner test`：
    - CWE-476 `unknown` 类别的 120 个 goodB2G FP 应当下降到接近 0。
    - 整体 Precision 应当从 50% 升到接近 100%（因为 FP=0 保留 TP=234）。
-3. 看 `target/surefire-reports/TEST-juliet.checkers.org.fathom.dfa.JulietTestRunner.xml`：
+3. 看 `target/surefire-reports/TEST-juliet.checkers.io.github.maijunsec.fathom.dfa.JulietTestRunner.xml`：
    - `TP / FP / FN` 行与 z3 装上之前不同。
 
 ## 当前 LocalSolver 路径下不能覆盖的 Juliet FP 场景

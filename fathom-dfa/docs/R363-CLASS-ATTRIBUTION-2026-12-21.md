@@ -38,7 +38,7 @@ CWE-590 的类名**带**（`CWE590_..._81_bad`），CWE-762 的**不带** ⇒ �
 
 ## 改法（2 个文件，都是测试层）
 
-### 1. `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+### 1. `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
 
 1. **每个文件收集它定义的类**：TAC 里每个成员函数都带着它所属的类
    （`TacFunction.enclosingClass()`）⇒ 新增 `classNamesOf(prog)`，从文件自己的
@@ -57,7 +57,7 @@ CWE-590 的类名**带**（`CWE590_..._81_bad`），CWE-762 的**不带** ⇒ �
 * **两侧都定义的同名类不判定。** 它说明不了自己属于哪一侧；判了就是一次双重计数。
   （与「集合里不只一种就不判定」同纪律。）
 
-### 2. `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R363ClassAttributionTest.java`（新增）
+### 2. `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R363ClassAttributionTest.java`（新增）
 
 端到端地跑**真实 runner**（`runFamily`）在一个两文件的桶上：坏侧用 `BadClass`、
 好侧用 `GoodClass`。两条断言：坏侧的析构函数算真阳性、好侧的析构函数不算误报。

@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.fathom</groupId>
+        <groupId>io.github.maijunsec.fathom</groupId>
         <artifactId>fathom</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
@@ -36,21 +36,21 @@
     <dependencies>
         <!-- CDT IAST nodes + the parser entry point (TacDemo). -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-parser</artifactId>
             <version>${project.version}</version>
         </dependency>
 
         <!-- Finding / FindingReporter / SourceLocation emission. -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-dfa</artifactId>
             <version>${project.version}</version>
         </dependency>
 
         <!-- Rule ids, standards registry and the standards enrichment step. -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-rules</artifactId>
             <version>${project.version}</version>
         </dependency>

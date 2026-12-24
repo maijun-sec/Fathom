@@ -179,12 +179,12 @@ first pre-check that handles this case correctly.
 
 ## Files changed in R138 v1
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   — added `enumBoundedArithOneSide(bo)` pre-check +
   call sites in `isOverflow` (CWE-190) and
   `checkUnderflow` (CWE-191) + kept
   `addEnumRangeConstraint` as a documented no-op stub
   for the deferred Z3-injection approach
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R132EnumBoundedArithTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R132EnumBoundedArithTest.java`
   — 2 new tests (`enumMinusIntConstNotUnderflow`,
   `enumMultIntConstNotOverflow`)

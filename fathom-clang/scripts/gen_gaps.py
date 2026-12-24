@@ -27,14 +27,14 @@ Usage::
     python fathom-clang/scripts/gen_gaps.py <matrix.tsv> [<matrix.tsv.detail.txt>] [-o gaps.tsv]
 
 ``matrix.tsv`` and ``matrix.tsv.detail.txt`` are written by the coverage
-probe ``org.fathom.clang.R618FeatureMatrix``::
+probe ``io.github.maijunsec.fathom.clang.R618FeatureMatrix``::
 
-    java -cp ... org.fathom.clang.R618FeatureMatrix <out-dir>/matrix.tsv
+    java -cp ... io.github.maijunsec.fathom.clang.R618FeatureMatrix <out-dir>/matrix.tsv
 
 The generated list names every construct that does not reach the tier
 its manifest row declares, together with the measured reason.  It is
 checked in, because the coverage gate
-(``org.fathom.clang.R618SyntaxCoverageTest``) fails as soon as a
+(``io.github.maijunsec.fathom.clang.R618SyntaxCoverageTest``) fails as soon as a
 construct reaches the level above its recorded tier - so the list has to
 be regenerated whenever the coverage changes, and every row has to stay
 justified.
@@ -53,7 +53,7 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.abspath(os.path.join(
-    HERE, '..', 'src', 'test', 'resources', 'org', 'fathom', 'clang',
+    HERE, '..', 'src', 'test', 'resources', 'io', 'github', 'maijunsec', 'fathom', 'clang',
     'features2', 'gaps.tsv'))
 
 # The severity prefixes the translators put on their comments.  They are

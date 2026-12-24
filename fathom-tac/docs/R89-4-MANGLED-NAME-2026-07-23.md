@@ -184,9 +184,9 @@ cross-TU infrastructure.
 
 | File | Lines | Change |
 |---|---|---|
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacFunction.java` | 11-103 (class doc) + 14-25 (mangledName javadoc) + 88-100 (computeMangledName static) + 116-118 (mangledName getter) | NEW `mangledName` field, public static `computeMangledName` helper |
-| `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java` | 163 (entry comment) | Updated to log the mangled name alongside the qualified name |
-| `fathom-tac/src/test/java/org/fathom/tac/translate/R89MangledNameTest.java` | (whole file) | NEW: 6 unit tests pinning the contract |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacFunction.java` | 11-103 (class doc) + 14-25 (mangledName javadoc) + 88-100 (computeMangledName static) + 116-118 (mangledName getter) | NEW `mangledName` field, public static `computeMangledName` helper |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java` | 163 (entry comment) | Updated to log the mangled name alongside the qualified name |
+| `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R89MangledNameTest.java` | (whole file) | NEW: 6 unit tests pinning the contract |
 | `fathom-tac/docs/R89-4-MANGLED-NAME-2026-07-23.md` | (this file) | NEW |
 
 No source code in the production engine (`fathom-dfa/src/main/`)

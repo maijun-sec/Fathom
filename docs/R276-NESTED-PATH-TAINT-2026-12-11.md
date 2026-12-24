@@ -251,7 +251,7 @@ exposuresFor 命中 → emitExposedCalls → "Tainted value flows into system vi
 
 | 类 | old | new | 为什么动 |
 | --- | --- | --- | --- |
-| `org.fathom.dfa.minicases.MiniCaseSuiteTest` | 238 项 / 0 失败 | 279 项 / 0 失败 | 本轮新增的 41 条用例 |
+| `io.github.maijunsec.fathom.dfa.minicases.MiniCaseSuiteTest` | 238 项 / 0 失败 | 279 项 / 0 失败 | 本轮新增的 41 条用例 |
 
 其余 282 个类读数**逐项完全一致**：既没有新的真阳性，也没有新的误报——包括那 33 个读 Juliet 语料的类。
 

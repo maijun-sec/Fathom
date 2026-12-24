@@ -475,9 +475,9 @@ foundation.
 
 - `fathom-dfa/docs/R460-DATA-FLOW-FRAMEWORK-DESIGN-2026-08-11.md`
   (this file)
-- Implementation: `fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/`
+- Implementation: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/`
   (new package)
-- Test: `fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/`
+- Test: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/`
   (new package)
 
 ## Implementation summary (2026-08-12)
@@ -571,13 +571,13 @@ checker can be swapped to R460 (default ON).
 ### File map (post-R460-13d)
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/analyze/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/
   FactKind.java               (Trait enum: 14 traits, predicate methods)
   Fact.java                   (Cooddy Annotation: kind, origin, memoryOffset, argInfo, userData)
   FunctionAnnotation.java     (Cooddy FunctionAnnotation: per-param + return)
   FactJoin.java               (per-FactKind join with trait checks: STANDARD/AND/NONE)
 
-fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/
   DataFlowLattice.java
   TransferFunction.java
   RefinedTransfer.java
@@ -597,14 +597,14 @@ fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/
   PathCondition.java
   FunctionSummary.java, SummaryComputer.java, SummaryApplicator.java
 
-fathom-dfa/src/main/java/org/fathom/dfa/checkers/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/
   R460TaintChecker.java
 
-fathom-dfa/src/main/java/org/fathom/dfa/solver/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/
   Z3Solver.java               (+ checkSgtSameWidth, checkMultOverflow)
   TacToZ3.java                (+ checkSgtSameWidth, checkMultOverflow, checkSltSameWidth wrappers)
 
-fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/
+fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/
   R460LatticeTest.java (13)
   R460ConstEngineTest.java (2)
   R460SummaryTest.java (3)
@@ -628,7 +628,7 @@ fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/
   R460TaintDiagFileTest.java (1 — diagnostic)
   R460Cwe190BaselineTest.java (3 — diagnostic)
 
-fathom-dfa/src/test/java/org/fathom/dfa/checkers/
+fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/
   R460TaintCheckerTest.java (4)
   R460JulietBaselineTest.java (1)
 ```

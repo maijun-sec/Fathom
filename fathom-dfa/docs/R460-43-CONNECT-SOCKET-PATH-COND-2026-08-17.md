@@ -65,14 +65,14 @@ conditions:
 
 ## Files changed
 
-- **EDIT** `src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- **EDIT** `src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - 3 line-groups changed (above)
   - Comment refresh on the R212 reverse-validate method
-- **NEW** `src/test/java/org/fathom/dfa/checkers/juliet/R46043ConnectSocketSweep.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R46043ConnectSocketSweep.java`:
   - 1 method, full Juliet CWE-121 s01 connect_socket sweep
   - Counts bad (TP) and goodB2G/goodG2B (FP) per family
   - Writes per-file breakdown to the report file
-- **NEW** `src/test/java/org/fathom\dfa\checkers\juliet/R46043GoodB2GPathCondDebug.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom\dfa\checkers\juliet/R46043GoodB2GPathCondDebug.java`:
   - Diagnostic test for one file (kept for future debugging)
   - Renamed to `_old` after use
 

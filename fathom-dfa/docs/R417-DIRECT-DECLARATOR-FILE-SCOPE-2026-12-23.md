@@ -66,7 +66,7 @@ R415 与 R416 各留了一个**纯负例**：单测钉住「**文件作用域的
 
 ## 2. 诊断：raw-signature 恢复的**文件作用域**那一支不发初值
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
 的 raw-signature 恢复（指针到函数的声明要读**原始签名**，因为类型化的 AST
 读不出变量名和初值）：
 

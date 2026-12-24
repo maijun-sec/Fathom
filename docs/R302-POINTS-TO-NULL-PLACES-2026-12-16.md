@@ -154,9 +154,9 @@ Plumb 把 nullness 放在**与「哪个名字指向哪个对象」并行的另�
 
 Fathom 原来只有变量那一半，而且是按名字记的。**本轮补上另一半。**
 
-### 4.1 新增 `org.fathom.dfa.analyze.NullPlaces`
+### 4.1 新增 `io.github.maijunsec.fathom.dfa.analyze.NullPlaces`
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/NullPlaces.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/NullPlaces.java`
 （移植自 Plumb 的 `org.plumb.dfa.points.PointsToSolver` 的 null 通道）。
 
 一个**地方** = 一个**对象** + 对象里的**一步**：
@@ -196,7 +196,7 @@ Fathom 原来只有变量那一半，而且是按名字记的。**本轮补上�
 
 ### 5.1 mini-case 套件（主证据）
 
-新用例：`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R302PointsToCases.java`
+新用例：`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R302PointsToCases.java`
 （11 格 × 2 = 22 例），注册进 `MiniCases.all()`。
 
 | 侧 | 结果 |
@@ -260,10 +260,10 @@ c476-r302-pt-domain-report   expected 2 finding(s) but got 3
 
 | 文件 | 改了什么 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/NullPlaces.java` | **新增**：指向分析模型的 null 通道（Plumb `PointsToSolver` 的移植） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java` | 接进模型；`nullGlobals` 改成按作用域键记 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R302PointsToCases.java` | **新增**：指向分析列的 11 格永久用例 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 注册新用例 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/NullPlaces.java` | **新增**：指向分析模型的 null 通道（Plumb `PointsToSolver` 的移植） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java` | 接进模型；`nullGlobals` 改成按作用域键记 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R302PointsToCases.java` | **新增**：指向分析列的 11 格永久用例 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 注册新用例 |
 
 ## 7. 没做的事
 

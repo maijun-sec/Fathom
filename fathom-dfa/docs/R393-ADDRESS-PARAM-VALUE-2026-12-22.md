@@ -236,11 +236,11 @@ char **qq1 = pp0;      /* pp0 是个未定义变量 */
 
 ## 八、附：本轮改动的文件
 
-* `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java`
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java`
   —— `loadedNamesByParam` 改用共享读取器 `ParamReads.addressOriginOf`，只收 `isDeref()`。
-* `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R393MatrixCases.java`（新）—— 3 格。
-* `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` —— 接线。
-* `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java`
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R393MatrixCases.java`（新）—— 3 格。
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` —— 接线。
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java`
   —— 接线 + 矩阵格数 356 → 359 + 新断言。
 * `fathom-dfa/scripts/r270_mini_case_baseline.txt` —— 基线（+3 格 × 2 半边）。
 * `AGENTS.md` —— 6 条教训。

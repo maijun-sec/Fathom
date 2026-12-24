@@ -128,8 +128,8 @@ R174 没漏报任何 CWE-457 bad pattern (Juliet 测试 + R172 corpus 44 个全�
 
 | 路径 | 内容 |
 |------|------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java` (~26KB, R174 modified) | `isParameter()` + `isGepOnInit()` helper, 4 pattern 的 param skip |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R174UninitParamSkipTest.java` (10KB, 8 tests, R174 new) | unit test for both helpers + IR contract |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java` (~26KB, R174 modified) | `isParameter()` + `isGepOnInit()` helper, 4 pattern 的 param skip |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R174UninitParamSkipTest.java` (10KB, 8 tests, R174 new) | unit test for both helpers + IR contract |
 | `D:\work\tmp\r174_done\zlib_r174.ndjson` (1.1MB) | zlib R174 v1 17.5min 2823 findings (UNINIT 576) |
 | `D:\work\tmp\r174_done\r172_r174_v2.log` (157KB) | R172 corpus R174 v2 9.6s 414 findings (UNINIT 44) |
 | `D:\work\tmp\r174_done\zlib_r174.err` (3KB) | zlib stderr (14 Z3 initState fails, 0 functional impact) |

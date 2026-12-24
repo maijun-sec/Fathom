@@ -88,18 +88,18 @@ common case, and prevents the N² blowup if a real codebase hits it.
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DoubleFreeChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DoubleFreeChecker.java`:
   - New field: `calleeFreesParamByFunction`
   - New method: `computeCalleeFreesParam`
   - `buildInterProcFirstFreesMap` refactored to use the cache
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UseAfterFreeChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UseAfterFreeChecker.java`:
   - New field: `calleeFreesTacVarByFunction`
   - New method: `computeCalleeFreesTacVar`
   - `buildInterProcFreesMap` refactored to use the cache
   - Note: R83 TacVar-keyed semantics preserved in the cached value
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R180bPlusFreeCheckerCacheTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R180bPlusFreeCheckerCacheTest.java`
   (NEW, 2 tests):
   - `highFanInDoubleFreeDoesNotBlowUp` — 200 callers, must complete
     under 30s

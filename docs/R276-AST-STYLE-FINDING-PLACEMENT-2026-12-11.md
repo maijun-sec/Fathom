@@ -31,7 +31,7 @@ R275 收尾时全规则闸门里剩下 6 条 `outside-only`：它们**判到了�
 
 搬落点之前先把判定口径核实了一遍，因为「把 finding 放在标记那一行」并不是一句显然的话。
 
-区域模型在 `MisraBaseline.regions`（`fathom-style/src/main/java/org/fathom/style/ast/MisraBaseline.java`）里：
+区域模型在 `MisraBaseline.regions`（`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/MisraBaseline.java`）里：
 
 - **独占一行的标记**开启一个块，块一直延伸到下一个标记；块里的行才是这个实例。
 - **与代码同一行的标记**标注那段代码，它自己那一行就是实例所在行。
@@ -110,7 +110,7 @@ R275 收尾时全规则闸门里剩下 6 条 `outside-only`：它们**判到了�
 **移植来源**：Plumb 的 `plumb-style/src/main/java/org/plumb/style/StyleContext.java` 里的
 `report(int line, int col, RuleDef rule, String message, RuleDef.Severity severity, String dataflowHead)`
 —— Plumb 的 StyleContext 直接收**行号与列号**，收不到节点。Fathom 的 reporter 收的是
-`org.fathom.tac.ir.SourceLocation`（TAC IR 的类型），所以移植时把 (line, col) 换成 `SourceLocation`，
+`io.github.maijunsec.fathom.tac.ir.SourceLocation`（TAC IR 的类型），所以移植时把 (line, col) 换成 `SourceLocation`，
 这是本轮在 TAC 边界上**唯一**的改动。
 
 ### 4.2 `StyleContext.lineOf(IASTNode, int)`

@@ -23,7 +23,7 @@ function *call*. The TAC builder then sees an empty `bad()` body, and
 `UncheckedReturnChecker` has no Call instruction to flag.
 
 The fix is a 5-line stub addition to
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietSupport.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietSupport.java`
 that pre-declares the Win32 `ImpersonateSelf` function plus the
 `SECURITY_IMPERSONATION_LEVEL` enum and `SecurityImpersonation` constant
 the body uses. With the identifier known to the parser, the bare
@@ -170,7 +170,7 @@ shape). The fix is forward-compatible: any Juliet family using
 
 ### 4.1 Files changed
 
-* `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietSupport.java` —
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietSupport.java` —
   added 5 lines to the `C_HEADER` stub (and by extension the
   `CPP_HEADER` which extends it).
 
@@ -294,7 +294,7 @@ the R131 target, deferred to the next round.
 
 ## 7. Files
 
-* Modified: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietSupport.java` (5 lines added to `C_HEADER` literal, with explanatory comment).
+* Modified: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietSupport.java` (5 lines added to `C_HEADER` literal, with explanatory comment).
 
 No other production code changed. No new tests added (the fix is
 covered by the existing `JulietTestRunnerCwe252` regression test).

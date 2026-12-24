@@ -187,10 +187,10 @@ groundwork for when those land.
 
 ## Files touched in R64
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/verify/Z3Solver.java` —
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/verify/Z3Solver.java` —
   `checkSlt` reverted to R58-bug; comment explains the R61-correct
   attempt and why it had to be rolled back
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
   - `addDefConstraints` — new `taintWritten` parameter, skip def for
     taint-written vars
   - `doUnderflowQuery` — compute taintWritten set once per query

@@ -162,12 +162,12 @@ R119+ effort. R119-2 reverted the change in
 
 ## 5. What Was Reverted
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/InitializerTranslator.java`:
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/InitializerTranslator.java`:
   the `applyConstructor` body is restored to the
   pre-R119-2 form (`"ctor#" + varName`), with a
   comment documenting the R119-2 attempt and the
   underlying type-solver limitation.
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R118OstreamMutexLeakTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R118OstreamMutexLeakTest.java`:
   the `reportsCtorNameContainsTypeName` test is
   removed; the `reportsOfstreamNotClosed` test is
   restored to its R118-3 smoke-only form (no

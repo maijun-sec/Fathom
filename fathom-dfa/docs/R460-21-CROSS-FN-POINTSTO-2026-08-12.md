@@ -81,12 +81,12 @@ void bad() {
 - R460 framework total: 147 tests pass
 
 ## Files
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/R460PointsToTransfer.java` (modified)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/R460PointsToSummaryComputer.java` (new)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/dataflow/R460PointsToCrossFunctionAnalyzer.java` (new)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/R46021CrossFnPointsToTest.java` (new, 8 tests)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/R46021JulietPointsToTest.java` (new, 3 tests)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/dataflow/R460PointsToTransferTest.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R460PointsToTransfer.java` (modified)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R460PointsToSummaryComputer.java` (new)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R460PointsToCrossFunctionAnalyzer.java` (new)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R46021CrossFnPointsToTest.java` (new, 8 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R46021JulietPointsToTest.java` (new, 3 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R460PointsToTransferTest.java`
   (modified — `joinPrefersUniverse` → `joinPrefersMoreSpecific`)
 
 ## Cross-Project Lessons

@@ -280,11 +280,11 @@ GATE PASSED: the suite is green and nothing moved
 
 | 文件 | 作用 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/GlobalSlotFacts.java` | 新增「处处为空」这个答案；合并值的语义写进文档 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | 全局桥多问一句「这个槽处处为空吗」 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R422MatrixCases.java` | **新**：矩阵第一百零八版（4 格） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R422FileScopeSlotNullTest.java` | **新**：本轮的定向用例 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | CWE-476 规则用例（槽） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 443→447、NULL_LINE 加 4 格、本轮绿断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/GlobalSlotFacts.java` | 新增「处处为空」这个答案；合并值的语义写进文档 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | 全局桥多问一句「这个槽处处为空吗」 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R422MatrixCases.java` | **新**：矩阵第一百零八版（4 格） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R422FileScopeSlotNullTest.java` | **新**：本轮的定向用例 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | CWE-476 规则用例（槽） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线新格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 443→447、NULL_LINE 加 4 格、本轮绿断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 闸门基线 |

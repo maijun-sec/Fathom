@@ -154,10 +154,10 @@ bound modelling, which is a separate project.
 
 ## File summary
 
-- MODIFIED: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java`
+- MODIFIED: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java`
   — Assign / Cast from `TacConst` is init; Pattern 1
   skip for struct/array reads; Pattern 4 field-sensitive
   `InsertValue` walk.
-- NEW: `fathom-dfa/src/test/java/org/fathom/dfa/analyze/Cwe457R88D3DebugTest.java`
+- NEW: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/Cwe457R88D3DebugTest.java`
   — 2 R88D-3 verification tests (full-init goodG2B →
   no finding; no-init bad → finding).

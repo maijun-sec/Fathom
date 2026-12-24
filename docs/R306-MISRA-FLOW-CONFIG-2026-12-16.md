@@ -59,7 +59,7 @@ MISRA 段号、描述、严重度、CWE、函数名单，全在 Java 常量里�
 
 | 文件 | 谁读 | 说什么 |
 |---|---|---|
-| `misra-cpp-2023-flow-rule-mapping.properties` | **`org.fathom.rules.RuleIdMapper`** | 哪条规则覆盖哪个 MISRA 段（`<rule-key> = MisraCpp_X_Y_Z`） |
+| `misra-cpp-2023-flow-rule-mapping.properties` | **`io.github.maijunsec.fathom.rules.RuleIdMapper`** | 哪条规则覆盖哪个 MISRA 段（`<rule-key> = MisraCpp_X_Y_Z`） |
 | `misra-cpp-2023-flow-rules.properties` | `MisraFlowRuleConfig` | 规则**怎么实现**：探测器、三个函数名族、严重度、描述 |
 
 段号**只在映射文件里出现一次**；实现细节**只在定义文件里出现一次**。两个文件以同一个 `<rule-key>` 对齐，加一条断言保证它们覆盖同一批规则。
@@ -70,7 +70,7 @@ CWE 不在配置里：它来自 `misra-cpp-2023-standards.properties`（由标�
 
 ### 3.2 规则集与 profile
 
-`org.fathom.dfa.misra.MisraCpp2023FlowRules`（替代被删的 `MisraCpp2023FlowRuleSet`）从配置构建 4 条规则：
+`io.github.maijunsec.fathom.dfa.misra.MisraCpp2023FlowRules`（替代被删的 `MisraCpp2023FlowRuleSet`）从配置构建 4 条规则：
 
 | 规则 | 探测器 | 说明 |
 |---|---|---|

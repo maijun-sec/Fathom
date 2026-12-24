@@ -57,7 +57,7 @@ CWE-134 Recall 14.7% → 18.2% (+3.5pp). Precision 57.3% → 59.1% (+1.8pp).
 
 ## Files touched
 
-- `src/main/java/org/fathom/dfa/analyze/TaintChecker.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`
   - Added `HashSet` import
   - Added `pointerArithTemps` set built at the top of `initFunction`
   - Extended the `R8.F` fixed-point loop with a re-evaluator branch

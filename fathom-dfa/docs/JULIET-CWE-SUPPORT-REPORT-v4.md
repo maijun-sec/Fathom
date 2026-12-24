@@ -11,7 +11,7 @@
 
 ### P0 — Repair the build (preamble)
 
-**File**: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+**File**: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
 
 The file had accumulated corruption from many edits across the prior rounds — Java 25 was rejecting it as an "implicit class declaration" at line 439 col 20. The full file was rewritten cleanly. R9 (R9 macro table for `TacConst` with `INT_MAX_0` / `UINT_MAX_0` / etc.) was preserved. The R10 (TacVar recursion) was removed because:
 
@@ -92,7 +92,7 @@ All 218 tests pass. No regression introduced.
 
 ## Files Modified
 
-1. `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+1. `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
    - Rewrote cleanly to fix build
    - R9 macro table preserved in `resolveStdIntMacro`
    - R10 TacVar branches removed (didn't help, caused build issues)

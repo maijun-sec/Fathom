@@ -58,8 +58,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKER = os.path.join(HERE, "..", "src", "main", "resources", "org",
-                       "fathom", "clang", "sidecar", "clang_worker.py")
+WORKER = os.path.join(HERE, "..", "src", "main", "resources", "io", "github", "maijunsec", "fathom", "clang", "sidecar", "clang_worker.py")
 
 C_EXT = (".c",)
 CPP_EXT = (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h")
@@ -296,7 +295,7 @@ def read_manifest(path):
 
 MODELLED_HEADER_RESOURCE = os.path.join(
     HERE, "..", "..", "fathom-parser", "src", "main", "resources",
-    "org", "fathom", "cdtparser", "project", "modeled_system_headers.h")
+    "io", "github", "maijunsec", "fathom", "cdtparser", "project", "modeled_system_headers.h")
 
 
 def rel_key(path, roots):

@@ -83,7 +83,7 @@ R418 留下的两笔账都在「文件作用域的拷贝」上：
 
 ## 2. 诊断：前端的兜底问错了问题
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
 的 raw-signature 恢复问的是「这个名字**有没有可见的定义**」
 （`ctx.hasVisibleDefinition`）
 ⇒ 那个问题只看得见**当前函数里读过的变量**
@@ -171,7 +171,7 @@ R418 留下的两笔账都在「文件作用域的拷贝」上：
 红项（1 条）：
 
 ```
-=> org.opentest4j.AssertionFailedError: the copy hands over the VALUE of the other pointer, so the IR should carry the variable and not the name of it; the value is "other" ==> Unexpected type, expected: <org.fathom.tac.ir.TacOperand.TacVar> but was: <org.fathom.tac.ir.TacOperand.TacConst>
+=> org.opentest4j.AssertionFailedError: the copy hands over the VALUE of the other pointer, so the IR should carry the variable and not the name of it; the value is "other" ==> Unexpected type, expected: <io.github.maijunsec.fathom.tac.ir.TacOperand.TacVar> but was: <io.github.maijunsec.fathom.tac.ir.TacOperand.TacConst>
 ```
 
 **fathom-tac / 新 侧**：

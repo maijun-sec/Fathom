@@ -133,12 +133,12 @@ propagation (R5+ cross-fn summary-fold, deferred), or
 
 ## Files changed
 
-- **EDIT** `src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- **EDIT** `src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - 1 line changed (line 559): `useSigned = hasLowerBound || hasUpperBound`
     (was `hasLowerBound && hasUpperBound`)
   - Added multi-line comment explaining the rationale (above the
     `useSigned` assignment)
-- **NEW** `src/test/java/org/fathom/dfa/checkers/juliet/R46044PathCondSweep.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R46044PathCondSweep.java`:
   - 1 method, sweeps 8 representative for-loop files
   - Asserts total fires < 80 (baseline 102 pre-fix, post-fix 48)
   - Catches future regression that re-introduces the unsigned/signed

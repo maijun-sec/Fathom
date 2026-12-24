@@ -244,14 +244,14 @@ HEAD 的引擎**，harness 口径没变。
 
 | 文件 | 说明 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ParamReads.java` | 新增：共享的参数路径读取器 + 释放「地方」读取器 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ParamPath.java` | 新增 `startsWithDeref()` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/MemoryOps.java` | `freedParamsOf` 返回路径；新增 `levelOf` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FileScopeReleases.java` | 祖先搜索有界，去掉 O(K·V) 的二次方 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/DoubleFreeChecker.java` | 释放点带「地方」；调用点绑定路径化 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/FreeNonHeapChecker.java` | 改为委托共享读取器 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/taint/TaintChecker.java` | 改为委托共享读取器 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R317ReleaseInsideObjectTest.java` | 新增：闸门（6 例） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R317MatrixCases.java` | 新增：能力矩阵第四版（2 格 × 两态 = 4 例） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R316MatrixCases.java` | 两个 `KNOWN_GAP` 格子转绿 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线第四版 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ParamReads.java` | 新增：共享的参数路径读取器 + 释放「地方」读取器 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ParamPath.java` | 新增 `startsWithDeref()` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/MemoryOps.java` | `freedParamsOf` 返回路径；新增 `levelOf` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FileScopeReleases.java` | 祖先搜索有界，去掉 O(K·V) 的二次方 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/DoubleFreeChecker.java` | 释放点带「地方」；调用点绑定路径化 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/FreeNonHeapChecker.java` | 改为委托共享读取器 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/taint/TaintChecker.java` | 改为委托共享读取器 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R317ReleaseInsideObjectTest.java` | 新增：闸门（6 例） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R317MatrixCases.java` | 新增：能力矩阵第四版（2 格 × 两态 = 4 例） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R316MatrixCases.java` | 两个 `KNOWN_GAP` 格子转绿 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线第四版 |

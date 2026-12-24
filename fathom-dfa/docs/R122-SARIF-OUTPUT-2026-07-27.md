@@ -63,7 +63,7 @@ SARIF 是这 4 个里价值最高的, 因为:
 R113 时代, `ScanRunner` 直接持有 `NdjsonEmitter` 引用. R122 抽出 SPI 让 ScanRunner 跟具体 emitter 解耦:
 
 ```java
-// org.fathom.scan.output.OutputBackend
+// io.github.maijunsec.fathom.scan.output.OutputBackend
 public interface OutputBackend extends AutoCloseable {
     void registerRule(String ruleUuid, String ruleName, String description,
                       Severity severity, IssueType type, List<String> tags);
@@ -136,10 +136,10 @@ fathom-scan compile_commands.json -o build.sarif --format sarif
 ### 3.1 文件改动
 
 **新增**:
-- `fathom-main/src/main/java/org/fathom/scan/output/OutputBackend.java` (3 KB) — SPI 接口
-- `fathom-main/src/main/java/org/fathom/scan/output/SarifEmitter.java` (22 KB) — SARIF 2.1.0 emitter
-- `fathom-main/src/test/java/org/fathom/scan/SarifEmitterTest.java` (12 KB) — 8 emitter 单元测试
-- `fathom-main/src/test/java/org/fathom/scan/ScanMainSarifEndToEndTest.java` (4 KB) — 2 集成测试
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/output/OutputBackend.java` (3 KB) — SPI 接口
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/output/SarifEmitter.java` (22 KB) — SARIF 2.1.0 emitter
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/SarifEmitterTest.java` (12 KB) — 8 emitter 单元测试
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/ScanMainSarifEndToEndTest.java` (4 KB) — 2 集成测试
 
 **修改**:
 - `fathom-main/.../NdjsonEmitter.java` — `implements OutputBackend`, 4 个 `@Override` 标注
@@ -166,7 +166,7 @@ fathom-scan compile_commands.json -o build.sarif --format sarif
 
 ### 3.3 调试记录 (4 个 bug fix)
 
-1. **`version()` 访问性**: 第一版写 `org.fathom.scan.ScanMain.version()` 但 `version()` 是 package-private. 改成 `public`. (5 秒 fix)
+1. **`version()` 访问性**: 第一版写 `io.github.maijunsec.fathom.scan.ScanMain.version()` 但 `version()` 是 package-private. 改成 `public`. (5 秒 fix)
 
 2. **ruleJson 双逗号**: description 分支末尾的 comma 跟下一个字段前的 comma 重复. 改成 "if 内部 trailing comma" 模式. (2 分钟 fix)
 

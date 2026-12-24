@@ -121,7 +121,7 @@ static boolean isAllocNeedingFree(TacInstruction.Call c,
 
 ## 四、用例：4 格 × 报告/安静两半
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R385MatrixCases.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R385MatrixCases.java`
 
 | 格子 | 旧侧 | 新侧 |
 | --- | --- | --- |

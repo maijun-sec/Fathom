@@ -98,12 +98,12 @@ R209OobReverseValidateTest went from 11 → 17 (+6 R212).
 
 ## 五、文件改动 (3 files, +90 -10 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OobReverseValidate.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OobReverseValidate.java`:
   - New 2-arg `isProvablyInBounds(sourceName, pathConditions)` overload (+50 lines)
   - Updated class doc to describe both entry points (+20 lines)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - `reverseValidatePath` now calls 2-arg overload (4 lines)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R209OobReverseValidateTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R209OobReverseValidateTest.java`:
   - 6 new R212 tests (+90 lines)
 
 ## 六、设计决策 & 踩坑
@@ -116,7 +116,7 @@ R212 仅 drop on `LT` / `LE` 条件 + positive rhs。`EQ` / `NE` 不 bound above
 
 ### 6.2 `TacType.Primitive.INT` 不可见 (踩坑 #1)
 
-`TacType.PrimitiveKind` 是 package-private enum。R212 test 在 `org.fathom.dfa.checkers` package, 不能直接引用 `PrimitiveKind.INT`。
+`TacType.PrimitiveKind` 是 package-private enum。R212 test 在 `io.github.maijunsec.fathom.dfa.checkers` package, 不能直接引用 `PrimitiveKind.INT`。
 
 修法: 用 public constant `TacType.UNKNOWN` (line 399 in TacType.java), 它是 `Primitive(INT, 0)` 的 instance, test 用它做 type 占位符。R212 不读 type 字段, 所以占位符无影响。
 

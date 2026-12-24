@@ -64,7 +64,7 @@ TAC 管线的解析走 `MacroAugmentedParser`：**展开宏、剥掉 `#define` �
 实测：82 行的自写用例，AST 规则报了 **1006 条**，其中绝大部分来自建模系统头
 （`va_list`、`extern "C"`……），行号到 1304 —— 而报告把它们的 file 记成了**被扫描的那个文件**。
 
-⇒ **AST 轨道必须自己解析**，用 `org.fathom.style.ast.AstParser`（源码原样交给 CDT，
+⇒ **AST 轨道必须自己解析**，用 `io.github.maijunsec.fathom.style.ast.AstParser`（源码原样交给 CDT，
 不展开宏、不强制包含建模头）。这正是 `fathom-ast-scan` 用的解析器 ——
 两个入口因此看的是同一份规则、同一份文本、说同样的话。
 

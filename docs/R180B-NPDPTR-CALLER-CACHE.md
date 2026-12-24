@@ -107,7 +107,7 @@ R181 cap=1000 is still 500x over-provisioned for both zlib and curl.
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java`:
   - New fields: `callerSummaryCache`, `nullGlobalsCache`, `nullGlobalsBuilt`
   - New inner classes: `CallerSummary`, `CallSiteEntry`
   - New methods: `callerSummaryFor`, `buildCallerSummary`,
@@ -120,7 +120,7 @@ R181 cap=1000 is still 500x over-provisioned for both zlib and curl.
     the cached version (no external callers, but keeps the name for any
     test reflection or doc reference)
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R180bNullPtrCallerCacheTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R180bNullPtrCallerCacheTest.java`
   (NEW, 3 tests):
   - `julietGlobalNullProgramRunsCleanly` — Juliet CWE-476 22a/22b global
     gating pattern that exercises the v2.3 + v2.5 chain

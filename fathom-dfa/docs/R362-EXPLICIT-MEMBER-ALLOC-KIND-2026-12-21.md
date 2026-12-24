@@ -80,7 +80,7 @@ FUNC ~BadClass | class=BadClass | ctorField=null
 `fathom-dfa/.../analyze/ClassFieldWrites.java`（分析侧）
 
 「构造函数把什么写进了字段」这个问题有两个形状（Assign / InsertValue），**一个形状一个
-读取器**：新建共享读取器 `org.fathom.dfa.analyze.ClassFieldWrites.of(fn)`，两个形状都在
+读取器**：新建共享读取器 `io.github.maijunsec.fathom.dfa.analyze.ClassFieldWrites.of(fn)`，两个形状都在
 里面读；自由侧改用它，不再自己扫一遍 Assign。
 
 ## 测量

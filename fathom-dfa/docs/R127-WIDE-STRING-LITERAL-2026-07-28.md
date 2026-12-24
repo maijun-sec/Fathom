@@ -188,7 +188,7 @@ case is `doesNotSplitBareLIdentifier()`.
 ## Test plan (5 tests, all pass)
 
 `R127PutsMacroExpansionTest` lives in
-`fathom-parser/src/test/java/org/fathom/cdtparser/preprocess/`:
+`fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/preprocess/`:
 
 1. **`expandsPutsMacroOnLinux`** — the canonical Juliet
    shape (`#ifdef _WIN32 / #define PUTS _putws / #else /
@@ -370,11 +370,11 @@ The remaining R-118/R-119/R-120 candidates are unchanged:
 ## Files
 
 - Modified:
-  - `fathom-parser/src/main/java/org/fathom/cdtparser/preprocess/MacroTextualExpander.java`
+  - `fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/preprocess/MacroTextualExpander.java`
     — 25 lines added in the `tokenize()` identifier arm
     (with a "wide / UTF string prefix" peek-ahead).
 - New tests:
-  - `fathom-parser/src/test/java/org/fathom/cdtparser/preprocess/R127PutsMacroExpansionTest.java`
+  - `fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/preprocess/R127PutsMacroExpansionTest.java`
     — 5 tests (Juliet-shape PUTS / bare wide-string /
     UTF-8/16/32 prefixes / REMOVE / bare-L identifier
     regression guard).

@@ -32,7 +32,7 @@ R614 定位到的根因**不是 Z3**（Z3 全程只用了 32 次查询），而�
 ## 1. 症状与复现
 
 ```powershell
-& java -Xmx6g -cp $full org.fathom.scan.ScanMain --frontend clang `
+& java -Xmx6g -cp $full io.github.maijunsec.fathom.scan.ScanMain --frontend clang `
     --input "$tmp\cdb-zlib\compile_commands.json" --output "$tmp\r614\zlib1.sarif" `
     --no-cache --dfa-progress --dfa-progress-top 15
 ```
@@ -53,10 +53,10 @@ R614 定位到的根因**不是 Z3**（Z3 全程只用了 32 次查询），而�
 
 ```
 "main" ... cpu=147468.75ms elapsed=169.16s
-   at org.fathom.dfa.checkers.UninitializedReadChecker.hasNoPriorInit(UninitializedReadChecker.java:740)
-   at org.fathom.dfa.checkers.UninitializedReadChecker.anyIncomingInitialised(UninitializedReadChecker.java:598)
-   at org.fathom.dfa.checkers.UninitializedReadChecker.hasNoPriorInit(UninitializedReadChecker.java:729)
-   at org.fathom.dfa.checkers.UninitializedReadChecker.anyIncomingInitialised(UninitializedReadChecker.java:598)
+   at io.github.maijunsec.fathom.dfa.checkers.UninitializedReadChecker.hasNoPriorInit(UninitializedReadChecker.java:740)
+   at io.github.maijunsec.fathom.dfa.checkers.UninitializedReadChecker.anyIncomingInitialised(UninitializedReadChecker.java:598)
+   at io.github.maijunsec.fathom.dfa.checkers.UninitializedReadChecker.hasNoPriorInit(UninitializedReadChecker.java:729)
+   at io.github.maijunsec.fathom.dfa.checkers.UninitializedReadChecker.anyIncomingInitialised(UninitializedReadChecker.java:598)
    ...
 ```
 
@@ -137,7 +137,7 @@ hasNoPriorInit(fn, v, depth)          // 扫描整个函数体
 
 ### 4.1 合成门禁 `R614UninitReadIndexTest`（5 个用例，新增）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R614UninitReadIndexTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R614UninitReadIndexTest.java`
 
 * `ReferenceOracle`：**逐字抄写**的 R614 之前实现，作为参照物
 * 语料：22 个合成函数，覆盖每个基例、每种推导边、深度边界（10/11/12 跳）、
@@ -185,9 +185,9 @@ zlib 扫描第一次跑到底，立刻暴露出：
 ```
 [R459TaintPathSensitive] checkFunction failed: java.util.ConcurrentModificationException
     at java.base/java.util.ArrayList$Itr.checkForComodification(ArrayList.java:1096)
-    at org.fathom.dfa.analyze.dataflow.PathConditionTaintTransfer.applyCallPropagator(PathConditionTaintTransfer.java:623)
-    at org.fathom.dfa.analyze.dataflow.PathConditionTaintTransfer.analyzePathSensitive(PathConditionTaintTransfer.java:349)
-    at org.fathom.dfa.checkers.R459TaintProductionChecker.checkFunction(R459TaintProductionChecker.java:163)
+    at io.github.maijunsec.fathom.dfa.analyze.dataflow.PathConditionTaintTransfer.applyCallPropagator(PathConditionTaintTransfer.java:623)
+    at io.github.maijunsec.fathom.dfa.analyze.dataflow.PathConditionTaintTransfer.analyzePathSensitive(PathConditionTaintTransfer.java:349)
+    at io.github.maijunsec.fathom.dfa.checkers.R459TaintProductionChecker.checkFunction(R459TaintProductionChecker.java:163)
 ```
 
 ### 5.2 机制
@@ -414,7 +414,7 @@ BUILD SUCCESS（10 个模块，0 失败 / 0 错误 / 5 跳过）
 
 | 文件 | 内容 |
 |---|---|
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R614UninitReadIndexTest.java` | 5 个用例：逐变量等价性、深度边界、merge 边成本、环终止、4000 指令函数的耗时上限 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R614UninitReadIndexTest.java` | 5 个用例：逐变量等价性、深度边界、merge 边成本、环终止、4000 指令函数的耗时上限 |
 
 ### 探针（不进产品）
 

@@ -35,7 +35,7 @@ Juliet Test Suite v1.3 在 `D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_
 
 1. **文件数**：按 runner 的过滤口径（递归 walk、只 `.c`/`.cpp`、排除 7 个 Juliet 驱动文件）
    统计 —— 这一列就是 runner 会打印的 `Files total`；
-2. **是否有 driver 类**：扫描 `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/`；
+2. **是否有 driver 类**：扫描 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/`；
 3. **是否有 bad/good 入口**：读源码头部，判断这个 CWE 能不能被 TP/FP/FN/TN 口径计分。
 
 ### 2.1 口径与实现上的两个要点
@@ -303,11 +303,11 @@ run 4 : Failures: 0
 run 5 : Failures: 0
 ```
 
-⇒ 真 flaky。本轮**没有改动 `org.fathom.dfa.store` 的任何一行**，所以这是既有缺陷。
+⇒ 真 flaky。本轮**没有改动 `io.github.maijunsec.fathom.dfa.store` 的任何一行**，所以这是既有缺陷。
 
 #### 根因：测试自己的闩锁数错了
 
-`fathom-dfa/src/test/java/org/fathom/dfa/store/R172bParallelRegisterTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/store/R172bParallelRegisterTest.java`
 的 `register_concurrentWithReader_doesNotThrowCME`：
 
 ```java
@@ -436,7 +436,7 @@ corpus CWE directories without a driver class: [CWE114_..., CWE121_..., ... 全�
 一眼看上去像「driver 全没了」，实际上是我把**类目录**找错了：
 `getCodeSource().getLocation()` 给出的是模块的 `target/test-classes/` **根**，
 而 `JulietTestRunner*.class` 在它下面的**包目录**
-`target/test-classes/org/fathom/dfa/checkers/juliet/`。
+`target/test-classes/io/github/maijunsec/fathom/dfa/checkers/juliet/`。
 `Files.list(root)` 于是返回 0 个 driver ⇒ 门禁如实报告「118 个 CWE 全都没 driver」。
 
 修法：代码源根 + 包路径。顺带加了一条**自检**：
@@ -526,9 +526,9 @@ driver 在运行时**依然存在**，门禁自然不会红。那样测出来的
 ## 9. 改动清单
 
 ### 新增
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunnerCwe<N>.java` × **76**
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunnerCwe<N>.java` × **76**
   （机器生成，CRLF，无 BOM；首行带 `GENERATED` 标记）
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R619RunnerCoverageTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R619RunnerCoverageTest.java`
 - `fathom-dfa/scripts/juliet_census.py`
 - `fathom-dfa/scripts/gen_juliet_runners.py`
 - `fathom-dfa/scripts/juliet_metrics.py`
@@ -537,7 +537,7 @@ driver 在运行时**依然存在**，门禁自然不会红。那样测出来的
 - `fathom-dfa/docs/R619-JULIET-METRICS-76.tsv` / `.md`
 
 ### 修改
-- `fathom-dfa/src/test/java/org/fathom/dfa/store/R172bParallelRegisterTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/store/R172bParallelRegisterTest.java`
   —— **闩锁计数修正**（`writers + 1` → `totalWrites + 1`），见 §5.2.1。
   这是**唯一一个被修改的既有文件**，改的是**测试**，不是引擎。
 

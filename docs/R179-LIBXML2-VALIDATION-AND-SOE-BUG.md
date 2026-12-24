@@ -33,12 +33,12 @@ reached the findings-emission phase.
 ```
 java.lang.StackOverflowError
   at java.lang.String.valueOf(String.java:4530)
-  at org.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
   at java.lang.String.valueOf(String.java:4530)
   at java.lang.StringBuilder.append(StringBuilder.java:173)
-  at org.fathom.tac.ir.TacType$Struct.toString(TacType.java:134)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Struct.toString(TacType.java:134)
   at java.lang.String.valueOf(String.java:4530)
-  at org.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
   at java.lang.StringBuilder.append(StringBuilder.java:173)
   ... (repeats)
 ```

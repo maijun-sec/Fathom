@@ -63,7 +63,7 @@ not fire on any of the cross-family safe patterns.
 ## Test results
 
 ```
-[INFO] Running org.fathom.dfa.checkers.Cwe169CrossFamilyIntegrationTest
+[INFO] Running io.github.maijunsec.fathom.dfa.checkers.Cwe169CrossFamilyIntegrationTest
 [INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.601 s
 ```
 
@@ -162,7 +162,7 @@ not fire on any of the cross-family safe patterns.
 
 ### New
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe169CrossFamilyIntegrationTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe169CrossFamilyIntegrationTest.java`
   (~12.3 KB, ~340 lines, 13 tests: 8 cross-family CVE + 4 FP +
   1 builder)
 

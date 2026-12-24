@@ -87,9 +87,9 @@ These were already strong and remained stable through the optimization.
 
 ## Files Modified
 
-1. `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` — all-args scan + case-insensitive match
-2. `fathom-dfa/src/main/java/org/fathom/dfa/checkers/BufferSizeSummary.java` — struct/union sizes + malloc tracking
-3. `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` — INT_MAX/INT_MIN macro table
+1. `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` — all-args scan + case-insensitive match
+2. `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java` — struct/union sizes + malloc tracking
+3. `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` — INT_MAX/INT_MIN macro table
 
 No changes to fathom-tac / fathom-style (TAC IR shape and AST heuristics were unchanged).
 

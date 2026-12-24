@@ -89,7 +89,7 @@ assertEquals(4, range.get("startLine").getAsInt());
 
 ## 六、文件改动 (1 file, +8 -1 lines)
 
-- `fathom-main/src/test/java/org/fathom/cdtmain/EndToEndReportTest.java`:
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/cdtmain/EndToEndReportTest.java`:
   - line 121: 改 `assertEquals(1, ...)` → `assertEquals(4, ...)`
   - + 7 行 comment 解释 R178 副作用
 

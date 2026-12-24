@@ -44,7 +44,7 @@ we implement inclusion resolution ourselves.
 
 ## 3. Implementation: textual 1-level inclusion expander
 
-R87C adds `org.fathom.cdtparser.project.HeaderInclusionExpander`, a
+R87C adds `io.github.maijunsec.fathom.cdtparser.project.HeaderInclusionExpander`, a
 small textual preprocessor that runs before `MacroTextualExpander`
 in the parse pipeline:
 
@@ -112,12 +112,12 @@ entirely and is therefore robust against CDT upgrades.
 
 ## 4. Files added / changed in R87C
 
-- **new** `fathom-parser/src/main/java/org/fathom/cdtparser/project/HeaderInclusionExpander.java`
-- **new** `fathom-parser/src/test/java/org/fathom/cdtparser/project/HeaderInclusionExpanderTest.java` (5 tests)
-- `fathom-parser/src/main/java/org/fathom/cdtparser/project/ParseOptions.java`
+- **new** `fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/project/HeaderInclusionExpander.java`
+- **new** `fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/project/HeaderInclusionExpanderTest.java` (5 tests)
+- `fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/project/ParseOptions.java`
   — added `useTextualIncludeExpansion` (default `false`) and the
   corresponding builder method.
-- `fathom-parser/src/main/java/org/fathom/cdtparser/project/CdtProjectParser.java`
+- `fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/project/CdtProjectParser.java`
   — `parseOneSource` calls `HeaderInclusionExpander` before
   `MacroTextualExpander` when the option is on.
 

@@ -11,22 +11,22 @@ does it drop — separately for C and C++.
 
 | File | Role |
 | --- | --- |
-| `fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py` | the libclang sidecar: cursor walk, compact-AST emission |
-| `fathom-clang/src/main/java/org/fathom/clang/ast/AstNode.java` | generic JSON wrapper over the compact AST (no per-kind class) |
-| `fathom-clang/src/main/java/org/fathom/clang/ast/AstTranslationUnit.java` | `fromJson` / `toJson` of the sidecar payload |
-| `fathom-clang/src/main/java/org/fathom/clang/ast/AstType.java` | accessor layer over the compact type encoding |
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java` | AST -> TAC lowering |
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTypeMapper.java` | compact type -> `TacType` |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacType.java`, `TacFunction.java`, `TacProgram.java` | the target IR the lowering writes into |
-| `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilderContext.java` | shared builder context (SSA/CFG), used by the Clang backend |
-| `fathom-clang/src/test/java/org/fathom/clang/R618FeatureMatrix.java` | the project's own coverage measurement |
-| `fathom-clang/src/test/resources/org/fathom/clang/features2/{manifest.tsv,gaps.tsv}` | the construct corpus and the project's recorded gap list |
+| `fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py` | the libclang sidecar: cursor walk, compact-AST emission |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/ast/AstNode.java` | generic JSON wrapper over the compact AST (no per-kind class) |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/ast/AstTranslationUnit.java` | `fromJson` / `toJson` of the sidecar payload |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/ast/AstType.java` | accessor layer over the compact type encoding |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java` | AST -> TAC lowering |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTypeMapper.java` | compact type -> `TacType` |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacType.java`, `TacFunction.java`, `TacProgram.java` | the target IR the lowering writes into |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilderContext.java` | shared builder context (SSA/CFG), used by the Clang backend |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R618FeatureMatrix.java` | the project's own coverage measurement |
+| `fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/{manifest.tsv,gaps.tsv}` | the construct corpus and the project's recorded gap list |
 
 **Important structural fact.** The `fathom-tac` builders named in the brief
 (`StatementTranslator`, `ExpressionTranslator`, `DeclarationTranslator`, `InitializerTranslator`,
 `DeclSpecTranslator`, `DeclaratorTranslator`) are the **CDT** backend's lowering. The Clang backend
 does **not** drive them: `ClangTranslator` imports only `TacBuilderContext` and `Mem2Reg` from
-`org.fathom.tac.translate`. Everything in `ClangTranslator` is a second, independent AST->TAC
+`io.github.maijunsec.fathom.tac.translate`. Everything in `ClangTranslator` is a second, independent AST->TAC
 lowering. So a construct that the CDT backend models and the Clang backend does not is a genuine
 divergence between the two backends, not a shared helper.
 

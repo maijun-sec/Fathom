@@ -80,7 +80,7 @@ and the path bailed.
 
 ## R453 IR fix
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
 — `translateNew` now:
 
 1. Detects `ne.isArrayAllocation()` (operator `new[]`)
@@ -185,16 +185,16 @@ cat_NN is its own family, not a multi-file bucket).
 
 ## Files in R453
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
   — `translateNew` recovers `[N]` from C++ `new T[N]` and re-types
   the dst TacVar as `Pointer(Array(T, N))`.
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/BufferSizeSummary.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java`
   — confirmed `addVarSizeFromIns` correctly reads the sized type
   via the existing `arrayLength` helper; added package-private
   test-only accessors `arrayLengthPublic(TacType)` and
   `sizeOfPublicForDebug(TacVar, TacFunction)` for the regression
   test.
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R453Cwe122CppDestSizeRegressionTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R453Cwe122CppDestSizeRegressionTest.java`
   — NEW regression test asserting:
     1. The IR's Alloc dst carries `Pointer(Array(char, 50))` for
        `new char[50]`.
@@ -204,7 +204,7 @@ cat_NN is its own family, not a multi-file bucket).
     4. OutOfBoundsChecker fires 0 findings on `goodG2B()` (100-byte
        dest, 99-byte source = safe).
     5. The goodG2B alloc is `char[100]` (also R453-sized).
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
   — `runFamily` shortName fallback for `bad`/`good` (only fires
   when cwePrefixed scan found nothing — no effect on CWE-78/190/191).
   `shortNames.addAll(shortFns)` was added and then **disabled**

@@ -57,7 +57,7 @@ regardless of name.
 
 ### 3.1 TAC builder populates `TacFunction.returnType`
 
-**File:** `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+**File:** `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
 
 Before R128 (line 144-145):
 ```java
@@ -79,7 +79,7 @@ materialise into their respective `TacType.Primitive` kinds (R107).
 
 ### 3.2 `UnusedValueChecker` uses type-based void check
 
-**File:** `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java`
+**File:** `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java`
 
 The `JULIET_VOID_HELPERS` set is deleted. A new `isVoidCallee(callee,
 baseCallee, store)` helper walks the caller's TU(s) in the
@@ -163,7 +163,7 @@ declared return type to decide what is "stack address").
 
 ### 4.1 TAC test — `R128FunctionReturnTypeTest` (3 tests, all pass)
 
-`fathom-tac/src/test/java/org/fathom/tac/translate/R128FunctionReturnTypeTest.java`
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R128FunctionReturnTypeTest.java`
 
 1. `voidFunctionHasVoidReturnType` — `void foo(void) {}` →
    `TacFunction.returnType()` is `TacType.Void()`.
@@ -176,7 +176,7 @@ declared return type to decide what is "stack address").
 
 ### 4.2 DFA test — `R128UnusedValueVoidCheckTest` (3 tests, all pass)
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
 
 1. `userDefinedVoidFunctionIsNotReportedAsUnused` — `void
    do_nothing(void) { }` called without using its (non-existent)
@@ -253,16 +253,16 @@ in any production code path**.
 ## 7. Files
 
 **Modified:**
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
   (line 144-157, ~14 lines added)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java`
   (~50 lines net: `JULIET_VOID_HELPERS` removed, `isVoidCallee` added,
   imports for `GlobalTACStore` and `TacType`)
 
 **New tests:**
-- `fathom-tac/src/test/java/org/fathom/tac/translate/R128FunctionReturnTypeTest.java`
+- `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R128FunctionReturnTypeTest.java`
   (3 tests, ~3.5 KB)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R128UnusedValueVoidCheckTest.java`
   (3 tests, ~3.9 KB)
 
 ---

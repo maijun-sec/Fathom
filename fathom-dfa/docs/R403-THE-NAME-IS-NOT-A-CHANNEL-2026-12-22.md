@@ -118,7 +118,7 @@ R403 拆的是后者。
 
 ## 4. 矩阵：第八十九版，两格
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R403MatrixCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R403MatrixCases.java`：
 
 | 格 | 形状 | 角色 |
 |---|---|---|

@@ -185,11 +185,11 @@ file (R460-47+ candidate).
 
 ## Files changed
 
-- **EDIT** `src/main/java/org/fathom/dfa/checkers/BufferSizeSummary.java`:
+- **EDIT** `src/main/java/io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java`:
   - `arrayLength(TacType)` — `Array(_, length <= 0)` now
     returns `null` (was `Math.max(1, 0) = 1`).
     ~15 lines changed.
-- **NEW** `src/test/java/org/fathom/dfa\checkers/juliet/R46046ZeroLengthArrayTest.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom/dfa\checkers/juliet/R46046ZeroLengthArrayTest.java`:
   - 2 unit tests, ~7 KB
   - Confirms `Array(CHAR, 0)` reports UNKNOWN_BOUND
     through `BufferSizeSummary.sizeOf` (reflection-based,

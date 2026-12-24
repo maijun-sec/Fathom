@@ -109,7 +109,7 @@ def main(argv=None):
 
     rows = []
     for name in sorted(os.listdir(args.reports)):
-        if not (name.startswith('TEST-org.fathom.dfa.checkers.juliet.JulietTestRunner')
+        if not (name.startswith('TEST-io.github.maijunsec.fathom.dfa.checkers.juliet.JulietTestRunner')
                 and name.endswith('.xml')):
             continue
         row = parse_report(os.path.join(args.reports, name))

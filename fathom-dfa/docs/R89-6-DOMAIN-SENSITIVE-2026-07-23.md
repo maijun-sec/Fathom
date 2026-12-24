@@ -236,9 +236,9 @@ path.
 
 | File | Lines | Change |
 |---|---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` | 41-95 (TaintDomain enum + doc) + 79-90 (parallel map) + 401-415 (per-function init) + 583-628 (source-side taint tagging) + 916-925 (stash the map) + 1061-1115 (public accessor + classify helper) | NEW `TaintDomain` enum, parallel `taintedDomainByFunction` map, source-side tagging, public accessor, classifier |
-| `fathom-dfa/src/test/java/org/fathom/dfa/analyze/TaintDomainTestCaseGenerator.java` | (whole file, 14152 bytes) | NEW: 6 cross-domain / cross-TU test cases with stable ids and inline prologue |
-| `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R89TaintDomainTest.java` | (whole file, 12419 bytes) | NEW: 9 unit tests pinning the generator + domain combinator + source classifier |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` | 41-95 (TaintDomain enum + doc) + 79-90 (parallel map) + 401-415 (per-function init) + 583-628 (source-side taint tagging) + 916-925 (stash the map) + 1061-1115 (public accessor + classify helper) | NEW `TaintDomain` enum, parallel `taintedDomainByFunction` map, source-side tagging, public accessor, classifier |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/TaintDomainTestCaseGenerator.java` | (whole file, 14152 bytes) | NEW: 6 cross-domain / cross-TU test cases with stable ids and inline prologue |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R89TaintDomainTest.java` | (whole file, 12419 bytes) | NEW: 9 unit tests pinning the generator + domain combinator + source classifier |
 | `fathom-dfa/docs/R89-6-DOMAIN-SENSITIVE-2026-07-23.md` | (this file) | NEW |
 
 No source code in the production engine's

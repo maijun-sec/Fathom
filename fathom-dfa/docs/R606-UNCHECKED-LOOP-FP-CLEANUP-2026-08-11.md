@@ -61,7 +61,7 @@ to an existing checker.
 
 ## Files
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunnerCwe606.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunnerCwe606.java`
   (NEW, 1555 bytes) — basic test runner to measure CWE-606
   baseline. 700 TP / 700 FP / 50% P / 100% R / 820 files.
 - `fathom-dfa/docs/R606-UNCHECKED-LOOP-FP-CLEANUP-2026-08-11.md`

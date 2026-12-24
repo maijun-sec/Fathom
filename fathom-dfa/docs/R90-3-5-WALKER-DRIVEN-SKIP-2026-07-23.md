@@ -120,7 +120,7 @@ improvement, not a regression. Future measurement on the full
 ## File map
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/analyze/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/
   TaintChecker.java              (MODIFIED: added
                                  functionHasReachableSinkSource,
                                  removed isTunnelHelper, updated

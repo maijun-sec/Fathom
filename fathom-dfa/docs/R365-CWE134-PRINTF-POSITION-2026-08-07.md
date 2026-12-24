@@ -414,14 +414,14 @@ va_start-as-sink bug is also a candidate for R37X
 
 ## Files changed
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`:
   R365 v2 position-aware format-sink table extended with
   bare printf family (8 entries, `fmtPos=0`), Windows
   underscore-prefixed snprintf variants (7 entries,
   `fmtPos=2`). `syslog` switched from `startsWith` to
   `equals`. Net change: ~25 lines added in the
   position-aware branch table.
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R365PositionAwareFormatSinkTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R365PositionAwareFormatSinkTest.java`:
   new test, 13 cases (4 TP + 4 FP for the new bare
   printf family, 2 TP + 2 FP regression checks for the
   existing R27 / R365 v1 families, 1 cross-function

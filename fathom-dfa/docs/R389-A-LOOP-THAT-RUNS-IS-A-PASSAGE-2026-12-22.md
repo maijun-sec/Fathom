@@ -76,7 +76,7 @@ R132 的 `LoopInfo` 侧表早就记着 canonical `for` 循环的诱导三元组�
 
 ## 四、读法：一个形状一个读取器
 
-新读取器：`fathom-dfa/src/main/java/org/fathom/dfa/analyze/LoopTripCount.java`
+新读取器：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/LoopTripCount.java`
 
 | 问 | 答 | 为什么 |
 | --- | --- | --- |

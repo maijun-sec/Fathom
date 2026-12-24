@@ -80,7 +80,7 @@ if (p != 0) {
 
 ## 4. 门禁（10 项，全绿）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/analyze/R268CopyEquivalenceTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R268CopyEquivalenceTest.java`
 
 | 组 | 钉住的东西 |
 |---|---|

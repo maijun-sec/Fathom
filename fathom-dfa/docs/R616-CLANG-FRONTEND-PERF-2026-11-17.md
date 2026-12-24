@@ -352,8 +352,8 @@ D = A 的 **6.3×**，且判定集合在 54,234 个游标上**逐个相同**。
 
 ### 5.5 门禁（非空）
 
-新增 `fathom-clang/src/test/java/org/fathom/clang/R616RecordHarvestTest.java`（5 个用例）
-+ `fathom-clang/src/test/resources/org/fathom/clang/r616_records.c`：
+新增 `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R616RecordHarvestTest.java`（5 个用例）
++ `fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/r616_records.c`：
 
 1. `everyRecordTheMainFileDeclaresHasItsLayout` —— 主文件声明的 record 必须有布局
 2. `theLayoutHasTheFieldsAndTheSizeOfTheRecord` —— 布局的字段与大小要对

@@ -68,7 +68,7 @@ now properly caught.
 
 ## Files touched
 
-- `src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java`
   - Case-insensitive matching for `alloca` / `__builtin_alloca`
   - Numeric-suffix stripping (`alloca_0` → matches `alloca`)
   - `TacInstruction.Alloc` registered (NEW / NEW_ARRAY)

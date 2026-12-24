@@ -15,8 +15,8 @@
 
 - 日期：2026-12-10
 - 语料：`fathom-rules/docs/misra-cpp-2023/testcases/`（179 个 `.cpp`，每个文件一个章节）
-- 工具：`fathom-style/src/main/java/org/fathom/style/ast/MisraBaseline.java`
-- 命令：`java -cp <fathom-style classes> org.fathom.style.ast.MisraBaseline <repo> <report>`
+- 工具：`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/MisraBaseline.java`
+- 命令：`java -cp <fathom-style classes> io.github.maijunsec.fathom.style.ast.MisraBaseline <repo> <report>`
 
 ## 口径
 

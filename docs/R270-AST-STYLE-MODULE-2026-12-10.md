@@ -19,11 +19,11 @@
 
 | Plumb | Fathom | 搬过来什么 | 丢掉了什么、为什么 |
 |---|---|---|---|
-| `plumb-style/src/main/java/org/plumb/style/AstChecker.java` | `fathom-style/src/main/java/org/fathom/style/ast/AstChecker.java` | 检查器的契约：声明关心哪些节点、逐节点被调用、生命周期钩子 | **JavaParser 的具体节点类** —— CDT 的具体节点类（`CPPASTLiteralExpression` 等）是包私有的，规则没法在方法签名里点名。改成声明**公开 CDT 接口**（`IASTLiteralExpression.class`），语义等价、粒度上一层 |
-| `plumb-style/src/main/java/org/plumb/style/AstCheckerRegistry.java` | `fathom-style/src/main/java/org/fathom/style/ast/AstCheckerRegistry.java` | 三种装载方式：`builtins()` 全量、`load(glob)` 按类名、`byCategory(...)` 按分类；classpath 扫描；无参构造器反射实例化 | **`CheckerCategories`（构建期生成的分类表）** —— Plumb 用构建期生成解决「平铺包后看不出分类」；Fathom 的分类来自生成的目录资源 `/ast-rule-catalog.txt`，目录与实现只有一份，不会漂 |
-| `plumb-style/src/main/java/org/plumb/style/AstDispatcher.java` | `fathom-style/src/main/java/org/fathom/style/ast/AstDispatcher.java` | 单趟遍历 + 派发表 + 按节点类型分发的整体形状 | **反射扫描每个 checker 的 visit 方法** —— 改成读 `nodeTypes()` 声明；**`CompilationUnit.walk`** —— 改成显式栈手动递归 `getChildren()`（Juliet 语料嵌套很深，递归有爆栈风险）；**ASTVisitor** —— 探针实测：所有 `shouldVisit*` 标志都打开的 visitor **仍然到不了指针运算符**（`CPPASTPointer`），手工遍历能到（见 §5.6） |
-| `plumb-style/src/main/java/org/plumb/style/StyleContext.java` | `fathom-style/src/main/java/org/fathom/style/ast/StyleContext.java` | 每文件一份上下文、累积 findings、当前规则、定位/取文本的助手 | **类型求解器、静态成员查找、强制规则集** —— 这些是 Java 特有的，C/C++ 侧本轮不引入（跨 TU 与类型推导归 DFA 那条任务） |
-| `plumb-style/.../AstChecker` 的 `RuleDef` 静态字段模式 | `fathom-style/src/main/java/org/fathom/style/ast/AbstractAstChecker.java` | 「规则自带定义」的形状 | 改成构造器参数（`ruleId / ruleName / severity / nodeTypes`）—— Java 的静态字段反射在 C/C++ 规则上没有意义 |
+| `plumb-style/src/main/java/org/plumb/style/AstChecker.java` | `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstChecker.java` | 检查器的契约：声明关心哪些节点、逐节点被调用、生命周期钩子 | **JavaParser 的具体节点类** —— CDT 的具体节点类（`CPPASTLiteralExpression` 等）是包私有的，规则没法在方法签名里点名。改成声明**公开 CDT 接口**（`IASTLiteralExpression.class`），语义等价、粒度上一层 |
+| `plumb-style/src/main/java/org/plumb/style/AstCheckerRegistry.java` | `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstCheckerRegistry.java` | 三种装载方式：`builtins()` 全量、`load(glob)` 按类名、`byCategory(...)` 按分类；classpath 扫描；无参构造器反射实例化 | **`CheckerCategories`（构建期生成的分类表）** —— Plumb 用构建期生成解决「平铺包后看不出分类」；Fathom 的分类来自生成的目录资源 `/ast-rule-catalog.txt`，目录与实现只有一份，不会漂 |
+| `plumb-style/src/main/java/org/plumb/style/AstDispatcher.java` | `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstDispatcher.java` | 单趟遍历 + 派发表 + 按节点类型分发的整体形状 | **反射扫描每个 checker 的 visit 方法** —— 改成读 `nodeTypes()` 声明；**`CompilationUnit.walk`** —— 改成显式栈手动递归 `getChildren()`（Juliet 语料嵌套很深，递归有爆栈风险）；**ASTVisitor** —— 探针实测：所有 `shouldVisit*` 标志都打开的 visitor **仍然到不了指针运算符**（`CPPASTPointer`），手工遍历能到（见 §5.6） |
+| `plumb-style/src/main/java/org/plumb/style/StyleContext.java` | `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/StyleContext.java` | 每文件一份上下文、累积 findings、当前规则、定位/取文本的助手 | **类型求解器、静态成员查找、强制规则集** —— 这些是 Java 特有的，C/C++ 侧本轮不引入（跨 TU 与类型推导归 DFA 那条任务） |
+| `plumb-style/.../AstChecker` 的 `RuleDef` 静态字段模式 | `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AbstractAstChecker.java` | 「规则自带定义」的形状 | 改成构造器参数（`ruleId / ruleName / severity / nodeTypes`）—— Java 的静态字段反射在 C/C++ 规则上没有意义 |
 
 ### 2.2 明确没搬的（Plumb 侧文件）
 
@@ -39,11 +39,11 @@
 
 | Fathom | 作用 |
 |---|---|
-| `fathom-style/src/main/java/org/fathom/style/ast/AstParser.java` | AST 专用解析入口：**不做宏展开**，预处理指令原样保留（否则 27 条预处理规则全是静默空转）。DFA 那条任务继续用 `TacDemo.parse` |
-| `fathom-style/src/main/java/org/fathom/style/ast/AstRuleSet.java` | 规则集门面：装载、跑一遍、把规范归属贴到 findings 上 |
-| `fathom-style/src/main/java/org/fathom/style/ast/AstCorpusBaseline.java` | Juliet 全语料逐规则 TP/FP/FN/TN 量测 |
-| `fathom-style/src/main/java/org/fathom/style/ast/MisraBaseline.java` | MISRA C++:2023 示例语料量测（真值 vs 实测 vs 落在 Compliant 行上的误报） |
-| `fathom-style/src/main/java/org/fathom/style/ast/AstScanMain.java` | 独立扫描 CLI（NDJSON 输出）。**刻意不接 `fathom-scan`** —— 免得扰动 DFA 那条任务的测量 |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstParser.java` | AST 专用解析入口：**不做宏展开**，预处理指令原样保留（否则 27 条预处理规则全是静默空转）。DFA 那条任务继续用 `TacDemo.parse` |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstRuleSet.java` | 规则集门面：装载、跑一遍、把规范归属贴到 findings 上 |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstCorpusBaseline.java` | Juliet 全语料逐规则 TP/FP/FN/TN 量测 |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/MisraBaseline.java` | MISRA C++:2023 示例语料量测（真值 vs 实测 vs 落在 Compliant 行上的误报） |
+| `fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstScanMain.java` | 独立扫描 CLI（NDJSON 输出）。**刻意不接 `fathom-scan`** —— 免得扰动 DFA 那条任务的测量 |
 | `fathom-style/scripts/ast_rule_catalog.py` | 规则目录（唯一真相源） |
 | `fathom-style/scripts/misra_cpp_2023_sections.py` | MISRA C++:2023 全部 179 条章节的标题（从标准 PDF 抽出） |
 | `fathom-style/scripts/misra_cpp_2023_rule_map.py` | 规则 → 章节的归属 |
@@ -79,12 +79,12 @@ Plumb 的 `StyleContext` 明确写着「carries the parsed source」。Fathom �
 
 ### 2.6 根包 6 个旧版规则文件：改成门面
 
-`fathom-style/src/main/java/org/fathom/style/` 下原有 6 个旧版规则文件
+`fathom-style/src/main/java/io/github/maijunsec/fathom/style/` 下原有 6 个旧版规则文件
 （`DangerousFunctionChecker`、`ObsoleteFunctionChecker`、`MissingDefaultCaseChecker`、
 `OmittedBreakChecker`、`UncheckedMallocChecker`、`InfiniteLoopChecker`）。
 它们用的是旧接口（rule id 形如 `fathom:CWE-676`），并且与 `checks/` 下的新规则**同名**。
 
-问题：`AstCheckerRegistry` 扫的是整个 `org.fathom.style` 树，**按简单类名做 key**。
+问题：`AstCheckerRegistry` 扫的是整个 `io.github.maijunsec.fathom.style` 树，**按简单类名做 key**。
 同名文件若仍实现 `AstChecker`，注册表会挑中其中一个，于是：
 
 - 被挑中的那个 rule id 不在目录里 ⇒ `RuleCatalogueTest.everyImplementationIsInTheCatalogue` 失败；
@@ -179,7 +179,7 @@ Plumb 的 `StyleContext` 明确写着「carries the parsed source」。Fathom �
 | MISRA C++:2023 示例语料（`fathom-rules/docs/misra-cpp-2023/testcases/`，179 个文件） | 文件里 `// Non-compliant` 标记的**实例**、与 `// Compliant` 标记的合规实例 | 每条有对应文件的规则：`expected`（应报数）、`actual`（实报数）、`onCompliant`（落在合规行上的误报数） |
 | Juliet C/C++ v1.3 全语料（118 个家族 / 101,231 个文件） | 文件名后缀：`_bad` / `_good1` / `_NN` | 每条挂到家族上的规则：TP / FN / FP / TN / other |
 
-两个工具：`fathom-style/src/main/java/org/fathom/style/ast/MisraBaseline.java`、`fathom-style/src/main/java/org/fathom/style/ast/AstCorpusBaseline.java`。
+两个工具：`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/MisraBaseline.java`、`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstCorpusBaseline.java`。
 
 这一层回答「规则集整体在真实代码上表现如何」，抓的是逐条用例抓不到的东西（规则之间的互相干扰、
 解析层的限制、真实代码里的分布）。两层缺一不可。

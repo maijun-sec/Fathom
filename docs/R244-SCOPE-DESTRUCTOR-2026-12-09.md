@@ -160,7 +160,7 @@ function g() {
 
 ## 4. 测试
 
-`fathom-clang/src/test/java/org/fathom/clang/R244ScopeDestructorTest.java`（4 项）：
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R244ScopeDestructorTest.java`（4 项）：
 
 | 测试 | 钉住的事 |
 |---|---|
@@ -204,6 +204,6 @@ function g() {
 
 | 文件 | 改了什么 |
 |---|---|
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java` | 新增作用域栈 `objectScopes`、按值参数副本 `parameterObjects`；新增 `recordLocalObject`、`destroyScopeObjects`、`destroyAllObjects`、`destroyParameterObjects`、`canDestroy`、`destroyObject`；块结束时析构本作用域、`return` 前析构所有还活着的对象 |
-| `fathom-clang/src/test/java/org/fathom/clang/R244ScopeDestructorTest.java` | 新增（4 项） |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r244` |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java` | 新增作用域栈 `objectScopes`、按值参数副本 `parameterObjects`；新增 `recordLocalObject`、`destroyScopeObjects`、`destroyAllObjects`、`destroyParameterObjects`、`canDestroy`、`destroyObject`；块结束时析构本作用域、`return` 前析构所有还活着的对象 |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R244ScopeDestructorTest.java` | 新增（4 项） |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r244` |

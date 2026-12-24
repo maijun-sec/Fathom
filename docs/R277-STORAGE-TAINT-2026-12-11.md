@@ -206,7 +206,7 @@ old 侧还额外校验过：checkout 之后 `TaintChecker` 的源码里没有 `a
 
 | 类 | old | new | 为什么动 |
 | --- | --- | --- | --- |
-| `org.fathom.dfa.minicases.MiniCaseSuiteTest` | 279 项 / 0 失败 | 304 项 / 0 失败 | 本轮新增的 25 条用例 |
+| `io.github.maijunsec.fathom.dfa.minicases.MiniCaseSuiteTest` | 279 项 / 0 失败 | 304 项 / 0 失败 | 本轮新增的 25 条用例 |
 
 其余 281 个类读数**逐项完全一致**：既没有新的真阳性，也没有新的误报——包括那 33 个读 Juliet 语料的类。
 

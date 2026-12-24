@@ -122,6 +122,6 @@ dest-size tracking is a different code path).
 
 ## Files (R412 REVERTED)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/BufferSizeSummary.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java`
   (reverted to pre-R412 bare-name key, with
   REVERTED comments documenting the regression)

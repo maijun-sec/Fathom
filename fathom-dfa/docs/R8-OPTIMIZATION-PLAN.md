@@ -227,13 +227,13 @@ The v1 path taints `s`, `len`, and `buf` alike.
 
 | File | Workstream | Change |
 |------|------------|--------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` | A1 | Re-architect around sink-side check using Z3 range query |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java` | A2 | Add `checkCallSize` for fgets/memcpy/strcpy against buffer bounds |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DivideByZeroChecker.java` | A3 | Z3 range check on symbolic divisor |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DoubleFreeChecker.java` | B1 | Use `HeapModel.mayAliasAcrossAllocations` for inter-proc |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UseAfterFreeChecker.java` | B2 | Use `GlobalSsaNumbering` for cross-TU |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java` | B3 | Use `HeapModel.allocSitesFor` to resolve cross-function alloc kind |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java` | B4 | Recognize `Call(alloc)` / `Alloca` as initialization |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` | C1,C2,C3,C4 | Type-filter on taint propagation, format-string / path / command sink guards |
-| `fathom-dfa/src/main/java/org/fathom/dfa/solver/TacToZ3.java` | A1,A2,A3 | New helpers for "is overflow possible" / "is OOB possible" / "is zero reachable" |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` | A1 | Re-architect around sink-side check using Z3 range query |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java` | A2 | Add `checkCallSize` for fgets/memcpy/strcpy against buffer bounds |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DivideByZeroChecker.java` | A3 | Z3 range check on symbolic divisor |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DoubleFreeChecker.java` | B1 | Use `HeapModel.mayAliasAcrossAllocations` for inter-proc |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UseAfterFreeChecker.java` | B2 | Use `GlobalSsaNumbering` for cross-TU |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java` | B3 | Use `HeapModel.allocSitesFor` to resolve cross-function alloc kind |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java` | B4 | Recognize `Call(alloc)` / `Alloca` as initialization |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` | C1,C2,C3,C4 | Type-filter on taint propagation, format-string / path / command sink guards |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/TacToZ3.java` | A1,A2,A3 | New helpers for "is overflow possible" / "is OOB possible" / "is zero reachable" |
 | `fathom-dfa/docs/JULIET-R8-RESULTS.md` | new | Post-R8 metrics comparison |

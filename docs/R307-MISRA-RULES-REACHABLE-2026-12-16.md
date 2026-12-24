@@ -36,7 +36,7 @@ R306 已经把「规则是什么」（段号、严重度、描述、三个函数
 
 ### 3.1 一个身份读取器
 
-新增 `org.fathom.dfa.misra.MisraRuleIdentity`：一条规则的身份 = 键 + 段号 id + 描述 + 严重度 + CWE + 三个函数名族 + 探测器。全部从 `MisraFlowRuleConfig` 读。
+新增 `io.github.maijunsec.fathom.dfa.misra.MisraRuleIdentity`：一条规则的身份 = 键 + 段号 id + 描述 + 严重度 + CWE + 三个函数名族 + 探测器。全部从 `MisraFlowRuleConfig` 读。
 
 R306 之后身份散在三处（规则集的 Java 常量、段号映射文件、规则定义文件），而「profile 构造」和「runner 按类构造」是**两条构造路径** —— 身份散在三处时，两条路径可能给出同一个规则的两个身份。所以本轮把身份收敛到一个读取器。
 
@@ -147,7 +147,7 @@ R306 之后身份散在三处（规则集的 Java 常量、段号映射文件、
 
 **617 条测试 / 0 失败**（615 个用例：576 as-expected + 32 known-gaps + 7 known-FP）。
 
-mini-case 套件是**一个类**：`org.fathom.dfa.minicases.MiniCaseSuiteTest`（参数化 ⇒ 617 条测试）。它也被 §6.4 的 `fathom-dfa` 模块套件选中，所以那 2047 条里就含着它；单独跑它是为了在分析侧改动后第一时间看到「哪一条用例红了」，而不是等到整模块跑完。
+mini-case 套件是**一个类**：`io.github.maijunsec.fathom.dfa.minicases.MiniCaseSuiteTest`（参数化 ⇒ 617 条测试）。它也被 §6.4 的 `fathom-dfa` 模块套件选中，所以那 2047 条里就含着它；单独跑它是为了在分析侧改动后第一时间看到「哪一条用例红了」，而不是等到整模块跑完。
 
 ## 7. 遗留与下一步
 
@@ -176,13 +176,13 @@ mini-case 套件是**一个类**：`org.fathom.dfa.minicases.MiniCaseSuiteTest`�
 
 | 文件 | 作用 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/misra/MisraRuleIdentity.java` | 一条规则的身份（从配置读） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/misra/MisraPreconditionChecker.java` | 前置条件规则（无参构造） |
-| `fathom-dfa/src/main/java/org/fathom/dfa/misra/MisraUndefinedBehaviourChecker.java` | 未定义行为规则（无参构造） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/misra/MisraFlowRuleWiringTest.java` | 行为闸门（旧侧可编译、旧侧红） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/misra/MisraFlowRuleRegistryTest.java` | 注册表侧闸门（用本轮新增 API） |
-| `fathom-main/src/test/java/org/fathom/scan/MisraStandardCliTest.java` | CLI 闸门（旧侧可编译、旧侧红） |
-| `fathom-main/src/test/java/org/fathom/scan/ProbeR307MisraStandard.java` | 端到端探针 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/misra/MisraRuleIdentity.java` | 一条规则的身份（从配置读） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/misra/MisraPreconditionChecker.java` | 前置条件规则（无参构造） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/misra/MisraUndefinedBehaviourChecker.java` | 未定义行为规则（无参构造） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/misra/MisraFlowRuleWiringTest.java` | 行为闸门（旧侧可编译、旧侧红） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/misra/MisraFlowRuleRegistryTest.java` | 注册表侧闸门（用本轮新增 API） |
+| `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/MisraStandardCliTest.java` | CLI 闸门（旧侧可编译、旧侧红） |
+| `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/ProbeR307MisraStandard.java` | 端到端探针 |
 
 ### 改动
 

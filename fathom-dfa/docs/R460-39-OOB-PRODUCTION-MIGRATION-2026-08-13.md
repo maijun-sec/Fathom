@@ -41,7 +41,7 @@ registration.
 
 ## Files added / modified
 
-- `src/main/java/org/fathom/dfa/checkers/R460OOBProductionChecker.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/R460OOBProductionChecker.java`
   (NEW, 9020 bytes)
   - `id()` returns `"R460OOB-Production"`
   - emits findings with rule id `"bu-0901-cwe122"`
@@ -51,15 +51,15 @@ registration.
     `R460OOBShadowChecker` (ArrayLoad/Store + GEP,
     constant index only, known size only, bytes==0
     skip)
-- `src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`
   (MODIFIED) — `all()` now adds
   `R460OOBProductionChecker.class` alongside the
   existing `R460OOBShadowChecker.class`
-- `src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   (MODIFIED) — added UUID
   `d1e2f3a4-b5c6-7890-9abc-def012345678` named
   `R460_OOB_PRODUCTION`, fqcn
-  `org.fathom.dfa.checkers.R460OOBProductionChecker`
+  `io.github.maijunsec.fathom.dfa.checkers.R460OOBProductionChecker`
 
 ## Tests
 

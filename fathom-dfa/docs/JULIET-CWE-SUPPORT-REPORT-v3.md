@@ -75,7 +75,7 @@
 
 ## Files Modified This Round
 
-1. `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+1. `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
    - Added TacVar recursion with macro resolution in `asConstValue` (lines 358-374)
 
 **No other files changed.** The Round 2 changes (TaintChecker case-insensitive + all-args scan, BufferSizeSummary malloc/struct tracking) remain in effect.

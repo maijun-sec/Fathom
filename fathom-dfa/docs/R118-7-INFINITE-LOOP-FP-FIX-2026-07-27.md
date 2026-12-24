@@ -291,15 +291,15 @@ it.
 
 ## 6. Files Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/InfiniteLoopChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/InfiniteLoopChecker.java`
   — `bodyHasNoExit` recognises `Branch` as conditional
   break (header-excluded via `isLoopHeader` helper).
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DeadCodeChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DeadCodeChecker.java`
   — `initFunction` BFS seeds with loop-glue blocks via
   the new `isLoopGlue` helper; "Glue transparency"
   in-BFS check limited to loop-glue; post-BFS override
   retains all-glue semantics for the R117-1 baseline.
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java`
   — new `isInLoopBody` + `isPostIncrementArtifact` helpers;
   `isInForStepBlock` extended to include `if_merge_` blocks
   reachable from a for/while/do body (the for(;;) case).

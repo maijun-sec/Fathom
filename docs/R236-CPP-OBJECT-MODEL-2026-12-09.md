@@ -50,7 +50,7 @@
 
 ### 2.1 `this` 是字符串常量
 
-**症状**（`fathom-clang/src/test/resources/org/fathom/clang/features2/cxx/cpp98_this.cpp`，修复前）：
+**症状**（`fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/cxx/cpp98_this.cpp`，修复前）：
 
 ```
 function self() {
@@ -59,7 +59,7 @@ function self() {
     return "this"
 ```
 
-**根因**：`fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java` 的 `expressionInner` 里，
+**根因**：`fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java` 的 `expressionInner` 里，
 `case "This"` 直接返回了一个字符串常量：
 
 ```java
@@ -96,7 +96,7 @@ Java 侧读到这种引用时不知道它是谁的成员，于是给出一个常
 
 **修法**：
 
-1. sidecar（`fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py`）新增 `_member_target`，
+1. sidecar（`fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py`）新增 `_member_target`，
    按**这个引用真正指向哪个声明**来分类：字段、方法、静态数据成员、枚举常量，
    并带上 `owner`（声明它的类）与 `isVirtual`。隐式 `this` 的字段引用用 `refKind="thisField"`。
 2. Java 侧 `ClangTranslator.readThisField` 把成员读成**对象上的一次 `extractvalue`**，序号是该成员自己的序号。
@@ -248,7 +248,7 @@ Java 侧 `ClangTranslator.reference` 把它变成**方法名常量**。修复后
 
 ### 3.1 `extractvalue` / `insertvalue` 多打印一个 `]`
 
-`fathom-tac/src/main/java/org/fathom/tac/ir/TacInstruction.java` 的 `ExtractValue.toString`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacInstruction.java` 的 `ExtractValue.toString`
 与 `InsertValue.toString` 都在末尾 `append(']')`，可前面并没有开括号。
 打印出来是这样：
 
@@ -261,7 +261,7 @@ Java 侧 `ClangTranslator.reference` 把它变成**方法名常量**。修复后
 
 ### 3.2 TAC 缓存的键没有 IR 版本
 
-`fathom-main/src/main/java/org/fathom/scan/ScanRunner.java` 的两个 `cacheKey()` 此前是：
+`fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java` 的两个 `cacheKey()` 此前是：
 
 ```java
 // Pre-R608 key: the hash of the source text alone. Keeping
@@ -330,7 +330,7 @@ CDT 后端仍有同样的四个症状：`ExpressionTranslator.translateLiteral` 
 
 ## 5. 测试与回归
 
-新增 `fathom-clang/src/test/java/org/fathom/clang/R236ObjectModelTest.java`（7 项）：
+新增 `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R236ObjectModelTest.java`（7 项）：
 
 | 测试 | 钉住什么 |
 |---|---|

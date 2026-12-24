@@ -73,7 +73,7 @@ import tempfile
 
 ROOT = r'D:\work\workspace\idea\engine\Fathom'
 JULIET_DIR = os.path.join(ROOT, 'fathom-dfa', 'src', 'test', 'java',
-                          'org', 'fathom', 'dfa', 'checkers', 'juliet')
+                          'io', 'github', 'maijunsec', 'fathom', 'dfa', 'checkers', 'juliet')
 GATE = os.path.join(JULIET_DIR, 'R619RunnerCoverageTest.java')
 GEN = os.path.join(ROOT, 'fathom-dfa', 'scripts', 'gen_juliet_runners.py')
 MVN = r'D:\development\apache-maven-3.9.1\bin\mvn.cmd'
@@ -160,7 +160,7 @@ def main():
         os.remove(victim)
         victim_class = os.path.join(
             ROOT, 'fathom-dfa', 'target', 'test-classes',
-            'org', 'fathom', 'dfa', 'checkers', 'juliet',
+            'io', 'github', 'maijunsec', 'fathom', 'dfa', 'checkers', 'juliet',
             'JulietTestRunnerCwe15.class')
         had_class = os.path.isfile(victim_class)
         if had_class:

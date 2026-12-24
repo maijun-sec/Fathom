@@ -21,13 +21,13 @@ Remove the `mkNot` from `checkSlt` so the hypothesis becomes
 char_fscanf_sub_01 unit test passes:
 
 ```
-org.fathom.dfa.checkers.R138V2Cwe191SltPolarityTest.charFscanfSub01FiresOnBad PASS
+io.github.maijunsec.fathom.dfa.checkers.R138V2Cwe191SltPolarityTest.charFscanfSub01FiresOnBad PASS
 ```
 
 But the int_fscanf_sub_01 unit test fails:
 
 ```
-org.fathom.dfa.checkers.R138V2Cwe191SltPolarityTest.intFscanfSub01FiresOnBad
+io.github.maijunsec.fathom.dfa.checkers.R138V2Cwe191SltPolarityTest.intFscanfSub01FiresOnBad
 expected: <true> but was: <false>
 int_fscanf_sub_01 bad() should fire (R138 v2 polarity)
 ```
@@ -114,13 +114,13 @@ round, not R403.
 
 ## Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/Z3Solver.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/Z3Solver.java`
   (line 866 — `checkSlt` reverted to the pre-R138 behavior
   with extensive Javadoc explaining the analysis)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R138V2Cwe191SltPolarityTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R138V2Cwe191SltPolarityTest.java`
   (2 unit tests, char_fscanf passes / int_fscanf fails —
   documents the per-source-type behavior)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   (line 1452 — `addEnumRangeConstraint` remains a no-op
   stub)
 

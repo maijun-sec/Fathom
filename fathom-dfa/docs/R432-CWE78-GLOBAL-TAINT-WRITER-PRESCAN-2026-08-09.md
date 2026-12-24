@@ -5,7 +5,7 @@
 **Status**: SUCCESS — CWE-78 +270 TP, 0 FP, +4.6pp P, +4.4pp R
 **Builds on**: R422 (in-initFunction global taint mechanism, blocked by RPO order)
 **Files modified**:
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` (~85 new lines, 3 edits)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` (~85 new lines, 3 edits)
 
 ## TL;DR
 

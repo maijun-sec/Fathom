@@ -3,9 +3,9 @@
 **Status:** SHIPPED
 **Tests:** 5 new (R46024IntegerOverflowProductionTest), 0 regression
 **Files:**
-- `src/main/java/org/fathom/dfa/checkers/R460IntegerOverflowProductionChecker.java` (new, 4933 bytes)
-- `src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (modified, +1 addClass)
-- `src/test/java/org/fathom/dfa/checkers/R46024IntegerOverflowProductionTest.java` (new, 5048 bytes)
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/R460IntegerOverflowProductionChecker.java` (new, 4933 bytes)
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (modified, +1 addClass)
+- `src/test/java/io/github/maijunsec/fathom/dfa/checkers/R46024IntegerOverflowProductionTest.java` (new, 5048 bytes)
 
 ## Goal
 

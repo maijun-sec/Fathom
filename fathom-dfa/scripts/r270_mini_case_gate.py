@@ -64,8 +64,7 @@ ROOT = r'D:\work\workspace\idea\engine\Fathom'
 POM = os.path.join(ROOT, 'pom.xml')
 BASELINE = os.path.join(ROOT, 'fathom-dfa', 'scripts',
                          'r270_mini_case_baseline.txt')
-SUITE = os.path.join(ROOT, 'fathom-dfa', 'src', 'test', 'java', 'org',
-                     'fathom', 'dfa', 'minicases', 'RuleMiniCases.java')
+SUITE = os.path.join(ROOT, 'fathom-dfa', 'src', 'test', 'java', 'io', 'github', 'maijunsec', 'fathom', 'dfa', 'minicases', 'RuleMiniCases.java')
 
 TEST_CLASSES = 'MiniCaseSuiteTest,SensitivityDimensionTest,PointingCapabilityTest'
 

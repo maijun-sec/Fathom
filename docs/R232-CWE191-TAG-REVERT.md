@@ -16,7 +16,7 @@ the ad-hoc `-rNNN` suffix.
 
 ## The change
 
-`fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
 — single-line change to Cwe191's `def(...)` call:
 
 ```diff
@@ -28,7 +28,7 @@ the ad-hoc `-rNNN` suffix.
 -                // "r218" tag is unique to Cwe191.
                  .add(def(Builtins.CWE_191_INTEGER_UNDERFLOW,
                          "CWE_191_INTEGER_UNDERFLOW",
-                         "org.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker",
+                         "io.github.maijunsec.fathom.dfa.checkers.Cwe191IntegerUnderflowChecker",
                          "CWE-191 integer underflow (R218 sub-only "
                                  + "narrow-whitelist, focused a>=b guard).",
                          Finding.Severity.MEDIUM,
@@ -134,7 +134,7 @@ of whether the tag is `cwe-191` or
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   — single-line tag change + comment update.
 
 ## Carry-forward (unchanged)

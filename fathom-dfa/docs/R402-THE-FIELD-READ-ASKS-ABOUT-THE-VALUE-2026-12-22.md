@@ -123,7 +123,7 @@ if (!aggregateIsNull && places != null && places.derivedNull(evSrc)) {
 
 ## 5. 矩阵：第八十八版，两格
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R402MatrixCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R402MatrixCases.java`：
 
 | 格 | 形状 | 角色 |
 |---|---|---|

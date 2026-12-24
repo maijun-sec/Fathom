@@ -235,14 +235,14 @@ CWE-563 family).
 ## Files
 
 - Modified:
-  - `fathom-tac/src/main/java/org/fathom/tac/ir/TacInstruction.java`
+  - `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacInstruction.java`
     — `LoopPhi` now references `Phi.Incoming` (was bare
     `Incoming`); `toString` updated to match.
-  - `fathom-tac/src/main/java/org/fathom/tac/ir/LoopInfo.java`
+  - `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/LoopInfo.java`
     — added `isLoopBodyEntry(String)` structural helper
     with full design rationale in Javadoc.
 - Modified tests:
-  - `fathom-tac/src/test/java/org/fathom/tac/translate/R132LoopInfoTest.java`
+  - `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R132LoopInfoTest.java`
     — 2 new tests (`isLoopBodyEntryForCanonicalFor`,
     `isLoopBodyEntryForWhileLoop`).
 

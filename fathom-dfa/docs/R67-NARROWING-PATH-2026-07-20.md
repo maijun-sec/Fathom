@@ -148,7 +148,7 @@ The 3 TPs are recovered, but 48 FPs are gained. Precision
 
 ## Files touched
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
   - `checkState` narrowing branch: added comments documenting
     the R67 design history and why `guardedBoundedAdd` is kept
   - `addDefConstraints` taint skip: added comments about R67.2

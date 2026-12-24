@@ -99,7 +99,7 @@ if (producer instanceof TacInstruction.Alloca) return true;
 
 ## 四、读法：一个形状一个读取器
 
-新读取器：`fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/AddressValues.java`
+新读取器：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/AddressValues.java`
 
 > 它回答一个问题：**这个值是不是对象的地址？**
 
@@ -347,12 +347,12 @@ load_0 = *(gep_2)
 
 | 文件 | 改动 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/AddressValues.java` | **新**：共享读取器 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/NullPlaces.java` | 委托共享读取器；生产者表加 `Alloc` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPointerDereferenceNarrowChecker.java` | 改问共享读取器 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R390MatrixCases.java` | **新**：4 格 × 两态 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线（两处） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 接线；`MATRIX_CELLS` 345→349；null 行清单 +4 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/AddressValues.java` | **新**：共享读取器 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/NullPlaces.java` | 委托共享读取器；生产者表加 `Alloc` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPointerDereferenceNarrowChecker.java` | 改问共享读取器 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R390MatrixCases.java` | **新**：4 格 × 两态 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线（两处） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 接线；`MATRIX_CELLS` 345→349；null 行清单 +4 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 基线更新 |
 | `AGENTS.md` | +40 行，7 条教训 |
 

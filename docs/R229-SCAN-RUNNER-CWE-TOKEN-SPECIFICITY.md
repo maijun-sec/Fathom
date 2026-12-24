@@ -162,7 +162,7 @@ Same as curl — constant cost, no measurable change.
 
 ## Files modified
 
-- `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java`
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java`
   - the cweToken loop now collects all matches and
     picks the highest-specificity one
   - specificty = 10 if `id().name().toLowerCase().contains(<cwe-number>)`,

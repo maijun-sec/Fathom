@@ -166,7 +166,7 @@ new = 工作树），逐类比较而不是比总数：
 ```
 old   rc=0 classes=282 sum=1757 maven=[1757, 0, 0, 6]
 new   rc=0 classes=282 sum=1773 maven=[1773, 0, 0, 6]
-  org.fathom.dfa.minicases.MiniCaseSuiteTest   old=[381, 0, 0, 0] new=[397, 0, 0, 0]
+  io.github.maijunsec.fathom.dfa.minicases.MiniCaseSuiteTest   old=[381, 0, 0, 0] new=[397, 0, 0, 0]
 
 classes compared: 282, classes that moved: 1
 ```

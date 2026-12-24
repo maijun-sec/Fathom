@@ -167,18 +167,18 @@ CWE-36 绝对路径穿越）；每个文件的发现条数与规则分布两侧�
 
 | 文件 | 说明 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/ProgramTables.java` | 新增：每 run 一个的全程序表持有者 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/CheckerContext.java` | 新增 `programTables()` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java` | 堆模型改为共享 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FileScopeReleases.java` | 删掉自建作用域表的重载 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/DoubleFreeChecker.java` | 堆模型与作用域表改为共享 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/UseAfterFreeChecker.java` | 堆模型改为共享 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/FreeNonHeapChecker.java` | 作用域表改为共享 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | 作用域表改为共享 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/resource/LockOrderChecker.java` | 作用域表改为共享 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/taint/TaintChecker.java` | 作用域表改为共享 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R318MatrixCases.java` | 新增：能力矩阵第五版（23 格 × 两态 = 46 例） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线第五版矩阵 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/ProgramTables.java` | 新增：每 run 一个的全程序表持有者 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CheckerContext.java` | 新增 `programTables()` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java` | 堆模型改为共享 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FileScopeReleases.java` | 删掉自建作用域表的重载 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/DoubleFreeChecker.java` | 堆模型与作用域表改为共享 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/UseAfterFreeChecker.java` | 堆模型改为共享 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/FreeNonHeapChecker.java` | 作用域表改为共享 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | 作用域表改为共享 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/resource/LockOrderChecker.java` | 作用域表改为共享 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/taint/TaintChecker.java` | 作用域表改为共享 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R318MatrixCases.java` | 新增：能力矩阵第五版（23 格 × 两态 = 46 例） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线第五版矩阵 |
 
 测量工具（不入库）：
 

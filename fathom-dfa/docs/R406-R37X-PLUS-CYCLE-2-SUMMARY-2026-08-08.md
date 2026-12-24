@@ -174,16 +174,16 @@ TP=211 FP=80 FN=233 TN=364 **P=72.5% R=47.5%**.
 
 ## Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   (line 2654 — `findArithAncestor` + new internal recursive
   helper for R402)
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/Z3Solver.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/Z3Solver.java`
   (line 866 — `checkSlt` reverted with extensive Javadoc
   explaining the R403 analysis)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R138V2Cwe191SltPolarityTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R138V2Cwe191SltPolarityTest.java`
   (1 unit test documenting the R403 polarity analysis)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunnerCwe127S01.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunnerCwe127S01.java`
   (new — s01-only baseline runner)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunnerCwe122S05.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunnerCwe122S05.java`
   (new — s05-only baseline runner)
 - 4 new docs (R402, R403, R404, R405) + R406 (this doc)

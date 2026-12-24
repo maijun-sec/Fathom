@@ -89,7 +89,7 @@ zlib 跑中 (R175 bg),expected 类似 1.15-1.20x 加速 (3407 findings × 47 TUs
 
 | 路径 | 内容 |
 |------|------|
-| `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java` (~38KB, R177 modified) | `LOCATION_CACHE` static ConcurrentHashMap + `buildLocationCache()` helper, `findInstructionLocation` 改 `computeIfAbsent` |
+| `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java` (~38KB, R177 modified) | `LOCATION_CACHE` static ConcurrentHashMap + `buildLocationCache()` helper, `findInstructionLocation` 改 `computeIfAbsent` |
 | `D:\work\tmp\r177_done\r172_r177.log` (R172 corpus R177 7.7s 405 findings) | R172 corpus R177 validation |
 
 ## 六、Cumulative (post-R177, 52 round, 5 rolled back)

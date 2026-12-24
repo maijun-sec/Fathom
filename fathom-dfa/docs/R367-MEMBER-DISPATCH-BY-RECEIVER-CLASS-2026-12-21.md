@@ -12,7 +12,7 @@
 反而漏报**。
 
 修法：被调方按**接收者的类**解析（新增共享读取器
-`org.fathom.dfa.cg.MemberDispatch`）。
+`io.github.maijunsec.fathom.dfa.cg.MemberDispatch`）。
 
 ## 形状
 
@@ -85,7 +85,7 @@ FINDING plain=action qualified=..._82_goodG2B::action msg=Integer overflow: ...
 
 ## 修法
 
-### 共享读取器：`org.fathom.dfa.cg.MemberDispatch`
+### 共享读取器：`io.github.maijunsec.fathom.dfa.cg.MemberDispatch`
 
 新增一个**只回答一个问题**的读取器——「这个成员调用到达哪些定义」：
 
@@ -122,7 +122,7 @@ private static List<TacFunction> calleesOf(...) {
 
 ### 自写用例
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R367MatrixCases.java`：
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R367MatrixCases.java`：
 **2 格**（旧的成员调用降级 / R88A-1 降级），每格两半。
 
 两个覆盖体的**方法体只有 sink 不同**（`r367_print_bad` / `r367_print_good`），

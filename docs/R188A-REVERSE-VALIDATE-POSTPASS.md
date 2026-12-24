@@ -143,30 +143,30 @@ unconfirmed. R188a drops them early, before they hit Z3.
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`:
   - New static method: `reverseValidatePath(SuspiciousPath, TacFunction)`
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`:
   - New field: `reverseValidateEnabled` (default false)
   - New setter: `setReverseValidateEnabled(boolean)`
   - New method: `runReverseValidatePass()` (bb-parallel, mirrors solver post-pass)
   - `run()` calls `runReverseValidatePass()` between forward and solver
     when `reverseValidateEnabled` is true
 
-- `fathom-main/src/main/java/org/fathom/scan/ScanConfig.java`:
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanConfig.java`:
   - New field: `reverseValidate` (default false)
   - New getter: `reverseValidate()`
   - New builder method: `Builder.reverseValidate(boolean)`
 
-- `fathom-main/src/main/java/org/fathom/scan/ScanMain.java`:
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanMain.java`:
   - New CLI flag: `--reverse-validate`
   - Updated help text
 
-- `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java`:
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java`:
   - Wires `cfg.reverseValidate()` to `engine.setReverseValidateEnabled(...)`
   - Progress log line: `reverse-validate post-pass = enabled/disabled`
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R188aReverseValidateTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R188aReverseValidateTest.java`
   (NEW, 3 tests):
   - `reverseValidateKeepsConfirmedTaintPath` — confirmed taint paths
     survive R188a

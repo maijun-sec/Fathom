@@ -221,7 +221,7 @@ requires the Z3 induction-variable proof (deferred).
 
 ## 5. Files Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/InfiniteLoopChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/InfiniteLoopChecker.java`
   - `isBackEdge` is now label-based: any edge to a
     `do_test_*` / `for_test_*` / `while_test_*` block
     is a back-edge. The original `toIdx <= fromIdx`

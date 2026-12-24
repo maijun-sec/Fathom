@@ -161,7 +161,7 @@ action=[MemberMethod{..._82_bad.cpp::action, enclosingClass=..._82_bad},
 
 ## 5. 门禁
 
-`fathom-dfa/src/test/java/org/fathom/dfa/cg/R261ChaDispatchTest.java`，16 项：
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/cg/R261ChaDispatchTest.java`，16 项：
 
 - 类层次跨 TU 合并；未知类的后代只有它自己；层次知道哪些名字是类；
 - 候选集包含静态类型的定义与它的 override，不包含无关类；

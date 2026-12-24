@@ -42,8 +42,8 @@ known-size local array.
 - R460 framework total: 151 tests pass
 
 ## Files
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/R460OOBShadowChecker.java` (new)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R46022OOBCheckerTest.java` (new, 4 tests)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/R460OOBShadowChecker.java` (new)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R46022OOBCheckerTest.java` (new, 4 tests)
 
 ## Out-of-Scope (deferred)
 - **Symbolic index analysis** (R460-26): upper-bound inference with

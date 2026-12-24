@@ -151,11 +151,11 @@ change. The R86 35-CWE Juliet numbers are unchanged.
 
 ## 5. Files read in R87D (no changes)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DivideByZeroChecker.java`
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java`
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/ImproperInitChecker.java` (if it exists)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/GuardDetector.java`
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/TacToZ3.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DivideByZeroChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/ImproperInitChecker.java` (if it exists)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/GuardDetector.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/TacToZ3.java`
 
 R86 baseline is preserved; 35-CWE Juliet still reports
 TP=30306, FP=9987, P=75.2%, R=53.1%.

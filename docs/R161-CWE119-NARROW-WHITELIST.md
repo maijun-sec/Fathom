@@ -7,10 +7,10 @@
 | **Goal** | Add a dedicated CWE-119 general buffer-error checker that emits findings tagged with CWE-119 / CWE-121 / CWE-122, sourced from the R160 NVD 2024-2025 catalog. |
 | **Pattern** | narrow-whitelist (3 hand-picked IR patterns) |
 | **Foundation** | R160 NVD CVE catalog (50 CVEs across 14 CWE families) |
-| **Files added** | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe119BufferErrorChecker.java` (9792 bytes) |
-| | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe119BufferErrorCheckerTest.java` (7306 bytes, 8 tests) |
-| **Files modified** | `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (added `CWE_119_BUFFER_ERROR` builtin + `def(...)`) |
-| | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe119BufferErrorChecker.class)`) |
+| **Files added** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe119BufferErrorChecker.java` (9792 bytes) |
+| | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe119BufferErrorCheckerTest.java` (7306 bytes, 8 tests) |
+| **Files modified** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (added `CWE_119_BUFFER_ERROR` builtin + `def(...)`) |
+| | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe119BufferErrorChecker.class)`) |
 | **Test results** | **458 total / 0 fail / 0 error / 1 skip** (8 new R161 tests + 450 pre-existing) |
 | **Reactor build** | `mvn -o install -DskipTests` — BUILD SUCCESS |
 | **R161 metric win** | **9 CWE_119_BUFFER_ERROR findings across 3/3 CVE-grounded test files** |
@@ -198,10 +198,10 @@ touching the IR layer.
 
 ## 9. Files (R161)
 
-- New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe119BufferErrorChecker.java` (9792 bytes)
-- New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe119BufferErrorCheckerTest.java` (7306 bytes, 8 tests, 1.83s)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
+- New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe119BufferErrorChecker.java` (9792 bytes)
+- New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe119BufferErrorCheckerTest.java` (7306 bytes, 8 tests, 1.83s)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
 - Test data: `D:\work\benchmarks\r161_cwe119\project\0[1-3]_*.c` (3 CVE-grounded files, 2545 bytes total)
 - Doc: `D:\work\workspace\idea\engine\Fathom\docs/R161-CWE119-NARROW-WHITELIST.md` (this file)
 

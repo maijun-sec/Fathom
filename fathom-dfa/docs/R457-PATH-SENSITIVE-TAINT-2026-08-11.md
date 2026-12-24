@@ -41,7 +41,7 @@ R457 fixes both halves:
 ## Implementation (R457)
 
 **Step 1** (R91-1 fix, 1 file, ~25 lines):
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/SparseConstantPropagation.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/SparseConstantPropagation.java`
   — `killAddressTakenArgs` adds a `TacConst` branch that
   parses `&<varName>` and marks every TacVar in the fact
   map with matching name as BOTTOM. The TacConst carries
@@ -51,7 +51,7 @@ R457 fixes both halves:
   case for the R91-1 view).
 
 **Step 2** (R441 BFS filter, 2 files, ~50 lines):
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   — adds `isTaintedByCall(ins, bo)` helper (~40 lines):
   - **No-arg Call** → not writer (continue BFS). R456 used
     "no-arg = conservative writer = true" which broke 14
@@ -213,13 +213,13 @@ have a `printLine` in a dead arm.
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/SparseConstantPropagation.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/SparseConstantPropagation.java`
   — `killAddressTakenArgs` adds `TacConst "&var"` branch
   (~25 lines)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   — R441 BFS uses `isTaintedByCall` filter (~30 lines
   changed/added)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R457Cwe190FscanfAddrOfKillTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R457Cwe190FscanfAddrOfKillTest.java`
   — NEW. 2 cases (2/2 PASS):
   - `r457_charFscanfAdd15BadFires` — char_fscanf_add_15
     BAD fires (R91-1 knows data is fscanf-written).

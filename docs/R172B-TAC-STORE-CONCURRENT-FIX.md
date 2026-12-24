@@ -103,9 +103,9 @@ public TUCatalog catalog() {
 
 | 路径 | 内容 |
 |------|------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/store/InMemoryGlobalTACStore.java` | 4 个 internal 集合并发化 + catalog() double-checked locking |
-| `fathom-dfa/src/test/java/org/fathom/dfa/store/R172bParallelRegisterTest.java` | 4 tests, 12177 bytes |
-| `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java` | tac-stage errors 块加 printStackTrace() 方便 debug |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/store/InMemoryGlobalTACStore.java` | 4 个 internal 集合并发化 + catalog() double-checked locking |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/store/R172bParallelRegisterTest.java` | 4 tests, 12177 bytes |
+| `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java` | tac-stage errors 块加 printStackTrace() 方便 debug |
 | `D:\work\tmp\r172b_done\r172_post.ndjson` | dfa=4 post-fix (516 findings, 7.1s) |
 | `D:\work\tmp\r172b_done\r172_par8.ndjson` | dfa=8 post-fix (516 findings, 6.2s) |
 

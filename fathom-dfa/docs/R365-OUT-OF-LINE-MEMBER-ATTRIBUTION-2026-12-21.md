@@ -58,7 +58,7 @@ R298 早就有了 `qualifiedMatches`（`qualified.startsWith(name + "::")`），
 
 ## 改法（1 个文件，测试层）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
 
 1. **新增第二条模式**（不是改已有的那条 —— 改它会把副作用带进既有形状）：
 
@@ -90,7 +90,7 @@ R298 早就有了 `qualifiedMatches`（`qualified.startsWith(name + "::")`），
 
 ## 新增测试
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R365MemberAttributionTest.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R365MemberAttributionTest.java`
 
 端到端地跑**真实 runner**（`runFamily`）在一个三文件桶上：
 坏类与好类各一个**行外成员定义**（`..._bad::action` / `..._goodG2B::action`）

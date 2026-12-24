@@ -152,21 +152,21 @@ ReceiverAllocation.allocatedClasses  -> 接收者被分配成的类
 
 | 文件 | 符号 | 改动 |
 |---|---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | `nullUnsafeSeedByDefinition` / `nullUnsafeByDefinition` | 新表：按定义的摘要 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | `nullUnsafeSeedByDefinition` / `nullUnsafeByDefinition` | 新表：按定义的摘要 |
 | 同上 | `qualifiedIndex` / `programClassNames` | 限定名索引与类名集合 |
 | 同上 | `nullUnsafeParamsOf(...)` | 按定义的链条（记忆化、带环保护） |
 | 同上 | `memberOverrides(fn)` / `overrideUnsafeParams(fn, call)` | 成员调用 ⇒ 覆盖体 |
 | 同上 | `ForwardingCall` | 多带一个「覆盖体」字段 |
 | 同上 | `initState` 的 Call 分支 | 有覆盖体就读覆盖体的摘要 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R398MatrixCases.java` | 新增 | 矩阵第八十四版：3 格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | `all()` / `matrixCases()` | 接线 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | `NULL_LINE` / `MATRIX_CELLS` / 新断言 | 接线 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R398MatrixCases.java` | 新增 | 矩阵第八十四版：3 格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | `all()` / `matrixCases()` | 接线 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | `NULL_LINE` / `MATRIX_CELLS` / 新断言 | 接线 |
 
 ---
 
 ## 四、矩阵：第八十四版（3 格 × 两态）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R398MatrixCases.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R398MatrixCases.java`
 
 | 格 | 报告半边 | 安静半边 |
 |---|---|---|

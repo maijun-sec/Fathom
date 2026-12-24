@@ -24,7 +24,7 @@ analyzer is misclassifying.
 
 ### 1. `delete obj` lowers to `delete` + Call to class dtor
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`:
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`:
 `translateDelete` now emits a synthetic
 `TacInstruction.Call(null, "~ClassName", [])` after the
 existing `Free` for any `delete obj` whose target's type is
@@ -35,7 +35,7 @@ callee of `bad()` and report the dtor's finding at the
 
 ### 2. Class name recovery for forward-declared C++ classes
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/DeclSpecTranslator.java`:
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclSpecTranslator.java`:
 `translateNamed` (the IASTNamedTypeSpecifier arm) now falls
 through to a `looksLikeClassName`-checked placeholder
 `TacType.Struct(name, [], [], 0)` when neither the bare name
@@ -48,7 +48,7 @@ R452 dtor-call synthesis has no class name to invoke.
 
 ### 3. `AbstractJulietTestRunner.familyPattern` broader regex
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`:
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`:
 the v2.2 default pattern `(CWE\d+_[A-Za-z0-9_]+_\d{2,3})[a-z]?\.(?:c|cpp)$`
 only matched `84a.cpp`. The ctor/dtor implementation files
 (`84_bad.cpp`, `84_goodG2B.cpp`) were grouped as solo files
@@ -140,13 +140,13 @@ matches the CWE-78 Recall +8.1pp gain.
 
 ## Files in R452
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
   — `translateDelete` + new `emitDtorCallForDelete`
-- `fathom-tac/src/main/java/org/fathom/tac/translate/DeclSpecTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclSpecTranslator.java`
   — `translateNamed` extends with prefixed-form lookup +
   placeholder-Struct fallback for forward-declared classes;
   new `looksLikeClassName` heuristic
-- `fathom-dfa/src/test/java/org/fathom\dfa\checkers\juliet\AbstractJulietTestRunner.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom\dfa\checkers\juliet\AbstractJulietTestRunner.java`
   — `familyPattern` regex broadened to fold ctor / dtor /
   goodG2B files into the bad() function's bucket
 

@@ -318,7 +318,7 @@ Other CWE253 categories that still have FNs:
 
 ## Files touched (R70)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UncheckedReturnChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UncheckedReturnChecker.java`:
   - `extractRhsConstant` (R70): signature changed to
     take `fn`; new logic uses `findOtherSide` to find
     the LHS / RHS via alias walk; new logic uses
@@ -350,7 +350,7 @@ Other CWE253 categories that still have FNs:
   - `HandleReturnKind` (R70, new enum).
   - `isHandleCalleeName` (R70): now a thin wrapper over
     `handleReturnKind(callee) != NONE`.
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R70Cwe253DebugTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R70Cwe253DebugTest.java`
   (kept for future debugging of the Cwe253 path; not
   used in the test suite)
 - `fathom-dfa/docs/R70-CWE253-HANDLE-SENTINEL-2026-07-20.md`

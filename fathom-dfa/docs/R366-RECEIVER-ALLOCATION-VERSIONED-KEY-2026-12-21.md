@@ -49,14 +49,14 @@ FN bad  qualified=CWE762_..._new_array_free_int_82::bad
 
 ## 改法（2 个文件，主源码）
 
-`fathom-dfa/src/main/java/org/fathom/dfa/cg/ReceiverAllocation.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/ReceiverAllocation.java`
 
 * 分配类的表改用**版本化名**（`TacVar.toString()`，`name_version`）做键：
   `Alloc` 的目标、构造调用的结果、以及 `Assign` / `Load` / `Cast` / `Phi` 的边
   全部用同一个名字空间；
 * 内部查找（`allocatedClasses`）也跟着改成版本化名。
 
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/FreeNonHeapChecker.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/FreeNonHeapChecker.java`
 
 * `memberCalleeClass` 的查找改成版本化名——**与表对上**才算数。
 
@@ -75,7 +75,7 @@ FN bad  qualified=CWE762_..._new_array_free_int_82::bad
 
 ## 新增用例（矩阵第 53 版，+2 格）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R366MatrixCases.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R366MatrixCases.java`
 
 两格，同一个形状的两种成员调用降级：
 

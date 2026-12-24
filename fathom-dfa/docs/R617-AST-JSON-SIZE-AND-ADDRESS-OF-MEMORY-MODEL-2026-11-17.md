@@ -265,7 +265,7 @@ bound 未知 ⇒ 100 元素的写进 50 元素的缓冲区**被当成合法** �
 
 ### 3.3 `AddressCells`：谁的对象、谁的格子
 
-新类 `org.fathom.dfa.analyze.AddressCells`，回答两个问题：
+新类 `io.github.maijunsec.fathom.dfa.analyze.AddressCells`，回答两个问题：
 
 | 方法 | 问题 | 答案 |
 |---|---|---|
@@ -497,7 +497,7 @@ restored, identical: True
 **0 失败 / 0 错误 / 5 跳过**（跳过的是 R616 就有的那 5 个）。
 
 `mvn -o install`：10 个模块全部装入 `D:\cache\mvn_repo`；
-已校验安装的 `fathom-dfa` jar 里有 `org/fathom/dfa/analyze/AddressCells.class`，
+已校验安装的 `fathom-dfa` jar 里有 `io/github/maijunsec/fathom/dfa/analyze/AddressCells.class`，
 且与 `target/classes` **逐字节相同**（sha256 `a193b00375a518a4…`）。
 
 ---
@@ -558,7 +558,7 @@ $tmp='C:\Users\maijun\AppData\Local\Temp\fathom-tac-eval'
 $jdk='D:\development\jdk-25.0.1\bin'
 $cp=(Get-Content "$tmp\r615\cp.txt" -Raw).Trim()
 $full="$root\fathom-dfa\target\test-classes;$root\fathom-dfa\target\classes;$root\fathom-clang\target\classes;$root\fathom-tac\target\classes;$root\fathom-parser\target\classes;$root\fathom-reporter\target\classes;$root\fathom-rules\target\classes;$cp"
-& "$jdk\java.exe" -cp "$tmp\r615\cls;$full" org.fathom.dfa.checkers.ProbeOne `
+& "$jdk\java.exe" -cp "$tmp\r615\cls;$full" io.github.maijunsec.fathom.dfa.checkers.ProbeOne `
     'D:\work\tools\testcase\Juliet_Test_Suite_v1.3_for_C_Cpp-master\C\testcases\CWE121_Stack_Based_Buffer_Overflow\s04\CWE121_Stack_Based_Buffer_Overflow__CWE805_struct_alloca_loop_32.c'
 
 # 10k 行 AST JSON 规模

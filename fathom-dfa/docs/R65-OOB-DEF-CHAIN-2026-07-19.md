@@ -91,7 +91,7 @@ nested in a do-while, or the Branch is in a join block).
 
 ## Files touched
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`:
   - `doZ3UgeOverflowQuery` — def-chain call after path-condition
     translation
   - `addIndexDefConstraints` (new), `isForLoopIndex` (new),

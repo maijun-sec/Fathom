@@ -50,7 +50,7 @@ skipped. `badSink`'s `data` parameter stayed `UNKNOWN` (not
 
 ## Implementation
 
-`fathom-dfa/src/main/java/org/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`:
 
 1. New caller-aware `calleeName(TacInstruction.Call, TacFunction)`
    overload. When the function operand is a TacVar, walk the

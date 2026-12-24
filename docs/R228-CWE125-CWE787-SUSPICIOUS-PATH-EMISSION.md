@@ -185,15 +185,15 @@ emission in Cwe125/Cwe787).
 
 ## Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java`
   - +2 FactKind fields
   - +`declareKinds` call in constructor
   - +`emitOobSuspiciousPath` helper
   - +`buildOobSourceName` helper
   - +3 `fs.addSuspiciousPath` calls in `initFunction`
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java`
   - +same 5 changes as Cwe125
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R228Cwe125Cwe787SuspiciousPathEmissionTest.java` (NEW, 4 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R228Cwe125Cwe787SuspiciousPathEmissionTest.java` (NEW, 4 tests)
 
 ## Carry-forward to R229+
 

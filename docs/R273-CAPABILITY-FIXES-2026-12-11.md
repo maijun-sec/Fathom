@@ -61,7 +61,7 @@ R271 把「存储」的身份定成 `(函数, 名字)`。这对局部量是对�
 
 ### 3.2 修法
 
-新增 `org.fathom.dfa.analyze.StorageScopes`，把「作用域」和「函数」拆开：
+新增 `io.github.maijunsec.fathom.dfa.analyze.StorageScopes`，把「作用域」和「函数」拆开：
 
 | 名字 | 作用域 | 键 |
 | --- | --- | --- |
@@ -348,7 +348,7 @@ R272 的用例都是「一小块形状」：一个调用、一个赋值、一个
 **组合起来的形状**——污点穿三帧、自由发生在两帧深、数组在结构体里、乘积先
 窄化再当下标——因为一条规则在小形状上对，在组合形状上仍可能是错的。
 
-新文件 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/ComplexScenariosMiniCases.java`
+新文件 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/ComplexScenariosMiniCases.java`
 写了 22 条：
 
 | 族 | 条数 | 其中 AS_EXPECTED | 其中 KNOWN_GAP |
@@ -378,7 +378,7 @@ R272 的用例都是「一小块形状」：一个调用、一个赋值、一个
 
 **修法**：§5 给 `DoubleFreeChecker` 做的是**自由点**的有序清单；泄漏要的是同
 一件东西的另一半——**分配点**的清单。新文件
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/AllocReturnSummary.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/AllocReturnSummary.java`
 提供这个摘要：
 
 - `allocSiteReturnedBy(fn)`：这个函数交回给调用方的块，是它自己分配的吗？

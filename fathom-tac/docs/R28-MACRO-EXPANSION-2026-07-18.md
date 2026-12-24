@@ -2,7 +2,7 @@
 
 > 主题：增强 AST 生成的准确性和 TAC 生成的准确性，重点是宏展开（compiler builtins + 用户宏 + 函数式 + 头文件）。
 >
-> 范围：`fathom-tac` 模块新增 `org.fathom.tac.preprocess` 子包；`TacDemo.parse()` 切到新管线；行为向后兼容。
+> 范围：`fathom-tac` 模块新增 `io.github.maijunsec.fathom.tac.preprocess` 子包；`TacDemo.parse()` 切到新管线；行为向后兼容。
 
 ## 1. 动机
 
@@ -15,7 +15,7 @@ R21-R27 多轮 Juliet 优化后，宏展开仍是 DFA 引擎误报的最大来�
 
 ## 2. 方案
 
-新模块 `org.fathom.tac.preprocess` 集中管理"源码 → 宏字典 → CDT 解析"全流程：
+新模块 `io.github.maijunsec.fathom.tac.preprocess` 集中管理"源码 → 宏字典 → CDT 解析"全流程：
 
 ```
                      ┌────────────────────────────────┐
@@ -75,14 +75,14 @@ R22.c 之前用了错误的格式（value = `MIN(a, b)=body`）—— CDT 不会
 ## 3. 关键文件
 
 ```
-fathom-tac/src/main/java/org/fathom/tac/preprocess/
+fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/preprocess/
 ├── CompilerBuiltinMacros.java     # 150+ 编译器 / 标准库宏字典
 ├── FunctionLikeMacro.java         # 函数式宏数据结构
 ├── MacroExpander.java              # 解析 object-like + function-like
 ├── HeaderMacroExtractor.java       # 头文件递归扫描
 └── MacroAugmentedParser.java       # 单入口：Builder + parse()
 
-fathom-tac/src/test/java/org/fathom/tac/preprocess/
+fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/preprocess/
 ├── CompilerBuiltinMacrosTest.java   # 9 个测试
 ├── MacroExpanderTest.java           # 13 个测试（含 Juliet baseline / Linux / glibc）
 ├── HeaderMacroExtractorTest.java    # 5 个测试

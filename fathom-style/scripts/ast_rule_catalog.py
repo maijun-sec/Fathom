@@ -39,7 +39,7 @@ A catalogue row is::
 
 - ``rule_id``      content-derived, lowercase, dash-separated, stable.
 - ``class_name``   PascalCase, ends with ``Checker``.
-- ``package``      the sub-package under ``org.fathom.style.checks``.
+- ``package``      the sub-package under ``io.github.maijunsec.fathom.style.checks``.
 - ``description``  one line, human readable.
 - ``node_types``   the CDT interfaces the checker declares interest in.
 - ``standards``    the standards the rule belongs to, as

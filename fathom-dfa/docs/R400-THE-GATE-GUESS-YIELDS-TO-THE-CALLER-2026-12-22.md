@@ -357,10 +357,10 @@ case=c476-r400-gate-string-report AS_EXPECTED 2
 
 | 文件 | 改动 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/AddressValues.java` | 新增形状：赋值源是字符串常量 ⇒ 这个值指向一个静态对象 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | `CallSiteEntry` 带上 `nonNullArgs`；闸门规则让位于调用方的事实 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R400MatrixCases.java` | 三个新格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 接线、格数 376→379、新断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/AddressValues.java` | 新增形状：赋值源是字符串常量 ⇒ 这个值指向一个静态对象 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java` | `CallSiteEntry` 带上 `nonNullArgs`；闸门规则让位于调用方的事实 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R400MatrixCases.java` | 三个新格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 接线、格数 376→379、新断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 基线 |
 | `AGENTS.md` | 教训 |

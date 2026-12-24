@@ -298,10 +298,10 @@ through the intermediate Assign.
 
 ## Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   (line 2654 — `findArithAncestor` + new internal recursive
   helper)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R402Cwe190UnsignedIrDumpTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R402Cwe190UnsignedIrDumpTest.java`
   (IR dump — confirmed BinaryOp target != Call arg)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R125Z3UnsignedOverflowTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R125Z3UnsignedOverflowTest.java`
   (now passes 3/3)

@@ -91,7 +91,7 @@ private static boolean noGuardBetweenDefAndUse(TacFunction fn,
     if (bo.right() instanceof TacOperand.TacVar rv) guardedNames.add(rv.name());
     if (guardedNames.isEmpty()) return true;
     java.util.List<SuspiciousPath.PathCondition> pcs =
-            org.fathom.dfa.analyze.GuardCollector.collectFor(
+            io.github.maijunsec.fathom.dfa.analyze.GuardCollector.collectFor(
                     fn, bo, guardedNames);
     return pcs.isEmpty();
 }
@@ -203,11 +203,11 @@ which returns UNSAT and suppresses the GOOD.
 
 ## Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   (line 1851 — const-fold gate; line 2174+ — new
   `noGuardBetweenDefAndUse` helper)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R407Cwe190Int64MaxAdd31IrDumpTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R407Cwe190Int64MaxAdd31IrDumpTest.java`
   (IR dump — confirmed Branch is in entry block, BinaryOp
   in if_then_1 block; the cross-block case)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe190OverflowConstFoldTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe190OverflowConstFoldTest.java`
   (now passes 3/3)

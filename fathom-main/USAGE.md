@@ -485,7 +485,7 @@ public static final UUID MY_RULE = UUID.fromString("...");
 
 ### 2. 外部规则（ServiceLoader，R114+）
 
-`RuleRegistry.viaServiceLoader()` 已经预留。等 R114 给出 `META-INF/services/org.fathom.dfa.rule.RuleDef` 的 SPI 文件后，外部 jar 放进 classpath 即可自动发现。
+`RuleRegistry.viaServiceLoader()` 已经预留。等 R114 给出 `META-INF/services/io.github.maijunsec.fathom.dfa.rule.RuleDef` 的 SPI 文件后，外部 jar 放进 classpath 即可自动发现。
 
 ### 3. 自定义输出后端
 

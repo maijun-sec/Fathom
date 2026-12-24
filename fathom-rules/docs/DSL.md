@@ -38,7 +38,7 @@ of:
 
 The block and flat forms coexist in the same file. Blocks
 take precedence on overlapping fields; the loader's
-[`RuleSetLoader`](../../fathom-rules/src/main/java/org/fathom/rules/RuleSetLoader.java)
+[`RuleSetLoader`](../../fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/RuleSetLoader.java)
 is the source of truth for parsing.
 
 The default rule set lives in
@@ -90,7 +90,7 @@ carries concrete function names — never the literal string
 
 The `taint` form is the canonical "untrusted input flows
 into a sensitive sink" data-flow rule. The
-[`TaintRule`](../../fathom-rules/src/main/java/org/fathom/rules/TaintRule.java)
+[`TaintRule`](../../fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/TaintRule.java)
 data class is the engine's entry point; one
 `TaintRuleChecker` is materialised per rule at engine
 start-up.
@@ -204,7 +204,7 @@ flow SqlInjectionViaCopy {
 }
 ```
 
-The [`FlowRuleChecker`](../../fathom-dfa/src/main/java/org/fathom/dfa/rule/FlowRuleChecker.java)
+The [`FlowRuleChecker`](../../fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/FlowRuleChecker.java)
 honours every one of these fields; the engine consults
 the `through` family on the per-rule post-pass to decide
 whether a deferred candidate should be emitted.
@@ -213,7 +213,7 @@ whether a deferred candidate should be emitted.
 
 The `style` form declares a declarative AST-pattern rule
 that the
-[`StyleRuleChecker`](../../fathom-parser/src/main/java/org/fathom/cdtparser/style/StyleRuleChecker.java)
+[`StyleRuleChecker`](../../fathom-parser/src/main/java/io/github/maijunsec/fathom/cdtparser/style/StyleRuleChecker.java)
 walks against every IASTNode in the translation unit. A
 style rule has two mandatory fields and one of two
 backends.
@@ -270,12 +270,12 @@ style EmptyCatchBlock {
 
 The snippet is compiled and run by the JSR-223
 `KotlinScriptEngine` at evaluation time. The
-[`KotlinScriptStyleMatcher`](../../fathom-rules/src/main/java/org/fathom/rules/KotlinScriptStyleMatcher.java)
+[`KotlinScriptStyleMatcher`](../../fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/KotlinScriptStyleMatcher.java)
 resolves the engine via reflection so the
 `fathom-rules` JAR does not hard-depend on
 `kotlin-scripting-jsr223` — adding the runtime is
 optional, and a missing engine raises a clear
-[`EngineMissing`](../../fathom-rules/src/main/java/org/fathom/rules/KotlinScriptStyleMatcher.java)
+[`EngineMissing`](../../fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/KotlinScriptStyleMatcher.java)
 error.
 
 ### How the snippet is wired
@@ -388,9 +388,9 @@ with `@<name>`. The loader's
 at engine boot.
 
 **Add a brand-new RuleType**: edit
-[`RuleType.java`](../../fathom-rules/src/main/java/org/fathom/rules/RuleType.java)
+[`RuleType.java`](../../fathom-rules/src/main/java/io/github/maijunsec/fathom/rules/RuleType.java)
 and add the mapping in
-[`TaintRuleChecker.defaultFamilyKeys()`](../../fathom-dfa/src/main/java/org/fathom/dfa/rule/TaintRuleChecker.java).
+[`TaintRuleChecker.defaultFamilyKeys()`](../../fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/TaintRuleChecker.java).
 Add a default CWE id, default source/sink family keys,
 and a stable `id()` string. Renaming or removing an
 existing type is a breaking change for downstream

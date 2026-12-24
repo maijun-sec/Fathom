@@ -131,7 +131,7 @@ returns the base type unchanged.
 
 ## 3. Tests
 
-`fathom-tac/src/test/java/org/fathom/tac/translate/R129DeclaratorWrapTest.java` (7 tests, all pass).
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R129DeclaratorWrapTest.java` (7 tests, all pass).
 
 | # | Test | Verdict |
 |---|------|---------|
@@ -220,12 +220,12 @@ item).
 ## 7. Files
 
 - **Modified:**
-  - `fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+  - `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
     — 2 call sites updated: retType (line ~171-175) and ptype
     (line ~194-195). The existing `declarators.wrapType(...)`
     helper (in `DeclaratorTranslator.java:45`) is reused.
 - **New tests:**
-  - `fathom-tac/src/test/java/org/fathom/tac/translate/R129DeclaratorWrapTest.java`
+  - `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R129DeclaratorWrapTest.java`
     — 7 tests, ~5 KB.
 - **New doc:**
   - `fathom-tac/docs/R129-DECLARATOR-WRAP-2026-07-29.md` (this file).

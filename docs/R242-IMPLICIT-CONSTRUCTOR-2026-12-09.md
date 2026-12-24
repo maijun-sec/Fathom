@@ -158,7 +158,7 @@ function S() {
 
 ## 4. 测试
 
-`fathom-clang/src/test/java/org/fathom/clang/R242ImplicitConstructorTest.java`（4 项）：
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R242ImplicitConstructorTest.java`（4 项）：
 
 | 测试 | 钉住的事 |
 |---|---|
@@ -207,8 +207,8 @@ function S() {
 
 | 文件 | 改了什么 |
 |---|---|
-| `fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py` | 新增 `_needs_default_constructor`、`_implicit_default_constructor`；记录当前语言 `_LANGUAGE`；类节点里补上合成的构造函数 |
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java` | 新增 `memberInitValue`：类类型成员的构造函数跑在成员上，且不存它的返回值 |
-| `fathom-clang/src/test/java/org/fathom/clang/R242ImplicitConstructorTest.java` | 新增（4 项） |
-| `fathom-clang/src/test/java/org/fathom/clang/R241BaseConstructorTest.java` | 断言改成「没有调用跑在 `this` 自己身上」 |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r242` |
+| `fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py` | 新增 `_needs_default_constructor`、`_implicit_default_constructor`；记录当前语言 `_LANGUAGE`；类节点里补上合成的构造函数 |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java` | 新增 `memberInitValue`：类类型成员的构造函数跑在成员上，且不存它的返回值 |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R242ImplicitConstructorTest.java` | 新增（4 项） |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R241BaseConstructorTest.java` | 断言改成「没有调用跑在 `this` 自己身上」 |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r242` |

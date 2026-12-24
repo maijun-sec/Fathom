@@ -84,6 +84,6 @@
 
 ## 修改文件清单
 
-1. `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` - checkState 顶部加 SuppressionRegistry
+1. `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` - checkState 顶部加 SuppressionRegistry
 2. `fathom-dfa/src/main/resources/sink-families.properties` - taint.sinks / format-string.sinks / command.sinks 扩展 wprintf / wspawn
 3. `fathom-rules/src/main/resources/default-rules.properties` - FormatString / OsCommandInjection rule 扩展

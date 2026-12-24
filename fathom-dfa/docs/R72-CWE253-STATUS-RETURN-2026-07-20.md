@@ -318,7 +318,7 @@ for future debugging of HANDLE-sentinel edge cases). No regressions.
 
 ## File diff summary
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UncheckedReturnChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UncheckedReturnChecker.java`:
   Extended `handleReturnKind` to add wide-char variants and
   `puts` / `remove` / `rename` / `_putws` / `_wremove` /
   `_wrename` to the `STATUS_RETURNING` family; `fgetws` to

@@ -278,13 +278,13 @@ chain:
 
 ## Files changed in R140
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilderContext.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilderContext.java`
   — added `public TacOperand.TacVar currentDef(String)`
-- `fathom-tac/src/main/java/org/fathom/tac/translate/StatementTranslator.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/StatementTranslator.java`
   — `translateWhile` AST-based LoopPhi emit, `translateDo`
   AST-based LoopPhi emit + `LoopInfo` entry, `leftmostIdExpression`
   helper, removed `leftmostTacVar` (dead code)
-- `fathom-tac/src/test/java/org/fathom/tac/translate/R132LoopInfoTest.java`
+- `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R132LoopInfoTest.java`
   — `whileLoopDoesNotEmitLoopPhi` → `whileLoopEmitsLoopPhi`,
   +3 new tests (`doWhileLoopEmitsLoopPhi`,
   `whileLoopWithConstConditionDoesNotEmitLoopPhi`,

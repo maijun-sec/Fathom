@@ -201,8 +201,8 @@ fathom-dfa test`. The full fathom-dfa suite
 
 | File | Change |
 |------|--------|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` | New `addressOfVariableFromOperand` + `isIdentifierLike` + `allVersionsOf` + `scanInstructionForVar` + `collectVarOperands` helpers. New alias-arg loop in the existing taint source `Call` block. ~150 lines net change. |
-| `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R126AliasTaintPropagationTest.java` | New test file: 4 tests. |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` | New `addressOfVariableFromOperand` + `isIdentifierLike` + `allVersionsOf` + `scanInstructionForVar` + `collectVarOperands` helpers. New alias-arg loop in the existing taint source `Call` block. ~150 lines net change. |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R126AliasTaintPropagationTest.java` | New test file: 4 tests. |
 
 ## 5. Juliet Baseline Impact
 

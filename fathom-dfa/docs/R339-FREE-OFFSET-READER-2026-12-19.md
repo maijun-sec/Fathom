@@ -118,7 +118,7 @@ producer 就是一个 BinaryOp 或 GetElementPtr。
 
 ### 自写用例（主证据）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R339MatrixCases.java`，
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R339MatrixCases.java`，
 矩阵第二十六版，2 格 × 两态 = 4 例：
 
 | 格 | 报告侧 | 安静侧（孪生体） |
@@ -191,12 +191,12 @@ CWE-762（`freeNonHeapOnly`）、CWE-680（`oobAndIntegerOverflow`）。
 
 ## 相关文件
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/FreeNonHeapChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/FreeNonHeapChecker.java`
   —— `initFunction` 的 producer map、`offsetReleaseMessage`、
   `reportCrossFunctionMismatches`。
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/AddressOfResolver.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/AddressOfResolver.java`
   —— 共享的 producer map 读取器（版本化键）。
-- `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R339MatrixCases.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R339MatrixCases.java`
   —— 本轮的矩阵格。
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java`
   —— 矩阵的回归断言与格数（202 → 204）。

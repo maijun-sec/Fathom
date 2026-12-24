@@ -133,8 +133,8 @@ call this helper and suppress the finding.
 
 ## Files
 
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe606CheckerProfileTest.java` (NEW, 3514 bytes)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe400CheckerProfileTest.java` (NEW, 2939 bytes)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe606CheckerProfileTest.java` (NEW, 3514 bytes)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe400CheckerProfileTest.java` (NEW, 2939 bytes)
 - `fathom-dfa/docs/R606A-CHECKER-PROFILE-2026-08-11.md` (this file)
 
 ## Cross-project lessons (static analysis FP attribution)

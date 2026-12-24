@@ -559,7 +559,7 @@ v1 → v2 的两步修法见 1.4（格式位表）与 1.5（终点判据与 fami
 
 ## 5. 门禁
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R267FormatPositionAndExposureChainTest.java`（**16 项，全绿**），把各处改动各自的判据钉住：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R267FormatPositionAndExposureChainTest.java`（**16 项，全绿**），把各处改动各自的判据钉住：
 
 | 组 | 钉住的东西 |
 |---|---|

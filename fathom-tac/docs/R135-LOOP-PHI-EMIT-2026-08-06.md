@@ -259,23 +259,23 @@ replacement (out of R135-R138 scope; deferred).
 ## Files
 
 - Modified (R135):
-  - `fathom-tac/src/main/java/org/fathom/tac/translate/StatementTranslator.java`
+  - `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/StatementTranslator.java`
     — `translateFor` now emits a `LoopPhi` at the
     test block of every canonical for-loop.
-  - `fathom-tac/src/test/java/org/fathom/tac/translate/R132LoopInfoTest.java`
+  - `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R132LoopInfoTest.java`
     — 3 new tests for the LoopPhi emission.
 - Modified (R136):
-  - `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UnusedValueChecker.java`
+  - `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UnusedValueChecker.java`
     — `isInLoopBody` now uses `LoopInfo.isLoopBodyEntry`
     first, falls back to label-prefix for reachable
     blocks not in any `LoopInfo`.
 - Modified (R137):
-  - `fathom-dfa/src/main/java/org/fathom/dfa/checkers/InfiniteLoopChecker.java`
+  - `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/InfiniteLoopChecker.java`
     — `isBackEdge` now uses `fn.loopInfos().containsKey(toLabel)`
     first, falls back to the `toIdx <= fromIdx` index
     check.
 - Modified (R138-docstring):
-  - `fathom-dfa/src/main/java/org/fathom/dfa/checkers/InfiniteLoopChecker.java`
+  - `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/InfiniteLoopChecker.java`
     — `sameVarWithVersion` Javadoc expanded to
     document the R135 / R138 interaction.
 

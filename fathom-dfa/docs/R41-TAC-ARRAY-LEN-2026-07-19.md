@@ -34,7 +34,7 @@ accuracy was the remaining gap.
 
 ### R41.1 — `DeclaratorTranslator.extractArrayLength`
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/DeclaratorTranslator.java`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclaratorTranslator.java`
 
 - Added `foldConstInt(IASTExpression)` that walks the
   expression AST and folds the four arithmetic ops (PLUS, MINUS,
@@ -65,7 +65,7 @@ StringBoundTracker, OutOfBoundsChecker) gets a real bound.
 
 ### R41.2 — `StringBoundTracker` Alloca + literal-Assign folds
 
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/StringBoundTracker.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/StringBoundTracker.java`
 
 - The Alloca fold's `recordNarrow(al.target(), bytes, ...)`
   was recording `bytes = arr.length() * elem.sizeBytes()`,

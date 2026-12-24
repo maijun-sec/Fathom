@@ -248,7 +248,7 @@ gap. It does NOT address:
 
 ## 5. Files Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/MemoryLeakChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/MemoryLeakChecker.java`
   - New `FAMILY_RESOURCE = "resource"` constant.
   - `initFunction` now also loads the `resource.free`
     set from the registry and passes it to
@@ -264,7 +264,7 @@ gap. It does NOT address:
     `resource` family: the first-argument variable is
     used as the alloc key (rather than the Call target),
     so the alloc and free end up under the same var.
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R118OstreamMutexLeakTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R118OstreamMutexLeakTest.java`
   - `doesNotReportPthreadMutexUnlocked` flipped from
     `assertTrue(leakCount >= 1)` to
     `assertEquals(0, leakCount)`. The test is now a

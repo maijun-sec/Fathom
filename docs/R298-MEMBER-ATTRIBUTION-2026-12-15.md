@@ -91,7 +91,7 @@ findings: 1
 
 | 文件 | 内容 |
 |---|---|
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | `countFile` 增加一次按限定名的匹配；新增 `qualifiedMatches` |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | `countFile` 增加一次按限定名的匹配；新增 `qualifiedMatches` |
 
 ```java
 // R298: a finding that landed on a MEMBER FUNCTION of the
@@ -123,7 +123,7 @@ static boolean qualifiedMatches(java.util.Set<String> names,
 
 | 文件 | 内容 |
 |---|---|
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/R298MemberAttributionTest.java` | 7 条归属用例（§4） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/R298MemberAttributionTest.java` | 7 条归属用例（§4） |
 
 ---
 

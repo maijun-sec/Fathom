@@ -25,7 +25,7 @@ structural changes that make the engine general-purpose.
 
 ```
 fathom-dfa  (engine core; no corpus knowledge)
-   └─ suppress.org.fathom.dfa.SuppressionRegistry
+   └─ suppress.io.github.maijunsec.fathom.dfa.SuppressionRegistry
         ─ SuppressionRule (checker-id, function-name regex, reason)
         ─ SuppressionConfig (loads /suppressions.properties)
         ─ Engine consults registry on every sink-side decision.
@@ -33,7 +33,7 @@ fathom-dfa  (engine core; no corpus knowledge)
           own rules via the static API or a classpath resource.
 
 fathom-rules  (NEW MODULE — user-configurable rule set)
-   └─ org.fathom.rules
+   └─ io.github.maijunsec.fathom.rules
         ─ Rule, TaintRule, StyleRule (data model)
         ─ RuleSet, RuleSetLoader, RuleSetBuilder
         ─ TaintRuleChecker (per-rule-type taint checker;
@@ -53,19 +53,19 @@ fathom-rules  (NEW MODULE — user-configurable rule set)
 
 ### Files added
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/suppress/SuppressionRule.java`
-- `fathom-dfa/src/main/java/org/fathom/dfa/suppress/SuppressionRegistry.java`
-- `fathom-dfa/src/main/java/org/fathom/dfa/suppress/SuppressionConfig.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/suppress/SuppressionRule.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/suppress/SuppressionRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/suppress/SuppressionConfig.java`
 - `fathom-dfa/src/main/resources/suppressions.properties` (empty by default)
 
 ### Files modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` — replaced the
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` — replaced the
   `julietGoodHelper` block with a single
   `SuppressionRegistry.defaults().isSuppressed(id(), fnName)` call.
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java` — same swap.
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` — same swap.
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` —
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java` — same swap.
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` — same swap.
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` —
   registers the Juliet 65-family suppressions once per JVM
   via a static initializer, so the FPR fixes survive
   without the engine knowing the words "goodSink".
@@ -99,7 +99,7 @@ has 0 lines of Juliet-specific code.
 ```
 fathom-rules/
 ├── pom.xml                              (new Maven module)
-└── src/main/java/org/fathom/rules/
+└── src/main/java/io/github/maijunsec/fathom/rules/
     ├── Rule.java                        (id, name, description, severity, message)
     ├── TaintRule.java                   (sources, sinks, sanitizers, severity)
     ├── StyleRule.java                   (nodeType, matcher, severity, message)
@@ -110,7 +110,7 @@ fathom-rules/
         ├── TaintRuleChecker.java         (per-rule taint; extends TaintChecker)
         └── StyleRuleChecker.java         (AST-pattern rule)
 └── src/main/resources/default-rules.properties
-└── src/test/java/org/fathom/rules/
+└── src/test/java/io/github/maijunsec/fathom/rules/
     ├── RuleSetLoaderTest.java            (4 unit tests)
     └── RuleBasedTaintSmokeTest.java      (1 integration test)
     └── JulietSuppressions.java           (test-only 65-family helper)

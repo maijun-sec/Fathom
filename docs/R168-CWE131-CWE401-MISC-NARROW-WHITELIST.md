@@ -86,9 +86,9 @@ free-before-return pattern).
 ## Test results
 
 ```
-[INFO] Running org.fathom.dfa.checkers.Cwe131IncorrectCalculationCheckerTest
+[INFO] Running io.github.maijunsec.fathom.dfa.checkers.Cwe131IncorrectCalculationCheckerTest
 [INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.552 s
-[INFO] Running org.fathom.dfa.checkers.Cwe401MemoryLeakNarrowCheckerTest
+[INFO] Running io.github.maijunsec.fathom.dfa.checkers.Cwe401MemoryLeakNarrowCheckerTest
 [INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.389 s
 ```
 
@@ -194,26 +194,26 @@ free-before-return pattern).
 
 ### New
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe131IncorrectCalculationChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe131IncorrectCalculationChecker.java`
   (~11.4 KB, ~280 lines, 1 pattern + 2 suppression rules +
   def-chain walk for strlen result)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe401MemoryLeakNarrowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe401MemoryLeakNarrowChecker.java`
   (~11.1 KB, ~270 lines, 1 pattern + 2 suppression rules +
   per-TacVar freed tracking + user-visible target resolution)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe131IncorrectCalculationCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe131IncorrectCalculationCheckerTest.java`
   (~8 KB, 10 tests, 1.55s)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe401MemoryLeakNarrowCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe401MemoryLeakNarrowCheckerTest.java`
   (~8.3 KB, 11 tests, 1.39s)
 
 ### Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   (added `Builtins.CWE_131_INCORRECT_CALCULATION` UUID
   `29d0e1f2-a3b4-5678-def0-901234567890` and
   `Builtins.CWE_401_MEMORY_LEAK` UUID
   `3ae1f2a3-b4c5-6789-ef01-a12345678901`, with
   `def(... UPPER_SNAKE_CASE)`)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`
   (`.addClass(Cwe131IncorrectCalculationChecker.class)` +
    `.addClass(Cwe401MemoryLeakNarrowChecker.class)`)
 

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-11
 - 语料：`fathom-rules/docs/misra-cpp-2023/testcases/`（179 个 `.cpp`，每个文件一个章节）
-- 工具：`fathom-style/src/main/java/org/fathom/style/ast/MisraBaseline.java`
+- 工具：`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/MisraBaseline.java`
 - 取代：`docs/R270-AST-STYLE-BASELINE-MISRA-2026-12-10.md`（那份文档的尺子有两处坏，见下）
 
 ## 为什么是第二份

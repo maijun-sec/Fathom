@@ -165,21 +165,21 @@ need to investigate the cross-family regression
 
 ## Files (R407-R411)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   (line 1851 — const-fold guard gate; line 2174+ —
   `noGuardBetweenDefAndUse` helper)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
   (line 1896 — pass `indexNames` to `resolveRhsBound`;
   line 2226+ — new 4-arg overload)
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/Z3Solver.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/Z3Solver.java`
   (line 866+ — `checkSlt` 6-arg overload with
   `narrowingSource` flag; line 945+ — conditional polarity)
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/TacToZ3.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/TacToZ3.java`
   (line 575+ — `checkSlt` 6-arg overload)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R407Cwe190Int64MaxAdd31IrDumpTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R407Cwe190Int64MaxAdd31IrDumpTest.java`
   (IR dump — confirmed Branch guard is in entry block,
   BinaryOp in if_then_1 block; the cross-block case)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R408Cwe126CharAllocaLoopGoodTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R408Cwe126CharAllocaLoopGoodTest.java`
   (IR + R398-DBG-style path-condition output; documents
   R408 fix is in place)
 - 4 new docs (R407, R408, R409, R411) + R411 (this doc)

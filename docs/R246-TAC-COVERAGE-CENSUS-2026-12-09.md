@@ -25,7 +25,7 @@
 
 ## 1. 起点：覆盖矩阵量的是「到没到」，不是「齐不齐」
 
-R618 的覆盖矩阵（`fathom-clang/src/test/java/org/fathom/clang/R618FeatureMatrix.java`
+R618 的覆盖矩阵（`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R618FeatureMatrix.java`
 + `fathom-clang/scripts/gen_gaps.py`）是一张**清单**：每个构造一个条目，
 问「它到没到 TAC」。清单里的条目是**人挑的**。
 

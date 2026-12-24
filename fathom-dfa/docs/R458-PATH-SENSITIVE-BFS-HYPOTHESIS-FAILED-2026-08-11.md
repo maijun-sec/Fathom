@@ -28,7 +28,7 @@ is also in the live arm. The dead default arm's
 
 ## Implementation (R458, REVERTED)
 
-Two changes in `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`:
+Two changes in `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`:
 
 1. **R441 BFS worklist init** — add a `deadLabels` set; check
    when pushing boBlock's predecessors.
@@ -107,7 +107,7 @@ which is a much larger refactor than R458.
 
 ## Files reverted
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   — R458 changes removed (~50 lines reverted); R457 step 1+2
   state preserved.
 

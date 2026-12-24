@@ -70,7 +70,7 @@ The 3.2x fire improvement comes mostly from:
 
 ## Files changed
 
-- **EDIT** `src/main/java/org/fathom/dfa/analyze/dataflow/PathConditionTaintTransfer.java`:
+- **EDIT** `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/PathConditionTaintTransfer.java`:
   - Extended `applyCallPropagator` switch to cover all 26 propagators
   - Added `propagateSourceReturn` (R460-40 source return-value convention)
   - Added `propagateSprintfLike` (target ← join of args >= 1)
@@ -78,10 +78,10 @@ The 3.2x fire improvement comes mostly from:
   - Added 4 more buffer-source functions (getline, getdelim, gethostname, ctermid)
   - Restructured `propagateStrcpyLike` / `propagateStrcatLike` to be
     reusable by memcpy-like family (no code duplication)
-- **EDIT** `src/test/java/org/fathom/dfa/analyze/dataflow/R459PathSensitiveTaintTest.java`:
+- **EDIT** `src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R459PathSensitiveTaintTest.java`:
   - 7 new unit tests (memcpy, sprintf, sscanf, getenv, 3 end-to-end chains)
   - New `anyTaintedPathFact` helper for reuse across propagator tests
-- **NEW** `src/test/java/org/fathom/dfa/analyze/dataflow/R4595JulietSweepTest.java`:
+- **NEW** `src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R4595JulietSweepTest.java`:
   - 1 method, sweeps all 672 files in Juliet CWE-78 s01
   - Counts bad fires, good fires, writes report to `r4595-juliet-s01.txt`
   - 19.9s runtime

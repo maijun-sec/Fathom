@@ -255,9 +255,9 @@ GATE PASSED: the suite is green and nothing moved
 
 ## 七、附：本轮改动的文件
 
-* `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java`
+* `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/NullPtrDereferenceChecker.java`
   —— 不动点 + 共享读取器 + monitor 建表。
-* `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R392MatrixCases.java`（新）—— 3 格。
-* `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` —— 接线。
-* `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java`
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R392MatrixCases.java`（新）—— 3 格。
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` —— 接线。
+* `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java`
   —— 接线 + 矩阵格数 353 → 356 + 新断言。

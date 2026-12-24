@@ -170,11 +170,11 @@ R606D ceiling confirmation (R460-30, 8/13):
 
 ## Files added (phase 1)
 
-- `src/main/java/org/fathom/dfa/analyze/dataflow/PathConditionTaintTransfer.java`
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/PathConditionTaintTransfer.java`
   (NEW, skeleton) — extends `TaintFlowTransfer`,
   adds Branch state fork + Join state union, on a
   per-function basis.
-- `src/test/java/org/fathom/dfa/analyze/dataflow/R459PathSensitiveTaintTest.java`
+- `src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R459PathSensitiveTaintTest.java`
   (NEW, POC) — single-function test that exercises
   a `if (cond) { data = atoi(...); } else { data = 0; }`
   pattern and asserts the transfer correctly

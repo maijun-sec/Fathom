@@ -65,7 +65,7 @@ This is the B option: R606/R400 跨-checker guard walk (5d).
 
 ## Files
 
-- `fathom-dfa/src/test/java/org/fathom\dfa\checkers\juliet\JulietTestRunnerCwe400.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom\dfa\checkers\juliet\JulietTestRunnerCwe400.java`
   (NEW, 700 bytes) — basic test runner to measure CWE-400
   baseline. 1050 TP / 1044 FP / 50% P / 100% R / 1230 files.
 - `fathom-dfa/docs/R400-RESOURCE-EXHAUSTION-BASELINE-2026-08-11.md`

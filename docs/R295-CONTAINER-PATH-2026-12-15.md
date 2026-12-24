@@ -90,7 +90,7 @@ call_3 = badSink_0(myStruct_1)
 
 ### 2.1 路径：复用污点侧已有的词汇
 
-路径用 `org.fathom.dfa.analyze.ParamPath`（R280 起就在，R285 补了成员步）：
+路径用 `io.github.maijunsec.fathom.dfa.analyze.ParamPath`（R280 起就在，R285 补了成员步）：
 
 - `ParamPath.DEREF`（`*`）—— 解引用；
 - `ParamPath.index(i)`（`i:2`）—— 数组元素；
@@ -132,7 +132,7 @@ call_3 = badSink_0(myStruct_1)
 
 ### 2.5 实现落点
 
-**`fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java`**
+**`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java`**
 
 - `initFunction` 记录三样新事实：
   - 每个变量**从哪个形参的哪个位置**读出来（`paramReadsByFunction`）；
@@ -153,7 +153,7 @@ call_3 = badSink_0(myStruct_1)
 
 ### 3.1 自写用例（这一轮的主证据）
 
-新增 12 条（`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R295ContainerPathCases.java`），
+新增 12 条（`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R295ContainerPathCases.java`），
 按用户要求**自己写**，覆盖三个维度：
 
 | 维度 | 用例 |

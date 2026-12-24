@@ -95,10 +95,10 @@ Cwe191 added to default registry; 0 FP, 0 FN on AES.
 
 ## 七、文件改动 (2 files, +200 -5 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe191IntegerUnderflowChecker.java` (NEW, 15KB)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe191IntegerUnderflowChecker.java` (NEW, 15KB)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`:
   - Add `addClass(Cwe191IntegerUnderflowChecker.class)` (+5 lines)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R218Cwe191IntegerUnderflowCheckerTest.java` (NEW, 6.5KB, 7 tests)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R218Cwe191IntegerUnderflowCheckerTest.java` (NEW, 6.5KB, 7 tests)
 
 ## 八、设计决策 & 踩坑
 

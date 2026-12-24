@@ -65,7 +65,7 @@ The reverse walker must follow `x_0 → call_0 → Call(f)`. Both `findDefiningC
 
 ## 三、测试 (R208ReturnFromCallTest, 6 tests)
 
-`fathom-dfa/src/test/java/org/fathom/dfa/analyze/R208ReturnFromCallTest.java`:
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R208ReturnFromCallTest.java`:
 
 ### 3.1 `directReturnOfSourceKeepsFinding`
 ```c
@@ -117,14 +117,14 @@ External function (`extern char *external_lib_call();`) with no body. Resolver r
 
 ## 五、文件改动 (2 files, +200 -10 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ReverseTaintWalker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ReverseTaintWalker.java`:
   - `walk` and `walkAtCallSite` extended: after empty intra-procedural result, call `walkThroughCallResult`
   - New: `walkThroughCallResult`, `findDefiningCall` (Assign-chain aware), `findDefiningCallOneHop`, `findAssignSource`
   - New: `calleeReturnsTaintedData`, `isCallResultMatchingSource`, `localVarHasSourceDef` (all Assign-chain aware)
   - New: `CalleeResolver` interface, `setCalleeResolver`, `MAX_RETURN_RECURSION = 4`
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java`:
   - Constructor wires `ReverseTaintWalker.setCalleeResolver(...)` to consult the active `GlobalCallGraph` + `GlobalTACStore`. Installed once per engine.
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R208ReturnFromCallTest.java` (NEW, 6 tests, 13.5KB)
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R208ReturnFromCallTest.java` (NEW, 6 tests, 13.5KB)
 
 ## 六、设计决策 & 踩坑
 

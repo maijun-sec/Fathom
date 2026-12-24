@@ -301,7 +301,7 @@ C++ 的值初始化会把平凡对象清零，所以 `new B()` 这样做是对�
 
 ## 4. TAC 样例：同一个文件，前与后
 
-`fathom-clang/src/test/resources/org/fathom/clang/features2/cxx/cpp98_class.cpp`
+`fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/cxx/cpp98_class.cpp`
 
 **R237：**
 
@@ -361,7 +361,7 @@ function feat_cpp98_class_use() {
 
 ## 5. 测试
 
-新测试：`fathom-clang/src/test/java/org/fathom/clang/R238ObjectMemoryTest.java`（11 项）
+新测试：`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R238ObjectMemoryTest.java`（11 项）
 
 | 测试 | 钉住的事 |
 |---|---|
@@ -385,7 +385,7 @@ function feat_cpp98_class_use() {
 - `fathom-dfa` 三个测试的注释里的 GEP 文本（`TacInstruction.GetElementPtr.toString`
   多打了一个 `]`，本轮顺手修掉）。
 
-新测试：`fathom-dfa/src/test/java/org/fathom/dfa/checkers/R238AllocatedObjectInitTest.java`（3 项）
+新测试：`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R238AllocatedObjectInitTest.java`（3 项）
 
 | 测试 | 钉住的事 |
 |---|---|
@@ -405,14 +405,14 @@ function feat_cpp98_class_use() {
 
 ## 6. 覆盖矩阵与 gap 清单
 
-`org.fathom.clang.R618FeatureMatrix`：
+`io.github.maijunsec.fathom.clang.R618FeatureMatrix`：
 
 | 后端 | R237 | R238 |
 |---|---|---|
 | clang | 181 OK / 6 PARSE-FAIL | **181 OK / 6 PARSE-FAIL**（无变化） |
 | cdt | 142 OK / 2 DEGRADED / 43 PARSE-FAIL | 同左 |
 
-gap 清单（`fathom-clang/src/test/resources/org/fathom/clang/features2/gaps.tsv`）
+gap 清单（`fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/gaps.tsv`）
 用 `fathom-clang/scripts/gen_gaps.py` 重生成后与签入版**逐字节一致**
 （SHA256 `04376D55484277BEEBB4EAB1814240CABB3C568B4DA236EFA4C8941BF2FB456B`）。
 
@@ -438,13 +438,13 @@ gap 清单（`fathom-clang/src/test/resources/org/fathom/clang/features2/gaps.ts
 
 | 文件 | 改了什么 |
 |---|---|
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTranslator.java` | 对象模型：对象判定、局部对象 alloca、成员 GEP+Load/Store、接收者=地址、`this` 走内存、`new`=分配+构造、构造函数有接收者、成员初始化列表写进对象、对象参数按地址传、union 共享偏移 0、数组成员退化、嵌套成员走地址 |
-| `fathom-tac/src/main/java/org/fathom/tac/translate/Mem2Reg.java` | 认得 `Call.receiver()`（否则接收者会悬空） |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacInstruction.java` | `GetElementPtr.toString()` 少打一个 `]` |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacProgram.java` | `IR_VERSION`：`r237` → `r238` |
-| `fathom-clang/src/test/java/org/fathom/clang/R238ObjectMemoryTest.java` | 新增（11 项） |
-| `fathom-clang/src/test/java/org/fathom/clang/R235ClangCoverageTest.java` | union 测试改名改断言 |
-| `fathom-clang/src/test/java/org/fathom/clang/R236ObjectModelTest.java` | 三项改钉内存形状 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java` | 分配出来的对象被成员调用作用过 ⇒ 有初始化证据（修本轮引入的 CWE-457 误报） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R238AllocatedObjectInitTest.java` | 新增（3 项） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R46022OOBCheckerTest.java` 等三个 | 注释里的 GEP 文本 |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTranslator.java` | 对象模型：对象判定、局部对象 alloca、成员 GEP+Load/Store、接收者=地址、`this` 走内存、`new`=分配+构造、构造函数有接收者、成员初始化列表写进对象、对象参数按地址传、union 共享偏移 0、数组成员退化、嵌套成员走地址 |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/Mem2Reg.java` | 认得 `Call.receiver()`（否则接收者会悬空） |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacInstruction.java` | `GetElementPtr.toString()` 少打一个 `]` |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacProgram.java` | `IR_VERSION`：`r237` → `r238` |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R238ObjectMemoryTest.java` | 新增（11 项） |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R235ClangCoverageTest.java` | union 测试改名改断言 |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R236ObjectModelTest.java` | 三项改钉内存形状 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java` | 分配出来的对象被成员调用作用过 ⇒ 有初始化证据（修本轮引入的 CWE-457 误报） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R238AllocatedObjectInitTest.java` | 新增（3 项） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R46022OOBCheckerTest.java` 等三个 | 注释里的 GEP 文本 |

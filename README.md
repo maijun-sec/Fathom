@@ -27,7 +27,7 @@ Fathom/
 │   │   ├── project-parser-design.md
 │   │   ├── compile-database-integration.md
 │   │   └── README.md
-│   └── src/main/java/org/fathom/cdtparser/
+│   └── src/main/java/io/github/maijunsec/fathom/cdtparser/
 │       ├── ParserExample.java           → in-memory parse demo
 │       ├── project/                     → project-level parser facade
 │       │   ├── CdtProjectParser.java    → core entry: parse(Path)
@@ -55,7 +55,7 @@ Fathom/
 │   │   ├── CxxSnippets.md              → 200 pre-planned test snippets
 │   │   ├── CxxDesign.md                → IR extensions closing each gap
 │   │   └── TASKS.md                    → atomic task list
-│   └── src/main/java/org/fathom/tac/
+│   └── src/main/java/io/github/maijunsec/fathom/tac/
 │       ├── ir/                          → sealed IR records
 │       │   ├── TacType.java             → B-T1: 14-type hierarchy
 │       │   ├── TacOperand.java          → B-T2: TacVar/TacConst carry TacType
@@ -85,7 +85,7 @@ Fathom/
 │       └── TacDemo.java                  → in-memory parse+TAC demo
 └── fathom-main/                            → pipeline entry point
     ├── pom.xml                          → depends on fathom-parser + fathom-tac
-    └── src/main/java/org/fathom/
+    └── src/main/java/io/github/maijunsec/fathom/
         ├── cdtmain/
         │   └── Main.java                → <input> <output> pipeline CLI
         └── cdtast/                      → legacy AST node-catalog demo
@@ -133,10 +133,10 @@ java -jar fathom-parser/target/fathom-parser-1.0.0-SNAPSHOT-standalone.jar
 
 # fathom-parser: project-level CLI (parses a folder or compile_commands.json)
 mvn -pl fathom-parser exec:java \
-    -Dexec.mainClass=org.fathom.cdtparser.project.ProjectParserMain \
+    -Dexec.mainClass=io.github.maijunsec.fathom.cdtparser.project.ProjectParserMain \
     -Dexec.args="./src"
 java -cp fathom-parser/target/fathom-parser-1.0.0-SNAPSHOT-standalone.jar \
-     org.fathom.cdtparser.project.ProjectParserMain ./src
+     io.github.maijunsec.fathom.cdtparser.project.ProjectParserMain ./src
 
 # fathom-tac: in-memory parse + TAC demo
 mvn -pl fathom-tac exec:java
@@ -173,7 +173,7 @@ To use a different Eclipse release, edit the `<cdt.*.version>` properties in
 ## What the AST-node catalog actually shows you
 
 When you run the legacy `AstNodeDumper` (still shipped inside `fathom-main` as
-`org.fathom.cdtast.AstNodeDumper`), you get:
+`io.github.maijunsec.fathom.cdtast.AstNodeDumper`), you get:
 
 1. The full C++ source it parsed (concatenated from per-family snippets).
 2. Any preprocessor / node-level diagnostics.

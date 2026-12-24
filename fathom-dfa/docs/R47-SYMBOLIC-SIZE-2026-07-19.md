@@ -28,7 +28,7 @@ check then evaluates `100 >= 100` → TRUE → fire (FP).
 
 ## Fix
 
-`fathom-dfa/src/main/java/org/fathom\dfa\checkers/OutOfBoundsChecker.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom\dfa\checkers/OutOfBoundsChecker.java`
 
 Changed the symbolic-size check to strict `>`,
 mirroring R43's concrete-size change:

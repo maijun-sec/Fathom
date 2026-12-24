@@ -5,7 +5,7 @@
 **Status**: **BIG WIN** — fscanf 5/26 → 21/26, max 24/26 → 26/26, rand 22/26 → 23/26
 **Builds on**: R407 (noGuardBetweenDefAndUse), R415 (cross-family fire rates)
 **Files modified**:
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` (~50 lines for cross-block walk)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` (~50 lines for cross-block walk)
 
 ## Background
 

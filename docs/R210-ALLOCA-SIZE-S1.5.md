@@ -28,7 +28,7 @@ R200's `reverseValidatePath` regex already handled this for the `OutOfBoundsChec
 
 ### 2.1 New helper `lookupAllocaArraySize(base, fn)`
 
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java`:
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java`:
 
 ```java
 static Long lookupAllocaArraySize(TacOperand base, TacFunction fn) {
@@ -165,7 +165,7 @@ Cwe125OutOfBoundsReadCheckerTest went from 18 → 22 (+4 R210). All other tests 
 
 ## 五、文件改动 (2 files, +130 -10 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadChecker.java`:
   - `isOobRead` takes additional `base` parameter (+5 lines at all 3 call sites)
   - New S1.5 block: lookup Alloca size, compare to folded constant (+20 lines)
   - New `lookupAllocaArraySize` helper (+45 lines)
@@ -173,9 +173,9 @@ Cwe125OutOfBoundsReadCheckerTest went from 18 → 22 (+4 R210). All other tests 
   - New `constAsLong` helper (+10 lines)
   - New imports: `HashSet`, `TacType`
   - The plain S1 is now conditional on `!s15Considered` (no behavior change for unknown-size)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe787OutOfBoundsWriteChecker.java`:
   - Same S1.5 + helpers, calls `Cwe125OutOfBoundsReadChecker.lookupAllocaArraySize` to avoid duplication
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe125OutOfBoundsReadCheckerTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe125OutOfBoundsReadCheckerTest.java`:
   - 4 new R210 tests (+60 lines)
 
 ## 六、设计决策 & 踩坑

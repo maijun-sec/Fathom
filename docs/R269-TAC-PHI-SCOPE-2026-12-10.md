@@ -644,7 +644,7 @@ BLOCK if_merge_2 succ=[if_then_13, if_merge_14]  <-- 汇所在的前驱块
 
 **为什么不破坏 R90 的 `sourceOnInfeasibleBranchDropsPath`**：`if (1 == 0) sink(buf)` 的汇在死臂里 ⇒ 那条边被跳过 ⇒ 栈空 ⇒ 0 条路径 ⇒ 门禁仍然绿。
 
-**门禁**：新增 `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R269ReverseTaintMergeEdgeTest.java`（**3 项**）：
+**门禁**：新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R269ReverseTaintMergeEdgeTest.java`（**3 项**）：
 
 | 组 | 钉住的东西 |
 |---|---|
@@ -656,7 +656,7 @@ BLOCK if_merge_2 succ=[if_then_13, if_merge_14]  <-- 汇所在的前驱块
 
 ## 5. 门禁
 
-新增 `fathom-tac/src/test/java/org/fathom/tac/translate/R269PerFunctionPhiScopeTest.java`（**8 项**），全部针对「跨函数」这一条：
+新增 `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R269PerFunctionPhiScopeTest.java`（**8 项**），全部针对「跨函数」这一条：
 
 | 组 | 钉住的东西 |
 |---|---|
@@ -847,7 +847,7 @@ Failures (5):
 
 ```
 org.junit.platform.commons.JUnitException: TestEngine with ID 'junit-platform-suite' failed to discover tests
-  Caused by: ClassNotFoundException: org.fathom.dfa.solver.R269PhiEncodingTest
+  Caused by: ClassNotFoundException: io.github.maijunsec.fathom.dfa.solver.R269PhiEncodingTest
 ```
 
 ⇒ 第一眼像是「我刚加的门禁类没编进去」。实际上那个 class **在磁盘上好好地躺着**（`javap` 能读、能反编译出两个方法）—— 它只是在被重写的那个瞬间被**读不到**了。11 条失败里全是同一个 `NoClassDefFoundError`，**没有一条是断言失败**。
@@ -869,7 +869,7 @@ org.junit.platform.commons.JUnitException: TestEngine with ID 'junit-platform-su
 **这件事真的发生了，不是演练**：跑批的后半程，`b09` / `b10` / `b11` 三批**两侧全部死于类发现失败** —— 对方的构建正好在那三个 JVM 启动的瞬间清空了 `target/test-classes`：
 
 ```
-Caused by: java.lang.ClassNotFoundException: org.fathom.dfa.checkers.juliet.JulietTestRunnerCwe620
+Caused by: java.lang.ClassNotFoundException: io.github.maijunsec.fathom.dfa.checkers.juliet.JulietTestRunnerCwe620
 ```
 
 （这一次的日志只有 **8674 字节**，正是 JUnit 打印用法错误的长度 —— 8674 这个数字本身就是个信号：**日志太短 = 根本没跑起来**。）
@@ -901,11 +901,11 @@ Caused by: java.lang.ClassNotFoundException: org.fathom.dfa.checkers.juliet.Juli
 
 ```
 [ERROR] .../checks/MutatingOverlappingRangeChecker.java:[42,22]
-        org.fathom.style.checks.MutatingOverlappingRangeChecker is not abstract and does not
+        io.github.maijunsec.fathom.style.checks.MutatingOverlappingRangeChecker is not abstract and does not
         override abstract method visit(IASTNode, StyleContext) in AbstractStyleCheck
 ```
 
-⇒ **归属判定**（用 5.5 的办法）：失败文件**全部**落在对方的改动集合里（`?? fathom-style/src/main/java/org/fathom/style/checks/` 与 `M fathom-style/.../AbstractStyleCheck.java`），本轮**一行都没有动过** `fathom-style` ⇒ 与 R269 无关。
+⇒ **归属判定**（用 5.5 的办法）：失败文件**全部**落在对方的改动集合里（`?? fathom-style/src/main/java/io/github/maijunsec/fathom/style/checks/` 与 `M fathom-style/.../AbstractStyleCheck.java`），本轮**一行都没有动过** `fathom-style` ⇒ 与 R269 无关。
 
 ⇒ `fathom-main` / `fathom-agent` 的 SKIPPED 是 Maven 的**连带**（`-rf :fathom-style` 之后不再往下走），不是它们自己的问题。
 
@@ -915,7 +915,7 @@ Caused by: java.lang.ClassNotFoundException: org.fathom.dfa.checkers.juliet.Juli
 
 ## 6. 全语料 A/B
 
-**两侧的量具**：同一套 runner（`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/` 下的
+**两侧的量具**：同一套 runner（`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/` 下的
 `AbstractJulietTestRunner` 子类），同一份语料（Juliet C/C++ 118 个 CWE 家族），
 **只有被测引擎不同**：
 

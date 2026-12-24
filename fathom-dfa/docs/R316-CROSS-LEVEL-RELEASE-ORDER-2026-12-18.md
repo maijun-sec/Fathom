@@ -41,7 +41,7 @@ R316 之前三个来源答不上时就是 `UNKNOWN`，然后 `DoubleFreeChecker.
 落到 `isLaterById`：按 `function().symbol()` 再 `namespace()` 再指令下标排序取后一个。
 **这是确定性的取舍，不是对运行时顺序的断言**——而字母序与程序顺序无关。
 
-**修法**（`fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FileScopeReleases.java`）：
+**修法**（`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FileScopeReleases.java`）：
 
 - 新增 `orderByCommonAncestor(a, b)`：找**同时可达**两个释放函数的函数里**最近**的那些；
 - 新增 `ancestorDistances(seed)`：从种子向上 BFS，记录每个「能到达它的函数」的距离（几跳）；
@@ -114,10 +114,10 @@ C-direct-common-caller        1  r316_aaa_runs_second  ← 直接共同调用方
 
 | 文件 | 改动 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/pointer/FileScopeReleases.java` | 第四个顺序来源：共同祖先；上溯距离与「能到达目标的调用点」两个缓存；`orderInCommonCaller` 拆成直接共同调用方 + 共同祖先两条路 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R316MatrixCases.java` | 能力矩阵第三版（新增） |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线第三版矩阵 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R316CrossLevelReleaseTest.java` | 行为闸门（新增） |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/pointer/FileScopeReleases.java` | 第四个顺序来源：共同祖先；上溯距离与「能到达目标的调用点」两个缓存；`orderInCommonCaller` 拆成直接共同调用方 + 共同祖先两条路 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R316MatrixCases.java` | 能力矩阵第三版（新增） |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线第三版矩阵 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R316CrossLevelReleaseTest.java` | 行为闸门（新增） |
 
 引擎侧只改了一个类，**没有改 TAC / IR**。
 

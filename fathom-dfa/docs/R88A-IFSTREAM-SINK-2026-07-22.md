@@ -10,7 +10,7 @@
 
 R87A (which the user rolled back) had attempted to expand
 the `CPP_HEADER` (the modeled system-headers file in
-`fathom-parser/src/main/resources/org/fathom/cdtparser/project/modeled_system_headers.h`)
+`fathom-parser/src/main/resources/io/github/maijunsec/fathom/cdtparser/project/modeled_system_headers.h`)
 with Winsock stubs and `ifstream`/`ofstream` class decls to
 unblock the C++ Juliet CWE-23/36 path-traversal tests. The
 Winsock stubs caused a `-925 TP` regression (R 53.1% → 51.5%),
@@ -103,7 +103,7 @@ callee is the whole point of R88A-1.)
 
 ## Changes
 
-### `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilder.java`
+### `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilder.java`
 
 - Defer `PRESERVE_MEMBER_CALL.remove()` from the top of
   `build(tu)` to immediately before the `return ctx.program()`
@@ -116,7 +116,7 @@ callee is the whole point of R88A-1.)
   `preserveMemberCallNameForTU` to describe the deferred
   clear.
 
-### `fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java`
+### `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java`
 
 - `translateCall` consults
   `TacBuilder.preserveMemberCallNameForTU()` and, when true
@@ -126,7 +126,7 @@ callee is the whole point of R88A-1.)
   was previously landed; the bug was that the flag was
   cleared before `translateCall` ran.)
 
-### `fathom-tac/src/main/java/org/fathom/tac/preprocess/MacroAugmentedParser.java`
+### `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/preprocess/MacroAugmentedParser.java`
 
 - `Builder.withPreserveMemberCallName(boolean)` (previously
   landed).
@@ -135,7 +135,7 @@ callee is the whole point of R88A-1.)
   flag survives into the next `TacBuilder.build` call.
   (Previously landed; R88A-1 verifies the wire-up.)
 
-### `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`
+### `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`
 
 - `matchesAnyPrefix(calleeName, family)`: new branch that
   matches the bare `method` against a family entry that
@@ -174,7 +174,7 @@ callee is the whole point of R88A-1.)
   does not load). The added entries are:
   `ifstream::open, ofstream::open, basic_ifstream::open, basic_ofstream::open, basic_ifstream::close, basic_ofstream::close`.
 
-### `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+### `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
 
 - `runFamily` (in addition to `runOne`) now calls
   `TacBuilder.setPreserveMemberCallNameForTU(null)` before
@@ -183,7 +183,7 @@ callee is the whole point of R88A-1.)
   the previous R88A-1 wiring only touched `runOne`. This
   is the single most important wire-up fix of R88A-1.
 
-### `fathom-tac/src/test/java/org/fathom/tac/translate/R88A1MemberCallTest.java` (new)
+### `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R88A1MemberCallTest.java` (new)
 
 - 4 unit tests:
   1. R86 default lowers member call as `field_*` callee.
@@ -257,16 +257,16 @@ families (consistency with the existing fopen pattern).
 
 ## Files changed
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/TacBuilder.java` (deferred `remove()`)
-- `fathom-tac/src/main/java/org/fathom/tac/translate/ExpressionTranslator.java` (member-call callee)
-- `fathom-tac/src/main/java/org/fathom/tac/preprocess/MacroAugmentedParser.java` (thread-local bridge)
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java`
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/TacBuilder.java` (deferred `remove()`)
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/ExpressionTranslator.java` (member-call callee)
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/preprocess/MacroAugmentedParser.java` (thread-local bridge)
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java`
   (`matchesAnyPrefix` C++ scope-strip + R8.F forward cast)
 - `fathom-dfa/src/main/resources/sink-families.properties`
   (`ifstream::open` etc. in `taint.sinks`)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java`
   (`runFamily` sets `preserveMemberCallName`)
-- `fathom-tac/src/test/java/org/fathom/tac/translate/R88A1MemberCallTest.java` (new, 4 tests)
+- `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/translate/R88A1MemberCallTest.java` (new, 4 tests)
 
 ## Validation
 

@@ -30,7 +30,7 @@ hack with the **sound** Z3 predicate
 ## Implementation (R437)
 
 **Files modified** (one file, one block, ~20 lines):
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   — `doUnderflowQuery` line 1170-1178: dispatch on
   `narrowingSource`:
   - `narrowingSource=true` → `TacToZ3.checkSlt(resultBv, typeMin, defConstraints, summary, bitWidth, narrowingSource)`
@@ -39,7 +39,7 @@ hack with the **sound** Z3 predicate
     (new — uses `mkBVSubNoUnderflow`)
 
 **Files created**:
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R437Cwe191SameWidthUnderflowTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R437Cwe191SameWidthUnderflowTest.java`
   — 4 cases (4/4 PASS in isolation):
   - `r437_sameWidthBadFires` — `int_fscanf_sub_01_bad` (no guard)
     fires via `mkBVSubNoUnderflow(INT_MIN, 1, true) = false`
@@ -180,9 +180,9 @@ pre-existing const-fold bug (R455's scope), not an R437 bug.
 
 ## Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   (R437 dispatch, ~20 lines)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R437Cwe191SameWidthUnderflowTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R437Cwe191SameWidthUnderflowTest.java`
   (NEW, 4 cases, 4/4 PASS)
 - `fathom-dfa/docs/R437-CWE191-SAME-WIDTH-DISPATCH-2026-08-11.md`
   (this file)

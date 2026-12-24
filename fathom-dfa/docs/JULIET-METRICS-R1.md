@@ -46,7 +46,7 @@
 
 ### A3 TacDemo 新增重载（暂未走通 OSGi）
 
-修改：`fathom-tac/src/main/java/org/fathom/tac/TacDemo.java`
+修改：`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/TacDemo.java`
 
 * 新增 `parse(String source, List<String> includePaths)` 重载；
   当 includePaths 非空时切换到 `getSavedFilesProvider()`。

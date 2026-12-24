@@ -74,9 +74,9 @@ Cwe415DoubleFreeCheckerTest went from 11 → 13 (+2 R211).
 
 ## 五、文件改动 (2 files, +50 -5 lines)
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe415DoubleFreeChecker.java`:
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe415DoubleFreeChecker.java`:
   - New `reverseValidatePath` override (+20 lines)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe415DoubleFreeCheckerTest.java`:
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe415DoubleFreeCheckerTest.java`:
   - 2 new R211 tests (+50 lines)
   - New `makeSuspiciousPath` test helper (+15 lines)
 

@@ -45,7 +45,7 @@ CDT 9 的遗留扫描器是 GNU C++ 解析器（每个 TU 都按 C++ 解析，�
 所以语料是 **一特性一文件**：
 
 ```
-fathom-clang/src/test/resources/org/fathom/clang/features2/
+fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/
 ├── manifest.tsv          187 行，每行一个特性
 ├── c/                    82 个 C 探针  (c90 26, c99 16, c11 10, c17 1, c23 29)
 ├── cxx/                 105 个 C++ 探针 (cpp98 29, cpp11 24, cpp14 8, cpp17 13, cpp20 20, cpp23 11)
@@ -61,7 +61,7 @@ fathom-clang/src/test/resources/org/fathom/clang/features2/
 
 ## 3. 探测器与四级状态
 
-`fathom-clang/src/test/java/org/fathom/clang/R618FeatureMatrix.java`
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R618FeatureMatrix.java`
 同时驱动两个后端，逐探针测四件事：
 
 | level | 含义 |
@@ -330,7 +330,7 @@ C 标准规定 `#undef` 的操作数不做宏展开。文本预处理器原来�
 
 ### 4.11 补进来的回归测试
 
-`fathom-parser/src/test/java/org/fathom/cdtparser/preprocess/R618ModeledHeadersLanguageModeTest.java`
+`fathom-parser/src/test/java/io/github/maijunsec/fathom/cdtparser/preprocess/R618ModeledHeadersLanguageModeTest.java`
 （6 个用例，门禁是**行为式**的：把合并文本喂给 CDT 自己的解析器，要求 0 个语法错误；
 只断言文本内容的话，上面两个缺陷一个都抓不住）：
 
@@ -348,7 +348,7 @@ C 标准规定 `#undef` 的操作数不做宏展开。文本预处理器原来�
 | 验证 | 命令 | 结果 |
 |---|---|---|
 | 全工程回归 | `mvn -o test` | **10 模块 BUILD SUCCESS**，0 失败 / 0 错误（fathom-rules 36、fathom-parser 47、fathom-tac 295、fathom-clang 53、fathom-reporter 42、fathom-dfa 1216、fathom-style 62、fathom-main 17） |
-| 覆盖矩阵 | `java -cp $full org.fathom.clang.R618FeatureMatrix` | Clang **181/187** 完整、6 解析失败；CDT 140 完整 + 4 降级 + 43 解析失败（与改动前一致） |
+| 覆盖矩阵 | `java -cp $full io.github.maijunsec.fathom.clang.R618FeatureMatrix` | Clang **181/187** 完整、6 解析失败；CDT 140 完整 + 4 降级 + 43 解析失败（与改动前一致） |
 | 覆盖门禁 | `mvn -o -pl fathom-clang -am test -Dtest=R618SyntaxCoverageTest` | `Tests run: 5, Failures: 0` |
 | 变异测试 | `python tmp/r618/mutate_gate.py` | 3 个变异全部被咬住（各 `Failures: 1`），`gaps.tsv` 逐字节还原 |
 | CDT 侧回归 | `mvn -o -pl fathom-parser test -Dtest=R618ModeledHeadersLanguageModeTest` | `Tests run: 6, Failures: 0` |
@@ -407,7 +407,7 @@ Clang 后端是主线，两者的上限分别记录在 `gaps.tsv` 里（按 `id 
 
 ### 6.1 `gaps.tsv`（签入仓库）
 
-`fathom-clang/src/test/resources/org/fathom/clang/features2/gaps.tsv`，53 行：
+`fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/features2/gaps.tsv`，53 行：
 
 ```
 id  backend  tier  reason
@@ -487,7 +487,7 @@ $full="$root\fathom-clang\target\test-classes;$root\fathom-clang\target\classes;
 & 'D:\development\apache-maven-3.9.1\bin\mvn.cmd' -o -f "$root\pom.xml" -pl fathom-parser,fathom-tac,fathom-clang test-compile '-DskipTests'
 
 # 3) 跑覆盖矩阵
-& "$jdk\java.exe" -cp $full org.fathom.clang.R618FeatureMatrix "$tmp\r618\matrix.tsv"
+& "$jdk\java.exe" -cp $full io.github.maijunsec.fathom.clang.R618FeatureMatrix "$tmp\r618\matrix.tsv"
 
 # 4) 重新生成缺口清单
 & "$root\.venv-clang\Scripts\python.exe" "$root\fathom-clang\scripts\gen_gaps.py" "$tmp\r618\matrix.tsv" "$tmp\r618\matrix.tsv.detail.txt"

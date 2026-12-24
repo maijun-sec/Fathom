@@ -708,16 +708,16 @@ FP 从 ~89% 降到 ~35%.
 
 | 文件 | 行号 | 说明 |
 |---|---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/HardcodedCredentialChecker.java` | 43-44, 112-118 | 凭证名 regex + `isCredentialName` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/TaintChecker.java` | 84-90, 236-282 | initFunction 参数标记 + checkFunction 报告 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java` | 68-79, 83-96 | arithKind/overflowSinkKind 标记 + checkState 报告 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UninitializedReadChecker.java` | 76-87, 90-101 | initState + `hasNoPriorStore` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java` | 62-101, 125-168 | initFunction 参数默认 STATIC + checkFunction |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/WeakCryptoChecker.java` | 44-67, 71-80, 84-95 | name-match + report |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UseAfterFreeChecker.java` | 161-217, 221-229 | initState + collectFreesInCallees |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DoubleFreeChecker.java` | 179-185 | checkFree 跨过程 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java` | 83-189 | checkUgeOverflow + symbolic fallback |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/UncheckedReturnChecker.java` | 62-103 | initFunction + removable 逻辑 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/HardcodedCredentialChecker.java` | 43-44, 112-118 | 凭证名 regex + `isCredentialName` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/TaintChecker.java` | 84-90, 236-282 | initFunction 参数标记 + checkFunction 报告 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java` | 68-79, 83-96 | arithKind/overflowSinkKind 标记 + checkState 报告 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UninitializedReadChecker.java` | 76-87, 90-101 | initState + `hasNoPriorStore` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java` | 62-101, 125-168 | initFunction 参数默认 STATIC + checkFunction |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/WeakCryptoChecker.java` | 44-67, 71-80, 84-95 | name-match + report |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UseAfterFreeChecker.java` | 161-217, 221-229 | initState + collectFreesInCallees |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DoubleFreeChecker.java` | 179-185 | checkFree 跨过程 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java` | 83-189 | checkUgeOverflow + symbolic fallback |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/UncheckedReturnChecker.java` | 62-103 | initFunction + removable 逻辑 |
 | `fathom-dfa/src/main/resources/sink-families.properties` | 27-29 | weak-crypto + dangerous function families |
 | `fathom-dfa/docs/JULIET-METRICS-R4.md` | — | R4 baseline data |
 | `fathom-dfa/docs/RULES-TODO.md` | — | 已计划的改进工作 |

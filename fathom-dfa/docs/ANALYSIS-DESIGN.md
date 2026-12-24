@@ -603,7 +603,7 @@ fathom-dfa/
   docs/
     ANALYSIS-DESIGN.md                       (this file)
     RULES-TODO.md                            (per-rule implementation backlog)
-  src/main/java/org/fathom/dfa/
+  src/main/java/io/github/maijunsec/fathom/dfa/
     analyze/                                 (NEW)
       Annotation.java
       AnnotationKind.java
@@ -654,7 +654,7 @@ fathom-dfa/
       Finding.java
       FindingReporter.java
       Z3Solver.java            (deprecated, re-export from solver/)
-  src/test/java/org/fathom/dfa/
+  src/test/java/io/github/maijunsec/fathom/dfa/
     analyze/                                 (NEW tests)
       AnnotationTest.java
       DfaStateTest.java
@@ -777,7 +777,7 @@ TP/FP/FN/TN。
 Cooddy 的 `checkers/cwe/src/Checkers.cpp` 中以 `DECLARE_CHECKER(CWE_NNN)`
 宏逐个声明对应 CWE 的检查器，再由 `CheckersFactory` 装配到
 `AnalyzerImpl` 上。本项目的对应位置是
-`checkers.org.fathom.dfa.DefaultCheckerRegistry`。
+`checkers.io.github.maijunsec.fathom.dfa.DefaultCheckerRegistry`。
 
 ## 16.2 顶层分类
 

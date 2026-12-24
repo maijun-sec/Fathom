@@ -134,7 +134,7 @@ public String classQualifiedName() {
 
 ## 4. 矩阵：第九十一版，两格
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R405MatrixCases.java`：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R405MatrixCases.java`：
 
 | 格 | 形状 | 角色 |
 |---|---|---|

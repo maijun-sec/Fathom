@@ -54,11 +54,11 @@ ignore the constraints and fire FPs.
 ## Implementation
 
 ### Files modified
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
   - `isFoldSafe`, `dominates`, `isInLoop`, `dominatorCache` (R55)
   - `resolveIndexConst` with `useBlock` parameter
   - `checkSymbolicPointerArithmetic` uses `originalIndexForPointerArith` (R55b)
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/TacToZ3.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/TacToZ3.java`
   - `translatePathCondition`: LT/LE/GT/GE all use signed comparisons (R55b)
 
 ### New helpers
@@ -136,9 +136,9 @@ multiple function calls producing a different IR shape).
 3. **Cwe191 underflow detection** (FN 2722): need range analysis.
 
 ## Key files
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
   - `isFoldSafe`, `dominates`, `isInLoop` (R55)
   - `dominatorCache` (per-function memoized)
   - `resolveIndexConst` with `useBlock` parameter
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/TacToZ3.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/TacToZ3.java`
   - `translatePathCondition`: all signed comparisons (R55b)

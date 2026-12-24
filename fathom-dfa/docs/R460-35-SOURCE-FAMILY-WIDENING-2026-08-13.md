@@ -309,11 +309,11 @@ covers this case.
 
 ## Files
 
-- `src/main/java/org/fathom/dfa/analyze/dataflow/TaintSourceScanner.java` (modified, +90 lines, R460-35a)
-- `src/main/java/org/fathom/dfa/checkers/R460TaintProductionChecker.java` (modified, +50 lines, R460-35b sink normalization)
-- `src/test/java/org/fathom/dfa/analyze/dataflow/R46035SourceFamilyWideningTest.java` (new, 19119 bytes, R460-35a)
-- `src/test/java/org/fathom/dfa/analyze/dataflow/R46035DiagnosticTest.java` (new, 1770 bytes, R460-35a)
-- `src/test/java/org/fathom/dfa/checkers/R46035SinkNormalizationTest.java` (new, 6958 bytes, R460-35b)
+- `src/main/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/TaintSourceScanner.java` (modified, +90 lines, R460-35a)
+- `src/main/java/io/github/maijunsec/fathom/dfa/checkers/R460TaintProductionChecker.java` (modified, +50 lines, R460-35b sink normalization)
+- `src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R46035SourceFamilyWideningTest.java` (new, 19119 bytes, R460-35a)
+- `src/test/java/io/github/maijunsec/fathom/dfa/analyze/dataflow/R46035DiagnosticTest.java` (new, 1770 bytes, R460-35a)
+- `src/test/java/io/github/maijunsec/fathom/dfa/checkers/R46035SinkNormalizationTest.java` (new, 6958 bytes, R460-35b)
 
 ## Real Juliet results (post-R460-35, Xmx8g, p=1)
 

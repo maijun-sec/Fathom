@@ -253,7 +253,7 @@ pip 版 libclang 的默认 target 是 **MSVC**。而 zlib 的代码这样写：
 > 「Clang 预定义 `__STDC__`」。实测**默认 target 下 `__STDC__` 根本没定义**
 > （是 `__STDC_VERSION__` 起了作用）。结论（Clang 对、CDT 错）不变，但归因要改。
 
-**修法**（`fathom-clang/src/main/java/org/fathom/clang/parse/TargetTriples.java`）：
+**修法**（`fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/parse/TargetTriples.java`）：
 
 1. 编译数据库的 `argv[0]` 就是编译器。**只有绝对路径**才会被查询
    （裸名字 `cc` 会按 PATH 解析，可能指向别的编译器 ⇒ 保守地保持宿主默认）。
@@ -281,7 +281,7 @@ R608 的建模头因此用 `FATHOM_MODELLED_SKIP_SIZE_T` 让 Clang 侧跳过自�
 
 ⇒ **15 个 TU 每个 20 个错误**（修复前 zlib 的 `diagErr` 是 0/1）。
 
-**修法**（`fathom-parser/src/main/resources/org/fathom/cdtparser/project/modeled_system_headers.h`）：
+**修法**（`fathom-parser/src/main/resources/io/github/maijunsec/fathom/cdtparser/project/modeled_system_headers.h`）：
 
 ```c
 #if !defined(FATHOM_MODELLED_SKIP_SIZE_T)
@@ -394,8 +394,8 @@ curl 的下一个 fatal 是 `'winsock2.h' file not found`。建模头**没有** 
 
 ## 6. 门禁
 
-新增 `fathom-clang/src/test/java/org/fathom/clang/ClangTargetAlignmentTest.java`
-（6 个用例）+ 夹具 `fathom-clang/src/test/resources/org/fathom/clang/target.c`：
+新增 `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/ClangTargetAlignmentTest.java`
+（6 个用例）+ 夹具 `fathom-clang/src/test/resources/io/github/maijunsec/fathom/clang/target.c`：
 
 | 用例 | 断言 |
 |---|---|

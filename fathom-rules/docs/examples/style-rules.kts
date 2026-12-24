@@ -15,8 +15,8 @@
 // a `node.match { ... }` / `node.contain { ... }`
 // boolean query against the candidate.
 
-import org.fathom.rules.Finding
-import org.fathom.rules.StyleMatcherParser
+import io.github.maijunsec.fathom.rules.Finding
+import io.github.maijunsec.fathom.rules.StyleMatcherParser
 
 // ──── empty catch block (CWE-390) ────
 

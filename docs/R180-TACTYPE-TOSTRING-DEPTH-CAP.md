@@ -16,10 +16,10 @@ R179 ran libxml2-2.9.10 (XML parser, 110 TUs) and hit:
 ```
 java.lang.StackOverflowError
   at java.lang.String.valueOf(String.java:4530)
-  at org.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
   at java.lang.StringBuilder.append(StringBuilder.java:173)
-  at org.fathom.tac.ir.TacType$Struct.toString(TacType.java:134)
-  at org.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Struct.toString(TacType.java:134)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Pointer.toString(TacType.java:65)
   ... (repeats)
 ```
 
@@ -30,7 +30,7 @@ had cycle detection via `TacType.cycleEnter/cycleExit`
 
 ## Implementation
 
-`fathom-tac/src/main/java/org/fathom/tac/ir/TacType.java`:
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacType.java`:
 
 1. **Depth cap infrastructure** (3 fields, 2 methods):
    * `TOSTRING_MAX_DEPTH = 16` — maximum recursion depth.
@@ -75,7 +75,7 @@ hashCode already handle cycles correctly.
 
 ## Tests
 
-`fathom-tac/src/test/java/org/fathom/tac/ir/TacTypeToStringDepthTest.java`
+`fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/ir/TacTypeToStringDepthTest.java`
 (new, 4 tests):
 
 1. **`selfReferentialStructDoesNotStackOverflow`** —

@@ -166,7 +166,7 @@ y_0 = alloca struct E{int a, int c, int b, int e}, y
 
 ## 4. 测试
 
-`fathom-clang/src/test/java/org/fathom/clang/R240InheritanceLayoutTest.java`（6 项）：
+`fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R240InheritanceLayoutTest.java`（6 项）：
 
 | 测试 | 钉住的事 |
 |---|---|
@@ -220,7 +220,7 @@ C 那边也没动：C 的 `struct` 没有基类，`layoutChain` 对它只返回�
 
 | 文件 | 改了什么 |
 |---|---|
-| `fathom-clang/src/main/resources/org/fathom/clang/sidecar/clang_worker.py` | 新增 `_record_bases`；布局表的每一项多一个 `bases` |
-| `fathom-clang/src/main/java/org/fathom/clang/translate/ClangTypeMapper.java` | `Layout` 多 `bases` 字段；新增 `layoutChain`；`recordTypeOf` 与 `record` 都用扁平化成员表 |
-| `fathom-clang/src/test/java/org/fathom/clang/R240InheritanceLayoutTest.java` | 新增（6 项） |
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r240` |
+| `fathom-clang/src/main/resources/io/github/maijunsec/fathom/clang/sidecar/clang_worker.py` | 新增 `_record_bases`；布局表的每一项多一个 `bases` |
+| `fathom-clang/src/main/java/io/github/maijunsec/fathom/clang/translate/ClangTypeMapper.java` | `Layout` 多 `bases` 字段；新增 `layoutChain`；`recordTypeOf` 与 `record` 都用扁平化成员表 |
+| `fathom-clang/src/test/java/io/github/maijunsec/fathom/clang/R240InheritanceLayoutTest.java` | 新增（6 项） |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacProgram.java` | `IR_VERSION` → `r240` |

@@ -102,7 +102,7 @@ summaries.putIfAbsent(inst, FunctionSummary.builder().build());   // ← 缺陷
 
 ## 5. 门禁
 
-新增 `fathom-dfa/src/test/java/org/fathom/dfa/context/R260EngineCapabilityTest.java`（6 项）：
+新增 `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/context/R260EngineCapabilityTest.java`（6 项）：
 
 1. `accessPathKeepsRootWithoutFields` —— 有根无字段的路径必须保留根，
    且不等于 `EMPTY`、不等于另一个根；
@@ -182,10 +182,10 @@ summaries.putIfAbsent(inst, FunctionSummary.builder().build());   // ← 缺陷
 ```
 com.microsoft.z3.Native.INTERNALmkContextRc(Native Method)
 com.microsoft.z3.Context.<init>(Context.java:42)
-org.fathom.dfa.solver.Z3Solver.newContext(Z3Solver.java:352)
-org.fathom.dfa.solver.Z3Solver.withContext(Z3Solver.java:304)
-org.fathom.dfa.checkers.IntegerOverflowChecker.checkUnderflow(...)
-org.fathom.dfa.checkers.IntegerOverflowChecker.checkState(...)
+io.github.maijunsec.fathom.dfa.solver.Z3Solver.newContext(Z3Solver.java:352)
+io.github.maijunsec.fathom.dfa.solver.Z3Solver.withContext(Z3Solver.java:304)
+io.github.maijunsec.fathom.dfa.checkers.IntegerOverflowChecker.checkUnderflow(...)
+io.github.maijunsec.fathom.dfa.checkers.IntegerOverflowChecker.checkState(...)
 ```
 
 ⇒ **进程的大部分时间花在「新建 Z3 Context」上，而不是在求解上。**

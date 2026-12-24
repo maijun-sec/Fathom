@@ -19,7 +19,7 @@
 2. **单文件片段审计**：要做 syntax-only 的预扫描，先把工程级骨架跑通；
 3. **CI 集成的最小依赖**：不希望 SAST 工具链强依赖 ninja/CMake 产物。
 
-本文档给出一个**工程级**的统一入口 `org.fathom.cdtparser.project.CdtProjectParser`，在保留既有两种模式的同时，新增"文件夹即输入"的第三种模式，并明确如何在没有真实 C/C++ 标准库的环境下提供合理的头文件解析。
+本文档给出一个**工程级**的统一入口 `io.github.maijunsec.fathom.cdtparser.project.CdtProjectParser`，在保留既有两种模式的同时，新增"文件夹即输入"的第三种模式，并明确如何在没有真实 C/C++ 标准库的环境下提供合理的头文件解析。
 
 ## 1. 设计要点（先说结论）
 
@@ -55,7 +55,7 @@ fathom-parser/src/main/java/com/example/cdtparser/
     └── ProjectParserMain.java      → 标准 main() demo
 ```
 
-所有新类均位于 `org.fathom.cdtparser.project`，与既有代码完全解耦。
+所有新类均位于 `io.github.maijunsec.fathom.cdtparser.project`，与既有代码完全解耦。
 
 ## 3. 设计细节
 
@@ -312,7 +312,7 @@ Windows PowerShell 的 `Out-File -Encoding utf8` 会写入 BOM（`EF BB BF`）�
 **测试方法**：
 ```bash
 java -cp fathom-parser-1.0.0-SNAPSHOT-standalone.jar \
-     org.fathom.cdtparser.project.ProjectParserMain \
+     io.github.maijunsec.fathom.cdtparser.project.ProjectParserMain \
      D:\work\workspace\clion\engine\cooddy \
      --skip=external,cmake-build-debug,.idea
 ```
@@ -399,7 +399,7 @@ A：CDT 的 `FileContent.create(path, body)` 接受虚拟路径 + char[] 内容�
 ## 10. 构建系统集成（CMake / Makefile 自动解析）
 
 > 状态：✅ 已实现（v1）。
-> 源码：`org.fathom.cdtparser.project.{BuildConfig, CmakeScanner,
+> 源码：`io.github.maijunsec.fathom.cdtparser.project.{BuildConfig, CmakeScanner,
 > CmakeScriptParser, MakefileScanner, BuildConfigExtractor}`。
 
 ### 10.1 动机

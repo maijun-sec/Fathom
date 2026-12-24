@@ -81,7 +81,7 @@ SARIF 仍是同一个 run 对象多一个属性袋 ⇒ 现有的消费方不受�
 
 ## 3. 测试
 
-`fathom-main/src/test/java/org/fathom/scan/output/CompletenessChannelTest.java`（4 项）：
+`fathom-main/src/test/java/io/github/maijunsec/fathom/scan/output/CompletenessChannelTest.java`（4 项）：
 
 1. NDJSON 的 summary 带着完整性记录，完整时 `complete=true` 且没有 note；
 2. 有 note 时 `complete=false`，note 里带数量；

@@ -7,10 +7,10 @@
 | **Goal** | Add a dedicated CWE-416 narrow-whitelist checker (6 CVEs from R160 NVD 2024-2025 C/C++ catalog) that complements R83 `UseAfterFreeChecker`. |
 | **Pattern** | narrow-whitelist (1 pattern currently enabled, 2 documented) + 1-rule FP suppression |
 | **Foundation** | R160 NVD CVE catalog (6 CWE-416 CVEs); R83 UseAfterFreeChecker base; R141a SSA def-chain walker |
-| **Files added** | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe416UseAfterFreeChecker.java` (~370 lines) |
-| | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe416UseAfterFreeCheckerTest.java` (11863 bytes, 15 tests) |
-| **Files modified** | `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (added `CWE_416_USE_AFTER_FREE` builtin + `def(...)`) |
-| | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe416UseAfterFreeChecker.class)`) |
+| **Files added** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe416UseAfterFreeChecker.java` (~370 lines) |
+| | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe416UseAfterFreeCheckerTest.java` (11863 bytes, 15 tests) |
+| **Files modified** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (added `CWE_416_USE_AFTER_FREE` builtin + `def(...)`) |
+| | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe416UseAfterFreeChecker.class)`) |
 | **Test results** | **491 total / 0 fail / 0 error / 1 skip** (15 new R163 tests + 476 pre-existing) |
 | **Reactor build** | `mvn -o install -DskipTests` — BUILD SUCCESS |
 | **R163 metric win** | **6 CWE_416_USE_AFTER_FREE findings across 6/6 CVE-grounded test files** |
@@ -236,10 +236,10 @@ R163 deliberately does not handle:
 
 ## 11. Files (R163)
 
-- New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe416UseAfterFreeChecker.java` (~370 lines)
-- New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe416UseAfterFreeCheckerTest.java` (11863 bytes, 15 tests, 0.84s)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
+- New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe416UseAfterFreeChecker.java` (~370 lines)
+- New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe416UseAfterFreeCheckerTest.java` (11863 bytes, 15 tests, 0.84s)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
 - Test data: `D:\work\benchmarks\r163_cwe416\project\0[1-6]_*.c` (6 CVE-grounded files, ~2900 bytes total)
 - FP data: `D:\work\benchmarks\r163_cwe416\fp_check\0[1-3]_*.c` (3 canonical-safe files, ~1100 bytes total)
 - Doc: `D:\work\workspace\idea\engine\Fathom\docs/R163-CWE416-UAF-NARROW-WHITELIST.md` (this file)

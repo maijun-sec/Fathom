@@ -211,9 +211,9 @@ operands are fully enum-typed.
 
 ## Files changed in R132+
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   — added `enumBoundedArithSafe(TacInstruction.BinaryOp bo)`
   + the call site in `isOverflow`
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R132EnumBoundedArithTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R132EnumBoundedArithTest.java`
   — new test class with 6 tests covering the positive
   cases and the negative controls

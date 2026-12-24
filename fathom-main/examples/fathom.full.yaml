@@ -30,7 +30,7 @@ rules:
 
 # ─── Custom rules (R114+ ServiceLoader hooks; reserved) ───────────
 # Custom rules packaged as separate jars register themselves via
-# META-INF/services/org.fathom.dfa.rule.RuleDef. The CLI picks them
+# META-INF/services/io.github.maijunsec.fathom.dfa.rule.RuleDef. The CLI picks them
 # up automatically. The block below is a reference of what the SPI
 # declaration looks like in Java; YAML is currently used only to
 # *override* properties of already-registered rules.

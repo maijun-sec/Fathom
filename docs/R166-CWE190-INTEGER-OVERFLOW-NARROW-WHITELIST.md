@@ -137,7 +137,7 @@ findings on file 02.
 ## Test results
 
 ```
-[INFO] Running org.fathom.dfa.checkers.Cwe190IntegerOverflowCheckerTest
+[INFO] Running io.github.maijunsec.fathom.dfa.checkers.Cwe190IntegerOverflowCheckerTest
 [INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.749 s
 ```
 
@@ -222,18 +222,18 @@ findings on file 02.
 
 ### New
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe190IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe190IntegerOverflowChecker.java`
   (~22 KB, ~470 lines, 1 pattern + 5 suppression rules)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe190IntegerOverflowCheckerTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe190IntegerOverflowCheckerTest.java`
   (~12 KB, 18 tests, 1.75s)
 
 ### Modified
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   (added `Builtins.CWE_190_INTEGER_OVERFLOW` with UUID
   `f6a7b8c9-d0e1-2345-fabc-678901234567` and
   `def(... UPPER_SNAKE_CASE)`)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`
   (`.addClass(Cwe190IntegerOverflowChecker.class)`)
 
 ### Backup

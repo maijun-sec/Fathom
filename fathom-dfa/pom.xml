@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.fathom</groupId>
+        <groupId>io.github.maijunsec.fathom</groupId>
         <artifactId>fathom</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
@@ -20,7 +20,7 @@
     </description>
 
     <properties>
-        <main.class>org.fathom.dfa.DFADemo</main.class>
+        <main.class>io.github.maijunsec.fathom.dfa.DFADemo</main.class>
     </properties>
 
     <dependencies>
@@ -32,24 +32,24 @@
             that imports IAST* nodes (VerifyDemo etc.) compiles.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-tac</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-rules</artifactId>
             <version>${project.version}</version>
         </dependency>
         <!--
             fathom-reporter owns the canonical Finding record
             and FindingReporter (replaces the old
-            org.fathom.dfa.verify.Finding, which is now removed).
+            io.github.maijunsec.fathom.dfa.verify.Finding, which is now removed).
             The engine emits Finding; the consumer module and
             style checkers all see the same type.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-reporter</artifactId>
             <version>${project.version}</version>
         </dependency>

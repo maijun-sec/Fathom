@@ -96,24 +96,24 @@ PathLocation[]  →  [pathLocations]   →  DataFlow  →  flows[].locations[]
 ### 新建
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/rule/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/
     RuleId.java          (record UUID + name)
     RuleDef.java         (id + javaClass + description + severity + ...)
     RuleRegistry.java    (15 built-in + resolve + ServiceLoader hook)
     FlowRuleChecker.java (existing; kept)
     TaintRuleChecker.java (existing; kept)
 
-fathom-reporter/src/main/java/org/fathom/reporter/format/
+fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/format/
     PathLocation.java    (moved from dfa/rule; was cyclic dep)
 
-fathom-main/src/main/java/org/fathom/scan/
+fathom-main/src/main/java/io/github/maijunsec/fathom/scan/
     ScanConfig.java      (immutable + Builder + loadFromYaml)
     ScanMain.java        (CLI; arg parsing)
     ScanRunner.java      (orchestrator)
     cache/TacCache.java
     output/NdjsonEmitter.java
 
-fathom-main/src/test/java/org/fathom/scan/
+fathom-main/src/test/java/io/github/maijunsec/fathom/scan/
     NdjsonEmitterFlowTest.java   (5 tests)
     ScanMainCliTest.java         (5 tests)
 
@@ -127,26 +127,26 @@ fathom-main/examples/
 ### 修改
 
 ```
-fathom-reporter/src/main/java/org/fathom/reporter/
+fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/
     Finding.java                  (+9th field pathLocations; 9-arg ctor)
 
-fathom-dfa/src/main/java/org/fathom/dfa/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/
     analyze/SuspiciousPath.java   (PathLocation import path)
     checkers/IntegerOverflowChecker.java  (5 of 7 reporter.report() now populate pathLocations; +overflowPath helper)
 
-fathom-main/src/main/java/org/fathom/scan/
+fathom-main/src/main/java/io/github/maijunsec/fathom/scan/
     ScanRunner.java               (buildFlows() with SourceMap lookup)
     output/NdjsonEmitter.java     (convertPathLocations(); flushHeaderIfPending now actually writes preamble)
     ScanConfig.java               (YAML loader: top-level flat form supported)
 
-fathom-main/pom.xml              (SnakeYAML 1.33 dep; <main.class> = org.fathom.scan.ScanMain)
+fathom-main/pom.xml              (SnakeYAML 1.33 dep; <main.class> = io.github.maijunsec.fathom.scan.ScanMain)
 ```
 
 ### 重新安置
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/rule/PathLocation.java
-  →  fathom-reporter/src/main/java/org/fathom/reporter/format/PathLocation.java
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/PathLocation.java
+  →  fathom-reporter/src/main/java/io/github/maijunsec/fathom/reporter/format/PathLocation.java
 ```
 
 理由：`fathom-dfa` 依赖 `fathom-reporter`，反向引用会导致循环。`PathLocation` 本质是"reporter 视角的路径步"，放在 reporter 更合理。
@@ -236,7 +236,7 @@ output-options:
 | `TaintChecker` / `NullPtrDereferenceChecker` 接入 R113 `PathLocation` | 未接                | 这两个 checker 的"source"是真正的 taint source，路径更长；先看 R113 集成效果 |
 | 自动入口点检测 (`bad` / `goodG2B` / `goodB2G`) | 未实现              | ScanRunner 当前从 main / 所有 extern 函数入手；Juliet 测试需要按 `_bad()` 命名筛选 |
 | SARIF 输出后端                          | 未实现              | `NdjsonEmitter` 已经是 SARIF-friendly；下一步抽 `OutputBackend` SPI |
-| 外部规则 ServiceLoader                   | 钩子已留 (`viaServiceLoader`) | R114 给 `META-INF/services/org.fathom.dfa.rule.RuleDef` SPI |
+| 外部规则 ServiceLoader                   | 钩子已留 (`viaServiceLoader`) | R114 给 `META-INF/services/io.github.maijunsec.fathom.dfa.rule.RuleDef` SPI |
 | Baseline 差分                            | 未实现              | YAML `baseline:` 块已写但没解析；R114 加                 |
 
 ---

@@ -49,13 +49,13 @@ were still producing ~3-4 FPs per source variant because:
 
 ## Files Changed
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
   - Added `lookupByNameVersion(env, name, version)` helper.
   - Step 2 propagation now uses name+version lookup for
     caller's arg value (was direct `map.get(tv)`).
   - Also clean-up: removed the temporary `[DBG-PRE]`
     printlns.
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/IntegerOverflowChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/IntegerOverflowChecker.java`
   - `resolveConstFromR91Propagated`: use
     `lookupByNameVersion` instead of direct `map.get(tv)`.
   - `operandsConstAndSafe`: new overload

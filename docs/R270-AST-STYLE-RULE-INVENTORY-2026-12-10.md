@@ -372,7 +372,7 @@ unused-variable.misra-cpp-2023            = 4.0.9
 
 ### 6.2 第二层：Juliet 全语料逐规则 TP/FP/FN/TN
 
-测量工具：`fathom-style/src/main/java/org/fathom/style/ast/AstCorpusBaseline.java`。
+测量工具：`fathom-style/src/main/java/io/github/maijunsec/fathom/style/ast/AstCorpusBaseline.java`。
 
 测量口径：
 - 语料：Juliet C/C++ v1.3 全量 101,231 个 `.c`/`.cpp`。

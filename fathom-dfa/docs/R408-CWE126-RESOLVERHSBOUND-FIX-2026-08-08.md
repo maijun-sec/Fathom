@@ -136,12 +136,12 @@ can use this test to verify a full Bug #2 fix.
 
 ## Files
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
   (line 1896 — pass `indexNames` to `resolveRhsBound`;
   line 2226+ — new 4-arg `resolveRhsBound` overload that
   picks the non-index side)
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R408Cwe126CharAllocaLoopGoodTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R408Cwe126CharAllocaLoopGoodTest.java`
   (IR + R398-DBG-style diagnostic, kept as
   documentation)
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/BufferSizeSummary.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/BufferSizeSummary.java`
   (unchanged — Bug #2 fix deferred)

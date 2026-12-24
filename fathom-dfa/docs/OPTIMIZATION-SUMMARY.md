@@ -39,7 +39,7 @@ if ((p != NULL) & (p->intOne == 5)) { printLine("intOne == 5"); }
 
 ### 2.2 修复
 
-- `fathom-tac/src/main/java/org/fathom/tac/ir/UnaryOperator.java` 在 `fromKind` switch 中新增 `case IASTUnaryExpression.op_bracketedPrimary: return BRACKETED;`，让括号表达式走 `translateUnary` 已有的 BRACKETED 分支（直接透传内部表达式）。
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/UnaryOperator.java` 在 `fromKind` switch 中新增 `case IASTUnaryExpression.op_bracketedPrimary: return BRACKETED;`，让括号表达式走 `translateUnary` 已有的 BRACKETED 分支（直接透传内部表达式）。
 - 同时修复了 `binary_if_16/17/18` 的循环模式：循环体内对同一指针的"`p = NULL` 重新赋值"被错误地解释为"指针可能不再为 null"，从 null 集合中剔除，导致循环内 `*p` 漏报。`NullPtrDereferenceChecker.collectAssigned` 修改为：循环体内赋值若右值是 null 源（沿 def-use 链可证明是 NULL），则不加入 `loopAssigned`，保留 null 状态。
 
 ### 2.3 指标
@@ -62,11 +62,11 @@ Cooddy 通过 `CrossTUContext` + `FunctionBehavior` 摘要解决，fathom-dfa �
 
 ### 3.2 修复
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/inter/CallSite.java` 放宽 `callInstruction` 允许为 `null`（合成边没有真实 IR 指令）。
-- `fathom-dfa/src/main/java/org/fathom/dfa/inter/GlobalCallGraphBuilder.java` 新增 `addSyntheticCallSite`；`build()` 把 `syntheticSites` 合入 `sites` 列表。
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java` 新增构造重载接受 `GlobalCallGraph`。
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java` 防护 `isNullSource` 递归栈溢出（visited 集合 + `findSingleDef` 增 Call/Invoke/Cast）。
-- `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunner.java` 重构为 `runOne`/`runFamily` 调度 + IR dump 测试。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/inter/CallSite.java` 放宽 `callInstruction` 允许为 `null`（合成边没有真实 IR 指令）。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/inter/GlobalCallGraphBuilder.java` 新增 `addSyntheticCallSite`；`build()` 把 `syntheticSites` 合入 `sites` 列表。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java` 新增构造重载接受 `GlobalCallGraph`。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java` 防护 `isNullSource` 递归栈溢出（visited 集合 + `findSingleDef` 增 Call/Invoke/Cast）。
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunner.java` 重构为 `runOne`/`runFamily` 调度 + IR dump 测试。
 
 ### 3.3 指标
 
@@ -83,8 +83,8 @@ Cooddy 通过 `CrossTUContext` + `FunctionBehavior` 摘要解决，fathom-dfa �
 
 ### 4.2 修复
 
-- `fathom-tac/src/main/java/org/fathom/tac/translate/StatementTranslator.java` `translateLabel` 调 `lb.getNestedStatement()` 递归翻译。
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java` 新增 v2.3 `nullGlobals` 全局 null 候选：扫所有 `store.allFunctionIds()` 中的函数，把 `Assign: global = isNullSource(rhs, gfn)` 中的 `global.name()` 收集进 `nullGlobals`；然后在当前函数中，对 `Assign: local = nullGlobals_name`（`nullGlobals.contains(src.name())`）把 `local` 加入 `nulls`。
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/StatementTranslator.java` `translateLabel` 调 `lb.getNestedStatement()` 递归翻译。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java` 新增 v2.3 `nullGlobals` 全局 null 候选：扫所有 `store.allFunctionIds()` 中的函数，把 `Assign: global = isNullSource(rhs, gfn)` 中的 `global.name()` 收集进 `nullGlobals`；然后在当前函数中，对 `Assign: local = nullGlobals_name`（`nullGlobals.contains(src.name())`）把 `local` 加入 `nulls`。
 
 ### 4.3 指标
 
@@ -204,11 +204,11 @@ FP 风险：在 Z3 unavailable 路径下，`pathConditions` 处理返回 `UNKNOW
 
 ## 9. 关键文件路径
 
-- 检查器主文件：`fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java`
-- Juliet 驱动：`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunner.java`
-- 全局调用图 builder：`fathom-dfa/src/main/java/org/fathom/dfa/inter/GlobalCallGraphBuilder.java`
-- 路径求解器：`fathom-dfa/src/main/java/org/fathom/dfa/solver/SymbolicInterpreter.java`
-- Z3 反射包装：`fathom-dfa/src/main/java/org/fathom/dfa/verify/Z3Solver.java`
+- 检查器主文件：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java`
+- Juliet 驱动：`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunner.java`
+- 全局调用图 builder：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/inter/GlobalCallGraphBuilder.java`
+- 路径求解器：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/SymbolicInterpreter.java`
+- Z3 反射包装：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/verify/Z3Solver.java`
 
 ## 10. 命令
 
@@ -247,11 +247,11 @@ mvn -pl fathom-dfa -am -DskipTests=false "-Dtest=JulietTestRunner#dumpIrForOutst
 
 | 工具 | 位置 | 作用 |
 |------|------|------|
-| `SinkFamilyRegistry` | `checkers.org.fathom.dfa.SinkFamilyRegistry` | 共享的函数族白名单中心；`TaintAnalysis.DEFAULT_SOURCES/SINKS` 和 `NullPtrDereferenceChecker.isAllocationEntryPoint` 都改从 `properties` 资源读。 |
-| `SafeVarAnalysis` | `checkers.org.fathom.dfa.SafeVarAnalysis` | 抽出 NPD 内部的 safeByBlock 路径敏感基线；后续 UAF/Leak 共用。 |
-| `AbstractJulietTestRunner` | `juliet.checkers.org.fathom.dfa.AbstractJulietTestRunner` | Juliet 通用 runner 模板；新 CWE 只需 override `cweSlug/funcNameRegex/registry`。 |
-| `JulietSupport` | `juliet.checkers.org.fathom.dfa.JulietSupport` | Juliet 公共头桩（`std_testcase.h` 等），后续可被 `TacBuilder` 集成。 |
-| `CommonKinds` | `checkers.org.fathom.dfa.CommonKinds` | 跨 checker 共享的 `AnnotationKind`（`PointerUse` / `Freed` / `FreeSink` / `Alloc` / `NoFree`），避免 `duplicate annotation kind` 异常。 |
+| `SinkFamilyRegistry` | `checkers.io.github.maijunsec.fathom.dfa.SinkFamilyRegistry` | 共享的函数族白名单中心；`TaintAnalysis.DEFAULT_SOURCES/SINKS` 和 `NullPtrDereferenceChecker.isAllocationEntryPoint` 都改从 `properties` 资源读。 |
+| `SafeVarAnalysis` | `checkers.io.github.maijunsec.fathom.dfa.SafeVarAnalysis` | 抽出 NPD 内部的 safeByBlock 路径敏感基线；后续 UAF/Leak 共用。 |
+| `AbstractJulietTestRunner` | `juliet.checkers.io.github.maijunsec.fathom.dfa.AbstractJulietTestRunner` | Juliet 通用 runner 模板；新 CWE 只需 override `cweSlug/funcNameRegex/registry`。 |
+| `JulietSupport` | `juliet.checkers.io.github.maijunsec.fathom.dfa.JulietSupport` | Juliet 公共头桩（`std_testcase.h` 等），后续可被 `TacBuilder` 集成。 |
+| `CommonKinds` | `checkers.io.github.maijunsec.fathom.dfa.CommonKinds` | 跨 checker 共享的 `AnnotationKind`（`PointerUse` / `Freed` / `FreeSink` / `Alloc` / `NoFree`），避免 `duplicate annotation kind` 异常。 |
 
 ### 12.2 R1 三个内存安全 Checker
 

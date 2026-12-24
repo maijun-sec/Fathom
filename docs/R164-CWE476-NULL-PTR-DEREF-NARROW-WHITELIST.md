@@ -7,10 +7,10 @@
 | **Goal** | Add a dedicated CWE-476 narrow-whitelist checker (5 CVEs from R160 NVD 2024-2025 C/C++ catalog) with **4-rule FP suppression** (per user hard constraint) drawing on the R162 predecessor-Branch path condition pipeline. |
 | **Pattern** | narrow-whitelist (1 pattern, 4 IR forms) + 4-rule FP suppression |
 | **Foundation** | R160 NVD CVE catalog (5 CWE-476 CVEs); R162 predecessor-Branch path condition template; R141a SSA def-chain walker |
-| **Files added** | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java` (~360 lines) |
-| | `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceCheckerTest.java` (7944 bytes, 12 tests) |
-| **Files modified** | `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (added `CWE_476_NULL_POINTER_DEREFERENCE` builtin + `def(...)`) |
-| | `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe476NullPointerDereferenceChecker.class)`) |
+| **Files added** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java` (~360 lines) |
+| | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceCheckerTest.java` (7944 bytes, 12 tests) |
+| **Files modified** | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (added `CWE_476_NULL_POINTER_DEREFERENCE` builtin + `def(...)`) |
+| | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (added `.addClass(Cwe476NullPointerDereferenceChecker.class)`) |
 | **Test results** | **503 total / 0 fail / 0 error / 1 skip** (12 new R164 tests + 491 pre-existing) |
 | **Reactor build** | `mvn -o install -DskipTests` — BUILD SUCCESS |
 | **R164 metric win** | **5 CWE_476_NULL_POINTER_DEREFERENCE findings across 5/5 CVE-grounded test files** |
@@ -262,10 +262,10 @@ R164 deliberately does not handle:
 
 ## 11. Files (R164)
 
-- New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java` (~360 lines)
-- New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/Cwe476NullPointerDereferenceCheckerTest.java` (7944 bytes, 12 tests, 1.55s)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
-- Modified: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
+- New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceChecker.java` (~360 lines)
+- New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/Cwe476NullPointerDereferenceCheckerTest.java` (7944 bytes, 12 tests, 1.55s)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (+1 builtin + 1 def)
+- Modified: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java` (+1 addClass)
 - Test data: `D:\work\benchmarks\r164_cwe476\project\0[1-5]_*.c` (5 CVE-grounded files, ~1777 bytes total)
 - FP data: `D:\work\benchmarks\r164_cwe476\fp_check\0[1-3]_*.c` (3 canonical-safe files, ~985 bytes total)
 - Doc: `D:\work\workspace\idea\engine\Fathom\docs/R164-CWE476-NULL-PTR-DEREF-NARROW-WHITELIST.md` (this file)

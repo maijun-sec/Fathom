@@ -10,8 +10,8 @@
 R172 跑 zlib 全目录 17 min,日志看到:
 ```
 engine crashed: java.lang.StackOverflowError
-  at org.fathom.tac.ir.TacType$Struct.equals(TacType.java:90)
-  at org.fathom.tac.ir.TacType$Pointer.equals(TacType.java:57)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Struct.equals(TacType.java:90)
+  at io.github.maijunsec.fathom.tac.ir.TacType$Pointer.equals(TacType.java:57)
   ...
 ```
 
@@ -120,8 +120,8 @@ R172a 是真·win。findings 517 → 513 (-4) 是 noise (0.8%),非 R172a bug。
 
 | 路径 | 内容 |
 |------|------|
-| `fathom-tac/src/main/java/org/fathom/tac/ir/TacType.java` | 加 11 个 record 的 cycle-safe equals + hashCode + 接口层 cycleEnter/cycleExit |
-| `fathom-tac/src/test/java/org/fathom/tac/ir/R172aTypeCycleTest.java` | 6 tests, 9570 bytes |
+| `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/ir/TacType.java` | 加 11 个 record 的 cycle-safe equals + hashCode + 接口层 cycleEnter/cycleExit |
+| `fathom-tac/src/test/java/io/github/maijunsec/fathom/tac/ir/R172aTypeCycleTest.java` | 6 tests, 9570 bytes |
 | `D:\work\tmp\r172a_done\zlib_seq.ndjson` | zlib post-fix (3407 findings) |
 | `D:\work\tmp\r172a_done\r172_post.ndjson` | R172 corpus post-fix (513 findings, 10.2s) |
 

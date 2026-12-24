@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.fathom</groupId>
+        <groupId>io.github.maijunsec.fathom</groupId>
         <artifactId>fathom</artifactId>
         <version>1.0.0-SNAPSHOT</version>
     </parent>
@@ -19,7 +19,7 @@
     </description>
 
     <properties>
-        <main.class>org.fathom.tac.TacDemo</main.class>
+        <main.class>io.github.maijunsec.fathom.tac.TacDemo</main.class>
     </properties>
 
     <dependencies>
@@ -32,7 +32,7 @@
             explicitly.
         -->
         <dependency>
-            <groupId>org.fathom</groupId>
+            <groupId>io.github.maijunsec.fathom</groupId>
             <artifactId>fathom-parser</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -81,7 +81,7 @@
                             <listener>true</listener>
                             <arguments>
                                 <argument>-package</argument>
-                                <argument>org.fathom.tac.text</argument>
+                                <argument>io.github.maijunsec.fathom.tac.text</argument>
                             </arguments>
                         </configuration>
                     </execution>

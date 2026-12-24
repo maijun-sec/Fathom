@@ -56,13 +56,13 @@ R30 v1 主要是**数据结构和基础设施**，checker 升级留到 R31（重
 ## 3. 关键文件
 
 ```
-fathom-dfa/src/main/java/org/fathom/dfa/context/
+fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/context/
 ├── AccessPath.java                    # (root, fields[]) 不可变 path
 ├── FieldSensitivityConfig.java        # k-limit 配置
 ├── FieldSensitivePointsTo.java         # Steensgaard + field 维度
 └── FieldSensitiveHeapModel.java        # 域敏感 UAF / null / alias
 
-fathom-dfa/src/test/java/org/fathom/dfa/context/
+fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/context/
 ├── AccessPathTest.java                  # 13 tests
 ├── FieldSensitivityConfigTest.java       # 6 tests
 ├── FieldSensitivePointsToTest.java      # 4 tests

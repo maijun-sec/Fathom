@@ -180,8 +180,8 @@ These are R7+ workstream items.
 
 | File | Lines | Change |
 |------|------:|--------|
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | `expandFamilyNames` (was 26 lines, now 27 lines) | Restrict kind axis to input's own kind. Javadoc updated with R7 attribution. |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DoubleFreeChecker.java` | `checkFree` (was 36 lines, now 45 lines) | Replace tautological `sameAllocSite(tv, tv)` with `interprocSharesAllocSite(tv)`; require heap model for inter-proc report. |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/AbstractJulietTestRunner.java` | `expandFamilyNames` (was 26 lines, now 27 lines) | Restrict kind axis to input's own kind. Javadoc updated with R7 attribution. |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DoubleFreeChecker.java` | `checkFree` (was 36 lines, now 45 lines) | Replace tautological `sameAllocSite(tv, tv)` with `interprocSharesAllocSite(tv)`; require heap model for inter-proc report. |
 | `fathom-dfa/docs/JULIET-FPR-BASELINE.md` | new file | Captured pre-fix metrics as the comparison baseline. |
 | `fathom-dfa/docs/JULIET-FPR-OPTIMIZATION-RESULTS.md` | this file | Captured the post-fix metrics and analysis. |
 

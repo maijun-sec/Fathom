@@ -93,7 +93,7 @@ object, not release a held lock. The Juliet Cwe667 good()
 pattern `Acquire → Release → Destroy` should match 1 Acquire
 vs 1 Release and not produce a false-positive CWE-832.
 
-### 3.2 New: `fathom-dfa/src/main/java/org/fathom/dfa/checkers/LockLeakChecker.java`
+### 3.2 New: `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/LockLeakChecker.java`
 
 A pure callee-name count checker. In `initFunction`, walk
 every block / instruction, count Call instructions whose
@@ -114,10 +114,10 @@ focused Cwe667 runner).
 
 R136's first implementation created two rule defs
 (`LOCK_LEAK_CWE667` and `LOCK_LEAK_CWE832`), both pointing to
-`org.fathom.dfa.checkers.LockLeakChecker`. This caused a
+`io.github.maijunsec.fathom.dfa.checkers.LockLeakChecker`. This caused a
 runtime `IllegalStateException: duplicate checker id: LockLeak
-(registered by both org.fathom.dfa.checkers.LockLeakChecker
-and org.fathom.dfa.checkers.LockLeakChecker)` at
+(registered by both io.github.maijunsec.fathom.dfa.checkers.LockLeakChecker
+and io.github.maijunsec.fathom.dfa.checkers.LockLeakChecker)` at
 `ScanRunner.buildCheckerRegistry` time, because the
 `for (RuleDef def : cfg.rules().rules())` loop calls
 `b.addClass(resolveClass(def))` once per rule, and the two
@@ -134,13 +134,13 @@ the same checker class but distinguish sub-cases by CWE. It
 also future-proofs against the same duplicate-class problem
 in `ScanRunner`.
 
-### 3.4 New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunnerCwe667.java`
+### 3.4 New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunnerCwe667.java`
 
 Standard Juliet runner — same shape as `JulietTestRunnerCwe252`
 / `Cwe253`. `funcNameRegex` matches the CWE667 family naming.
 `registry()` returns `DefaultCheckerRegistry.lockLeakOnly()`.
 
-### 3.5 New: `fathom-dfa/src/test/java/org/fathom/dfa/checkers/LockLeakCheckerTest.java`
+### 3.5 New: `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/LockLeakCheckerTest.java`
 
 3 unit tests locking in the core invariant:
 
@@ -174,20 +174,20 @@ Standard Juliet runner — same shape as `JulietTestRunnerCwe252`
   `fathom-dfa/src/main/resources/sink-families.properties` —
   added 2 new families (`lock.acquire`, `lock.release`).
 * Modified:
-  `fathom-dfa/src/main/java/org/fathom/dfa/checkers/DefaultCheckerRegistry.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/DefaultCheckerRegistry.java`
   — added `LockLeakChecker` to the `all()` registry; added
   `lockLeakOnly()` factory.
 * Modified:
-  `fathom-dfa/src/main/java/org/fathom/dfa/rule/RuleRegistry.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java`
   — added `LOCK_LEAK` Builtin UUID; added the
   `LOCK_LEAK` def to `withBuiltinDefaults()` with
   `standards = ["cwe-667", "cwe-832"]`.
 * New:
-  `fathom-dfa/src/main/java/org/fathom/dfa/checkers/LockLeakChecker.java`
+  `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/LockLeakChecker.java`
   (~250 lines incl. Javadoc).
 * New:
-  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietTestRunnerCwe667.java`
+  `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietTestRunnerCwe667.java`
   (~40 lines, standard runner).
 * New:
-  `fathom-dfa/src/test/java/org/fathom/dfa/checkers/LockLeakCheckerTest.java`
+  `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/LockLeakCheckerTest.java`
   (~120 lines, 3 unit tests).

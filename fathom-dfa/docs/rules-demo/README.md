@@ -5,7 +5,7 @@
 
 ## What it does
 
-`org.fathom.dfa.RulesEndToEndDemo` loads
+`io.github.maijunsec.fathom.dfa.RulesEndToEndDemo` loads
 `fathom-rules/src/main/resources/default-rules.properties`,
 builds a `ruleDriven` `CheckerRegistry`, parses a small
 bundled C corpus, and runs every checker through the
@@ -22,7 +22,7 @@ fathom-rules/target/classes:fathom-parser/target/classes:\
 fathom-tac/target/classes:fathom-reporter/target/classes:\
 fathom-style/target/classes:fathom-agent/target/classes:\
 $(find fathom-parser/local-p2-repo -name '*.jar' -not -name '*sources*' -not -name '*javadoc*' | tr '\n' ':')" \
-     org.fathom.dfa.RulesEndToEndDemo
+     io.github.maijunsec.fathom.dfa.RulesEndToEndDemo
 ```
 
 A pre-recorded run is saved as

@@ -45,7 +45,7 @@ int globalReturnsTrueOrFalse();
 
 ★**而 harness 的 stub 头一个都没有**：
 
-`fathom-dfa/src/test/java/org/fathom/dfa/checkers/juliet/JulietSupport.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/juliet/JulietSupport.java`
 的 `C_HEADER` 是 `io.c` 的**替身**（runner 只解析「被测文件 + 这个 stub」），
 它带了 `printLine`、`malloc`、`twoIntsStruct`……
 **唯独没带这三个函数** ⇒ 被测文件里 `globalReturnsFalse()` 是个

@@ -58,7 +58,7 @@
 ## 2. Juliet 文件解析 — `TacDemo.parseWithJulietSupport`
 
 修改文件：
-- `fathom-tac/src/main/java/org/fathom/tac/TacDemo.java`：加 `parse(String, List<Path>)` 重载
+- `fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/TacDemo.java`：加 `parse(String, List<Path>)` 重载
 
 策略：
 - 沿用现有 `parse(String)`（向后兼容），新增 `parseWithJulietSupport(String source, List<Path> includePaths)`。
@@ -85,7 +85,7 @@
 
 ### 4.1 `hasSameAnnotationSource` — 误报消减 Technique 5
 
-文件：`fathom-dfa/src/main/java/org/fathom/dfa/analyze/DfaState.java`
+文件：`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/DfaState.java`
 
 ```java
 /** True iff every source of sinkKind and every source of

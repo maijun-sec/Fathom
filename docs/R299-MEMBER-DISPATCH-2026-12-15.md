@@ -94,8 +94,8 @@ findings per bucket histogram   : {0=21, 1=46}
 
 | 文件 | 内容 |
 |---|---|
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java` | 成员调用的被调方按动态类解析；类名表；限定名索引 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/cg/ReceiverAllocation.java` | 新增 `allocatedClassesByVariable`：**一次**算出一个函数的分配种类 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java` | 成员调用的被调方按动态类解析；类名表；限定名索引 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/ReceiverAllocation.java` | 新增 `allocatedClassesByVariable`：**一次**算出一个函数的分配种类 |
 
 ### 3.1 一次算一个函数，不是一次算一个调用
 

@@ -60,7 +60,7 @@
 2. **跨过程 call-site walker** (R90-2): `walkAtCallSite(fn, callSite, argIdx, sourcePatterns)` 在 caller 里反走, 不 peek 进 callee body。"sink" 语义变成 call site 本身 (actual sink 在 callee)。
 3. **Defensive wiring** (R90-3): TaintChecker.initFunction 在录制 deferred candidate 之前调 `hasReachableTaintSourceInCaller` (走 R90-2 walker), 任何 throwable 返 true (不让 walker error 破坏 engine)。
 4. **Walker-driven isTunnelHelper 退役** (R90-3.5): 用 `functionHasReachableSinkSource` 替代。65-family badSink/goodG2BSink: 1 sink (system/open), 0 source → walker 0 paths → skip ✓。65-family bad/goodG2B: 0 direct sink → don't skip (R5 接管) ✓。
-5. **Z3-style strict mode** (R90-4): 用 R89-6 TaintDomain 做 cross-domain 过滤 (A-path 简化版), NUMERIC/POINTER source + STRING sink → suppress。opt-in via `-Dorg.fathom.dfa.strictMode=true`。
+5. **Z3-style strict mode** (R90-4): 用 R89-6 TaintDomain 做 cross-domain 过滤 (A-path 简化版), NUMERIC/POINTER source + STRING sink → suppress。opt-in via `-Dio.github.maijunsec.fathom.dfa.strictMode=true`。
 
 **影响**: 退役 `isTunnelHelper` heuristic (~10K code), general-purpose walker 替 corpus-specific 启发式。
 

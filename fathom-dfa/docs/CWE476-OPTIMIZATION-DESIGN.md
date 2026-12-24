@@ -679,15 +679,15 @@ TP +18, FN -18, Recall 66.7% → ~73.3%。
 
 ### 12.1 改动落地
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/SuspiciousPath.java`：`SuspiciousPath` 新增 `sinkVar: TacVar` 与 `pathConditions: List<PathCondition>` 字段，扩展 `PathCondition(TacVar lhs, Operation op, long rhs)` 嵌套记录。
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/NullPtrDereferenceChecker.java`：
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/SuspiciousPath.java`：`SuspiciousPath` 新增 `sinkVar: TacVar` 与 `pathConditions: List<PathCondition>` 字段，扩展 `PathCondition(TacVar lhs, Operation op, long rhs)` 嵌套记录。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/NullPtrDereferenceChecker.java`：
   - `initState` 在 NPD 检测中调 `collectPathConditions(fn, ins)` 收集 sink 块上方的 Branch 条件。
   - `collectPathConditions` 实施 Strategy A（predecessor 反向 BFS）与 Strategy B（扫所有 `Branch(trueLabel == sinkBlock)` 应对 TAC builder 优化掉 Branch 边的情况）。
   - `extractCondFromBranch` 仅识别 `BinaryOp(NE/EQ, lhs, NULL_0)` 模式，提取 `PathCondition`。
   - `runCallerSideParameterPropagation` 用 `isNullSource`（替代旧 `isNullLiteral`）支持 cast/assign/call 链；放在 v2.3 globals 之后、v1.2.3 loop-modified 之前；并加 v2.5 re-run gep/assign 传播，让 GEP base 在 globals + caller-side 之后才传播。
-- `fathom-dfa/src/main/java/org/fathom/dfa/solver/SymbolicInterpreter.java`：新增 `checkPathConditions` 走 Z3，把 sinkVar 与 NPD 假设（sinkVar==0）翻译为 BV32 断言，与 pathConditions AND 起来求 SAT/UNSAT；Z3 不可用时返回 `UNKNOWN`（引擎视为 SAT → 报 NPD）。新增 `invokeVarargs` 反射包装器绕开 `mkEq(Expr...)` 签名歧义。
-- `fathom-dfa/src/main/java/org/fathom/dfa/verify/Z3Solver.java` 维持原状（`Z3Solver.check(Object...)` 复用为本次 sink-side 求解入口）。
-- `fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java` 调整 `new SuspiciousPath(...)` 调用以兼容新签名（sinkVar=null, pathConditions=`List.of()`）。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/solver/SymbolicInterpreter.java`：新增 `checkPathConditions` 走 Z3，把 sinkVar 与 NPD 假设（sinkVar==0）翻译为 BV32 断言，与 pathConditions AND 起来求 SAT/UNSAT；Z3 不可用时返回 `UNKNOWN`（引擎视为 SAT → 报 NPD）。新增 `invokeVarargs` 反射包装器绕开 `mkEq(Expr...)` 签名歧义。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/verify/Z3Solver.java` 维持原状（`Z3Solver.check(Object...)` 复用为本次 sink-side 求解入口）。
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java` 调整 `new SuspiciousPath(...)` 调用以兼容新签名（sinkVar=null, pathConditions=`List.of()`）。
 - `fathom-dfa/src/test/.../SymbolicInterpreterTest.java` 与 `DfaStateTest.java` 同步更新。
 
 ### 12.2 实测指标
@@ -697,7 +697,7 @@ Juliet CWE476 在 v2.5 改动后**指标与 v2.4 持平**：TP=180、FP=0、FN=9
 **v2.5 未带来 TP 提升的根因**：
 
 1. **Z3 不可用**（默认 classpath 不含 z3 jar）：`checkPathConditions` 返回 `UNKNOWN` → 引擎视为 SAT → 报 NPD——**与 v2.4 行为一致**。Z3 可用时（`-Pz3` profile）能精确区分 SAT/UNSAT，但当前测试未启用。
-2. **Mem2Reg 优化切断 gep 关联**：`fathom-tac/src/main/java/org/fathom/tac/translate/Mem2Reg.java` 把 `gep_0 = gep(data_0, 0); load_0 = *(gep_0)` 优化为**仅** `Load: load_0 = *(gep_0)`，**移除 gep 指令本身**。结果：badSink 函数（如 CWE-21/41 `badSink`）中 `gep_0` 引用但无 def 指令，`findSingleDef(gep_0)` 返回 null。initState 看 Load 的 address `gep_0`（name "gep"）不在 nulls 中——NPD 漏报。
+2. **Mem2Reg 优化切断 gep 关联**：`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/Mem2Reg.java` 把 `gep_0 = gep(data_0, 0); load_0 = *(gep_0)` 优化为**仅** `Load: load_0 = *(gep_0)`，**移除 gep 指令本身**。结果：badSink 函数（如 CWE-21/41 `badSink`）中 `gep_0` 引用但无 def 指令，`findSingleDef(gep_0)` 返回 null。initState 看 Load 的 address `gep_0`（name "gep"）不在 nulls 中——NPD 漏报。
 3. **CWE-22/44/45/51-68 的跨 TU badGlobal 控制流**：badSink 中 `if (badGlobal) *data` 翻译为单块（`Branch(cond, ..., ...)` 的单 if 形式被 builder 优化为单块），导致 entry 块有 Load 无 Branch 前驱——`collectPathConditions` 的 Strategy A 返回空，Strategy B 扫不到（Block 内无 Branch）。`badGlobal=1` 强制 then 必走 的事实未被传 sink-side 求解。
 
 ### 12.3 当前已落地的 v2.5 价值

@@ -58,10 +58,10 @@ public static List<SuspiciousPath.PathCondition> collectAllGuards(
 - R460 framework total: 155 tests pass
 
 ## Files
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/GuardCollector.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/GuardCollector.java`
   (modified — added `collectAllGuards`, `extractGuardCondition`,
   `successorsOf`, `mapOp` helpers)
-- `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R46017MultiPathGuardTest.java`
+- `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R46017MultiPathGuardTest.java`
   (new, 4 tests)
 
 ## Cross-Project Lessons

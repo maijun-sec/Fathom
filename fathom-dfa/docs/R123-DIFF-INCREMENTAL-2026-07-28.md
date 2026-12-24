@@ -179,11 +179,11 @@ baseline:
 ### 3.1 文件改动
 
 **新增**:
-- `fathom-main/src/main/java/org/fathom/scan/DiffHelper.java` (7.6 KB) — git diff 包装
-- `fathom-main/src/main/java/org/fathom/scan/BaselineFilter.java` (8.2 KB) — SARIF/JSON 解析 + fingerprint 比对
-- `fathom-main/src/test/java/org/fathom/scan/DiffHelperTest.java` (7.1 KB) — 4 unit tests
-- `fathom-main/src/test/java/org/fathom/scan/BaselineFilterTest.java` (5.9 KB) — 5 unit tests
-- `fathom-main/src/test/java/org/fathom/scan/ScanMainDiffEndToEndTest.java` (8.1 KB) — 3 集成 tests
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/DiffHelper.java` (7.6 KB) — git diff 包装
+- `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/BaselineFilter.java` (8.2 KB) — SARIF/JSON 解析 + fingerprint 比对
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/DiffHelperTest.java` (7.1 KB) — 4 unit tests
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/BaselineFilterTest.java` (5.9 KB) — 5 unit tests
+- `fathom-main/src/test/java/io/github/maijunsec/fathom/scan/ScanMainDiffEndToEndTest.java` (8.1 KB) — 3 集成 tests
 
 **修改**:
 - `fathom-main/.../ScanConfig.java` — `changedSince` (String) + `baselineFile` (Path) 字段 + builder + YAML 解析

@@ -99,7 +99,7 @@ null.ret = fopen,fopen64,_wfopen,_fopen,freopen,_wfreopen,fdopen,tmpfile,tmpfile
 
 ## 四、矩阵：第八十三版（3 格 × 两态）
 
-`fathom-dfa/src/test/java/org/fathom/dfa/minicases/R397MatrixCases.java`
+`fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R397MatrixCases.java`
 
 | 格 | 报告半边 | 安静半边 |
 |---|---|---|

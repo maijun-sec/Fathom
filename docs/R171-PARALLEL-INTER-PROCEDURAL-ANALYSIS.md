@@ -327,15 +327,15 @@ for (List<PendingFinding> batch : batches) {
 
 | 改/新 | 路径 |
 |------|------|
-| 改 | `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java` |
-| 改 | `fathom-dfa/src/main/java/org/fathom/dfa/analyze/CheckerContext.java` |
-| 改 | `fathom-dfa/src/main/java/org/fathom/dfa/cg/GlobalCallGraph.java` (新增 `stronglyConnectedComponents()` 调用入口已有，加 `directCalleesOf()` helper) |
-| 新 | `fathom-dfa/src/main/java/org/fathom/dfa/analyze/BoundedWorklist.java` |
-| 新 | `fathom-dfa/src/main/java/org/fathom/dfa/analyze/WorklistAnalysisEngine.java` (or as method) |
-| 新 | `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R171WorklistTest.java` |
+| 改 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java` |
+| 改 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CheckerContext.java` |
+| 改 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/cg/GlobalCallGraph.java` (新增 `stronglyConnectedComponents()` 调用入口已有，加 `directCalleesOf()` helper) |
+| 新 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/BoundedWorklist.java` |
+| 新 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/WorklistAnalysisEngine.java` (or as method) |
+| 新 | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R171WorklistTest.java` |
 | 新 | `docs/R171-PARALLEL-INTER-PROCEDURAL-ANALYSIS.md` (this file) |
-| 改 | `fathom-main/src/main/java/org/fathom/scan/ScanConfig.java` (add dfaParallelism) |
-| 改 | `fathom-main/src/main/java/org/fathom/scan/ScanMain.java` (add --dfa-parallel flag) |
+| 改 | `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanConfig.java` (add dfaParallelism) |
+| 改 | `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanMain.java` (add --dfa-parallel flag) |
 
 ## 十三、下一步 (R172 真实项目验证)
 
@@ -358,11 +358,11 @@ R171a 完成后，Step 6：
 
 | 改/新 | 路径 | 内容 |
 |------|------|------|
-| 改 | `fathom-dfa/src/main/java/org/fathom/dfa/analyze/AnalysisEngine.java` | 加 `dfaParallelism` 字段、6 参 / 7 参 ctor、`runFunctionsInParallel()` 方法、`run()` dispatch |
-| 改 | `fathom-main/src/main/java/org/fathom/scan/ScanConfig.java` | 加 `dfaParallelism` 字段、Builder.dfaParallelism(int)、YAML key `dfaParallelism` |
-| 改 | `fathom-main/src/main/java/org/fathom/scan/ScanMain.java` | `--dfa-parallel N` CLI flag + help text |
-| 改 | `fathom-main/src/main/java/org/fathom/scan/ScanRunner.java` | `cfg.dfaParallelism()` 透传到 `new AnalysisEngine(...)` |
-| 新 | `fathom-dfa/src/test/java/org/fathom/dfa/analyze/R171WorklistTest.java` | 9 个测试 (sequivalence, threads, cycle, self-recursion, empty, default) |
+| 改 | `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/AnalysisEngine.java` | 加 `dfaParallelism` 字段、6 参 / 7 参 ctor、`runFunctionsInParallel()` 方法、`run()` dispatch |
+| 改 | `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanConfig.java` | 加 `dfaParallelism` 字段、Builder.dfaParallelism(int)、YAML key `dfaParallelism` |
+| 改 | `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanMain.java` | `--dfa-parallel N` CLI flag + help text |
+| 改 | `fathom-main/src/main/java/io/github/maijunsec/fathom/scan/ScanRunner.java` | `cfg.dfaParallelism()` 透传到 `new AnalysisEngine(...)` |
+| 新 | `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/analyze/R171WorklistTest.java` | 9 个测试 (sequivalence, threads, cycle, self-recursion, empty, default) |
 
 **R171a 关键决策**:
 

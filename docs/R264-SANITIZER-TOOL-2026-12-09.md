@@ -56,9 +56,9 @@ Plumb 的工具是按 **Plumb 的 TAC 形状**写的，Fathom 的 IR 不一样�
 
 ## 3. 落地
 
-* `fathom-agent/src/main/java/org/fathom/agent/tool/sanitizer/HasSanitizerOnPathTool.java`
+* `fathom-agent/src/main/java/io/github/maijunsec/fathom/agent/tool/sanitizer/HasSanitizerOnPathTool.java`
 * 注册进 `FindingTriager.defaultTools`（`fathom-agent/.../triage/FindingTriager.java`）
-* 测试 `fathom-agent/src/test/java/org/fathom/agent/tool/sanitizer/HasSanitizerOnPathToolTest.java`
+* 测试 `fathom-agent/src/test/java/io/github/maijunsec/fathom/agent/tool/sanitizer/HasSanitizerOnPathToolTest.java`
   （4 项：守卫 + 消毒都能找到 / 常量覆盖能找到 / 干净路径上如实说「没有」/ 缺参数被拒）
 
 工具的输出形如：

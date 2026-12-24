@@ -2,7 +2,7 @@
 
 **Status:** SHIPPED
 **Files:**
-- `src/main/java/org/fathom/dfa/rule/RuleRegistry.java` (modified, +2 RuleDef entries)
+- `src/main/java/io/github/maijunsec/fathom/dfa/rule/RuleRegistry.java` (modified, +2 RuleDef entries)
 - `fathom-scan CWE78_OS_Command_Injection/s01` (1 run, Xmx8g, 401.8 sec)
 
 ## Goal
@@ -105,14 +105,14 @@ Juliet**.
 // R460-25 (2026-08-12): R460TaintProduction checker
 .add(def(UUID.fromString("a8b9c0d1-e2f3-4567-89ab-cdef01234567"),
         "R460_TAINT",
-        "org.fathom.dfa.checkers.R460TaintProductionChecker",
+        "io.github.maijunsec.fathom.dfa.checkers.R460TaintProductionChecker",
         "R460 framework taint (production, cross-fn, R460-23 2026-08-12).",
         Finding.Severity.HIGH,
         "cwe-668"))
 // R460-25 (2026-08-12): R460IntegerOverflowProduction checker
 .add(def(UUID.fromString("b9c0d1e2-f3a4-5678-9abc-def012345678"),
         "R460_INTEGER_OVERFLOW",
-        "org.fathom.dfa.checkers.R460IntegerOverflowProductionChecker",
+        "io.github.maijunsec.fathom.dfa.checkers.R460IntegerOverflowProductionChecker",
         "R460 framework integer overflow/underflow (production, Z3, R460-24 2026-08-12).",
         Finding.Severity.MEDIUM,
         "cwe-190", "cwe-191"))

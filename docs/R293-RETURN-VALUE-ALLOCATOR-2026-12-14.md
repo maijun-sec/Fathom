@@ -56,7 +56,7 @@ R291 结束时这 74 + 148 条 FN 就是这么丢的。
 
 ## 2. 改动
 
-**`fathom-dfa/src/main/java/org/fathom/dfa/checkers/FreeNonHeapChecker.java`**
+**`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/FreeNonHeapChecker.java`**
 
 R291 的 `resolveParamKinds()` 变成 `resolveKinds()`，同一个不动点里多走两条边：
 

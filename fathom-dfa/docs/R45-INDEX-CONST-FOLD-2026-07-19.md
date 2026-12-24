@@ -40,7 +40,7 @@ bound).
 
 ## Fix
 
-`fathom-dfa/src/main/java/org/fathom/dfa/checkers/OutOfBoundsChecker.java`
+`fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/OutOfBoundsChecker.java`
 
 - Added `resolveIndexConst(TacOperand, TacFunction)`:
   walks the def-use chain for a constant index

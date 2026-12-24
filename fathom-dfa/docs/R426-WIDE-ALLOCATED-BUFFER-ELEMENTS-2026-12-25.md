@@ -272,14 +272,14 @@ GATE PASSED: the suite is green and nothing moved
 
 | 文件 | 动 |
 | --- | --- |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ElementSizes.java` | 新增：共享读取器「一个类型的元素有多大」 |
-| `fathom-dfa/src/main/java/org/fathom/dfa/analyze/StringBoundTracker.java` | `allocBytesByVar` 表 + Cast 折叠分支 + `recordAllocatedCapacity` / `allocBytesOf` |
-| `fathom-dfa/src/main/java/org/fathom/dfa/checkers/memory/BufferSizeResolver.java` | `elementByteSize` 改为转发到 `analyze/ElementSizes` |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/R426MatrixCases.java` | 新增：矩阵 2 格 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/R426WideAllocatedBufferElementsTest.java` | 新增：单元用例 6 例 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/MiniCases.java` | 接线 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/minicases/RuleMiniCases.java` | 闸门用例一对 |
-| `fathom-dfa/src/test/java/org/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 456 → 458 + 本轮断言 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ElementSizes.java` | 新增：共享读取器「一个类型的元素有多大」 |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/StringBoundTracker.java` | `allocBytesByVar` 表 + Cast 折叠分支 + `recordAllocatedCapacity` / `allocBytesOf` |
+| `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/checkers/memory/BufferSizeResolver.java` | `elementByteSize` 改为转发到 `analyze/ElementSizes` |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/R426MatrixCases.java` | 新增：矩阵 2 格 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/R426WideAllocatedBufferElementsTest.java` | 新增：单元用例 6 例 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/MiniCases.java` | 接线 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/minicases/RuleMiniCases.java` | 闸门用例一对 |
+| `fathom-dfa/src/test/java/io/github/maijunsec/fathom/dfa/checkers/MatrixRegressionTest.java` | 格数 456 → 458 + 本轮断言 |
 | `fathom-dfa/scripts/r270_mini_case_baseline.txt` | 闸门基线 |
 
 ★ **IR 版本不动**（`r420`）：本轮只改**读取器**，

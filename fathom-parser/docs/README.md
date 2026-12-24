@@ -5,7 +5,7 @@
 | 文档 | 写给谁 | 写什么 |
 | --- | --- | --- |
 | [`compile-database-integration.md`](./compile-database-integration.md) | 给 CDT 跑在独立 SAST 工具里的工程师 | 用 clang `compile_commands.json` 驱动 `GPPLanguage.getDefault().getASTTranslationUnit` 全流程：缺什么、怎么补、单 TU / 多 TU（PDOM）的升级路径、用户头 vs 系统头 FAQ。 |
-| [`project-parser-design.md`](./project-parser-design.md) | 想用"文件夹即输入"做工程级扫描的工程师 | 新增了 `org.fathom.cdtparser.project` 包设计：统一门面、自动判定模式、建模系统头文件（真实 `.h` 资源）、文件夹扫描与 `-I` 自动构造、CLI 入口、已知限制、FAQ。**构建系统集成（§10，CMake/Makefile 自动解析）**。 |
+| [`project-parser-design.md`](./project-parser-design.md) | 想用"文件夹即输入"做工程级扫描的工程师 | 新增了 `io.github.maijunsec.fathom.cdtparser.project` 包设计：统一门面、自动判定模式、建模系统头文件（真实 `.h` 资源）、文件夹扫描与 `-I` 自动构造、CLI 入口、已知限制、FAQ。**构建系统集成（§10，CMake/Makefile 自动解析）**。 |
 
 ## 源码对照表
 

@@ -17,12 +17,12 @@ capped at 16 iterations as a defensive belt-and-braces.
 
 ## Files Changed
 
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/ConstantPropagation.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/ConstantPropagation.java`
   - New overload `analyze(fn, paramInit)` that seeds
     function parameters from a caller-side map. Walks
     entries by name+version (R99's TacVar identity fix
     applies here too).
-- `fathom-dfa/src/main/java/org/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
+- `fathom-dfa/src/main/java/io/github/maijunsec/fathom/dfa/analyze/CrossFunctionConstantPropagation.java`
   - `computeAcrossTUs` restructured: per-function `cross`
     map; fixpoint loop with cap 16; cross values take
     precedence in the final union.

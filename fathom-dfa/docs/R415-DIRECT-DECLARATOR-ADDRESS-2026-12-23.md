@@ -38,7 +38,7 @@ R414 覆盖的是 **typedef 写法**（`cmd_fn fn = &system;`）—— 那种写
 
 ## 2. 诊断：前端的**声明恢复**只认**纯标识符**
 
-`fathom-tac/src/main/java/org/fathom/tac/translate/DeclarationTranslator.java`
+`fathom-tac/src/main/java/io/github/maijunsec/fathom/tac/translate/DeclarationTranslator.java`
 的 `parseFuncPtrDecl(String raw)` —— 它从**原始签名**里恢复
 （变量名, 初值），因为类型化的 AST 读不出这两样：
 
