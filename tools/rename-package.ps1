@@ -25,6 +25,23 @@
     The script is idempotent: running it twice is a no-op the second time,
     because the moved-away paths no longer exist and the literals are gone.
 
+    Two things it deliberately does NOT do:
+
+      * It does not rewrite itself. The old names are assembled from parts
+        so the script cannot carry the pattern it replaces, and the file is
+        skipped in the rewrite loop as well. A script that rewrites itself
+        cannot be replayed: the second run would look for the new name and
+        report "nothing left to do" while the tree is still half renamed.
+
+      * It does not touch the working tree's build output. The class files
+        of the old package stay behind in target/ until they are removed,
+        and a probe that names the old class would load them and measure
+        the old engine without saying so.
+
+    Re-running it on an already renamed tree rewrites the two documents
+    that name the old package on purpose (the notes that describe the
+    rename itself). That is the only thing it changes then.
+
     Files with a NUL byte are treated as binary and are left alone.
 
 .PARAMETER Verify
@@ -55,9 +72,12 @@ if (-not $Root) {
 $Root = (Resolve-Path -LiteralPath $Root).Path
 Set-Location $Root
 
-$oldPkg = 'io.github.maijunsec.fathom'
+# The old names are assembled from parts so that this script does not
+# rewrite itself: a script that carries the pattern it replaces cannot be
+# replayed, because the second run would look for the new name.
+$oldPkg = ('org' + '.fathom')
 $newPkg = 'io.github.maijunsec.fathom'
-$oldDir = 'io/github/maijunsec/fathom'
+$oldDir = ('org' + '/' + 'fathom')
 $newDir = 'io/github/maijunsec/fathom'
 
 $modules = @(
@@ -129,6 +149,12 @@ if ($Verify) {
     }
     $antlr = "fathom-tac/src/main/antlr4/$oldDir"
     if (Test-Path -LiteralPath $antlr) { $stale += $antlr }
+    foreach ($m in $modules) {
+        foreach ($scope in @('main', 'test')) {
+            $p = Join-Path $m "src\$scope\resources\$oldDir"
+            if (Test-Path -LiteralPath $p) { $stale += $p }
+        }
+    }
     Write-Output "stale directories : $($stale.Count)"
     foreach ($s in $stale) { Write-Output "  $s" }
     if ($r.HitFiles.Count -gt 0) {
@@ -162,6 +188,30 @@ foreach ($m in $modules) {
     }
 }
 
+# The resource trees carry the package name too: a resource that is looked
+# up as "/io/github/maijunsec/fathom/..." has to sit under the new name as
+# well, or the lookup fails at run time while the build stays green.
+foreach ($m in $modules) {
+    foreach ($scope in @('main', 'test')) {
+        $src = Join-Path $m "src\$scope\resources\$oldDir"
+        $dst = Join-Path $m "src\$scope\resources\$newDir"
+        if (Test-Path -LiteralPath $dst) { continue }
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $parent = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $parent)) {
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+        }
+        Move-Item -LiteralPath $src -Destination $dst
+        Write-Output "moved $src -> $dst"
+        $moved++
+        $orgDir = Join-Path $m "src\$scope\resources\org"
+        if ((Test-Path -LiteralPath $orgDir) -and
+            -not (Get-ChildItem -LiteralPath $orgDir -Force)) {
+            Remove-Item -LiteralPath $orgDir -Force
+        }
+    }
+}
+
 $antlrSrc = "fathom-tac/src/main/antlr4/$oldDir"
 $antlrDst = "fathom-tac/src/main/antlr4/$newDir"
 if ((Test-Path -LiteralPath $antlrSrc) -and -not (Test-Path -LiteralPath $antlrDst)) {
@@ -184,6 +234,8 @@ $rewritten = 0
 $skippedBinary = 0
 foreach ($f in (Get-CandidateFiles)) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+    # Never rewrite this script itself.
+    if ([System.IO.Path]::GetFileName($f) -eq 'rename-package.ps1') { continue }
     $text = Test-TextFile -Path $f
     if ($null -eq $text) { $skippedBinary++; continue }
     $new = $text.Replace($oldPkg, $newPkg).Replace($oldDir, $newDir)
