@@ -3978,6 +3978,17 @@ corpus, not with ad-hoc probes.
   markdown documents is fine.
 - Reference code as *file path + symbol name*, not as line numbers.
 
+## Push
+
+`git push` can fail with "Failed to connect to github.com port 443" while
+`api.github.com` still answers: the resolver hands out addresses from two
+foreign ranges for `github.com`, and the ones it returns rotate. Find an
+address that answers the port (the neighbours of the one `api.github.com`
+resolves to are the same front end) and pin it for the round:
+`git -c http.curloptResolve=github.com:443:<addr> push origin main`.
+Verify the push the same way, with the pin in `git ls-remote origin
+refs/heads/main` - a push that printed no error is not a verification.
+
 ## Build
 
 ```powershell
