@@ -22,12 +22,14 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1463
-as-expected=1431
+cases=1469
+as-expected=1437
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
+case=c119-allocabuffer-quiet AS_EXPECTED 0
+case=c119-allocabuffer-report AS_EXPECTED 1
 case=c119-crossprocstrlen-quiet AS_EXPECTED 0
 case=c119-crossprocstrlen-report AS_EXPECTED 1
 case=c119-memcpy-report AS_EXPECTED 1
@@ -96,6 +98,10 @@ case=c119-r424-strlen-size-scaled-quiet AS_EXPECTED 0
 case=c119-r424-strlen-size-scaled-report AS_EXPECTED 1
 case=c119-r424-strlen-size-wide-scaled-quiet AS_EXPECTED 0
 case=c119-r424-strlen-size-wide-scaled-report AS_EXPECTED 1
+case=c119-r425-alloca-buffer-quiet AS_EXPECTED 0
+case=c119-r425-alloca-buffer-report AS_EXPECTED 1
+case=c119-r425-shadowed-local-quiet AS_EXPECTED 0
+case=c119-r425-shadowed-local-report AS_EXPECTED 1
 case=c119-report AS_EXPECTED 1
 case=c119-strcat-report AS_EXPECTED 1
 case=c119-strlensize-quiet AS_EXPECTED 0

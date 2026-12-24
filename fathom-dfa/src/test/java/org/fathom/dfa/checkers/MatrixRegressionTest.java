@@ -144,6 +144,7 @@ import org.fathom.dfa.minicases.R421MatrixCases;
 import org.fathom.dfa.minicases.R422MatrixCases;
 import org.fathom.dfa.minicases.R423MatrixCases;
 import org.fathom.dfa.minicases.R424MatrixCases;
+import org.fathom.dfa.minicases.R425MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -440,7 +441,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 454;
+    private static final int MATRIX_CELLS = 456;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1737,6 +1738,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twelfth edition's base-name cells are green on both halves")
+    void theHundredAndTwelfthEditionCellsAreGreen() {
+        // The BASE NAME of a variable is not an identity, and two places
+        // in the string-length reader took it for one.
+        //
+        // The first cell is the cycle guard: every call result shares the
+        // base name "call", so the guard that stops a walk from going in
+        // circles called the SECOND call result of the function a repeat
+        // - and the walk stopped one call short of the allocation that
+        // holds the length.
+        //
+        // The second cell is the tables: two locals of one function can
+        // share their base name, and the table had one entry for the
+        // name - and the entry of a set is the TIGHTEST one, so the
+        // longer of the two strings was measured with the shorter one's
+        // bound and the overflow was not reported.
+        assertCellGreen("c119-r425-alloca-buffer", 1);
+        assertCellGreen("c119-r425-shadowed-local", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2706,6 +2728,7 @@ class MatrixRegressionTest {
         out.addAll(R422MatrixCases.all());
         out.addAll(R423MatrixCases.all());
         out.addAll(R424MatrixCases.all());
+        out.addAll(R425MatrixCases.all());
         return out;
     }
 

@@ -474,6 +474,33 @@ public final class RuleMiniCases {
                 + "  char dest[50] = \"\";\n"
                 + "  memcpy(dest, data, strlen(data) * sizeof(char));\n"
                 + "}\n"));
+        // ── CWE-119: the length of an ALLOCATED buffer ─────────────
+        // The size of a copy is the length of the buffer it copies,
+        // and the length of an allocated buffer is the size of the
+        // allocation.  The walk has to reach the allocation THROUGH a
+        // call result - and the cycle guard, which counted the base
+        // name, called the second call result of the function a repeat
+        // and stopped the walk one call short of it.
+        out.add(MiniCase.one("c119-allocabuffer-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strncat(char *d, const char *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "extern void *alloca(unsigned long n);\n"
+                + "void f(void) {\n"
+                + "  char *data = (char *)alloca(100);\n"
+                + "  char dest[50] = \"\";\n"
+                + "  strncat(dest, data, strlen(data));\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-allocabuffer-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strncat(char *d, const char *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "extern void *alloca(unsigned long n);\n"
+                + "void f(void) {\n"
+                + "  char *data = (char *)alloca(40);\n"
+                + "  char dest[50] = \"\";\n"
+                + "  strncat(dest, data, strlen(data));\n"
+                + "}\n"));
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the

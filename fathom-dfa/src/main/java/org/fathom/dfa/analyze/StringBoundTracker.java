@@ -81,6 +81,19 @@ public final class StringBoundTracker {
      *  real strlen bound of 0 is essentially never seen in practice. */
     private final Map<String, Long> strlenByName = new LinkedHashMap<>();
     private final Map<String, Long> wcslenByName = new LinkedHashMap<>();
+    /** R425: the same bounds, keyed by the VERSIONED identity of the
+     *  variable ({@code name_version}).  The maps above are keyed by the
+     *  BASE name, and the base name of a local is not an identity: two
+     *  different locals of one function - a shadowing one, or the same
+     *  name in two scopes - carry it, and the TAC tells them apart by
+     *  the version ({@code data_0} and {@code data_1}).  So the two
+     *  shared ONE bound, and the bound of a set is the TIGHTEST one:
+     *  the longer of the two strings was measured with the shorter
+     *  one's bound, and the overflow that was really there was not
+     *  reported.  These maps are asked FIRST; the base-name maps stay
+     *  as the fallback. */
+    private final Map<String, Long> strlenByVar = new LinkedHashMap<>();
+    private final Map<String, Long> wcslenByVar = new LinkedHashMap<>();
     /** Owning function; stored so the public lookup methods can walk the
      *  Assign / Cast chain without the caller having to pass it
      *  explicitly. */
@@ -128,7 +141,12 @@ public final class StringBoundTracker {
                                 java.util.Set<String> visited, int depth) {
         if (depth > MAX_WALK_DEPTH) return UNKNOWN_BOUND;
         if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
-        if (!visited.add(v.name())) return UNKNOWN_BOUND; // cycle guard
+        // R425: the cycle guard counts the VERSIONED identity.  The
+        // base name is not an identity: every call result shares the
+        // base name "call", so the guard called the SECOND call result
+        // a repeat - and the walk stopped there, before it reached the
+        // allocation that holds the length.
+        if (!visited.add(varKey(v))) return UNKNOWN_BOUND; // cycle guard
         // R424: a value that a LENGTH CALL defines has exactly one
         // answer: the length of the string that call measures.  The
         // name map cannot answer it - the map is keyed by the BASE
@@ -145,6 +163,12 @@ public final class StringBoundTracker {
                 return lengthOfCall(call, fn, visited, depth, false);
             }
         }
+        // R425: the exact variable first - a bound that was recorded
+        // for THIS variable is a bound for this variable.  The
+        // base-name map is the fallback: it is what the engine always
+        // answered, and it still answers when the exact key is absent.
+        Long exact = strlenByVar.get(varKey(v));
+        if (exact != null && exact > 0) return exact;
         Long direct = strlenByName.get(v.name());
         if (direct != null && direct > 0) return direct;
         if (fn != null) {
@@ -213,7 +237,9 @@ public final class StringBoundTracker {
                                 java.util.Set<String> visited, int depth) {
         if (depth > MAX_WALK_DEPTH) return UNKNOWN_BOUND;
         if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
-        if (!visited.add(v.name())) return UNKNOWN_BOUND;
+        // R425: the cycle guard counts the VERSIONED identity - see the
+        // note in the narrow walk above.
+        if (!visited.add(varKey(v))) return UNKNOWN_BOUND;
         // R424: the same for the wide length - see the note in the
         // narrow walk above.
         if (fn != null) {
@@ -223,6 +249,10 @@ public final class StringBoundTracker {
                 return lengthOfCall(call, fn, visited, depth, true);
             }
         }
+        // R425: the exact variable first - see the note in the narrow
+        // walk above.
+        Long exact = wcslenByVar.get(varKey(v));
+        if (exact != null && exact > 0) return exact;
         Long direct = wcslenByName.get(v.name());
         if (direct != null && direct > 0) return direct;
         if (fn != null) {
@@ -512,6 +542,34 @@ public final class StringBoundTracker {
         if (current == null || n < current) {
             map.put(dst.name(), n);
         }
+        // R425: the same bound, under the VERSIONED identity of the
+        // variable.  This is the entry the lookup asks first, and it is
+        // the entry that keeps two variables of the same base name
+        // apart.
+        Map<String, Long> byVar = wide ? wcslenByVar : strlenByVar;
+        String key = varKey(dst);
+        Long currentVar = byVar.get(key);
+        if (currentVar == null || n < currentVar) {
+            byVar.put(key, n);
+        }
+    }
+
+    /**
+     * R425: the identity of a variable inside one function - the BASE
+     * name plus the SSA version.
+     *
+     * <p>The base name alone is not an identity: two different locals
+     * of the same function can carry it, and every call result shares
+     * the base name {@code call}.  The version is what tells them
+     * apart, so the key is the name and the version - and NOT
+     * {@code TacVar.toString()}, which adds the global version that
+     * only the cross-TU numbering puts on some of the variables.</p>
+     *
+     * @param v the variable
+     * @return the key
+     */
+    private static String varKey(TacOperand.TacVar v) {
+        return v.name() + "_" + v.version();
     }
 
     private static String calleeName(TacInstruction.Call call) {
