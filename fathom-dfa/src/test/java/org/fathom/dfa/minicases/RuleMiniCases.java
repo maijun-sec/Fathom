@@ -527,6 +527,42 @@ public final class RuleMiniCases {
                 + "  wchar_t dest[50] = L\"\";\n"
                 + "  wcsncat(dest, data, wcslen(data));\n"
                 + "}\n"));
+        // ── CWE-119: the SIZE a PRINTF carries ────────────────────────
+        // A printf writes into its first argument AT MOST the size its
+        // second argument carries - so the size argument is the program's
+        // own statement of how much the call is about to write, and when
+        // that statement is larger than what the destination holds, the
+        // call writes past the end of the buffer.  The whole family was
+        // silent: the checker only ever looked at the copy families, and
+        // a printf is not a copy.
+        out.add(MiniCase.one("c119-printfcapacity-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *alloca(unsigned long n);\n"
+                + "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "extern int snprintf(char *str, unsigned long size,"
+                + " const char *format, ...);\n"
+                + "void f(void) {\n"
+                + "  char *data = (char *)alloca(100);\n"
+                + "  memset(data, 'A', 99);\n"
+                + "  data[99] = '\\0';\n"
+                + "  char dest[50] = \"\";\n"
+                + "  snprintf(dest, strlen(data), \"%s\", data);\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-printfcapacity-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *alloca(unsigned long n);\n"
+                + "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "extern int snprintf(char *str, unsigned long size,"
+                + " const char *format, ...);\n"
+                + "void f(void) {\n"
+                + "  char *data = (char *)alloca(100);\n"
+                + "  memset(data, 'A', 49);\n"
+                + "  data[49] = '\\0';\n"
+                + "  char dest[50] = \"\";\n"
+                + "  snprintf(dest, strlen(data), \"%s\", data);\n"
+                + "}\n"));
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the

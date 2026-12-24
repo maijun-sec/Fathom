@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1475
-as-expected=1443
+cases=1481
+as-expected=1449
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -33,6 +33,8 @@ case=c119-allocabuffer-report AS_EXPECTED 1
 case=c119-crossprocstrlen-quiet AS_EXPECTED 0
 case=c119-crossprocstrlen-report AS_EXPECTED 1
 case=c119-memcpy-report AS_EXPECTED 1
+case=c119-printfcapacity-quiet AS_EXPECTED 0
+case=c119-printfcapacity-report AS_EXPECTED 1
 case=c119-quiet KNOWN_FALSE_POSITIVE 1
 case=c119-r301-cross-file-quiet AS_EXPECTED 0
 case=c119-r301-cross-file-report AS_EXPECTED 1
@@ -106,6 +108,10 @@ case=c119-r426-wide-allocated-buffer-quiet AS_EXPECTED 0
 case=c119-r426-wide-allocated-buffer-report AS_EXPECTED 1
 case=c119-r426-wide-fill-here-quiet AS_EXPECTED 0
 case=c119-r426-wide-fill-here-report AS_EXPECTED 1
+case=c119-r427-printf-size-over-capacity-quiet AS_EXPECTED 0
+case=c119-r427-printf-size-over-capacity-report AS_EXPECTED 1
+case=c119-r427-wide-printf-size-over-capacity-quiet AS_EXPECTED 0
+case=c119-r427-wide-printf-size-over-capacity-report AS_EXPECTED 1
 case=c119-report AS_EXPECTED 1
 case=c119-strcat-report AS_EXPECTED 1
 case=c119-strlensize-quiet AS_EXPECTED 0

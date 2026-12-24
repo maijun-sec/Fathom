@@ -48,6 +48,7 @@ import org.fathom.dfa.analyze.DfaState;
 import org.fathom.dfa.analyze.LengthCalls;
 import org.fathom.dfa.analyze.ParameterWriteSizes;
 import org.fathom.dfa.analyze.ReverseTaintWalker;
+import org.fathom.dfa.analyze.SizeArguments;
 import org.fathom.dfa.analyze.SuspiciousPath;
 import org.fathom.tac.ir.ConstDomain;
 import org.fathom.dfa.solver.TacToZ3;
@@ -1007,14 +1008,18 @@ public final class OutOfBoundsChecker extends DfaChecker {
     private void checkCallSize(DfaState s, TacInstruction.Call c) {
         String calleeName = calleeNameOf(c.function());
         if (calleeName == null) return;
-        String low = calleeName.toLowerCase();
-        boolean isMemcpy = low.startsWith("memcpy") || low.startsWith("memmove")
-                || low.startsWith("wmemcpy") || low.startsWith("wmemmove");
-        boolean isStrncpy = low.startsWith("strncpy") || low.startsWith("wcsncpy")
-                || low.startsWith("strncat") || low.startsWith("wcsncat");
-        boolean isStrcpy = low.startsWith("strcpy") || low.startsWith("strcat")
-                || low.startsWith("wcscpy") || low.startsWith("wcscat");
-        if (!isMemcpy && !isStrncpy && !isStrcpy) return;
+        // R427: the shape of the write - which family it belongs to, and
+        // where its size argument lives - is read ONCE, by the shared
+        // reader.  The checker used to spell the copy families out here
+        // and knew nothing of the printf family, so the whole printf
+        // family of the corpus was silent.
+        SizeArguments.Family sizeFamily = SizeArguments.familyOf(calleeName);
+        boolean isMemcpy = sizeFamily == SizeArguments.Family.MEMCPY;
+        boolean isStrncpy = sizeFamily == SizeArguments.Family.STRNCPY;
+        boolean isStrcpy = sizeFamily == SizeArguments.Family.STRCPY;
+        boolean isPrintf = sizeFamily == SizeArguments.Family.NARROW_PRINTF
+                || sizeFamily == SizeArguments.Family.WIDE_PRINTF;
+        if (!isMemcpy && !isStrncpy && !isStrcpy && !isPrintf) return;
         if (c.arguments().isEmpty()) return;
         if (!(c.arguments().get(0) instanceof TacOperand.TacVar dstVar)) return;
 
@@ -1214,6 +1219,18 @@ public final class OutOfBoundsChecker extends DfaChecker {
             return;
         }
 
+        // R427: the PRINTF family.  A printf writes into its first
+        // argument AT MOST the size its second argument carries - so the
+        // size argument is the program's own statement of how much it is
+        // about to write, and when that statement is larger than the
+        // destination's capacity the call writes past the end of the
+        // buffer.  The whole family of the corpus was silent before:
+        // the checker only ever looked at the copy families.
+        if (isPrintf) {
+            checkPrintfSize(s, c, calleeName, sizeFamily, bound, boundBytes, sbt);
+            return;
+        }
+
         // memcpy/memmove/strncpy: need a size argument.
         if (c.arguments().size() < 3) return;
         Long concreteSize = resolveCopySize(s, c.arguments().get(2));
@@ -1327,6 +1344,107 @@ public final class OutOfBoundsChecker extends DfaChecker {
                     Condition.ge(bound),
                     SuspiciousPath.PathFlags.NONE));
         }
+    }
+
+    /**
+     * R427: a printf call whose size argument is larger than the
+     * destination's capacity.
+     *
+     * <p>{@code snprintf(dest, n, fmt, ...)} writes AT MOST {@code n}
+     * bytes into {@code dest} - so the size argument is not a bound on
+     * the buffer, it is a statement about how much the call is about to
+     * write.  When that statement is larger than what {@code dest}
+     * holds, the call writes past the end of the buffer: the program
+     * asked for more room than it has.  (The classic shape is
+     * {@code snprintf(dest, strlen(src), "%s", src)} - the size is the
+     * length of the source, and the source is longer than the
+     * destination.)</p>
+     *
+     * <p>The unit of the size decides what the capacity has to be read
+     * in: a NARROW printf counts bytes, a WIDE one counts wide
+     * characters - the elements of the destination.  So the narrow family
+     * is measured against the destination's byte capacity and the wide one
+     * against its element count.  Comparing a wide size with a byte
+     * capacity (or the other way round) reports a program that
+     * fits.</p>
+     *
+     * <p>The size is read the way the copy family reads it: a literal
+     * outright, and otherwise the length of the string the size
+     * measures.</p>
+     *
+     * @param s           the state
+     * @param c           the call
+     * @param calleeName  the callee's name
+     * @param family      the family of the call
+     * @param bound       the destination's ELEMENT count
+     * @param boundBytes  the destination's BYTE capacity
+     * @param sbt         the string-bound tracker of this function
+     */
+    private void checkPrintfSize(DfaState s, TacInstruction.Call c, String calleeName,
+                                 SizeArguments.Family family,
+                                 long bound, long boundBytes,
+                                 StringBoundTracker sbt) {
+        int sizeIdx = SizeArguments.sizeIndex(family);
+        if (sizeIdx < 0) return;
+        if (c.arguments().size() <= sizeIdx) return;
+        boolean inBytes = SizeArguments.sizeUnit(family) == SizeArguments.Unit.BYTES;
+        // The capacity of the destination, read in the unit of the size.
+        long limit = inBytes ? boundBytes : bound;
+        if (limit <= 0) return;
+        long size = printfSize(s, c.arguments().get(sizeIdx), sbt, inBytes);
+        if (size <= 0) return;
+        if (size <= limit) return;
+        // R427: the sourceName carries the size and the capacity in the
+        // SAME unit - the reverse-validate reads the two together, and a
+        // size in bytes against a bound in characters would drop a real
+        // finding.
+        String sourceName = calleeName + "-size=" + size + " bound=" + limit;
+        if (OobReverseValidate.isProvablyInBounds(sourceName, java.util.List.of())) {
+            return;
+        }
+        s.addSuspiciousPath(new SuspiciousPath(
+                this,
+                arrayAccessKind,
+                indexKind,
+                sourceName,
+                null,
+                java.util.List.of(),
+                Condition.ge(bound),
+                SuspiciousPath.PathFlags.NONE));
+    }
+
+    /**
+     * R427: the size a printf call carries.
+     *
+     * <p>A literal size is read outright.  Otherwise the size is the
+     * LENGTH of a string, and the tracker bounds it: the narrow family
+     * asks for the narrow length (a count of characters, which IS a count
+     * of bytes) and the wide family for the wide one (a count of wide
+     * characters, which is a count of ELEMENTS).</p>
+     *
+     * @param s       the state
+     * @param sizeOp  the size argument
+     * @param sbt     the string-bound tracker of this function
+     * @param inBytes true when the size is counted in bytes
+     * @return the size, or 0 when it is not known
+     */
+    private long printfSize(DfaState s, TacOperand sizeOp, StringBoundTracker sbt,
+                            boolean inBytes) {
+        Long concrete = resolveCopySize(s, sizeOp);
+        if (concrete != null) {
+            // A size of zero writes nothing.
+            return concrete <= 0 ? 0L : concrete;
+        }
+        if (inBytes) {
+            long b = sbt.strlenBoundOf(sizeOp);
+            if (b != StringBoundTracker.UNKNOWN_BOUND) return b;
+            // The `strlen(src) * sizeof(char)` shape - the same fold the
+            // copy family uses, with a character-sized element.
+            return upperBoundForSymbolicSize(
+                    s.functionState().function(), sizeOp, sbt, 1);
+        }
+        long w = sbt.wcslenBoundOf(sizeOp);
+        return w == StringBoundTracker.UNKNOWN_BOUND ? 0L : w;
     }
 
     /**

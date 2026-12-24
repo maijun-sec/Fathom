@@ -196,16 +196,20 @@ public final class ParameterWriteSizes {
     /**
      * The argument that carries the size of a copy, or -1 when the callee
      * is not a copy with a bounded size.
+     *
+     * <p>R427: the shape lives in {@link SizeArguments} - one reader of
+     * "where does the size of a write live".  Only the COPY families
+     * count here: a printf writes AT MOST the size it carries, which is a
+     * different statement from "this many bytes are written into the
+     * buffer", and the two statements belong to different mechanisms.</p>
      */
     private static int sizeArgumentOf(String name) {
-        String low = name.toLowerCase(java.util.Locale.ROOT);
-        if (low.startsWith("memcpy") || low.startsWith("memmove")
-                || low.startsWith("wmemcpy") || low.startsWith("wmemmove")
-                || low.startsWith("strncpy") || low.startsWith("strncat")
-                || low.startsWith("wcsncpy") || low.startsWith("wcsncat")) {
-            return 2;
+        SizeArguments.Family family = SizeArguments.familyOf(name);
+        if (family != SizeArguments.Family.MEMCPY
+                && family != SizeArguments.Family.STRNCPY) {
+            return -1;
         }
-        return -1;
+        return SizeArguments.sizeIndex(family);
     }
 
     /**

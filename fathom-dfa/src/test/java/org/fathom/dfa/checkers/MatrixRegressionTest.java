@@ -146,6 +146,7 @@ import org.fathom.dfa.minicases.R423MatrixCases;
 import org.fathom.dfa.minicases.R424MatrixCases;
 import org.fathom.dfa.minicases.R425MatrixCases;
 import org.fathom.dfa.minicases.R426MatrixCases;
+import org.fathom.dfa.minicases.R427MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -442,7 +443,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 458;
+    private static final int MATRIX_CELLS = 460;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1781,6 +1782,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-fourteenth edition's cells are green on both halves")
+    void theHundredAndFourteenthEditionCellsAreGreen() {
+        // A PRINTF writes into its first argument AT MOST the size its
+        // second argument carries - so the size argument is the
+        // program's own statement of how much the call is about to
+        // write.  The whole family was silent: the checker only ever
+        // looked at the copy families.
+        //
+        // The shape of the call now lives in ONE reader, because the
+        // copy family carries its size in the THIRD argument and the
+        // printf family in the SECOND.
+        //
+        // The second cell is the WIDE family: the size counts wide
+        // characters, and it is measured against the destination's
+        // ELEMENT count.  A reader that counted the wide size in bytes
+        // would compare four hundred bytes against fifty elements and
+        // report a program that fits.
+        assertCellGreen("c119-r427-printf-size-over-capacity", 1);
+        assertCellGreen("c119-r427-wide-printf-size-over-capacity", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2752,6 +2775,7 @@ class MatrixRegressionTest {
         out.addAll(R424MatrixCases.all());
         out.addAll(R425MatrixCases.all());
         out.addAll(R426MatrixCases.all());
+        out.addAll(R427MatrixCases.all());
         return out;
     }
 
