@@ -129,6 +129,22 @@ public final class StringBoundTracker {
         if (depth > MAX_WALK_DEPTH) return UNKNOWN_BOUND;
         if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
         if (!visited.add(v.name())) return UNKNOWN_BOUND; // cycle guard
+        // R424: a value that a LENGTH CALL defines has exactly one
+        // answer: the length of the string that call measures.  The
+        // name map cannot answer it - the map is keyed by the BASE
+        // name, and every call result shares the base name "call", so
+        // the map answers with some OTHER call's bound.  That is how
+        // the old engine came to "measure" a copy whose size was
+        // `strlen(src)`: the bound of a `memset` somewhere else in
+        // the function answered for it - right by luck, and wrong as
+        // soon as the function holds a second string.
+        if (fn != null) {
+            TacInstruction def = findAssignDef(fn, v);
+            if (def instanceof TacInstruction.Call call
+                    && LengthCalls.kindOf(call) != LengthCalls.NONE) {
+                return lengthOfCall(call, fn, visited, depth, false);
+            }
+        }
         Long direct = strlenByName.get(v.name());
         if (direct != null && direct > 0) return direct;
         if (fn != null) {
@@ -181,6 +197,13 @@ public final class StringBoundTracker {
                         // fall through to UNKNOWN
                     }
                 }
+            } else if (def instanceof TacInstruction.Call call) {
+                // R424: the value of a `strlen(x)` call IS the length
+                // of x, so the walk can follow it to the string it
+                // measures.  This is what makes the size of a copy
+                // written as `strlen(src)` known.
+                long len = lengthOfCall(call, fn, visited, depth, false);
+                if (len != UNKNOWN_BOUND) return len;
             }
         }
         return UNKNOWN_BOUND;
@@ -191,6 +214,15 @@ public final class StringBoundTracker {
         if (depth > MAX_WALK_DEPTH) return UNKNOWN_BOUND;
         if (!(op instanceof TacOperand.TacVar v)) return UNKNOWN_BOUND;
         if (!visited.add(v.name())) return UNKNOWN_BOUND;
+        // R424: the same for the wide length - see the note in the
+        // narrow walk above.
+        if (fn != null) {
+            TacInstruction def = findAssignDef(fn, v);
+            if (def instanceof TacInstruction.Call call
+                    && LengthCalls.kindOf(call) != LengthCalls.NONE) {
+                return lengthOfCall(call, fn, visited, depth, true);
+            }
+        }
         Long direct = wcslenByName.get(v.name());
         if (direct != null && direct > 0) return direct;
         if (fn != null) {
@@ -228,6 +260,11 @@ public final class StringBoundTracker {
                         // fall through
                     }
                 }
+            } else if (def instanceof TacInstruction.Call call) {
+                // R424: the same for the wide length: the value of a
+                // `wcslen(x)` call is the length of the wide string x.
+                long len = lengthOfCall(call, fn, visited, depth, true);
+                if (len != UNKNOWN_BOUND) return len;
             }
         }
         return UNKNOWN_BOUND;
@@ -250,6 +287,39 @@ public final class StringBoundTracker {
         return Math.min(best, fallbackAllocaSize);
     }
 
+
+    /**
+     * R424: the length a call returns, when the call is a LENGTH call.
+     *
+     * <p>{@code strlen(x)} returns the length of {@code x} and
+     * {@code wcslen(x)} the length of the wide string {@code x}.  The
+     * value of such a call IS a length, so the walk can follow it to
+     * the string it measures - and the size of a copy that is written
+     * as {@code strlen(src)} becomes known.</p>
+     *
+     * <p>Only the two length calls count.  {@code strnlen(x, n)} returns
+     * the length of {@code x} CAPPED at {@code n}, which is a second
+     * fact, and the formatted calls return something else again.</p>
+     *
+     * <p>WHICH call is a length call, and which string it measures, is
+     * read by {@link LengthCalls} - the one reader of that shape.</p>
+     *
+     * @param call    the call
+     * @param fn      the function the call is in
+     * @param visited the names the walk has already seen
+     * @param depth   how deep the walk is
+     * @param wide    true for the wide length, false for the narrow one
+     * @return the bound, or {@link #UNKNOWN_BOUND} when the call is not
+     *         a length call
+     */
+    private long lengthOfCall(TacInstruction.Call call, TacFunction fn,
+                              java.util.Set<String> visited, int depth,
+                              boolean wide) {
+        TacOperand arg = LengthCalls.measuredString(call, wide);
+        if (arg == null) return UNKNOWN_BOUND;
+        return wide ? wcslenBoundOf(arg, fn, visited, depth + 1)
+                    : strlenBoundOf(arg, fn, visited, depth + 1);
+    }
     // ------------------------ folding pass ------------------------
 
     private void foldInstruction(TacInstruction ins, TacFunction fn) {
@@ -273,7 +343,14 @@ public final class StringBoundTracker {
         if (ins instanceof TacInstruction.Alloca al
                 && al.allocatedType() instanceof TacType.Array arr
                 && arr.length() > 1   // need at least 2 slots for a NUL-terminated string
-                && isCharLikeType(arr.element())) {
+                // R424: a WIDE array is a string buffer too.  The
+                // fold already recorded it with the width of its
+                // element, but the condition let only the narrow
+                // arrays through - so the wide table never learned a
+                // wide array's capacity, and a wide copy whose
+                // source is filled in another file stayed silent
+                // while the narrow one was measured.
+                && (isCharLikeType(arr.element()) || isWideType(arr.element()))) {
             // N-1 chars (the last slot is the NUL).
             long maxStrlen = arr.length() - 1L;
             recordNarrow(al.target(), maxStrlen, isWideType(arr.element()));
@@ -358,6 +435,20 @@ public final class StringBoundTracker {
                 if (call.arguments().get(0) instanceof TacOperand.TacVar dstPtr) {
                     recordNarrow(dstPtr, n, false);
                 }
+                // R424: a WIDE memset fills a WIDE buffer, and its
+                // count is the count of ELEMENTS - the same number
+                // the wide length is measured in.  The wide table
+                // never learned the fact, so the size of a wide copy
+                // written as `wcslen(src)` stayed unknown and the
+                // wide CWE-806 family was silent.  The narrow entry
+                // stays: the narrow walk is asked about wide buffers
+                // too, and that answer has always been there.
+                if (isWideMemset(callee)) {
+                    recordNarrow(dst, n, true);
+                    if (call.arguments().get(0) instanceof TacOperand.TacVar dstPtr) {
+                        recordNarrow(dstPtr, n, true);
+                    }
+                }
             }
             return;
         }
@@ -367,6 +458,11 @@ public final class StringBoundTracker {
             Long n = asConstValue(call.arguments().get(1));
             if (n != null && n > 0) {
                 recordNarrow(dst, n - 1, false);
+                // R424: the same for the wide read - `fgetws` fills a
+                // wide buffer, so its count bounds the wide length.
+                if (isWideFgets(callee)) {
+                    recordNarrow(dst, n - 1, true);
+                }
             }
             return;
         }
@@ -444,6 +540,16 @@ public final class StringBoundTracker {
 
     private static boolean isMemset(String s) {
         return "memset".equals(s) || "wmemset".equals(s);
+    }
+
+    /** R424: the WIDE memset - it fills a wide buffer. */
+    private static boolean isWideMemset(String s) {
+        return "wmemset".equals(s);
+    }
+
+    /** R424: the WIDE read - `fgetws` fills a wide buffer. */
+    private static boolean isWideFgets(String s) {
+        return "fgetws".equals(s);
     }
 
     private static boolean isFgets(String s) {
@@ -632,6 +738,16 @@ public final class StringBoundTracker {
                         && dst.name().equals(v.name())
                         && dst.version() == v.version()) {
                     return ph;
+                }
+                // R424: a CALL can define a value too.  The walk used
+                // to stop here, so every value a call produced never
+                // took part in it - and the size of a copy written as
+                // `strlen(src)` stayed unknown.
+                if (ins instanceof TacInstruction.Call call
+                        && call.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return call;
                 }
             }
         }

@@ -143,6 +143,7 @@ import org.fathom.dfa.minicases.R420MatrixCases;
 import org.fathom.dfa.minicases.R421MatrixCases;
 import org.fathom.dfa.minicases.R422MatrixCases;
 import org.fathom.dfa.minicases.R423MatrixCases;
+import org.fathom.dfa.minicases.R424MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -439,7 +440,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 449;
+    private static final int MATRIX_CELLS = 454;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1709,6 +1710,33 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-tenth edition's string-length cells are green on both halves")
+    void theHundredAndTenthEditionCellsAreGreen() {
+        // The size of a copy is often written as `strlen(src)` - a
+        // CALL, and the value of a call is not something the
+        // string-length walk knew: the walk stopped at the call, so
+        // the size stayed unknown and the copy that overflowed the
+        // buffer was silent.
+        //
+        // The first cell is the size written as the length itself,
+        // with a LITERAL source: the function holds no other string,
+        // so no other bound can answer for it.  The second is the
+        // same length SCALED - the shape the corpus writes, and a
+        // different one.  The third is the WIDE copy: its size is a
+        // byte count, and so is the destination's capacity.  The
+        // fourth is the size of a copy of one string in a function
+        // that ALSO holds another string: the quiet half copies
+        // three characters, and the old engine measured that copy
+        // with the other string's bound.  The fifth is the CONTROL:
+        // the size is a CONSTANT, which R318 covered.
+        assertCellGreen("c119-r424-strlen-size", 1);
+        assertCellGreen("c119-r424-strlen-size-scaled", 1);
+        assertCellGreen("c119-r424-strlen-size-wide-scaled", 1);
+        assertCellGreen("c119-r424-strlen-size-other-buffer", 1);
+        assertCellGreen("c119-r424-strlen-size-control", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2677,6 +2705,7 @@ class MatrixRegressionTest {
         out.addAll(R421MatrixCases.all());
         out.addAll(R422MatrixCases.all());
         out.addAll(R423MatrixCases.all());
+        out.addAll(R424MatrixCases.all());
         return out;
     }
 

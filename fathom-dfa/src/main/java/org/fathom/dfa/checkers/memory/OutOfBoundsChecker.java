@@ -45,6 +45,7 @@ import org.fathom.dfa.analyze.Condition;
 import org.fathom.dfa.analyze.DfaChecker;
 import org.fathom.dfa.analyze.DfaFunctionState;
 import org.fathom.dfa.analyze.DfaState;
+import org.fathom.dfa.analyze.LengthCalls;
 import org.fathom.dfa.analyze.ParameterWriteSizes;
 import org.fathom.dfa.analyze.ReverseTaintWalker;
 import org.fathom.dfa.analyze.SuspiciousPath;
@@ -1285,9 +1286,21 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // is the string-length expression. We bound the string
         // length via the tracker, multiply by K, and check
         // against the dest bound.
+        // R424: the size of a copy is a count of BYTES, and so is
+        // the capacity of the destination - so the two are compared
+        // in bytes.  The tracker's bound is a count of ELEMENTS (or
+        // of narrow characters), and the element size of the SOURCE
+        // is what turns it into bytes.  Comparing the byte size with
+        // the destination's ELEMENT count flagged the good side of
+        // the wide CWE-806 family (196 bytes against 50 elements).
+        int srcElemBytes = 1;
+        if (c.arguments().size() >= 2
+                && c.arguments().get(1) instanceof TacOperand.TacVar srcVar) {
+            srcElemBytes = Math.max(1, elementByteSize(srcVar.type()));
+        }
         long upperBound = upperBoundForSymbolicSize(
                 s.functionState().function(),
-                c.arguments().get(2), sbt);
+                c.arguments().get(2), sbt, srcElemBytes);
         // R47: was `upperBound >= bound`, the symbolic
         // counterpart of the R43 concrete-size change. The
         // upperBoundForSymbolicSize fold covers the
@@ -1301,12 +1314,14 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // checkPointerArithmetic Store path for the
         // underwrite family) and zeroes the FP. Mirrors the
         // R43 concrete-size change.
-        if (upperBound > 0 && upperBound > bound) {
+        // R424: the bound is the destination's BYTE capacity - the
+        // size above is a byte count too.
+        if (upperBound > 0 && upperBound > boundBytes) {
             s.addSuspiciousPath(new SuspiciousPath(
                     this,
                     arrayAccessKind,
                     indexKind,
-                    calleeName + "-size<= " + upperBound + " bound=" + bound,
+                    calleeName + "-size<= " + upperBound + " bound=" + boundBytes,
                     null,
                     java.util.List.of(),
                     Condition.ge(bound),
@@ -1335,7 +1350,8 @@ public final class OutOfBoundsChecker extends DfaChecker {
      */
     private long upperBoundForSymbolicSize(TacFunction fn,
                                             TacOperand sizeOp,
-                                            StringBoundTracker sbt) {
+                                            StringBoundTracker sbt,
+                                            int srcElemBytes) {
         if (sizeOp instanceof TacOperand.TacConst c) {
             // Already a literal; the caller should have hit
             // the concreteSize path above. Just in case, we
@@ -1353,7 +1369,20 @@ public final class OutOfBoundsChecker extends DfaChecker {
             if (b == StringBoundTracker.UNKNOWN_BOUND) {
                 b = sbt.wcslenBoundOf(tv);
             }
-            return b == StringBoundTracker.UNKNOWN_BOUND ? 0L : b;
+            // R424: no bound on the variable ITSELF does not end the
+            // question.  The variable may be the RESULT of a
+            // multiplication - and the corpus writes the size of its
+            // copies exactly that way:
+            //   memcpy(dest, data, strlen(data) * sizeof(char));
+            // The branch below used to be dead code: this branch
+            // returned for every variable, so it never ran.
+            if (b != StringBoundTracker.UNKNOWN_BOUND) {
+                // R424: the tracker's bound is a count of ELEMENTS
+                // (or of narrow characters); the size of a copy is a
+                // count of BYTES - so the source's element size is
+                // what turns one into the other.
+                return b * Math.max(1, srcElemBytes);
+            }
         }
         // size  = K * X  or  X * K
         if (sizeOp instanceof TacOperand.TacVar mulTarget) {
@@ -3381,38 +3410,18 @@ public final class OutOfBoundsChecker extends DfaChecker {
     private static long resolveStrlenCallBound(TacInstruction.Call c,
                                                 BufferSizeResolver summary) {
         if (c == null) return Long.MIN_VALUE;
-        String calleeName = calleeOperandNameLocal(c.function());
-        if (calleeName == null) return Long.MIN_VALUE;
-        boolean isStrlen = calleeName.endsWith("strlen")
-                || calleeName.endsWith("wcslen")
-                || calleeName.equals("strlen")
-                || calleeName.equals("wcslen");
-        if (!isStrlen) return Long.MIN_VALUE;
-        if (c.arguments().isEmpty()) return Long.MIN_VALUE;
-        TacOperand arg0 = c.arguments().get(0);
+        // R424: WHICH call is a length call, and which string it
+        // measures, is read by the one reader of that shape
+        // (`analyze/LengthCalls`).  What the bound of that string is
+        // stays a question of this view: the summary of the CALLER's
+        // context, not the local fold the copy-size view uses.
+        TacOperand arg0 = LengthCalls.measuredString(c, false);
+        if (arg0 == null) arg0 = LengthCalls.measuredString(c, true);
         if (!(arg0 instanceof TacOperand.TacVar argVar)) return Long.MIN_VALUE;
         BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(argVar);
         if (sr.size == BufferSizeResolver.UNKNOWN_BOUND || sr.size <= 0)
             return Long.MIN_VALUE;
         return sr.size - 1;
-    }
-
-    /**
-     * R373 helper: extract a callee name string from a
-     * {@link TacOperand} that may be either a {@link TacConst}
-     * (string literal) or a {@link TacVar} (named callee).
-     * Mirrors {@code TaintChecker.calleeOperandName} but kept
-     * here to avoid a hard cross-class dependency.
-     */
-    private static String calleeOperandNameLocal(TacOperand calleeOp) {
-        if (calleeOp instanceof TacOperand.TacConst cn
-                && cn.value() instanceof String s) {
-            return s.startsWith("_") ? s.substring(1) : s;
-        }
-        if (calleeOp instanceof TacOperand.TacVar tv) {
-            return tv.name();
-        }
-        return null;
     }
 
     private static Condition.Operation negateIfNeeded(

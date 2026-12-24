@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1451
-as-expected=1419
+cases=1463
+as-expected=1431
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -86,8 +86,20 @@ case=c119-r423-cross-proc-strlen-control-quiet AS_EXPECTED 0
 case=c119-r423-cross-proc-strlen-control-report AS_EXPECTED 1
 case=c119-r423-cross-proc-strlen-quiet AS_EXPECTED 0
 case=c119-r423-cross-proc-strlen-report AS_EXPECTED 1
+case=c119-r424-strlen-size-control-quiet AS_EXPECTED 0
+case=c119-r424-strlen-size-control-report AS_EXPECTED 1
+case=c119-r424-strlen-size-other-buffer-quiet AS_EXPECTED 0
+case=c119-r424-strlen-size-other-buffer-report AS_EXPECTED 1
+case=c119-r424-strlen-size-quiet AS_EXPECTED 0
+case=c119-r424-strlen-size-report AS_EXPECTED 1
+case=c119-r424-strlen-size-scaled-quiet AS_EXPECTED 0
+case=c119-r424-strlen-size-scaled-report AS_EXPECTED 1
+case=c119-r424-strlen-size-wide-scaled-quiet AS_EXPECTED 0
+case=c119-r424-strlen-size-wide-scaled-report AS_EXPECTED 1
 case=c119-report AS_EXPECTED 1
 case=c119-strcat-report AS_EXPECTED 1
+case=c119-strlensize-quiet AS_EXPECTED 0
+case=c119-strlensize-report AS_EXPECTED 1
 case=c119-xtu-report AS_EXPECTED 1
 case=c121-complex-heap-buffer-report AS_EXPECTED 2
 case=c121-complex-nested-array-report AS_EXPECTED 1

@@ -444,6 +444,36 @@ public final class RuleMiniCases {
                 + "  char buf[200];\n"
                 + "  fill(buf);\n"
                 + "}\n"));
+        // ── CWE-119: the SIZE of a copy that is the LENGTH ────────
+        // The size of a copy is written as `strlen(src)` - a call,
+        // and the value of a call is not something the string-length
+        // walk knew: the walk stopped at the call, so the size stayed
+        // unknown and the copy that overflowed the buffer was silent.
+        // The size here is SCALED, the shape the corpus writes.
+        out.add(MiniCase.one("c119-strlensize-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "void f(void) {\n"
+                + "  char data[100];\n"
+                + "  memset(data, 'A', 99);\n"
+                + "  data[99] = '\\0';\n"
+                + "  char dest[50] = \"\";\n"
+                + "  memcpy(dest, data, strlen(data) * sizeof(char));\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-strlensize-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "void f(void) {\n"
+                + "  char data[100];\n"
+                + "  memset(data, 'A', 49);\n"
+                + "  data[49] = '\\0';\n"
+                + "  char dest[50] = \"\";\n"
+                + "  memcpy(dest, data, strlen(data) * sizeof(char));\n"
+                + "}\n"));
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the
