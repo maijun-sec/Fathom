@@ -151,6 +151,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R428MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R429MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R430MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R431MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R432MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -447,7 +448,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 472;
+    private static final int MATRIX_CELLS = 475;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1897,6 +1898,25 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-seventeenth edition's formal-capacity cells are green on both halves")
+    void theHundredAndSeventeenthEditionCellsAreGreen() {
+        // The statement a callee makes about its own formal parameters
+        // stops at the callee: a helper that forwards its parameter to
+        // another helper says nothing about it, so the caller cannot tell
+        // that the buffer it hands over is too small.
+        //
+        // The second cell is the same shape with TWO helpers in between:
+        // the chain has to be solved to its end.
+        //
+        // The third cell is one helper with two call sites and two
+        // different buffers: the verdict is made per call site, so
+        // exactly one of them is a finding.
+        assertCellGreen("c119-r432-formal-capacity", 1);
+        assertCellGreen("c119-r432-formal-capacity-chain", 1);
+        assertCellGreen("c119-r432-formal-capacity-domains", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2873,6 +2893,7 @@ class MatrixRegressionTest {
         out.addAll(R429MatrixCases.all());
         out.addAll(R430MatrixCases.all());
         out.addAll(R431MatrixCases.all());
+        out.addAll(R432MatrixCases.all());
         return out;
     }
 

@@ -695,6 +695,40 @@ public final class RuleMiniCases {
                 + "  r431_g = buf;\n"
                 + "  r431_sink();\n"
                 + "}\n"));
+        // -- CWE-119: the statement about a formal parameter that is
+        //    HANDED ON --
+        // The statement a callee makes about its own formal parameters
+        // stops at the callee: a helper that forwards its parameter to
+        // another helper says nothing about it, so the caller cannot tell
+        // that the buffer it hands over is too small.
+        out.add(MiniCase.one("c119-formalcapacity-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "static void r432_sink(char * data) {\n"
+                + "  char source[11] = \"AAAAAAAAAA\";\n"
+                + "  strcpy(data, source);\n"
+                + "}\n"
+                + "static void r432_mid(char * data) {\n"
+                + "  r432_sink(data);\n"
+                + "}\n"
+                + "void r432_writer(void) {\n"
+                + "  char buf[10];\n"
+                + "  r432_mid(buf);\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-formalcapacity-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "static void r432_sink(char * data) {\n"
+                + "  char source[11] = \"AAAAAAAAAA\";\n"
+                + "  strcpy(data, source);\n"
+                + "}\n"
+                + "static void r432_mid(char * data) {\n"
+                + "  r432_sink(data);\n"
+                + "}\n"
+                + "void r432_writer(void) {\n"
+                + "  char buf[11];\n"
+                + "  r432_mid(buf);\n"
+                + "}\n"));
         out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
                 OutOfBoundsChecker.class,
                 "extern void *alloca(unsigned long n);\n"

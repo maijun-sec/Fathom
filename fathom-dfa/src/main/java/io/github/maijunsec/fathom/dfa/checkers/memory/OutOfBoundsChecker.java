@@ -140,6 +140,14 @@ public final class OutOfBoundsChecker extends DfaChecker {
     private final Map<TacFunction, ParameterWriteSizes> writeSizes =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** R432: the statements of the program's functions - the TRANSITIVE
+     *  table.  The statement of a function about its own formal
+     *  parameters reaches the writes it hands on to a callee, so the
+     *  answer depends on the whole program and not on one body.  The
+     *  table belongs to ONE program: the checker is reused across
+     *  programs, so it is rebuilt by {@link #initEngine}. */
+    private ParameterWriteSizes.Program programWrites;
+
     /** R460-47 (2026-08-17): cross-function constant
      *  return-value propagation. The map is keyed
      *  by the callee symbol (e.g. "goodG2BSource"
@@ -311,6 +319,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // table of another program would be a wrong answer.
         capacities = null;
         capacitiesStore = null;
+        // R432: the same holds for the statements of the functions: they
+        // are transitive, so they are a fact about the PROGRAM.
+        programWrites = buildProgramWrites(ctx);
         if (ctx == null || ctx.callGraph() == null
                 || ctx.store() == null) return;
         for (var fid : ctx.callGraph().allFunctions()) {
@@ -326,6 +337,34 @@ public final class OutOfBoundsChecker extends DfaChecker {
                 calleeByName.put(fid.symbol().substring(0, slash), fn);
             }
         }
+    }
+
+    /**
+     * R432: the statements of the program's functions.
+     *
+     * <p>The statement of a function about its own formal parameters is
+     * transitive: a function that hands a parameter to a callee which
+     * writes into it writes into it as well, only further down the
+     * stack.  Without that step the statement stops at the function that
+     * copies, and a pointer that travels through a helper is measured
+     * against nothing.</p>
+     *
+     * <p>The table is built once per run and belongs to one program; the
+     * checker is reused across programs, so a table of another program
+     * would be a wrong answer.</p>
+     *
+     * @param ctx the run's context, or null when there is none
+     * @return the table, or null when the run cannot answer
+     */
+    private ParameterWriteSizes.Program buildProgramWrites(CheckerContext ctx) {
+        if (ctx == null || ctx.store() == null) return null;
+        java.util.List<TacFunction> functions = new java.util.ArrayList<>();
+        for (var gid : ctx.store().allFunctionIds()) {
+            TacFunction fn = ctx.store().function(gid).orElse(null);
+            if (fn != null) functions.add(fn);
+        }
+        if (functions.isEmpty()) return null;
+        return ParameterWriteSizes.program(functions);
     }
 
     /** R460-47: look up a callee TacFunction by the
@@ -1768,8 +1807,18 @@ public final class OutOfBoundsChecker extends DfaChecker {
         return bytes == null ? -1 : bytes;
     }
 
-    /** R301: the callee's statement about itself, computed once. */
+    /**
+     * R301: the callee's statement about itself, computed once.
+     *
+     * <p>R432: the statement is the TRANSITIVE one - the program's table
+     * says how many bytes a function writes into each of its formal
+     * parameters, including the writes it hands on to a callee.  The
+     * per-callee answer is the fallback for a run that has no program
+     * (a unit test that drives the checker without a context).</p>
+     */
     private ParameterWriteSizes writeSizesOf(TacFunction callee) {
+        ParameterWriteSizes.Program program = programWrites;
+        if (program != null) return program.of(callee);
         return writeSizes.computeIfAbsent(callee, ParameterWriteSizes::of);
     }
 

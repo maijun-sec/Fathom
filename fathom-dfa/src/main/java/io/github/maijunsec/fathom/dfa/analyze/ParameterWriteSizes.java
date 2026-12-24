@@ -21,6 +21,7 @@
  */
 package io.github.maijunsec.fathom.dfa.analyze;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -192,6 +193,118 @@ public final class ParameterWriteSizes {
     public boolean isEmpty() {
         return bytesByFormal.isEmpty();
     }
+
+    /** The empty statement - a function that writes into no parameter. */
+    private static final ParameterWriteSizes EMPTY =
+            new ParameterWriteSizes(new LinkedHashMap<>());
+
+    /**
+     * R432: the statements of a whole program, with the transitive step.
+     *
+     * <p>A function that hands one of its formal parameters to a callee
+     * which writes into that argument writes into the parameter itself -
+     * the write happens, only further down the stack.  Without that step
+     * the statement stops at the function that copies, and a pointer that
+     * travels through one helper is measured against nothing: the helper
+     * says nothing about the parameter it forwards, so the caller cannot
+     * tell that the buffer is too small.</p>
+     */
+    public static final class Program {
+
+        /** The statement of each function. */
+        private final Map<TacFunction, ParameterWriteSizes> byFunction;
+
+        private Program(Map<TacFunction, ParameterWriteSizes> byFunction) {
+            this.byFunction = byFunction;
+        }
+
+        /**
+         * The statement of one function.
+         *
+         * @param fn the function
+         * @return the statement - never null
+         */
+        public ParameterWriteSizes of(TacFunction fn) {
+            ParameterWriteSizes s = byFunction.get(fn);
+            return s == null ? EMPTY : s;
+        }
+    }
+
+    /**
+     * R432: the statements of every function of the program, transitive.
+     *
+     * <p>The table is built to a <b>fixed point</b>: the direct statements
+     * are the starting point, and every round adds the writes a function
+     * hands on to a callee.  The values only grow - a function writes at
+     * least as much as the largest of the writes into that parameter - and
+     * every value comes from a direct statement, so the rounds stop.</p>
+     *
+     * <p>The chain has to be solved to the end: a pointer can travel
+     * through two, three and four helpers before it is released, and a
+     * statement that stops at the first hop leaves the rest of the chain
+     * silent.</p>
+     *
+     * @param functions the functions of the program
+     * @return the table
+     */
+    public static Program program(Collection<TacFunction> functions) {
+        Map<TacFunction, Map<Integer, Long>> table = new LinkedHashMap<>();
+        for (TacFunction fn : functions) {
+            table.put(fn, new LinkedHashMap<>(of(fn).bytesByFormal));
+        }
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            boolean changed = false;
+            for (TacFunction fn : functions) {
+                List<TacOperand.TacVar> params = fn.parameters();
+                if (params.isEmpty()) continue;
+                Map<Integer, Long> mine = table.get(fn);
+                if (mine == null) continue;
+                for (TacBasicBlock block : fn.blocks()) {
+                    for (TacInstruction ins : block.instructions()) {
+                        if (!(ins instanceof TacInstruction.Call c)) continue;
+                        String name = CalleeTargets.sinkOperandName(c.function());
+                        if (name == null) continue;
+                        TacFunction callee = ReverseTaintWalker.resolveCallee(name);
+                        if (callee == null) continue;
+                        Map<Integer, Long> calleeWrites = table.get(callee);
+                        if (calleeWrites == null) {
+                            // The callee is not in the table, so all that
+                            // is known about it is its DIRECT statement.
+                            calleeWrites = of(callee).bytesByFormal;
+                            if (calleeWrites.isEmpty()) continue;
+                        }
+                        for (int i = 0; i < c.arguments().size(); i++) {
+                            Long written = calleeWrites.get(i);
+                            if (written == null) continue;
+                            // The argument has to BE a formal parameter of
+                            // this function: a local that was copied from
+                            // one is the caller's business, not a write
+                            // through the parameter.
+                            int mine_ = ParameterTargets.parameterIndex(
+                                    c.arguments().get(i), params);
+                            if (mine_ < 0) continue;
+                            Long old = mine.get(mine_);
+                            if (old == null || written > old) {
+                                mine.put(mine_, written);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!changed) break;
+        }
+        Map<TacFunction, ParameterWriteSizes> result = new LinkedHashMap<>();
+        for (TacFunction fn : functions) {
+            Map<Integer, Long> bytes = table.get(fn);
+            result.put(fn, bytes == null ? EMPTY
+                    : new ParameterWriteSizes(bytes));
+        }
+        return new Program(result);
+    }
+
+    /** How many rounds the fixed point of the program table runs at most. */
+    private static final int MAX_ROUNDS = 8;
 
     /**
      * The argument that carries the size of a copy, or -1 when the callee
