@@ -1418,6 +1418,43 @@ public final class MacroTextualExpander {
                             source.substring(sStart, i)));
                     continue;
                 }
+                // R429: a WIDE CHARACTER literal is one token as well.
+                //
+                // The wide STRING prefix above (R127) was fixed; the
+                // wide CHARACTER prefix was not, so `L'x'` was tokenized
+                // as the identifier `L` and the character literal `'x'`.
+                // The reconstruct step then put a space between them -
+                // `L 'x'` - which is a syntactic split: CDT sees an
+                // unknown identifier followed by a stray character
+                // literal, the enclosing statement becomes a
+                // CPPASTProblemStatement, and the statement is DROPPED
+                // from the IR.
+                //
+                // That is not a cosmetic difference.  A Juliet file
+                // that defines a macro goes through this expander, and
+                // the file that fills a wide buffer says
+                //   wmemset(data, L'A', 100-1);
+                //   data[100-1] = L'\0';
+                // The first statement lost its whole call - the fill
+                // that establishes the length of the string - and the
+                // second one kept only the identifier `L`.  The engine
+                // was left with the CAPACITY of the buffer and nothing
+                // else, and a program that fits was measured against
+                // the capacity.
+                if (("L".equals(id) || "u".equals(id)
+                        || "U".equals(id))
+                        && i < n && source.charAt(i) == '\'') {
+                    int sStart = start;
+                    i++; // past opening '
+                    while (i < n && source.charAt(i) != '\'') {
+                        if (source.charAt(i) == '\\' && i + 1 < n) i++;
+                        i++;
+                    }
+                    if (i < n) i++; // past closing '
+                    out.add(new Tok(TKind.CHAR,
+                            source.substring(sStart, i)));
+                    continue;
+                }
                 if (C_IDENT.matcher(id).matches()) {
                     out.add(new Tok(TKind.IDENT, id));
                 } else {

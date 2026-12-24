@@ -148,6 +148,7 @@ import org.fathom.dfa.minicases.R425MatrixCases;
 import org.fathom.dfa.minicases.R426MatrixCases;
 import org.fathom.dfa.minicases.R427MatrixCases;
 import org.fathom.dfa.minicases.R428MatrixCases;
+import org.fathom.dfa.minicases.R429MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -444,7 +445,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 463;
+    private static final int MATRIX_CELLS = 466;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1828,6 +1829,32 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-sixth edition's wide-literal cells are green on both halves")
+    void theHundredAndSixthEditionCellsAreGreen() {
+        // A file that defines a macro goes through the textual expander,
+        // and the expander used to split the WIDE CHARACTER literal: the
+        // identifier `L` and the character literal `'x'` became two
+        // tokens, the reconstruct step put a space between them, and the
+        // statement that carried the literal was dropped from the IR.
+        //
+        // The fill that establishes the length of a wide string was
+        // therefore invisible, and the engine was left with the CAPACITY
+        // of the buffer - so a program that fits was measured against the
+        // capacity, and the good side of the corpus family was reported.
+        //
+        // The second cell is the CROSS-FILE family: the writer's file
+        // defines the macro, the reader's file is another one, and the
+        // variable has external linkage.
+        //
+        // The third cell is the WIDE PRINTF family: the size of a wide
+        // printf is a count of ELEMENTS, and the destination's capacity is
+        // read in the same unit.
+        assertCellGreen("c119-r429-wide-literal-macro", 1);
+        assertCellGreen("c119-r429-wide-literal-cross-file", 1);
+        assertCellGreen("c119-r429-wide-printf-macro", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2801,6 +2828,7 @@ class MatrixRegressionTest {
         out.addAll(R426MatrixCases.all());
         out.addAll(R427MatrixCases.all());
         out.addAll(R428MatrixCases.all());
+        out.addAll(R429MatrixCases.all());
         return out;
     }
 

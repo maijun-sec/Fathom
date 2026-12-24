@@ -589,6 +589,54 @@ public final class RuleMiniCases {
                 + "  r428_global = data;\n"
                 + "  r428_sink();\n"
                 + "}\n"));
+        // -- CWE-119: the WIDE CHARACTER LITERAL of a file with a macro --
+        // A file that defines a macro goes through the textual expander,
+        // and the expander used to split `L'A'` into the identifier `L` and
+        // the character literal `'A'`.  The reconstruct step put a space
+        // between them, CDT produced a problem statement, and the whole
+        // statement - the fill that establishes the length - was dropped
+        // from the IR.  The engine was left with the CAPACITY of the
+        // buffer, so the good side of the corpus family was reported.
+        out.add(MiniCase.one("c119-wideliteral-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *alloca(unsigned long n);\n"
+                + "extern wchar_t *wmemset(wchar_t *d, wchar_t c, unsigned long n);\n"
+                + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long wcslen(const wchar_t *s);\n"
+                + "#define SNPRINTF snprintf\n"
+                + "static wchar_t *r429_global;\n"
+                + "static void r429_sink(void) {\n"
+                + "  wchar_t *data = r429_global;\n"
+                + "  wchar_t dest[50] = L\"\";\n"
+                + "  memcpy(dest, data, wcslen(data) * sizeof(wchar_t));\n"
+                + "}\n"
+                + "void f(void) {\n"
+                + "  wchar_t *data = (wchar_t *)alloca(100 * sizeof(wchar_t));\n"
+                + "  wmemset(data, L'A', 99);\n"
+                + "  data[99] = L'\\0';\n"
+                + "  r429_global = data;\n"
+                + "  r429_sink();\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-wideliteral-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *alloca(unsigned long n);\n"
+                + "extern wchar_t *wmemset(wchar_t *d, wchar_t c, unsigned long n);\n"
+                + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long wcslen(const wchar_t *s);\n"
+                + "#define SNPRINTF snprintf\n"
+                + "static wchar_t *r429_global;\n"
+                + "static void r429_sink(void) {\n"
+                + "  wchar_t *data = r429_global;\n"
+                + "  wchar_t dest[50] = L\"\";\n"
+                + "  memcpy(dest, data, wcslen(data) * sizeof(wchar_t));\n"
+                + "}\n"
+                + "void f(void) {\n"
+                + "  wchar_t *data = (wchar_t *)alloca(100 * sizeof(wchar_t));\n"
+                + "  wmemset(data, L'A', 49);\n"
+                + "  data[49] = L'\\0';\n"
+                + "  r429_global = data;\n"
+                + "  r429_sink();\n"
+                + "}\n"));
         out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
                 OutOfBoundsChecker.class,
                 "extern void *alloca(unsigned long n);\n"

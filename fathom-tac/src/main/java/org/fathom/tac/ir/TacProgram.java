@@ -221,8 +221,18 @@ public final class TacProgram implements Serializable {
      * The record now carries the VARIABLE the copy takes its value from,
      * which is the shape a local copy has.  The program gained that shape,
      * so the version follows.</p>
+     *
+     * <p>R429: a WIDE CHARACTER literal survives the textual macro
+     * expander.  The expander tokenized {@code L'x'} as the identifier
+     * {@code L} and the character literal {@code 'x'}, and the reconstruct
+     * step put a space between them - a syntactic split that made CDT
+     * drop the enclosing statement from the IR.  A file that defines a
+     * macro therefore lost every statement that carried a wide character
+     * literal - including the fill that establishes the length of a wide
+     * string.  The program for such a source now carries instructions
+     * that it did not carry before, so the version follows.</p>
      */
-    public static final String IR_VERSION = "r420";
+    public static final String IR_VERSION = "r429";
 
     public enum Linkage { EXTERNAL, INTERNAL, WEAK, LINKONCE_ODR, COMMON, THREAD_LOCAL }
 
