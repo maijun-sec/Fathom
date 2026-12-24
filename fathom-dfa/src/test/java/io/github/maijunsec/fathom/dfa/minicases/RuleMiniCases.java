@@ -662,6 +662,39 @@ public final class RuleMiniCases {
                 + "  char source[11] = \"AAAAAAAAAA\";\n"
                 + "  memcpy(dest, source, strlen(source) + 1);\n"
                 + "}\n"));
+        // -- CWE-119: the CAPACITY of a buffer behind a file-scope pointer --
+        // The reader of a capacity reads the body of ONE function, so a
+        // destination that was allocated in ANOTHER function had no size
+        // where the copy happens - and the copy was measured against
+        // nothing.  The capacity has to travel with the pointer.
+        out.add(MiniCase.one("c119-filescopecapacity-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "static char * r431_g;\n"
+                + "static void r431_sink(void) {\n"
+                + "  char * data = r431_g;\n"
+                + "  char source[11] = \"AAAAAAAAAA\";\n"
+                + "  strcpy(data, source);\n"
+                + "}\n"
+                + "void r431_writer(void) {\n"
+                + "  char buf[10];\n"
+                + "  r431_g = buf;\n"
+                + "  r431_sink();\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-filescopecapacity-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern char *strcpy(char *d, const char *s);\n"
+                + "static char * r431_g;\n"
+                + "static void r431_sink(void) {\n"
+                + "  char * data = r431_g;\n"
+                + "  char source[11] = \"AAAAAAAAAA\";\n"
+                + "  strcpy(data, source);\n"
+                + "}\n"
+                + "void r431_writer(void) {\n"
+                + "  char buf[11];\n"
+                + "  r431_g = buf;\n"
+                + "  r431_sink();\n"
+                + "}\n"));
         out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
                 OutOfBoundsChecker.class,
                 "extern void *alloca(unsigned long n);\n"

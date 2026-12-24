@@ -238,6 +238,40 @@ FUNCTION ..._CWE193_char_declare_memcpy_05_bad
 **拼接写法**的路径（`os.path.join(..., 'org', 'fathom', ...)`，6 处）、
 以及**回退**时留下的空目录。
 
+#### 改名后的 `fathom-main` 对照：**既有缺陷**，与改名无关
+
+另一会话对「改名有没有弄坏 `fathom-main`」做了一次 **A/B**（四组对照：
+**旧侧/新侧** × **目录/jar**），结论是**没有弄坏**：
+
+| 对照 | 结果 |
+| --- | --- |
+| 旧侧（改名前）× **目录** ／ 新侧（改名后）× **目录** | 失败用例集**完全相同**，报错**逐条一致** |
+| 旧侧（改名前）× **jar** ／ 新侧（改名后）× **jar** | 同上 |
+| **全 reactor** 构建（带 `-am`）下改名前后 | **23/0 全绿**（两边都绿） |
+| `mvn -pl fathom-main test`（**不带** `-am`） | **16 条失败** |
+
+★ 那 16 条失败是 `fathom-main` 的**既有缺陷**，**与改名无关**：
+`StyleEndToEndTest` / `MixedPipelineEndToEndTest` / `R310AstRuleCatalogTest` /
+`R310AstRulesCliTest` 在**改名前**就以**同样的用例集、同样的报错**失败。
+
+★ 只有**不带 `-am`** 才会命中：`-am` 会把 `fathom-style` 之类**一起构建**，
+依赖走的是**本次构建的 classes 目录**；不带 `-am` 时依赖走**本地仓库里的 jar**
+⇒ 命中下面这个根因。
+
+**根因**（`fathom-style` 的 `style/ast/AstCheckerRegistry.discoverAvailable()` 的
+**jar 分支**）：它把**整条 jar 内路径**
+（`io/github/maijunsec/fathom/style/ast/X.class`）传给了 `registerClass()`，
+而 `registerClass()` 要的是**包内相对路径**（它自己会拼上 `PACKAGE + "."`）
+⇒ 拼出来的全名是**两遍包名** ⇒ `Class.forName` 抛 `ClassNotFoundException`
+⇒ **被 catch 掉**（`registerClass` 里那一行 `catch` 注释写的是「不在 classpath 上，跳过」）
+⇒ 从 jar 里**发现 0 个检查器** ⇒ style/AST 轨道**整体静默**。
+**目录分支**（`scanDir`）传的是包内相对路径 ⇒ **正常**。
+
+⇒ **一行可修**：`registerClass(name.substring(pkgPath.length()), found)`。
+
+★ **本轮不修**：`fathom-style` 这条轨道正被**另一轮次**盯着，
+两个会话同时改同一处会互相踩 ⇒ 记为**候选靶子**（§4）。
+
 ### 3.3 家族普查（20 个家族）
 
 ```
@@ -383,6 +417,11 @@ GATE PASSED: the suite is green and nothing moved
   R428 §3.7 列过它，R429 证实它在**那个桶**上不成立，
   而本轮的**加法**是**另一条**机制 ⇒ 两者**分开**。
 * **宽字符字面量的值**还是错的（`L'A'` 读成 0）—— R429 的留账，本轮**未动**。
+* **`fathom-style` 从 jar 里发现 0 个 AST 检查器**（§3.2 的根因）：
+  `AstCheckerRegistry.discoverAvailable()` 的 **jar 分支**把整条 jar 内路径
+  交给了 `registerClass()`（它要的是**包内相对路径**）⇒ 从 jar 启动时
+  style/AST 轨道**整体静默** ⇒ **一行可修**
+  ⇒ 本轮**不修**（该轨道正被**另一轮次**盯着）⇒ **候选靶子**。
 
 ## 5. 落点
 

@@ -157,6 +157,60 @@ final class BufferSizeResolver {
         return cells;
     }
 
+    /** R431: the capacities of the program's file-scope pointers - the
+     *  table that lets a capacity established in ANOTHER function travel.
+     *  Null when the caller did not provide one, and then the resolver
+     *  knows only what its own function says. */
+    private GlobalBufferCapacities globalCapacities;
+
+    /**
+     * R431: hand this resolver the program-level capacities.
+     *
+     * <p>The resolver reads the body of ONE function, so a buffer that was
+     * allocated elsewhere - behind a file-scope pointer - has no size here.
+     * The table is the way that size travels.</p>
+     *
+     * @param capacities the capacities, or null to travel with nothing
+     */
+    void setGlobalCapacities(GlobalBufferCapacities capacities) {
+        this.globalCapacities = capacities;
+    }
+
+    /**
+     * R431: the capacity of the buffer behind a file-scope pointer, when
+     * this variable IS such a pointer.
+     *
+     * <p>The shape is a variable whose definition reads a file-scope
+     * variable: {@code char *d = global;}.  The definition is looked up by
+     * the EXACT SSA name, so the answer belongs to this value and not to
+     * some other value that happens to carry the same base name.</p>
+     *
+     * @param v the variable to read
+     * @return the capacity in bytes, or null when the program does not say
+     */
+    private Long globalCapacityBytes(TacOperand.TacVar v) {
+        if (ownerFn == null || globalCapacities == null || v == null) {
+            return null;
+        }
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Assign asg)) continue;
+                if (!(asg.target() instanceof TacOperand.TacVar dst)) continue;
+                if (!dst.name().equals(v.name())
+                        || dst.version() != v.version()) {
+                    continue;
+                }
+                if (!(asg.source() instanceof TacOperand.TacVar src)) {
+                    return null;
+                }
+                String gname = ownerFn.globalRefOf(src);
+                if (gname == null) return null;
+                return globalCapacities.bytesOf(ownerFn.name(), gname);
+            }
+        }
+        return null;
+    }
+
     private BufferSizeResolver(TacFunction ownerFn) {
         this.ownerFn = ownerFn;
     }
@@ -794,6 +848,24 @@ final class BufferSizeResolver {
             return new SizeResult(UNKNOWN_BOUND, Unit.UNKNOWN);
         }
         long size = sizeOfInternal(v, new java.util.HashSet<>());
+        // R431: the capacity may have been established in ANOTHER function
+        // and travelled here through a file-scope pointer.  This is a
+        // FALLBACK: it is asked only when the function itself says
+        // nothing, so it can turn an unknown into a number and can never
+        // overrule a number the function already knows.
+        if (size == UNKNOWN_BOUND) {
+            Long bytes = globalCapacityBytes(v);
+            if (bytes != null && bytes > 0) {
+                // The table answers in BYTES, and a capacity is read as an
+                // element count - so the element size of the pointer turns
+                // one into the other.  A pointer whose element size the
+                // program does not say keeps its unknown.
+                int esz = elementByteSize(v.type());
+                if (esz > 0) {
+                    return new SizeResult(bytes / esz, Unit.ELEMENTS);
+                }
+            }
+        }
         Unit u = unitsByName.get(v.name());
         if (u == null) u = Unit.UNKNOWN;
         return new SizeResult(size, u);

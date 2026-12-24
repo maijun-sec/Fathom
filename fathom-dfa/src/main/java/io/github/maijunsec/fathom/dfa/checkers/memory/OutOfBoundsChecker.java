@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.maijunsec.fathom.dfa.solver.Z3Solver;
+import io.github.maijunsec.fathom.dfa.store.GlobalTACStore;
 import io.github.maijunsec.fathom.dfa.suppress.SuppressionRegistry;
 import io.github.maijunsec.fathom.tac.ir.TacAddresses;
 import io.github.maijunsec.fathom.tac.ir.TacBasicBlock;
@@ -123,6 +124,15 @@ public final class OutOfBoundsChecker extends DfaChecker {
 
     /** Per-function buffer summary, populated in {@code initFunction}. */
     private final Map<TacFunction, BufferSizeResolver> summaries = new LinkedHashMap<>();
+
+    /** R431: the capacities of the program's file-scope pointers - the
+     *  table that lets a capacity established in another function travel
+     *  to the function that writes through the pointer.  Built lazily,
+     *  once per run, and reset by {@link #initEngine(CheckerContext)}. */
+    private GlobalBufferCapacities capacities;
+
+    /** R431: the program the {@link #capacities} table was built for. */
+    private GlobalTACStore capacitiesStore;
 
     /** R301: the callee's statement about itself - how many bytes it
      *  writes into each of its formal parameters. Cached per callee,
@@ -252,6 +262,29 @@ public final class OutOfBoundsChecker extends DfaChecker {
     }
 
     /**
+     * R431: the capacities of the program's file-scope pointers.
+     *
+     * <p>Built lazily and once per run: the table walks every function of
+     * the program, so a program that never reaches a file-scope pointer
+     * never pays for it.  The table belongs to one program, and the
+     * summaries are cached across runs, so the table is reset by
+     * {@link #initEngine(CheckerContext)}.</p>
+     *
+     * @param ctx the run's context, or null when there is none
+     * @return the table, or null when the run cannot answer
+     */
+    private GlobalBufferCapacities capacitiesOf(CheckerContext ctx) {
+        if (ctx == null || ctx.store() == null) return null;
+        if (capacities != null && capacitiesStore == ctx.store()) {
+            return capacities;
+        }
+        capacities = GlobalBufferCapacities.of(ctx.store(),
+                ctx.programTables().scopes());
+        capacitiesStore = ctx.store();
+        return capacities;
+    }
+
+    /**
      * R460-47 (2026-08-17): build the
      * {@code calleeByName} map for cross-function
      * constant return-value propagation. Iterates
@@ -272,6 +305,12 @@ public final class OutOfBoundsChecker extends DfaChecker {
     @Override
     public void initEngine(CheckerContext ctx) {
         calleeByName.clear();
+        // R431: the table of the file-scope capacities belongs to ONE run.
+        // The summaries are cached across runs (the harness reuses the
+        // checker), so the table has to be handed to them again - and a
+        // table of another program would be a wrong answer.
+        capacities = null;
+        capacitiesStore = null;
         if (ctx == null || ctx.callGraph() == null
                 || ctx.store() == null) return;
         for (var fid : ctx.callGraph().allFunctions()) {
@@ -1052,6 +1091,11 @@ public final class OutOfBoundsChecker extends DfaChecker {
             summary = BufferSizeResolver.forFunction(s.functionState().function());
             summaries.put(s.functionState().function(), summary);
         }
+        // R431: hand the summary the capacities that travelled from the
+        // other functions.  Without them a destination that is a
+        // file-scope pointer has no size here, and the copy is measured
+        // against nothing.
+        summary.setGlobalCapacities(capacitiesOf(s.functionState().context()));
         StringBoundTracker sbt = stringBounds.get(s.functionState().function());
         if (sbt == null) {
             sbt = trackerFor(s.functionState().function(),

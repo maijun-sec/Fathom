@@ -150,6 +150,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R427MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R428MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R429MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R430MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R431MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -446,7 +447,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 469;
+    private static final int MATRIX_CELLS = 472;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1878,6 +1879,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-sixteenth edition's file-scope capacity cells are green on both halves")
+    void theHundredAndSixteenthEditionCellsAreGreen() {
+        // The reader of a capacity reads the body of ONE function, so a
+        // destination that was allocated in ANOTHER function had no size
+        // where the copy happens - and the copy was measured against
+        // nothing.  The capacity has to travel with the pointer.
+        //
+        // The second cell is the same shape with EXTERNAL linkage: one
+        // object for the whole program, not one per translation unit.
+        //
+        // The third cell is a copy that states its size: the capacity
+        // travels for that one as well.
+        assertCellGreen("c119-r431-file-scope-capacity", 1);
+        assertCellGreen("c119-r431-file-scope-capacity-external", 1);
+        assertCellGreen("c119-r431-file-scope-capacity-explicit", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2853,6 +2872,7 @@ class MatrixRegressionTest {
         out.addAll(R428MatrixCases.all());
         out.addAll(R429MatrixCases.all());
         out.addAll(R430MatrixCases.all());
+        out.addAll(R431MatrixCases.all());
         return out;
     }
 
