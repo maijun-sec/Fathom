@@ -107,6 +107,13 @@ public final class StringBoundTracker {
      *  explicitly. */
     private final TacFunction ownerFn;
 
+    /** R428: the program-level answer for a file-scope variable.  A
+     *  tracker reads the body of ONE function, so a length that was
+     *  established in another function - behind a file-scope pointer -
+     *  did not travel; this is where it comes from.  It is optional:
+     *  a tracker without one answers about its own function alone. */
+    private GlobalLengthSource globalLengths;
+
     /** R269: the CFG liveness helper of the owning function. A merge
      *  Phi only offers the values of the incoming edges control flow
      *  can actually take; an arm behind a constant branch condition
@@ -130,6 +137,21 @@ public final class StringBoundTracker {
             }
         }
         return t;
+    }
+
+    /**
+     * R428: where the tracker asks about a file-scope variable.
+     *
+     * <p>The tracker reads the body of one function, and a string length
+     * that was established in another function - behind a file-scope
+     * pointer - is not in that body.  This is the source that answers
+     * the question for the whole program.</p>
+     *
+     * @param source the program-level source, or null to answer about
+     *               the function alone
+     */
+    public void setGlobalLengths(GlobalLengthSource source) {
+        this.globalLengths = source;
     }
 
     /**
@@ -238,6 +260,15 @@ public final class StringBoundTracker {
                 if (len != UNKNOWN_BOUND) return len;
             }
         }
+        // R428: the value is a FILE-SCOPE variable.  Its content was
+        // filled in another function, so the length is a fact about the
+        // program and not about this function - and this is where that
+        // fact comes from.  It is asked LAST: a definition inside this
+        // function is a closer statement than the program's.
+        if (globalLengths != null && fn != null) {
+            long global = globalLengths.boundOf(fn, v, false);
+            if (global != UNKNOWN_BOUND) return global;
+        }
         return UNKNOWN_BOUND;
     }
 
@@ -304,6 +335,12 @@ public final class StringBoundTracker {
                 long len = lengthOfCall(call, fn, visited, depth, true);
                 if (len != UNKNOWN_BOUND) return len;
             }
+        }
+        // R428: the same for the wide length - see the note in the
+        // narrow walk above.
+        if (globalLengths != null && fn != null) {
+            long global = globalLengths.boundOf(fn, v, true);
+            if (global != UNKNOWN_BOUND) return global;
         }
         return UNKNOWN_BOUND;
     }

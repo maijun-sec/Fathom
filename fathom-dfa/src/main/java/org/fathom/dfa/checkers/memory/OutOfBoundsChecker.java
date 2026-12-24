@@ -224,7 +224,31 @@ public final class OutOfBoundsChecker extends DfaChecker {
     @Override
     public void initFunction(DfaFunctionState fs) {
         summaries.put(fs.function(), BufferSizeResolver.forFunction(fs.function()));
-        stringBounds.put(fs.function(), StringBoundTracker.forFunction(fs.function()));
+        stringBounds.put(fs.function(), trackerFor(fs.function(), fs.context()));
+    }
+
+    /**
+     * R428: the string-bound tracker of a function, with the program-level
+     * source of the lengths attached.
+     *
+     * <p>The tracker reads the body of one function.  A length that was
+     * established in <em>another</em> function - behind a file-scope
+     * pointer - is not in that body, so the tracker asks the program for
+     * it.  The program-level table is resolved on the first QUESTION and
+     * not here: a program whose analysis never reaches a file-scope
+     * variable never pays for the table.</p>
+     *
+     * @param fn  the function
+     * @param ctx the run's context, or null when there is none
+     * @return the tracker
+     */
+    private StringBoundTracker trackerFor(TacFunction fn, CheckerContext ctx) {
+        StringBoundTracker tracker = StringBoundTracker.forFunction(fn);
+        if (ctx != null) {
+            tracker.setGlobalLengths((f, v, wide) ->
+                    ctx.programTables().globalStringLengths().boundOf(f, v, wide));
+        }
+        return tracker;
     }
 
     /**
@@ -1030,7 +1054,8 @@ public final class OutOfBoundsChecker extends DfaChecker {
         }
         StringBoundTracker sbt = stringBounds.get(s.functionState().function());
         if (sbt == null) {
-            sbt = StringBoundTracker.forFunction(s.functionState().function());
+            sbt = trackerFor(s.functionState().function(),
+                    s.functionState().context());
             stringBounds.put(s.functionState().function(), sbt);
         }
         // R363 v5: forward fire threshold is `concreteSize > bound`

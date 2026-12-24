@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1481
-as-expected=1449
+cases=1489
+as-expected=1457
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -32,6 +32,8 @@ case=c119-allocabuffer-quiet AS_EXPECTED 0
 case=c119-allocabuffer-report AS_EXPECTED 1
 case=c119-crossprocstrlen-quiet AS_EXPECTED 0
 case=c119-crossprocstrlen-report AS_EXPECTED 1
+case=c119-globallength-quiet AS_EXPECTED 0
+case=c119-globallength-report AS_EXPECTED 1
 case=c119-memcpy-report AS_EXPECTED 1
 case=c119-printfcapacity-quiet AS_EXPECTED 0
 case=c119-printfcapacity-report AS_EXPECTED 1
@@ -112,6 +114,12 @@ case=c119-r427-printf-size-over-capacity-quiet AS_EXPECTED 0
 case=c119-r427-printf-size-over-capacity-report AS_EXPECTED 1
 case=c119-r427-wide-printf-size-over-capacity-quiet AS_EXPECTED 0
 case=c119-r427-wide-printf-size-over-capacity-report AS_EXPECTED 1
+case=c119-r428-global-length-cross-file-quiet AS_EXPECTED 0
+case=c119-r428-global-length-cross-file-report AS_EXPECTED 1
+case=c119-r428-global-length-over-capacity-quiet AS_EXPECTED 0
+case=c119-r428-global-length-over-capacity-report AS_EXPECTED 1
+case=c119-r428-global-length-wide-quiet AS_EXPECTED 0
+case=c119-r428-global-length-wide-report AS_EXPECTED 1
 case=c119-report AS_EXPECTED 1
 case=c119-strcat-report AS_EXPECTED 1
 case=c119-strlensize-quiet AS_EXPECTED 0

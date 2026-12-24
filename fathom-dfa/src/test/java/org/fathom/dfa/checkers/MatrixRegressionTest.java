@@ -147,6 +147,7 @@ import org.fathom.dfa.minicases.R424MatrixCases;
 import org.fathom.dfa.minicases.R425MatrixCases;
 import org.fathom.dfa.minicases.R426MatrixCases;
 import org.fathom.dfa.minicases.R427MatrixCases;
+import org.fathom.dfa.minicases.R428MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -443,7 +444,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 460;
+    private static final int MATRIX_CELLS = 463;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1804,6 +1805,29 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-fifth edition's cells are green on both halves")
+    void theHundredAndFifthEditionCellsAreGreen() {
+        // A string length is a fact about a BUFFER, and a buffer behind a
+        // file-scope pointer was filled in another function - so the
+        // length has to travel with the pointer.  The reader of a length
+        // reads the body of one function, and the length did not travel:
+        // the whole family of the corpus that hands its data over through
+        // a file-scope variable was silent because of it.
+        //
+        // The table that answers it is a property of the PROGRAM, and it
+        // is keyed by the scope key of the variable - so the two sides of
+        // a file boundary meet on one key when the variable has external
+        // linkage, which is the third cell.
+        //
+        // The second cell is the WIDE family: the length counts WIDE
+        // CHARACTERS, and the copy is measured in bytes - a hundred wide
+        // characters are four hundred bytes.
+        assertCellGreen("c119-r428-global-length-over-capacity", 1);
+        assertCellGreen("c119-r428-global-length-wide", 1);
+        assertCellGreen("c119-r428-global-length-cross-file", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2776,6 +2800,7 @@ class MatrixRegressionTest {
         out.addAll(R425MatrixCases.all());
         out.addAll(R426MatrixCases.all());
         out.addAll(R427MatrixCases.all());
+        out.addAll(R428MatrixCases.all());
         return out;
     }
 

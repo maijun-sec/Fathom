@@ -42,6 +42,8 @@ import org.fathom.tac.ir.TacFunction;
  *   <li>the heap model over them ({@link HeapModel}).</li>
  *   <li>R320: the null facts about the file-scope variables
  *       ({@link GlobalNullFacts}).</li>
+ *   <li>R428: the length of the string behind a file-scope pointer
+ *       ({@link GlobalStringLengths}).</li>
  *   <li>R413: the functions the function pointers may hold
  *       ({@link FunctionPointerTargets}).</li>
  * </ul>
@@ -82,6 +84,7 @@ public final class ProgramTables {
     private GlobalCopies globalCopies;
     private GlobalNullFacts globalNullFacts;
     private GlobalSlotFacts globalSlotFacts;
+    private GlobalStringLengths globalStringLengths;
     private FunctionPointerTargets functionPointerTargets;
     private final Map<TacFunction, IndexBounds> indexBounds = new HashMap<>();
 
@@ -154,6 +157,21 @@ public final class ProgramTables {
             globalSlotFacts = GlobalSlotFacts.of(store, scopes(), globalCopies());
         }
         return globalSlotFacts;
+    }
+
+    /**
+     * R428: how long is the string behind a file-scope pointer?
+     *
+     * <p>The table needs the scope table - a file-scope variable is keyed
+     * by its scope key - so it is built after it.  It is built on demand:
+     * a program whose analysis never reaches a file-scope variable never
+     * pays for it.</p>
+     */
+    public synchronized GlobalStringLengths globalStringLengths() {
+        if (globalStringLengths == null) {
+            globalStringLengths = GlobalStringLengths.of(store, scopes());
+        }
+        return globalStringLengths;
     }
 
     /**

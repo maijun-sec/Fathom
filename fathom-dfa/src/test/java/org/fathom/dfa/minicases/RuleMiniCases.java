@@ -563,6 +563,51 @@ public final class RuleMiniCases {
                 + "  char dest[50] = \"\";\n"
                 + "  snprintf(dest, strlen(data), \"%s\", data);\n"
                 + "}\n"));
+        // ── CWE-119: the LENGTH that travels through a file-scope pointer
+        // A string length is a fact about a BUFFER, and a buffer behind a
+        // file-scope pointer was filled in another function - so the
+        // length has to travel with the pointer.  The reader of a length
+        // reads the body of one function, and the length did not travel:
+        // the whole family of the corpus that hands its data over through
+        // a file-scope variable was silent because of it.
+        out.add(MiniCase.one("c119-globallength-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *alloca(unsigned long n);\n"
+                + "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "static char *r428_global;\n"
+                + "static void r428_sink(void) {\n"
+                + "  char *data = r428_global;\n"
+                + "  char dest[50] = \"\";\n"
+                + "  memcpy(dest, data, strlen(data));\n"
+                + "}\n"
+                + "void f(void) {\n"
+                + "  char *data = (char *)alloca(100);\n"
+                + "  memset(data, 'A', 99);\n"
+                + "  data[99] = '\\0';\n"
+                + "  r428_global = data;\n"
+                + "  r428_sink();\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *alloca(unsigned long n);\n"
+                + "extern void *memset(void *d, int c, unsigned long n);\n"
+                + "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "static char *r428_global;\n"
+                + "static void r428_sink(void) {\n"
+                + "  char *data = r428_global;\n"
+                + "  char dest[50] = \"\";\n"
+                + "  memcpy(dest, data, strlen(data));\n"
+                + "}\n"
+                + "void f(void) {\n"
+                + "  char *data = (char *)alloca(100);\n"
+                + "  memset(data, 'A', 49);\n"
+                + "  data[49] = '\\0';\n"
+                + "  r428_global = data;\n"
+                + "  r428_sink();\n"
+                + "}\n"));
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the
