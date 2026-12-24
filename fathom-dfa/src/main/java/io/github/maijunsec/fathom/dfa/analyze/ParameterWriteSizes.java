@@ -25,7 +25,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import io.github.maijunsec.fathom.tac.ir.TacBasicBlock;
 import io.github.maijunsec.fathom.tac.ir.TacFunction;
@@ -58,12 +57,23 @@ import io.github.maijunsec.fathom.dfa.analyze.constant.ConstantFacts;
  * into each formal parameter, because that is the question the
  * buffer-overflow checker asks.</p>
  *
- * <p>Only the copy family with a <b>constant</b> size is counted -
+ * <p>Only the copy family is counted -
  * {@code memcpy} / {@code memmove} / {@code wmemcpy} / {@code wmemmove}
  * and {@code strncpy} / {@code strncat} / {@code wcsncpy} / {@code
- * wcsncat}. A copy whose size the callee cannot pin down says nothing
+ * wcsncat}. The size of such a copy is read by {@link CopySizes}: a size
+ * that is a <b>number</b> is that number, and a size that is a
+ * <b>length expression</b> ({@code strlen(src) + 1}) is an <b>upper
+ * bound</b> on the size, because the string may be shorter than its
+ * bound. A copy whose size the callee cannot pin down says nothing
  * about the size of the write, and a write of an unknown size is exactly
  * the shape that would turn a sound check into a guessing one.</p>
+ *
+ * <p>R434 adds the second reading.  The size of a copy is not always a
+ * number - the corpus writes it as the LENGTH of the source - and the
+ * length is a fact the program has (the string bound tracker holds it).
+ * Before R434 this class asked only the constant facts, so it could not
+ * answer for such a copy: the helper said nothing about its parameter,
+ * and the caller had nothing to compare.</p>
  *
  * <p>R423 adds the family whose size is <b>not an argument</b>:
  * {@code strcpy} / {@code wcscpy} copy a string, so the number of bytes
@@ -114,7 +124,21 @@ public final class ParameterWriteSizes {
                 Long size;
                 if (sizeArg >= 0) {
                     if (c.arguments().size() <= sizeArg) continue;
-                    size = numberOf(c.arguments().get(sizeArg), facts, fn);
+                    TacOperand sizeOp = c.arguments().get(sizeArg);
+                    // A size that is a NUMBER is the size.
+                    size = numberOf(sizeOp, facts, fn);
+                    if (size == null) {
+                        // R434: a size that is a LENGTH is an upper bound on
+                        // the size - the string may be shorter than its
+                        // bound.  The fold is the ONE reader of that shape:
+                        // the out-of-bounds checker asks it at the sink, and
+                        // this class asks it here, so the two sides cannot
+                        // disagree about the size of the same copy.
+                        long bound = CopySizes.upperBoundBytes(
+                                fn, sizeOp, tracker(bounds, fn),
+                                CopySizes.sourceElementBytes(c));
+                        size = bound > 0 ? bound : null;
+                    }
                 } else {
                     // R423: a copy whose size is the length of its
                     // SOURCE.  The callee knows its own source.
@@ -354,13 +378,20 @@ public final class ParameterWriteSizes {
      * takes in practice ({@code 10 * sizeof(int)}).</p>
      */
     private static Long numberOf(TacOperand op, ConstantFacts[] facts, TacFunction fn) {
-        if (op instanceof TacOperand.TacConst c) {
-            Object v = c.value();
-            if (v instanceof Integer i) return i.longValue();
-            if (v instanceof Long l) return l;
-        }
         if (facts[0] == null) facts[0] = ConstantFacts.of(fn);
-        Optional<Number> n = facts[0].asNumberConst(op);
-        return n.isPresent() ? n.get().longValue() : null;
+        return CopySizes.constantOf(op, facts[0]);
+    }
+
+    /**
+     * R434: the tracker of this function, built on demand.
+     *
+     * <p>It is only needed when the size of a copy is a LENGTH, and it is
+     * a scan of the whole body - so it is not built for the copies whose
+     * size is a number.</p>
+     */
+    private static StringBoundTracker tracker(StringBoundTracker[] bounds,
+                                              TacFunction fn) {
+        if (bounds[0] == null) bounds[0] = StringBoundTracker.forFunction(fn);
+        return bounds[0];
     }
 }

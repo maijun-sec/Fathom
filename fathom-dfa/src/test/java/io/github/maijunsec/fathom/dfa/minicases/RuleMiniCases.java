@@ -765,6 +765,45 @@ public final class RuleMiniCases {
                 + "  wchar_t buf[11];\n"
                 + "  r433_mid(buf);\n"
                 + "}\n"));
+        // -- CWE-119: the size of a copy that is written as a LENGTH --
+        // The corpus writes the size of its copies as the length of the
+        // source, with or without the terminator:
+        //   memcpy(dst, src, (strlen(src) + 1) * sizeof(char));
+        // The length is a fact the program has - the string bound tracker
+        // holds it - so the size is known too, as an upper bound.  The
+        // side that makes the statement about a formal parameter used to
+        // ask only the constant facts, and a length is not a constant: the
+        // helper said nothing and the caller had nothing to compare.
+        out.add(MiniCase.one("c119-symbolicsize-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "static void r434_sink(char * data) {\n"
+                + "  char source[11] = \"AAAAAAAAAA\";\n"
+                + "  memcpy(data, source, (strlen(source) + 1) * sizeof(char));\n"
+                + "}\n"
+                + "static void r434_mid(char * data) {\n"
+                + "  r434_sink(data);\n"
+                + "}\n"
+                + "void r434_writer(void) {\n"
+                + "  char buf[10];\n"
+                + "  r434_mid(buf);\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-symbolicsize-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern unsigned long strlen(const char *s);\n"
+                + "static void r434_sink(char * data) {\n"
+                + "  char source[11] = \"AAAAAAAAAA\";\n"
+                + "  memcpy(data, source, (strlen(source) + 1) * sizeof(char));\n"
+                + "}\n"
+                + "static void r434_mid(char * data) {\n"
+                + "  r434_sink(data);\n"
+                + "}\n"
+                + "void r434_writer(void) {\n"
+                + "  char buf[11];\n"
+                + "  r434_mid(buf);\n"
+                + "}\n"));
         out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
                 OutOfBoundsChecker.class,
                 "extern void *alloca(unsigned long n);\n"

@@ -40,6 +40,7 @@ import io.github.maijunsec.fathom.tac.ir.TacType;
 import io.github.maijunsec.fathom.dfa.analyze.BranchComparisons;
 import io.github.maijunsec.fathom.dfa.analyze.CheckerContext;
 import io.github.maijunsec.fathom.dfa.analyze.CfgLiveness;
+import io.github.maijunsec.fathom.dfa.analyze.CopySizes;
 
 import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.Condition;
@@ -1430,11 +1431,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // is what turns it into bytes.  Comparing the byte size with
         // the destination's ELEMENT count flagged the good side of
         // the wide CWE-806 family (196 bytes against 50 elements).
-        int srcElemBytes = 1;
-        if (c.arguments().size() >= 2
-                && c.arguments().get(1) instanceof TacOperand.TacVar srcVar) {
-            srcElemBytes = Math.max(1, elementByteSize(srcVar.type()));
-        }
+        int srcElemBytes = CopySizes.sourceElementBytes(c);
         long upperBound = upperBoundForSymbolicSize(
                 s.functionState().function(),
                 c.arguments().get(2), sbt, srcElemBytes);
@@ -1572,85 +1569,16 @@ public final class OutOfBoundsChecker extends DfaChecker {
      * expression that the OOB checker may see in a
      * {@code memcpy}/{@code memmove}/{@code strncpy} call.
      *
-     * <p>Recognised shapes (in order):</p>
-     * <ul>
-     *   <li>{@code call = K * X} &mdash; return
-     *       {@code K * upperBoundFor(X)} (where K is a
-     *       literal; X is a string-length expression).</li>
-     *   <li>{@code call = X * K} &mdash; symmetric.</li>
-     *   <li>{@code call = X} &mdash; the expression IS the
-     *       string length; return
-     *       {@code upperBoundFor(X)}.</li>
-     *   <li>anything else &mdash; return {@code 0} (no bound;
-     *       the caller bails out, matching the previous
-     *       "symbolic: skip" behaviour).</li>
-     * </ul>
+     * <p>R434: the fold moved to {@link CopySizes} - it is the reader of
+     * the shape "how many bytes does a copy write", and the side that
+     * makes the statement about a formal parameter asks it too.  Two
+     * readers of one shape are two verdicts.</p>
      */
     private long upperBoundForSymbolicSize(TacFunction fn,
                                             TacOperand sizeOp,
                                             StringBoundTracker sbt,
                                             int srcElemBytes) {
-        if (sizeOp instanceof TacOperand.TacConst c) {
-            // Already a literal; the caller should have hit
-            // the concreteSize path above. Just in case, we
-            // still honour the value.
-            Object v = c.value();
-            if (v instanceof Number n) return n.longValue();
-            return 0L;
-        }
-        if (sizeOp instanceof TacOperand.TacVar tv) {
-            // size  = X (call to strlen etc.). Look up the
-            // string-length bound on X via the tracker. The
-            // tracker returns the bound for "what's the
-            // longest string X could be at this point".
-            long b = sbt.strlenBoundOf(tv);
-            if (b == StringBoundTracker.UNKNOWN_BOUND) {
-                b = sbt.wcslenBoundOf(tv);
-            }
-            // R424: no bound on the variable ITSELF does not end the
-            // question.  The variable may be the RESULT of a
-            // multiplication - and the corpus writes the size of its
-            // copies exactly that way:
-            //   memcpy(dest, data, strlen(data) * sizeof(char));
-            // The branch below used to be dead code: this branch
-            // returned for every variable, so it never ran.
-            if (b != StringBoundTracker.UNKNOWN_BOUND) {
-                // R424: the tracker's bound is a count of ELEMENTS
-                // (or of narrow characters); the size of a copy is a
-                // count of BYTES - so the source's element size is
-                // what turns one into the other.
-                return b * Math.max(1, srcElemBytes);
-            }
-        }
-        // size  = K * X  or  X * K
-        if (sizeOp instanceof TacOperand.TacVar mulTarget) {
-            TacInstruction.BinaryOp binop = findBinaryOpByTarget(fn, mulTarget);
-            if (binop != null
-                    && binop.op() == io.github.maijunsec.fathom.tac.ir.BinaryOperator.MULT) {
-                Long k = extractConstFromOperand(binop.left());
-                if (k != null) {
-                    return (long) k * upperBoundForStringExpr(binop.right(), sbt);
-                }
-                Long k2 = extractConstFromOperand(binop.right());
-                if (k2 != null) {
-                    return (long) k2 * upperBoundForStringExpr(binop.left(), sbt);
-                }
-            }
-        }
-        return 0L;
-    }
-
-    /**
-     * Walk a single BinaryOp-producing instruction and pull
-     * the multiplier constant. Returns null for anything
-     * other than a literal int / long.
-     */
-    private static Long extractConstFromOperand(TacOperand op) {
-        if (op instanceof TacOperand.TacConst c) {
-            Object v = c.value();
-            if (v instanceof Number n) return n.longValue();
-        }
-        return null;
+        return CopySizes.upperBoundBytes(fn, sizeOp, sbt, srcElemBytes);
     }
 
     /**
@@ -1675,17 +1603,6 @@ public final class OutOfBoundsChecker extends DfaChecker {
             }
         }
         return null;
-    }
-
-    private long upperBoundForStringExpr(TacOperand op,
-                                          StringBoundTracker sbt) {
-        if (op instanceof TacOperand.TacVar tv) {
-            long b = sbt.strlenBoundOf(tv);
-            if (b != StringBoundTracker.UNKNOWN_BOUND) return b;
-            b = sbt.wcslenBoundOf(tv);
-            if (b != StringBoundTracker.UNKNOWN_BOUND) return b;
-        }
-        return 0L;
     }
 
     /**

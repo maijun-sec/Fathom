@@ -153,6 +153,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R430MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R431MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R432MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R433MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R434MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -449,7 +450,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 479;
+    private static final int MATRIX_CELLS = 483;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1941,6 +1942,28 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-nineteenth edition's symbolic-size cells are green on both halves")
+    void theHundredAndNineteenthEditionCellsAreGreen() {
+        // The corpus writes the size of its copies as the LENGTH of the
+        // source, with or without the terminator:
+        //   memcpy(dst, src, (strlen(src) + 1) * sizeof(char));
+        // The length is a fact the program has - the string bound tracker
+        // holds it - so the size is known too, as an upper bound.  The
+        // side that makes the statement about a formal parameter used to
+        // ask only the constant facts, and a length is not a constant: the
+        // helper said nothing and the caller had nothing to compare.
+        //
+        // The first cell is the copy of bytes, the second the bounded
+        // copy, and the third and the fourth the WIDE shapes: there the
+        // length counts ELEMENTS and the capacity of the buffer counts
+        // BYTES.
+        assertCellGreen("c119-r434-symbolic-memcpy", 1);
+        assertCellGreen("c119-r434-symbolic-strncpy", 1);
+        assertCellGreen("c119-r434-symbolic-wide-memcpy", 1);
+        assertCellGreen("c119-r434-symbolic-wide-strncpy", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2919,6 +2942,7 @@ class MatrixRegressionTest {
         out.addAll(R431MatrixCases.all());
         out.addAll(R432MatrixCases.all());
         out.addAll(R433MatrixCases.all());
+        out.addAll(R434MatrixCases.all());
         return out;
     }
 

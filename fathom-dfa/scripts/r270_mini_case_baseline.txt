@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1531
-as-expected=1499
+cases=1541
+as-expected=1509
 known-gaps=25
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -156,12 +156,22 @@ case=c119-r433-wide-escape-quiet AS_EXPECTED 0
 case=c119-r433-wide-escape-report AS_EXPECTED 1
 case=c119-r433-wide-length-quiet AS_EXPECTED 0
 case=c119-r433-wide-length-report AS_EXPECTED 1
+case=c119-r434-symbolic-memcpy-quiet AS_EXPECTED 0
+case=c119-r434-symbolic-memcpy-report AS_EXPECTED 1
+case=c119-r434-symbolic-strncpy-quiet AS_EXPECTED 0
+case=c119-r434-symbolic-strncpy-report AS_EXPECTED 1
+case=c119-r434-symbolic-wide-memcpy-quiet AS_EXPECTED 0
+case=c119-r434-symbolic-wide-memcpy-report AS_EXPECTED 1
+case=c119-r434-symbolic-wide-strncpy-quiet AS_EXPECTED 0
+case=c119-r434-symbolic-wide-strncpy-report AS_EXPECTED 1
 case=c119-report AS_EXPECTED 1
 case=c119-strcat-report AS_EXPECTED 1
 case=c119-strlenplusone-quiet AS_EXPECTED 0
 case=c119-strlenplusone-report AS_EXPECTED 1
 case=c119-strlensize-quiet AS_EXPECTED 0
 case=c119-strlensize-report AS_EXPECTED 1
+case=c119-symbolicsize-quiet AS_EXPECTED 0
+case=c119-symbolicsize-report AS_EXPECTED 1
 case=c119-wideallocbuffer-quiet AS_EXPECTED 0
 case=c119-wideallocbuffer-report AS_EXPECTED 1
 case=c119-widelength-quiet AS_EXPECTED 0
