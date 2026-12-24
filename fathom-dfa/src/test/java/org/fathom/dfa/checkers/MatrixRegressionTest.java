@@ -145,6 +145,7 @@ import org.fathom.dfa.minicases.R422MatrixCases;
 import org.fathom.dfa.minicases.R423MatrixCases;
 import org.fathom.dfa.minicases.R424MatrixCases;
 import org.fathom.dfa.minicases.R425MatrixCases;
+import org.fathom.dfa.minicases.R426MatrixCases;
 import org.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -441,7 +442,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 456;
+    private static final int MATRIX_CELLS = 458;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1759,6 +1760,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirteenth edition's cells are green on both halves")
+    void theHundredAndThirteenthEditionCellsAreGreen() {
+        // An ALLOCATION says how many BYTES it hands out, and a wide length
+        // is measured in ELEMENTS.  The tracker recorded the byte count in
+        // the NARROW table, and nothing ever turned it into an element
+        // count - so the wide twin of a program the narrow side measured
+        // all along was silent.
+        //
+        // The place where the element size is known is the CAST: the
+        // allocation has no type, and the cast is what gives the buffer
+        // its element type.
+        //
+        // The second cell is the CONTROL: the same allocation, but the
+        // fill is in this very function, so the length is exact.  It
+        // pins that the exact length wins over the capacity - a capacity
+        // that overwrote it would report a program that fits.
+        assertCellGreen("c119-r426-wide-allocated-buffer", 1);
+        assertCellGreen("c119-r426-wide-fill-here", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2729,6 +2751,7 @@ class MatrixRegressionTest {
         out.addAll(R423MatrixCases.all());
         out.addAll(R424MatrixCases.all());
         out.addAll(R425MatrixCases.all());
+        out.addAll(R426MatrixCases.all());
         return out;
     }
 

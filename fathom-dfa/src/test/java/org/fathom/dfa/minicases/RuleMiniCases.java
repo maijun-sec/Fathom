@@ -501,6 +501,32 @@ public final class RuleMiniCases {
                 + "  char dest[50] = \"\";\n"
                 + "  strncat(dest, data, strlen(data));\n"
                 + "}\n"));
+        // ── CWE-119: the element COUNT of an allocated WIDE buffer ─────
+        // An allocation says how many BYTES it hands out, and a wide length
+        // is measured in ELEMENTS: a hundred wide characters are four
+        // hundred bytes.  The byte count of a wide buffer is not its
+        // character count, so the tracker had to divide - and the element
+        // size is what the CAST says.
+        out.add(MiniCase.one("c119-wideallocbuffer-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern wchar_t *wcsncat(wchar_t *d, const wchar_t *s, unsigned long n);\n"
+                + "extern unsigned long wcslen(const wchar_t *s);\n"
+                + "extern void *alloca(unsigned long n);\n"
+                + "void f(void) {\n"
+                + "  wchar_t *data = (wchar_t *)alloca(100 * sizeof(wchar_t));\n"
+                + "  wchar_t dest[50] = L\"\";\n"
+                + "  wcsncat(dest, data, wcslen(data));\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-wideallocbuffer-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern wchar_t *wcsncat(wchar_t *d, const wchar_t *s, unsigned long n);\n"
+                + "extern unsigned long wcslen(const wchar_t *s);\n"
+                + "extern void *alloca(unsigned long n);\n"
+                + "void f(void) {\n"
+                + "  wchar_t *data = (wchar_t *)alloca(40 * sizeof(wchar_t));\n"
+                + "  wchar_t dest[50] = L\"\";\n"
+                + "  wcsncat(dest, data, wcslen(data));\n"
+                + "}\n"));
         // ── CWE-562: return of a stack address ─────────────────────
         // The quiet snippet returns the address of a global, and the
         // checker calls it a stack address: the storage class of the

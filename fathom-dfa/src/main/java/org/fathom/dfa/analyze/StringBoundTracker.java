@@ -94,6 +94,14 @@ public final class StringBoundTracker {
      *  as the fallback. */
     private final Map<String, Long> strlenByVar = new LinkedHashMap<>();
     private final Map<String, Long> wcslenByVar = new LinkedHashMap<>();
+    /** R426: the BYTE count of an ALLOCATION, keyed by the VERSIONED
+     *  identity of the call result.  An allocation says how many BYTES
+     *  it hands out - and for a WIDE buffer the byte count is not the
+     *  length of the string in it: {@code alloca(100 * sizeof(wchar_t))}
+     *  is a hundred ELEMENTS, not four hundred characters.  The element
+     *  count is what a wide length is measured in, and the element size
+     *  is only known after the CAST that gives the buffer its type. */
+    private final Map<String, Long> allocBytesByVar = new LinkedHashMap<>();
     /** Owning function; stored so the public lookup methods can walk the
      *  Assign / Cast chain without the caller having to pass it
      *  explicitly. */
@@ -386,6 +394,19 @@ public final class StringBoundTracker {
             recordNarrow(al.target(), maxStrlen, isWideType(arr.element()));
             return;
         }
+        // R426: the CAST is where the element size of an ALLOCATED buffer
+        // becomes known.  `wchar_t *data = (wchar_t *)alloca(400);` -
+        // the allocation hands out 400 BYTES, and the length of the wide
+        // string in that buffer is measured in ELEMENTS: 400 / 4 = 100.
+        // Without this the wide table never learned the capacity of a wide
+        // allocated buffer, so every copy whose size was the length of
+        // such a buffer stayed silent - while the narrow twin of the same
+        // program was measured, because its byte count IS its character
+        // count.
+        if (ins instanceof TacInstruction.Cast ca) {
+            recordAllocatedCapacity(ca, fn);
+            return;
+        }
         if (!(ins instanceof TacInstruction.Call call)) {
             // R41.2: pick up the strlen of a string-literal
             // Assign so the bound follows the actual source
@@ -439,6 +460,12 @@ public final class StringBoundTracker {
                 Long n = asConstValue(call.arguments().get(0));
                 if (n != null && n > 0) {
                     recordNarrow(dst, n, false);
+                    // R426: keep the BYTE count as well.  For a narrow
+                    // buffer the byte count IS the character count, so
+                    // the narrow table already has the answer; for a
+                    // WIDE buffer it does not, and the cast is what
+                    // says how big one element is.
+                    allocBytesByVar.put(varKey(dst), n);
                 }
             }
             return;
@@ -552,6 +579,91 @@ public final class StringBoundTracker {
         if (currentVar == null || n < currentVar) {
             byVar.put(key, n);
         }
+    }
+
+    /**
+     * R426: the element count of an ALLOCATED buffer, when the cast tells
+     * the engine how big one element is.
+     *
+     * <p>The allocation says BYTES, a wide length is measured in
+     * ELEMENTS, and the cast is the only place that knows the element
+     * size - so the element count is computed here and recorded in the
+     * wide table.  That is the same table the wide {@code wmemset}
+     * counts go into, because it is the same question: "how many wide
+     * characters can this buffer hold".</p>
+     *
+     * <p>Only the VERSIONED identity gets the fact.  The base name of a
+     * cast is not an identity (R425): two casts of one function share
+     * it, and a shared bound is the tightest of the two - which would
+     * measure one buffer with the other's size.</p>
+     *
+     * @param ca the cast
+     * @param fn the function the cast is in
+     */
+    private void recordAllocatedCapacity(TacInstruction.Cast ca, TacFunction fn) {
+        TacType target = ca.targetType();
+        if (!(target instanceof TacType.Pointer)) return;
+        TacType.Pointer pt = (TacType.Pointer) target;
+        TacType pointee = pt.pointee();
+        if (pointee == null || !isWideType(pointee)) return;
+        int esz = ElementSizes.elementByteSize(target);
+        if (esz <= 1) return;
+        Long bytes = allocBytesOf(ca.source(), fn, new java.util.HashSet<>(), 0);
+        if (bytes == null || bytes <= 0) return;
+        long elements = bytes / esz;
+        if (elements <= 0) return;
+        if (ca.target() instanceof TacOperand.TacVar dst) {
+            String key = varKey(dst);
+            Long current = wcslenByVar.get(key);
+            if (current == null || elements < current) {
+                wcslenByVar.put(key, elements);
+            }
+        }
+    }
+
+    /**
+     * R426: the byte count of the allocation a value comes from.
+     *
+     * <p>The walk follows the definition chain - an assignment or a cast
+     * between the value and the allocation - because the cast is not
+     * always applied to the allocation's result directly
+     * ({@code void *p = alloca(n); wchar_t *q = (wchar_t *)p;}).</p>
+     *
+     * @param op      the value
+     * @param fn      the function the value lives in
+     * @param visited the variables the walk has already seen
+     * @param depth   how deep the walk is
+     * @return the byte count, or null when the value is not allocated
+     */
+    private Long allocBytesOf(TacOperand op, TacFunction fn,
+                              java.util.Set<String> visited, int depth) {
+        if (depth > MAX_WALK_DEPTH) return null;
+        if (!(op instanceof TacOperand.TacVar v)) return null;
+        if (!visited.add(varKey(v))) return null;
+        Long known = allocBytesByVar.get(varKey(v));
+        if (known != null) return known;
+        if (fn == null) return null;
+        TacInstruction def = findAssignDef(fn, v);
+        if (def instanceof TacInstruction.Call call && isAllocaCall(call)) {
+            if (call.arguments().isEmpty()) return null;
+            Long n = asConstValue(call.arguments().get(0));
+            if (n == null || n <= 0) return null;
+            allocBytesByVar.put(varKey(v), n);
+            return n;
+        }
+        if (def instanceof TacInstruction.Assign asg) {
+            return allocBytesOf(asg.source(), fn, visited, depth + 1);
+        }
+        if (def instanceof TacInstruction.Cast ca) {
+            return allocBytesOf(ca.source(), fn, visited, depth + 1);
+        }
+        return null;
+    }
+
+    /** R426: is this call an ALLOCATION on the stack? */
+    private static boolean isAllocaCall(TacInstruction.Call call) {
+        String name = calleeName(call);
+        return "alloca".equals(name) || "ALLOCA".equals(name);
     }
 
     /**

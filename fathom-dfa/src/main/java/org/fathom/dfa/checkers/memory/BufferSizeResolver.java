@@ -24,6 +24,7 @@ package org.fathom.dfa.checkers.memory;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.fathom.dfa.analyze.ElementSizes;
 import org.fathom.dfa.analyze.pointer.AddressCells;
 import org.fathom.tac.ir.TacBasicBlock;
 import org.fathom.tac.ir.TacFunction;
@@ -834,20 +835,14 @@ final class BufferSizeResolver {
      * two have to meet somewhere; this is that place. The OOB checker
      * reads it through {@link OutOfBoundsChecker#elementByteSize} so
      * that one reader answers for both.</p>
+     *
+     * <p>R426: the reader moved UP to the analysis layer
+     * ({@link ElementSizes}) - the string-bound tracker needs it too,
+     * and the analysis layer must not depend on the rules layer. The
+     * logic lives there; this method is the rules layer's way in.</p>
      */
     static int elementByteSize(TacType t) {
-        if (t == null) return 1;
-        if (t instanceof TacType.Pointer) {
-            TacType.Pointer pt = (TacType.Pointer) t;
-            if (pt.pointee() == null) return 1;
-            return Math.max(1, pt.pointee().sizeBytes());
-        }
-        if (t instanceof TacType.Array) {
-            TacType.Array arr = (TacType.Array) t;
-            if (arr.element() == null) return 1;
-            return Math.max(1, arr.element().sizeBytes());
-        }
-        return 1;
+        return ElementSizes.elementByteSize(t);
     }
 
     private long sizeOfInternal(TacOperand.TacVar v,
