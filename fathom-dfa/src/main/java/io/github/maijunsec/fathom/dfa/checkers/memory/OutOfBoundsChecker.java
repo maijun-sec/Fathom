@@ -1239,6 +1239,18 @@ public final class OutOfBoundsChecker extends DfaChecker {
         }
         if (bound == BufferSizeResolver.UNKNOWN_BOUND) return;
 
+        // R433: the length of a source is counted in CHARACTERS (or in
+        // wide characters), while the size of a destination can be in
+        // BYTES - an allocation says how many bytes it hands out.
+        // Comparing the two without a conversion puts ten wide
+        // characters against forty bytes, and the copy is silent.
+        // The bound is therefore read here in the unit of the length:
+        // the element count of the destination.  The EXPLICIT-size
+        // families (memcpy and friends) are left alone - their size
+        // argument is already in bytes.
+        int eszLen = elementByteSize(dstVar.type());
+        long boundElements = eszLen > 1 ? boundBytes / eszLen : boundBytes;
+
         if (isStrcpy) {
             // strcpy/strcat: the size equals strlen(src). If
             // the tracker knows strlen(src), use that as the
@@ -1309,7 +1321,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
                         SuspiciousPath.PathFlags.NONE));
                 return;
             }
-            if (strlenBound >= bound) {
+            if (strlenBound >= boundElements) {
                 s.addSuspiciousPath(new SuspiciousPath(
                         this,
                         arrayAccessKind,

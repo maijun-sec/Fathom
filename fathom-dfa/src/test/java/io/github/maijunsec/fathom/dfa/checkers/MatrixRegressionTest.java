@@ -152,6 +152,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R429MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R430MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R431MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R432MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R433MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -448,7 +449,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 475;
+    private static final int MATRIX_CELLS = 479;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1917,6 +1918,29 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-eighteenth edition's wide-length cells are green on both halves")
+    void theHundredAndEighteenthEditionCellsAreGreen() {
+        // The value of a string literal is its SOURCE TEXT: for a wide
+        // literal the whole spelling ("L\"...\""), so the length the
+        // reader derives from it is the length of the TEXT and not the
+        // length of the STRING.  The TYPE of the literal is the array of
+        // its characters, and it says both how long the string is and how
+        // wide it is.
+        //
+        // The first cell is the WIDE pointer travelling through one
+        // helper: the statement of the callee counts ELEMENTS and the
+        // capacity of the buffer counts BYTES, so the two have to meet.
+        //
+        // The second cell is the wide copy in one function, and the third
+        // is the wide literal with an ESCAPE - the length of the content,
+        // not the length of the text.
+        assertCellGreen("c119-r433-wide-chain", 1);
+        assertCellGreen("c119-r433-wide-length", 1);
+        assertCellGreen("c119-r433-wide-escape", 1);
+        assertCellGreen("c119-r433-wide-alloca", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2894,6 +2918,7 @@ class MatrixRegressionTest {
         out.addAll(R430MatrixCases.all());
         out.addAll(R431MatrixCases.all());
         out.addAll(R432MatrixCases.all());
+        out.addAll(R433MatrixCases.all());
         return out;
     }
 

@@ -729,6 +729,42 @@ public final class RuleMiniCases {
                 + "  char buf[11];\n"
                 + "  r432_mid(buf);\n"
                 + "}\n"));
+        // -- CWE-119: the WIDE string - its length and the unit of the
+        //    statement --
+        // The value of a string literal is its SOURCE TEXT: for a wide
+        // literal the whole spelling ("L\"...\""), so the length the
+        // reader derives from it is the length of the TEXT.  The TYPE of
+        // the literal is the array of its characters, and it says how long
+        // the string is and how wide it is.  And the statement of a wide
+        // copy counts ELEMENTS while the capacity counts BYTES.
+        out.add(MiniCase.one("c119-widelength-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern wchar_t *wcscpy(wchar_t *d, const wchar_t *s);\n"
+                + "static void r433_sink(wchar_t * data) {\n"
+                + "  wchar_t source[11] = L\"AAAAAAAAAA\";\n"
+                + "  wcscpy(data, source);\n"
+                + "}\n"
+                + "static void r433_mid(wchar_t * data) {\n"
+                + "  r433_sink(data);\n"
+                + "}\n"
+                + "void r433_writer(void) {\n"
+                + "  wchar_t buf[10];\n"
+                + "  r433_mid(buf);\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-widelength-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern wchar_t *wcscpy(wchar_t *d, const wchar_t *s);\n"
+                + "static void r433_sink(wchar_t * data) {\n"
+                + "  wchar_t source[11] = L\"AAAAAAAAAA\";\n"
+                + "  wcscpy(data, source);\n"
+                + "}\n"
+                + "static void r433_mid(wchar_t * data) {\n"
+                + "  r433_sink(data);\n"
+                + "}\n"
+                + "void r433_writer(void) {\n"
+                + "  wchar_t buf[11];\n"
+                + "  r433_mid(buf);\n"
+                + "}\n"));
         out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
                 OutOfBoundsChecker.class,
                 "extern void *alloca(unsigned long n);\n"

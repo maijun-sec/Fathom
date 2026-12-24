@@ -176,7 +176,28 @@ public final class ParameterWriteSizes {
         // The copy writes the string AND its terminator.  A bound that
         // cannot take one more byte says nothing.
         if (bound >= Long.MAX_VALUE - 1) return null;
-        return bound + 1;
+        long elements = bound + 1;
+        if (!wide) {
+            // A character is one byte, so a count of characters is a
+            // count of bytes.
+            return elements;
+        }
+        // R433: a WIDE copy writes ELEMENTS, and the statement of this
+        // class is in BYTES - the capacity it is compared with (the
+        // size of the buffer the caller passes) is in bytes too.
+        // Counting elements against bytes would compare 11 elements
+        // with 40 bytes and never fire.
+        int esz = ElementSizes.elementByteSize(src.type());
+        if (esz <= 1) {
+            // The element size is not known: the count of elements is
+            // all that is known, and it is not a count of bytes.
+            return null;
+        }
+        try {
+            return Math.multiplyExact(elements, esz);
+        } catch (ArithmeticException overflow) {
+            return null;
+        }
     }
 
     /**

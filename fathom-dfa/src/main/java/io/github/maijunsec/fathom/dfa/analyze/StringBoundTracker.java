@@ -523,16 +523,38 @@ public final class StringBoundTracker {
                     && asg.target() instanceof TacOperand.TacVar dst
                     && asg.source() instanceof TacOperand.TacConst cn
                     && cn.value() instanceof String lit) {
-                // The literal is stored as a Java String;
-                // its .length() is the number of code points
-                // (UTF-16), which for ASCII Juliet literals
-                // equals the C-side character count. We don't
-                // attempt to model multi-byte encodings here
-                // (Juliet's corpus is ASCII-only for the
-                // string-literal cases).
-                long litLen = lit.length();
+                // R433: the VALUE of a string literal is its SOURCE
+                // TEXT, not its content: for a wide literal the whole
+                // spelling ("L\"...\""), for a narrow one the body with
+                // its escapes undecoded ("A\nB" is four characters of
+                // text and three characters of string).  The length of
+                // the value is therefore the length of the TEXT.
+                //
+                // The TYPE of a string literal is the ARRAY of its
+                // characters, and the array's length is the DECODED
+                // length plus the terminator - so the type says how long
+                // the string is, and its element says how WIDE it is.
+                // The length belongs in the table of that width: a wide
+                // string's length is counted in wide characters, and
+                // putting it in the narrow table answered a question
+                // nobody asked while leaving the wide table with the
+                // element count of the ARRAY instead.
+                //
+                // A type that does not say (a pointer, an unknown) falls
+                // back to the old reading of the value.
+                long litLen = -1L;
+                boolean wide = false;
+                if (cn.type() instanceof TacType.Array arr
+                        && arr.length() > 0) {
+                    // The terminator is not a character of the string.
+                    litLen = arr.length() - 1L;
+                    wide = isWideType(arr.element());
+                }
+                if (litLen < 0) {
+                    litLen = lit.length();
+                }
                 if (litLen > 0) {
-                    recordNarrow(dst, litLen, false);
+                    recordNarrow(dst, litLen, wide);
                 }
             }
             return;
