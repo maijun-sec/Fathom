@@ -51,6 +51,11 @@ import io.github.maijunsec.fathom.tac.ir.TacOperand;
  * pointer to such a callee has not committed a defect.  The two are
  * told apart by the use, and the use is what this reader answers.</p>
  *
+ * <p><b>R442:</b> the use may be an <em>address</em> of a place inside
+ * the block ({@code use(&d[0])}), not the pointer value itself.  That
+ * shape is a use too, and it is told from the address of the pointer's
+ * own slot ({@code &d}) by the member path the address carries.</p>
+ *
  * <p>The reader is a property of the callee's own body - it needs no
  * call graph and no fixpoint - so a caller can ask it about a callee
  * it has already resolved.</p>
@@ -70,6 +75,16 @@ public final class ParamUses {
      * it.  A plain copy is not a use - the copy is how the value gets
      * from the slot into a variable, and it touches nothing.</p>
      *
+     * <p><b>R442:</b> an <em>address</em> is a use too, when it names a
+     * place <em>inside</em> the object the value reaches
+     * ({@code use(&d[0])}, {@code use(&d->field)}): the callee receives
+     * a pointer into the block and touches it.  The address of the
+     * variable itself ({@code &d}) is the variable's own slot and is
+     * <em>not</em> a use - the block is not touched by taking the
+     * address of the pointer that names it.  The address may also be
+     * carried by a variable ({@code char *q = &d[0];}), and then it
+     * reaches through the variable it was copied from.</p>
+     *
      * @param fn the function
      * @return the parameter indices
      */
@@ -87,13 +102,90 @@ public final class ParamUses {
             readOut.put(e.getKey(), r.paramIndex());
         }
         if (readOut.isEmpty()) return out;
+        // R442: an address names the object it reaches through by its
+        // base name only, so the version of that name at the use decides
+        // what the address reaches.
+        Map<TacInstruction, Integer> insnIdx = instructionIndex(fn);
+        LiveVariable live = LiveVariable.of(fn, insnIdx);
+        Map<String, TacInstruction> addrProducers = AddressOfResolver.producerMap(fn);
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 for (TacOperand op : memoryOperands(ins)) {
-                    if (!(op instanceof TacOperand.TacVar tv)) continue;
-                    Integer pi = readOut.get(tv.toString());
+                    Integer pi = usedParamOf(op, readOut, addrProducers, live, ins);
                     if (pi != null) out.add(pi);
                 }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The parameter whose read-out value this operand uses, or null.
+     *
+     * <p>Two shapes reach the value:</p>
+     * <ul>
+     *   <li>the value itself - the operand IS the variable that holds
+     *       it;</li>
+     *   <li>an address that reaches through it - the operand is the
+     *       address of a place <em>inside</em> the object the variable
+     *       points at, so the version of that variable at this point is
+     *       the one that decides.</li>
+     * </ul>
+     */
+    private static Integer usedParamOf(TacOperand op,
+                                       Map<String, Integer> readOut,
+                                       Map<String, TacInstruction> addrProducers,
+                                       LiveVariable live,
+                                       TacInstruction ins) {
+        if (op instanceof TacOperand.TacVar tv) {
+            Integer pi = readOut.get(tv.toString());
+            if (pi != null) return pi;
+            // The variable may CARRY an address of a place inside the
+            // object: `char *q = &d[0];`.  The address then reaches
+            // through the variable it was copied from, and the version
+            // that matters is the one live at the COPY - that is the
+            // object the address names.
+            TacInstruction producer = addrProducers.get(tv.toString());
+            if (producer instanceof TacInstruction.Assign a) {
+                return usedParamOfAddress(a.source(), readOut, addrProducers,
+                        live, producer);
+            }
+            return null;
+        }
+        return usedParamOfAddress(op, readOut, addrProducers, live, ins);
+    }
+
+    /**
+     * The parameter whose read-out value this address reaches through,
+     * or null.
+     *
+     * <p>The address names a place <em>inside</em> the object the
+     * variable points at, so it is a use of that object.  The address of
+     * the variable's own slot ({@code &d}) names no place inside it and
+     * is not a use.</p>
+     */
+    private static Integer usedParamOfAddress(TacOperand op,
+                                              Map<String, Integer> readOut,
+                                              Map<String, TacInstruction> addrProducers,
+                                              LiveVariable live,
+                                              TacInstruction at) {
+        TacOperand.AddressOf leaf = AddressOfResolver.addressLeaf(op, addrProducers);
+        if (leaf == null) return null;
+        // The address of the variable itself is the variable's own slot.
+        // The block it names is not touched by taking that address.
+        if (leaf.memberPath().isEmpty()) return null;
+        TacOperand.TacVar v = live.at(leaf.baseName(), at);
+        if (v == null) return null;
+        return readOut.get(v.toString());
+    }
+
+    /** The position of every instruction of {@code fn}, in program order. */
+    private static Map<TacInstruction, Integer> instructionIndex(TacFunction fn) {
+        Map<TacInstruction, Integer> out = new LinkedHashMap<>();
+        int idx = 0;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                out.put(ins, idx++);
             }
         }
         return out;

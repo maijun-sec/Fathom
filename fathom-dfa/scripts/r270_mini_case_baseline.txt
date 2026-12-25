@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1589
-as-expected=1559
+cases=1597
+as-expected=1567
 known-gaps=23
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -647,6 +647,14 @@ case=c416-r441-slot-unused-quiet AS_EXPECTED 0
 case=c416-r441-slot-unused-report AS_EXPECTED 1
 case=c416-r441-slot-void-quiet AS_EXPECTED 0
 case=c416-r441-slot-void-report AS_EXPECTED 1
+case=c416-r442-address-carried-quiet AS_EXPECTED 0
+case=c416-r442-address-carried-report AS_EXPECTED 1
+case=c416-r442-address-copy-quiet AS_EXPECTED 0
+case=c416-r442-address-copy-report AS_EXPECTED 1
+case=c416-r442-address-element-quiet AS_EXPECTED 0
+case=c416-r442-address-element-report AS_EXPECTED 1
+case=c416-r442-address-field-quiet AS_EXPECTED 0
+case=c416-r442-address-field-report AS_EXPECTED 1
 case=c416-report AS_EXPECTED 1
 case=c416-xproc-report AS_EXPECTED 1
 case=c416-xtu-report AS_EXPECTED 1
