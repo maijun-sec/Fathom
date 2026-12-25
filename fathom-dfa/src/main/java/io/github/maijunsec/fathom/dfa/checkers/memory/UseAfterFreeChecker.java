@@ -47,6 +47,7 @@ import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.SinkFamilyRegistry;
 import io.github.maijunsec.fathom.dfa.analyze.SuspiciousPath;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.HeapModel;
+import io.github.maijunsec.fathom.dfa.analyze.pointer.MemoryOps;
 import io.github.maijunsec.fathom.reporter.format.Severity;
 
 /**
@@ -170,6 +171,17 @@ public class UseAfterFreeChecker extends DfaChecker {
     private static final java.util.Set<String> FREE_CALL_NAMES = java.util.Set.of(
             "free", "free_0", "_free",
             "delete", "operator delete", "operator delete[]");
+
+    /** R439: {@code GlobalFunctionId -> does the callee release the value
+     *  it returns?}. The answer is a property of the callee, so it is
+     *  kept; the double-free checker asks the same question for the
+     *  same reason. */
+    private final java.util.concurrent.ConcurrentHashMap<GlobalFunctionId, Boolean>
+            releasesReturnedMemo = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** R439: how many copies deep the walk that follows the value a
+     *  call produced goes. A chain longer than this is cut off. */
+    private static final int RETURNED_FREED_DEPTH = 4;
 
     /** R6.M4: lazy heap model, used to verify that the freed pointer and
      *  the current use pointer reference the same heap allocation. Two
@@ -315,7 +327,75 @@ public class UseAfterFreeChecker extends DfaChecker {
         // Inter-procedural: for every call site whose callee frees one
         // of its own parameters, the caller-side variable passed as
         // that argument is recorded as freed by the call.
-        interProcFreesByFunction.put(fn, buildInterProcFreesMap(fn, fs));
+        Map<TacOperand.TacVar, List<InterProcFree>> inter =
+                buildInterProcFreesMap(fn, fs);
+        // R439: and for every call whose result is already released, the
+        // caller-side variables that hold that result are recorded as
+        // released too.
+        for (Map.Entry<TacOperand.TacVar, List<InterProcFree>> e :
+                buildReturnedFreedMap(fn, fs).entrySet()) {
+            inter.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>())
+                    .addAll(e.getValue());
+        }
+        interProcFreesByFunction.put(fn, inter);
+    }
+
+    /**
+     * R439: the calls whose result is already released.
+     *
+     * <p>A callee that frees a pointer and then returns it hands the
+     * caller a pointer that no longer names live memory.  The release
+     * happened <em>inside</em> the callee, so the call graph is the
+     * only place that knows it - and the caller's use of the value is a
+     * use after free.</p>
+     *
+     * <p>The question "does the callee release the value it returns?" is
+     * asked by the shared reader {@link MemoryOps#releasesReturnedValue};
+     * the double-free checker asks it for the same reason, and the two
+     * must not answer it differently.</p>
+     *
+     * <p>The value the call produced reaches the caller's variables
+     * through copies, and every copy holds it - so every one of them is
+     * a released value.  The reader that follows the copies is
+     * {@link MemoryOps#holdersOf}.</p>
+     */
+    private Map<TacOperand.TacVar, List<InterProcFree>> buildReturnedFreedMap(
+            TacFunction fn, DfaFunctionState fs) {
+        Map<TacOperand.TacVar, List<InterProcFree>> out = new LinkedHashMap<>();
+        GlobalCallGraph cg = fs.callGraph();
+        if (cg == null || fs.functionId() == null) return out;
+        Map<String, List<TacInstruction>> uses = MemoryOps.sourceUses(fn);
+        for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
+            TacInstruction callIns = cs.callInstruction();
+            if (callIns == null) continue;   // synthetic call site
+            TacFunction callee = fs.store().function(cs.callee()).orElse(null);
+            if (callee == null || callee == fn) continue;
+            if (!releasesReturnedValue(cs.callee(), callee)) continue;
+            TacOperand target = MemoryOps.targetOf(callIns);
+            if (!(target instanceof TacOperand.TacVar tv)) continue;
+            // The value the call produced is already released.
+            out.computeIfAbsent(tv, k -> new java.util.ArrayList<>())
+                    .add(new InterProcFree(cs.callee(), callIns));
+            // And so is every copy of it.
+            for (MemoryOps.Holder h : MemoryOps.holdersOf(fn, tv, uses,
+                    RETURNED_FREED_DEPTH)) {
+                out.computeIfAbsent(h.var(), k -> new java.util.ArrayList<>())
+                        .add(new InterProcFree(cs.callee(), h.definedBy()));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * R439: does the callee release the value it returns? The answer is
+     * a property of the callee, so it is kept.
+     */
+    private boolean releasesReturnedValue(GlobalFunctionId fid, TacFunction callee) {
+        Boolean known = releasesReturnedMemo.get(fid);
+        if (known != null) return known;
+        boolean answer = MemoryOps.releasesReturnedValue(callee);
+        releasesReturnedMemo.put(fid, answer);
+        return answer;
     }
 
     /**

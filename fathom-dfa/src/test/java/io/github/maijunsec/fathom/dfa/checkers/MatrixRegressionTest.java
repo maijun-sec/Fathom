@@ -158,6 +158,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R435MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R436MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R437MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R438MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R439MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -454,7 +455,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 496;
+    private static final int MATRIX_CELLS = 499;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2052,6 +2053,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-fourth edition's return cells are green on both halves")
+    void theHundredAndTwentyFourthEditionCellsAreGreen() {
+        // A function that frees a pointer and then returns it hands the
+        // caller a pointer that no longer names live memory.  The
+        // release happened INSIDE the callee, so the call graph is the
+        // only place that knows it - and the caller's use of the value
+        // is a use after free.
+        //
+        // The first cell binds the result to a variable and uses it, the
+        // second passes it through a cast on the way (a cast does not
+        // make a new object - R437), and the third uses the result
+        // directly, without a variable of its own.
+        assertCellGreen("c416-r439-freed-return", 1);
+        assertCellGreen("c416-r439-freed-return-cast", 1);
+        assertCellGreen("c416-r439-freed-return-direct", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3035,6 +3054,7 @@ class MatrixRegressionTest {
         out.addAll(R436MatrixCases.all());
         out.addAll(R437MatrixCases.all());
         out.addAll(R438MatrixCases.all());
+        out.addAll(R439MatrixCases.all());
         return out;
     }
 

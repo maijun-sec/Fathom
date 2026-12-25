@@ -290,6 +290,91 @@ public final class MemoryOps {
     }
 
     /**
+     * R439: the instructions of a function that take a variable as their
+     * source.
+     *
+     * <p>The key is the source variable's versioned name and the value
+     * is the instructions that read it: an assignment that copies it,
+     * or a cast that moves it without making a new object (R437).</p>
+     *
+     * <p>The table was the double-free checker's own; it lives here
+     * because the use-after-free checker asks the same question - which
+     * variables hold the value a call produced - and two readers of one
+     * shape drift apart.</p>
+     *
+     * @param fn the function
+     * @return the instructions that take a variable as their source
+     */
+    public static Map<String, List<TacInstruction>> sourceUses(TacFunction fn) {
+        Map<String, List<TacInstruction>> out = new LinkedHashMap<>();
+        if (fn == null) return out;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand source = sourceOf(ins);
+                if (!(source instanceof TacOperand.TacVar sv)) continue;
+                out.computeIfAbsent(sv.toString(), k -> new java.util.ArrayList<>())
+                        .add(ins);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A variable that holds a value, and the instruction that defines it.
+     *
+     * <p>The defining instruction is the place at which the value
+     * <em>becomes</em> the variable's value - the position a use after
+     * that instruction is a use after the value was released.</p>
+     */
+    public record Holder(TacOperand.TacVar var, TacInstruction definedBy) { }
+
+    /**
+     * R439: the variables that hold a value, and the instructions that
+     * define them.
+     *
+     * <p>The value a call produced reaches the caller's variables
+     * through copies: an assignment binds it to a variable, and a cast
+     * moves it without making a new object (R437).  Every variable on
+     * that chain holds the value, so a use of any of them is a use of
+     * the value the callee already released.</p>
+     *
+     * <p>The walk is bounded by {@code maxDepth}: a longer chain is cut
+     * off, and the part that is cut off is simply not seen.  The value
+     * itself is <em>not</em> in the answer - the caller knows which
+     * instruction produced it.</p>
+     *
+     * @param fn       the function the copies live in
+     * @param value    the value to follow
+     * @param uses     the table of {@link #sourceUses}
+     * @param maxDepth how many copies deep the walk goes
+     * @return the variables that hold the value, and their definitions
+     */
+    public static List<Holder> holdersOf(TacFunction fn,
+                                         TacOperand.TacVar value,
+                                         Map<String, List<TacInstruction>> uses,
+                                         int maxDepth) {
+        List<Holder> out = new java.util.ArrayList<>();
+        if (value == null || uses == null) return out;
+        Set<String> seen = new java.util.LinkedHashSet<>();
+        List<TacOperand.TacVar> frontier = new java.util.ArrayList<>();
+        frontier.add(value);
+        for (int depth = 0; depth < maxDepth && !frontier.isEmpty(); depth++) {
+            List<TacOperand.TacVar> next = new java.util.ArrayList<>();
+            for (TacOperand.TacVar v : frontier) {
+                if (!seen.add(v.toString())) continue;
+                for (TacInstruction def : uses.getOrDefault(v.toString(), List.of())) {
+                    TacOperand target = targetOf(def);
+                    if (!(target instanceof TacOperand.TacVar tv)) continue;
+                    out.add(new Holder(tv, def));
+                    next.add(tv);
+                }
+            }
+            frontier = next;
+        }
+        return out;
+    }
+
+    /**
      * The parameters a callee releases, and the path inside each of
      * them at which it releases.
      *

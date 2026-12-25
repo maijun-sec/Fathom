@@ -827,15 +827,10 @@ public final class DoubleFreeChecker extends DfaChecker {
         Map<String, TacInstruction> producers = ParamReads.producerMap(fn);
         // The assignments that bind a value to a variable of this
         // function: the result of a call is bound by one of them.
-        Map<String, List<TacInstruction>> bindings = new LinkedHashMap<>();
-        for (TacBasicBlock block : fn.blocks()) {
-            for (TacInstruction ins : block.instructions()) {
-                TacOperand source = MemoryOps.sourceOf(ins);
-                if (!(source instanceof TacOperand.TacVar sv)) continue;
-                bindings.computeIfAbsent(sv.toString(),
-                        k -> new java.util.ArrayList<>()).add(ins);
-            }
-        }
+        // R439: the table is the shared reader - the use-after-free
+        // checker asks the same question, and two readers of one shape
+        // drift apart.
+        Map<String, List<TacInstruction>> bindings = MemoryOps.sourceUses(fn);
         for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
             TacInstruction callIns = cs.callInstruction();
             if (callIns == null) continue;
