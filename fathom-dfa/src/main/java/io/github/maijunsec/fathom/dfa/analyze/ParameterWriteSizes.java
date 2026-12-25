@@ -89,14 +89,42 @@ import io.github.maijunsec.fathom.dfa.analyze.constant.ConstantFacts;
  * with the summary that asks it: the framework must not depend on the
  * rules, and the rule that knows a string's length is a reader of the
  * program, not of a rule.</p>
+ *
+ * <p>R444 adds the <b>place</b> of the write.  A copy writes THROUGH a
+ * pointer, and the buffer it writes into is one dereference below the
+ * pointer's own place.  For a plain pointer parameter the two coincide -
+ * the buffer is the parameter's pointee - but for a POINTER-TO-POINTER
+ * parameter they do not: the callee reads the inner pointer out of the
+ * parameter and writes into the buffer that pointer names, which is the
+ * caller's buffer, one step further down.  So the statement keeps two
+ * tables: the writes that land in the parameter's pointee, and the writes
+ * that land in the buffer BEHIND the pointer the parameter holds.  The
+ * caller judges each against the place it knows, and the two places are
+ * not interchangeable - a write into the caller's pointer variable is not
+ * a write into the buffer it names.</p>
  */
 public final class ParameterWriteSizes {
 
     /** Formal parameter index -> bytes written into that parameter's buffer. */
     private final Map<Integer, Long> bytesByFormal;
 
-    private ParameterWriteSizes(Map<Integer, Long> bytesByFormal) {
+    /**
+     * R444: formal parameter index -> bytes written into the buffer BEHIND
+     * the pointer that parameter holds.
+     *
+     * <p>The parameter is a pointer to a pointer: the callee reads the
+     * inner pointer out of it and writes through that, so the bytes land
+     * in the buffer the caller named - not in the parameter's pointee.
+     * The caller therefore has to hand over the ADDRESS of one of its
+     * pointers, and the buffer it has to compare is the one that pointer
+     * names.</p>
+     */
+    private final Map<Integer, Long> bytesBehindByFormal;
+
+    private ParameterWriteSizes(Map<Integer, Long> bytesByFormal,
+                                Map<Integer, Long> bytesBehindByFormal) {
         this.bytesByFormal = bytesByFormal;
+        this.bytesBehindByFormal = bytesBehindByFormal;
     }
 
     /**
@@ -106,9 +134,10 @@ public final class ParameterWriteSizes {
      */
     public static ParameterWriteSizes of(TacFunction fn) {
         Map<Integer, Long> bytes = new LinkedHashMap<>();
-        if (fn == null) return new ParameterWriteSizes(bytes);
+        Map<Integer, Long> behind = new LinkedHashMap<>();
+        if (fn == null) return new ParameterWriteSizes(bytes, behind);
         List<TacOperand.TacVar> params = fn.parameters();
-        if (params.isEmpty()) return new ParameterWriteSizes(bytes);
+        if (params.isEmpty()) return new ParameterWriteSizes(bytes, behind);
         // The constant facts are only needed when a size argument is not
         // a literal, so they are built on demand.
         ConstantFacts[] facts = new ConstantFacts[1];
@@ -169,17 +198,61 @@ public final class ParameterWriteSizes {
                 }
                 if (size == null || size <= 0) continue;
                 if (c.arguments().isEmpty()) continue;
+                TacOperand destination = c.arguments().get(0);
+                // R444: the place of the write decides which table the
+                // statement belongs to - and the caller has to be able to
+                // JUDGE that place.
+                //
+                //   - the whole pointee (the path is empty): the caller
+                //     hands over that buffer and knows how big it is;
+                //   - ONE dereference below the pointee (the path is the
+                //     dereference step): the caller handed over the
+                //     ADDRESS of one of its pointers, and the buffer that
+                //     pointer names is the one being written;
+                //   - anything else (an ELEMENT of the pointee): the
+                //     caller cannot judge that place - the buffer behind
+                //     the element is a different question - so the old
+                //     reader's answer is used, and THAT is the statement
+                //     this class made before R444.
+                ParameterTargets.Target place =
+                        ParameterTargets.ofWriteThrough(fn, destination, params);
+                if (place != null && isBehindPointer(place)) {
+                    behind.merge(place.parameter(), size, Math::max);
+                    continue;
+                }
+                if (place != null && place.path().isEmpty()) {
+                    bytes.merge(place.parameter(), size, Math::max);
+                    continue;
+                }
                 // Where the copy lands: the formal parameter whose buffer
                 // it writes. A path inside the pointee is ignored on
                 // purpose - the write then counts from the start of the
                 // buffer, which under-reports and never over-reports.
                 ParameterTargets.Target target =
-                        ParameterTargets.of(fn, c.arguments().get(0), params);
+                        ParameterTargets.of(fn, destination, params);
                 if (target == null) continue;
                 bytes.merge(target.parameter(), size, Math::max);
             }
         }
-        return new ParameterWriteSizes(bytes);
+        return new ParameterWriteSizes(bytes, behind);
+    }
+
+    /**
+     * R444: does this place name the buffer BEHIND the pointer the
+     * parameter holds?
+     *
+     * <p>The place is a path relative to the parameter's pointee, and the
+     * step that names the buffer one dereference below it is the
+     * dereference step ({@link ParamPath#DEREF}).  A path with more steps
+     * names a place inside that buffer, and the caller cannot judge
+     * it.</p>
+     *
+     * @param target the place of the write
+     * @return whether the write lands behind the pointer
+     */
+    private static boolean isBehindPointer(ParameterTargets.Target target) {
+        return target.path().size() == 1
+                && ParamPath.DEREF.equals(target.path().get(0));
     }
 
     /**
@@ -256,14 +329,30 @@ public final class ParameterWriteSizes {
         return bytesByFormal.get(formalIndex);
     }
 
+    /**
+     * R444: the bytes the function writes into the buffer BEHIND the
+     * pointer the given formal parameter holds, or null when it writes
+     * nothing there.
+     *
+     * <p>That is a different place from {@link #bytesFor}: the first is
+     * the parameter's own pointee, the second the buffer the pointer
+     * stored in the parameter names.  The caller owns that buffer, and the
+     * two places have to be judged against two different answers.</p>
+     *
+     * @param formalIndex the index of the formal parameter
+     */
+    public Long bytesBehindFor(int formalIndex) {
+        return bytesBehindByFormal.get(formalIndex);
+    }
+
     /** True when the function writes into no formal parameter at all. */
     public boolean isEmpty() {
-        return bytesByFormal.isEmpty();
+        return bytesByFormal.isEmpty() && bytesBehindByFormal.isEmpty();
     }
 
     /** The empty statement - a function that writes into no parameter. */
     private static final ParameterWriteSizes EMPTY =
-            new ParameterWriteSizes(new LinkedHashMap<>());
+            new ParameterWriteSizes(new LinkedHashMap<>(), new LinkedHashMap<>());
 
     /**
      * R432: the statements of a whole program, with the transitive step.
@@ -316,8 +405,11 @@ public final class ParameterWriteSizes {
      */
     public static Program program(Collection<TacFunction> functions) {
         Map<TacFunction, Map<Integer, Long>> table = new LinkedHashMap<>();
+        Map<TacFunction, Map<Integer, Long>> behindTable = new LinkedHashMap<>();
         for (TacFunction fn : functions) {
-            table.put(fn, new LinkedHashMap<>(of(fn).bytesByFormal));
+            ParameterWriteSizes direct = of(fn);
+            table.put(fn, new LinkedHashMap<>(direct.bytesByFormal));
+            behindTable.put(fn, new LinkedHashMap<>(direct.bytesBehindByFormal));
         }
         for (int round = 0; round < MAX_ROUNDS; round++) {
             boolean changed = false;
@@ -325,7 +417,8 @@ public final class ParameterWriteSizes {
                 List<TacOperand.TacVar> params = fn.parameters();
                 if (params.isEmpty()) continue;
                 Map<Integer, Long> mine = table.get(fn);
-                if (mine == null) continue;
+                Map<Integer, Long> mineBehind = behindTable.get(fn);
+                if (mine == null || mineBehind == null) continue;
                 for (TacBasicBlock block : fn.blocks()) {
                     for (TacInstruction ins : block.instructions()) {
                         if (!(ins instanceof TacInstruction.Call c)) continue;
@@ -340,9 +433,17 @@ public final class ParameterWriteSizes {
                             calleeWrites = of(callee).bytesByFormal;
                             if (calleeWrites.isEmpty()) continue;
                         }
+                        // R444: the same step for the writes that land
+                        // BEHIND the pointer the parameter holds: a
+                        // function that hands its pointer parameter to a
+                        // callee that writes through it writes through it
+                        // as well, only further down the stack.
+                        Map<Integer, Long> calleeBehind =
+                                behindTable.get(callee);
+                        if (calleeBehind == null) {
+                            calleeBehind = of(callee).bytesBehindByFormal;
+                        }
                         for (int i = 0; i < c.arguments().size(); i++) {
-                            Long written = calleeWrites.get(i);
-                            if (written == null) continue;
                             // The argument has to BE a formal parameter of
                             // this function: a local that was copied from
                             // one is the caller's business, not a write
@@ -350,10 +451,21 @@ public final class ParameterWriteSizes {
                             int mine_ = ParameterTargets.parameterIndex(
                                     c.arguments().get(i), params);
                             if (mine_ < 0) continue;
-                            Long old = mine.get(mine_);
-                            if (old == null || written > old) {
-                                mine.put(mine_, written);
-                                changed = true;
+                            Long written = calleeWrites.get(i);
+                            if (written != null) {
+                                Long old = mine.get(mine_);
+                                if (old == null || written > old) {
+                                    mine.put(mine_, written);
+                                    changed = true;
+                                }
+                            }
+                            Long behind = calleeBehind.get(i);
+                            if (behind != null) {
+                                Long oldBehind = mineBehind.get(mine_);
+                                if (oldBehind == null || behind > oldBehind) {
+                                    mineBehind.put(mine_, behind);
+                                    changed = true;
+                                }
                             }
                         }
                     }
@@ -364,8 +476,10 @@ public final class ParameterWriteSizes {
         Map<TacFunction, ParameterWriteSizes> result = new LinkedHashMap<>();
         for (TacFunction fn : functions) {
             Map<Integer, Long> bytes = table.get(fn);
+            Map<Integer, Long> behind = behindTable.get(fn);
             result.put(fn, bytes == null ? EMPTY
-                    : new ParameterWriteSizes(bytes));
+                    : new ParameterWriteSizes(bytes,
+                            behind == null ? new LinkedHashMap<>() : behind));
         }
         return new Program(result);
     }

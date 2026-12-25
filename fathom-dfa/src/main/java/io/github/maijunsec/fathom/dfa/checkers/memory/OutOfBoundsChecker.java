@@ -1826,24 +1826,58 @@ public final class OutOfBoundsChecker extends DfaChecker {
         BufferSizeResolver summary = summaries.get(caller);
         if (summary == null) return;
         for (int i = 0; i < c.arguments().size(); i++) {
+            TacOperand arg = c.arguments().get(i);
             Long written = writes.bytesFor(i);
-            if (written == null) continue;
-            long capacity = argumentCapacity(c.arguments().get(i), summary,
-                    caller);
+            if (written != null) {
+                long capacity = argumentCapacity(arg, summary, caller);
+                if (capacity >= 0 && written > capacity) {
+                    reportCalleeWrite(s, calleeName, written, capacity,
+                            "callee-write=");
+                }
+            }
+            // R444: the write that lands BEHIND the pointer the argument
+            // holds.  The callee read the inner pointer out of a
+            // pointer-to-pointer parameter and wrote through it, so the
+            // bytes land in the buffer that pointer names - the CALLER's
+            // buffer, one step further down.  The caller has to hand over
+            // the ADDRESS of one of its pointers for that to be the case;
+            // a pointer value means something else, and the two places
+            // are not interchangeable.
+            Long behind = writes.bytesBehindFor(i);
+            if (behind == null) continue;
+            if (!TacAddresses.isAddressOf(arg)) continue;
+            long capacity = argumentCapacity(arg, summary, caller);
             if (capacity < 0) continue;
-            if (written <= capacity) continue;
-            s.annotate(arrayAccessKind);
-            s.addSuspiciousPath(new SuspiciousPath(
-                    this,
-                    arrayAccessKind,
-                    indexKind,
-                    "callee-write=" + written + " capacity=" + capacity
-                            + " callee=" + calleeName,
-                    null,
-                    java.util.List.of(),
-                    Condition.ge(capacity),
-                    SuspiciousPath.PathFlags.NONE));
+            if (behind <= capacity) continue;
+            reportCalleeWrite(s, calleeName, behind, capacity,
+                    "callee-write-behind=");
         }
+    }
+
+    /**
+     * R301 + R444: the finding of a callee that writes more than the
+     * caller's buffer holds.
+     *
+     * @param s         the state of the caller
+     * @param calleeName the name of the callee
+     * @param written   the bytes the callee writes
+     * @param capacity  the bytes the caller's buffer holds
+     * @param tag       the prefix of the source name - it says WHICH place
+     *                  the write landed in
+     */
+    private void reportCalleeWrite(DfaState s, String calleeName, long written,
+                                   long capacity, String tag) {
+        s.annotate(arrayAccessKind);
+        s.addSuspiciousPath(new SuspiciousPath(
+                this,
+                arrayAccessKind,
+                indexKind,
+                tag + written + " capacity=" + capacity
+                        + " callee=" + calleeName,
+                null,
+                java.util.List.of(),
+                Condition.ge(capacity),
+                SuspiciousPath.PathFlags.NONE));
     }
 
     /**

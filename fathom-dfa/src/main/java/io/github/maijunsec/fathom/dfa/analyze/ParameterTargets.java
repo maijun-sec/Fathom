@@ -116,6 +116,101 @@ public final class ParameterTargets {
         return of(fn, addr, params, 0);
     }
 
+    /**
+     * R444: where a write THROUGH A POINTER lands, relative to the formal
+     * parameters.
+     *
+     * <p>{@link #of} answers a different question: it takes an ADDRESS and
+     * says which parameter's pointee the address designates.  The
+     * destination of a copy is not an address - it is a POINTER, and the
+     * write lands in the buffer the pointer names, which is one
+     * dereference below the place the pointer sits in.  The two questions
+     * have different answers for the same operand, and the difference is
+     * the whole difference between a write into the caller's pointer
+     * variable and a write into the buffer that variable names.</p>
+     *
+     * <p>Three shapes occur, and they are the three ways a pointer reaches
+     * a copy:</p>
+     * <ul>
+     *   <li>the pointer IS a formal parameter - the write lands in the
+     *       parameter's pointee: {@code Target(p, [])};</li>
+     *   <li>the pointer was READ out of a formal parameter - the write
+     *       lands in the buffer that pointer names, one step below the
+     *       parameter's pointee: {@code Target(p, ["*"])} - this is the
+     *       pointer-to-pointer channel;</li>
+     *   <li>the pointer was moved by an index - the write lands in that
+     *       element of the buffer the base names.</li>
+     * </ul>
+     *
+     * <p>The path is relative to the parameter's POINTEE - the same
+     * convention {@link #of} uses - and the dereference step is the one
+     * the taint side writes as {@code "*"} ({@link ParamPath#DEREF}): the
+     * two sides of a call have to name the same place, in the same
+     * vocabulary.</p>
+     *
+     * @param fn      the function the copy is in
+     * @param pointer the pointer the copy writes through
+     * @param params  the formal parameters of the function
+     * @return the place of the buffer, or null when the pointer does not
+     *         come from a formal parameter
+     */
+    public static Target ofWriteThrough(TacFunction fn, TacOperand pointer,
+                                        List<TacOperand.TacVar> params) {
+        return ofWriteThrough(fn, pointer, params, 0);
+    }
+
+    /** The walk, with a depth guard against a cyclic chain. */
+    private static Target ofWriteThrough(TacFunction fn, TacOperand pointer,
+                                         List<TacOperand.TacVar> params,
+                                         int depth) {
+        if (pointer == null || depth > 8) return null;
+        if (!(pointer instanceof TacOperand.TacVar v)) return null;
+        int base = parameterIndex(v, params);
+        if (base >= 0) {
+            // The pointer IS the parameter: the buffer it names is the
+            // parameter's pointee - the whole of it.
+            return new Target(base, List.of());
+        }
+        TacInstruction def = definitionOf(fn, v);
+        if (def instanceof TacInstruction.Assign a) {
+            // A copy of the pointer names the same buffer.
+            if (a.source() instanceof TacOperand.TacVar src) {
+                return ofWriteThrough(fn, src, params, depth + 1);
+            }
+            return null;
+        }
+        if (def instanceof TacInstruction.Cast c) {
+            // A cast does not make a new object (R437).
+            if (c.source() instanceof TacOperand.TacVar src) {
+                return ofWriteThrough(fn, src, params, depth + 1);
+            }
+            return null;
+        }
+        if (def instanceof TacInstruction.Load ld) {
+            // The pointer was READ from a place: the buffer it names is
+            // one dereference below that place.
+            Target read = of(fn, ld.address(), params);
+            if (read == null) return null;
+            List<String> steps = new ArrayList<>(read.path());
+            steps.add(ParamPath.DEREF);
+            return new Target(read.parameter(), List.copyOf(steps));
+        }
+        if (def instanceof TacInstruction.GetElementPtr g) {
+            // The pointer was moved by an index: the buffer it names is
+            // that element of the buffer the base names.
+            Target basePlace = ofWriteThrough(fn, g.base(), params, depth + 1);
+            if (basePlace == null) return null;
+            List<String> steps = new ArrayList<>(basePlace.path());
+            for (TacOperand idx : g.indices()) {
+                String text = indexText(fn, idx, params);
+                if (text == null) return null;
+                steps.add(text);
+            }
+            return new Target(basePlace.parameter(), List.copyOf(steps));
+        }
+        return null;
+    }
+
     /** The walk, with a depth guard against a cyclic chain. */
     private static Target of(TacFunction fn, TacOperand addr,
                              List<TacOperand.TacVar> params, int depth) {

@@ -163,6 +163,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R440MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R441MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R442MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R443MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R444MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -459,7 +460,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 512;
+    private static final int MATRIX_CELLS = 515;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2155,6 +2156,25 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-ninth edition's pointer-to-pointer cells are green on both halves")
+    void theHundredAndTwentyNinthEditionCellsAreGreen() {
+        // The caller can hand the callee the ADDRESS of one of its
+        // pointers, and the callee writes into the buffer that pointer
+        // names.  The write lands one dereference BELOW the parameter's
+        // pointee, so the two sides of the call have to name the same
+        // place: the callee says "I write eleven bytes into the buffer
+        // behind my parameter", the caller says "the buffer my pointer
+        // names holds ten bytes".
+        //
+        // The first cell is the corpus's own shape, the second puts the
+        // callee in another translation unit, and the third counts the
+        // buffer in BYTES: fifty ints are two hundred bytes.
+        assertCellGreen("c122-r444-pointer-to-pointer", 1);
+        assertCellGreen("c122-r444-pointer-to-pointer-crossfile", 1);
+        assertCellGreen("c122-r444-pointer-to-pointer-int", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3143,6 +3163,7 @@ class MatrixRegressionTest {
         out.addAll(R441MatrixCases.all());
         out.addAll(R442MatrixCases.all());
         out.addAll(R443MatrixCases.all());
+        out.addAll(R444MatrixCases.all());
         return out;
     }
 
