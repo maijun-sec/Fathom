@@ -133,6 +133,24 @@ final class BufferSizeResolver {
      *  type. */
     private final Map<String, Long> bytesByName = new LinkedHashMap<>();
 
+    /** R445: {@code name#version → byte size}: the EXACT-SSA counterpart
+     *  of {@link #bytesByName}.
+     *
+     *  <p>Why the byte size needs its own exact table: the byte size is
+     *  what a caller asks about when it hands over the ADDRESS of one of
+     *  its pointers - an address carries a name and nothing else, so the
+     *  answer has to be found by name.  But the NAME tables are keyed by
+     *  the bare name, and a bare name does not say WHICH value it is: a
+     *  function with two allocations of the same shape has two values
+     *  called {@code call}, and the first writer wins.  This table keeps
+     *  the byte size per SSA value, so the reader that knows the value
+     *  gets that value's own size.</p>
+     *
+     *  <p>Deliberately ADDITIVE: {@link #bytesByName} keeps its historical
+     *  semantics for every pre-existing lookup, and only the NEW
+     *  lookups - the ones that follow a cast - consult this table.</p> */
+    private final Map<String, Long> bytesBySsa = new LinkedHashMap<>();
+
     /** Conservative default when we can't pin down a real
      *  bound. 1 MiB &gt;&gt; any sane stack array. */
     static final long UNKNOWN_BOUND = 1L << 20;
@@ -438,6 +456,9 @@ final class BufferSizeResolver {
                                 ? len * Math.max(1, elementByteSize(a.allocatedType()))
                                 : len;
                         s.bytesByName.putIfAbsent(a.target().name(), bytes);
+                        // R445: the same byte size, under the EXACT key -
+                        // the table that can follow a cast.
+                        s.bytesBySsa.putIfAbsent(ssaKey(a.target()), bytes);
                     }
                 }
                 // R-NEW-3.1: track the alloca() / ALLOCA() library
@@ -458,6 +479,32 @@ final class BufferSizeResolver {
                         s.sizesBySsa.putIfAbsent(ssaKey(dst), size);
                         s.unitsByName.putIfAbsent(dst.name(), Unit.BYTES);
                         s.bytesByName.putIfAbsent(dst.name(), size);
+                        // R445: the same byte size under the EXACT key -
+                        // the table that can follow a cast.
+                        s.bytesBySsa.putIfAbsent(ssaKey(dst), size);
+                    }
+                }
+                // R445: a cast does not make a new object.  In
+                //   `data = (char *)malloc(10);`
+                // the variable the cast defines names the SAME memory as
+                // the value it casts, so the buffer the cast carries is the
+                // buffer the allocation made.  The NAME tables cannot say
+                // that on their own: they are keyed by the bare name, so a
+                // function with two casts cannot say WHICH cast it is
+                // talking about - and the cast's own name is not in them
+                // anyway.  The EXACT-SSA table can: the cast's source is a
+                // concrete value, and the allocation that made it is
+                // recorded under that value's own key.
+                if (ins instanceof TacInstruction.Cast ca
+                        && ca.target() instanceof TacOperand.TacVar dst
+                        && ca.source() instanceof TacOperand.TacVar src) {
+                    Long count = s.sizesBySsa.get(ssaKey(src));
+                    if (count != null) {
+                        s.sizesBySsa.putIfAbsent(ssaKey(dst), count);
+                    }
+                    Long bytes = s.bytesBySsa.get(ssaKey(src));
+                    if (bytes != null) {
+                        s.bytesBySsa.putIfAbsent(ssaKey(dst), bytes);
                     }
                 }
                 if (ins instanceof TacInstruction.Assign asg
@@ -482,6 +529,36 @@ final class BufferSizeResolver {
                     } else if (srcBytes == null) {
                         Unit su = s.unitsByName.get(src.name());
                         if (su == Unit.BYTES) srcBytes = srcLen;
+                    }
+                    // R445: the byte size may live BEHIND A CAST.  The name
+                    // tables stop at the cast - the cast's own name is not
+                    // in them - so the table has no bound for the variable
+                    // the cast defines, and the CALLER that handed over the
+                    // address of that variable sees no capacity at all.
+                    // The exact-SSA table knows, because it says which cast
+                    // it is.
+                    //
+                    // ★ Two limits, both learned from the census:
+                    //
+                    // (1) It is asked ONLY when the name tables know
+                    //     NOTHING (no count and no byte size).  Otherwise
+                    //     it would change what the pre-existing paths say.
+                    //
+                    // (2) It writes the BYTE table only - NOT
+                    //     `pointsToByName`.  That table is keyed by the
+                    //     bare name and is "LAST writer wins", so one
+                    //     branch's value would overwrite the other, and
+                    //     the PHI machinery - which takes the SMALLEST of
+                    //     the branches - would never be asked.  The Juliet
+                    //     `_12` flow (two allocations, ten bytes in one
+                    //     branch and forty in the other) LOST a true
+                    //     positive to that.
+                    if (srcLen == null && srcBytes == null) {
+                        Long throughBytes = s.bytesBySsa.get(ssaKey(src));
+                        if (throughBytes != null) {
+                            srcBytes = throughBytes;
+                            s.bytesByName.putIfAbsent(dst.name(), throughBytes);
+                        }
                     }
                     if (srcLen != null && srcLen > 1) {
                         s.pointsToByName.put(dst.name(), srcLen);
@@ -531,6 +608,9 @@ final class BufferSizeResolver {
                         s.sizesBySsa.putIfAbsent(ssaKey(dst), size);
                         s.unitsByName.putIfAbsent(dst.name(), Unit.BYTES);
                         s.bytesByName.putIfAbsent(dst.name(), size);
+                        // R445: the same byte size under the EXACT key -
+                        // the table that can follow a cast.
+                        s.bytesBySsa.putIfAbsent(ssaKey(dst), size);
                     }
                 }
             }
@@ -891,6 +971,9 @@ final class BufferSizeResolver {
                 // that ask about a PLACE and not about a count.
                 long esz = Math.max(1, elementSizeOfBuffer(acDst.type()));
                 s.bytesByName.putIfAbsent(acDst.name(), len * esz);
+                // R445: the same byte size under the EXACT key - the table
+                // that can follow a cast.
+                s.bytesBySsa.putIfAbsent(ssaKey(acDst), len * esz);
             }
             return;
         }

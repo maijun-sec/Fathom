@@ -164,6 +164,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R441MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R442MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R443MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R444MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R445MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -460,7 +461,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 515;
+    private static final int MATRIX_CELLS = 518;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2175,6 +2176,30 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirtieth edition's cast cells are green on both halves")
+    void theHundredAndThirtiethEditionCellsAreGreen() {
+        // A cast does not make a new object: in
+        //   char *data = (char *)malloc(10);
+        // the variable names the same memory as the allocation.  The
+        // summary of buffer sizes used to stop at the cast - its tables
+        // are keyed by the bare name, and the cast's own name is not in
+        // them - so the variable the cast defines had NO size.
+        //
+        // That shows exactly where the size has to travel BY NAME: the
+        // caller hands the callee the ADDRESS of one of its pointers, and
+        // an address carries a name and nothing else.  So the caller
+        // could not say how big its own buffer was, and the write the
+        // callee makes through that pointer went unreported.
+        //
+        // The first cell is the corpus's own shape, the second counts the
+        // buffer in BYTES (ten ints are forty bytes), and the third puts
+        // the callee in another translation unit.
+        assertCellGreen("c122-r445-cast-in-the-name-table", 1);
+        assertCellGreen("c122-r445-cast-int-elements", 1);
+        assertCellGreen("c122-r445-cast-crossfile", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3164,6 +3189,7 @@ class MatrixRegressionTest {
         out.addAll(R442MatrixCases.all());
         out.addAll(R443MatrixCases.all());
         out.addAll(R444MatrixCases.all());
+        out.addAll(R445MatrixCases.all());
         return out;
     }
 

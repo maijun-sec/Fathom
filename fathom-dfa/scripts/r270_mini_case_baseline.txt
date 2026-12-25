@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1610
-as-expected=1580
+cases=1617
+as-expected=1587
 known-gaps=23
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -246,6 +246,13 @@ case=c122-r444-pointer-to-pointer-int-report AS_EXPECTED 1
 case=c122-r444-pointer-to-pointer-quiet AS_EXPECTED 0
 case=c122-r444-pointer-to-pointer-report AS_EXPECTED 1
 case=c122-r444-pointer-value-not-the-place AS_EXPECTED 0
+case=c122-r445-cast-crossfile-quiet AS_EXPECTED 0
+case=c122-r445-cast-crossfile-report AS_EXPECTED 1
+case=c122-r445-cast-in-the-name-table-quiet AS_EXPECTED 0
+case=c122-r445-cast-in-the-name-table-report AS_EXPECTED 1
+case=c122-r445-cast-int-elements-quiet AS_EXPECTED 0
+case=c122-r445-cast-int-elements-report AS_EXPECTED 1
+case=c122-r445-cast-without-a-known-size AS_EXPECTED 0
 case=c125-complex-struct-member-report AS_EXPECTED 2
 case=c125-constant-index-out-of-scope AS_EXPECTED 0
 case=c125-heap-read-report AS_EXPECTED 2
