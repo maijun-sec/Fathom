@@ -156,6 +156,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R433MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R434MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R435MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R436MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R437MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -452,7 +453,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 490;
+    private static final int MATRIX_CELLS = 493;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2006,6 +2007,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-second edition's cast cells are green on both halves")
+    void theHundredAndTwentySecondEditionCellsAreGreen() {
+        // A cast does not make a new object: `cast_0 = (wchar*) call_0`
+        // names the same memory as `call_0`.  The summary reads the SIZE
+        // of the region through the cast - the number was right - but its
+        // UNIT was read by name, and the cast variable is not in that
+        // table, so the unit came back UNKNOWN.  A size whose unit is not
+        // known counts ELEMENTS, and a byte count was multiplied by the
+        // element size.  A wide buffer was four times too large, and the
+        // copy that overflowed it went unreported.
+        //
+        // The first cell is the wide buffer taken from the stack
+        // allocator, the second the same from the heap, and the third the
+        // narrow shape - which the round does NOT change, because a narrow
+        // element is one byte and the two readings are the same number.
+        assertCellGreen("c121-r437-cast-wide-alloca", 1);
+        assertCellGreen("c121-r437-cast-wide-malloc", 1);
+        assertCellGreen("c121-r437-cast-narrow-alloca", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2987,6 +3009,7 @@ class MatrixRegressionTest {
         out.addAll(R434MatrixCases.all());
         out.addAll(R435MatrixCases.all());
         out.addAll(R436MatrixCases.all());
+        out.addAll(R437MatrixCases.all());
         return out;
     }
 

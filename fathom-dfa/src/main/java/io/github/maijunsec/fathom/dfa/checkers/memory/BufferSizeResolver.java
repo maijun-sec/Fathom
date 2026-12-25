@@ -1012,6 +1012,21 @@ final class BufferSizeResolver {
         }
         Unit u = unitsByName.get(v.name());
         if (u == null) u = Unit.UNKNOWN;
+        // R437: a cast does not make a new object.  `cast_0 = (wchar*)
+        // call_0` names the SAME memory as `call_0`, so the cast carries
+        // the unit of what it casts - and the summary knows that unit,
+        // because the assignment pass propagates it along the chain
+        // (effectiveUnitForVar).  The cast's own name is not in the
+        // table, so the direct read above answers UNKNOWN, and the
+        // "a size whose unit is not known counts ELEMENTS" convention
+        // then multiplied a BYTE count by the element size: a wide
+        // buffer read as four times its size, and the copy that
+        // overflowed it went unreported.  So the unit is asked for the
+        // way the assignment pass asks for it - through the chain.
+        if (u == Unit.UNKNOWN && ownerFn != null) {
+            Unit through = effectiveUnitForVar(this, ownerFn, v);
+            if (through != Unit.UNKNOWN) u = through;
+        }
         return new SizeResult(size, u);
     }
 
