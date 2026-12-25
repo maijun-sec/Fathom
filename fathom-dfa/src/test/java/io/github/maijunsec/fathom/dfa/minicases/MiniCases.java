@@ -221,6 +221,11 @@ public final class MiniCases {
         out.addAll(R445MatrixCases.all());
         // R445: the guard of the round - a shape that must stay SILENT.
         out.addAll(R445MatrixCases.guards());
+        out.addAll(R446MatrixCases.all());
+        // R446: the guards of the round - shapes that must stay SILENT.
+        // They are not cells (a cell has a reporting half), so they are not
+        // in the matrix's own list.
+        out.addAll(R446MatrixCases.guards());
         return out;
     }
 
@@ -367,6 +372,7 @@ public final class MiniCases {
         out.addAll(R443MatrixCases.all());
         out.addAll(R444MatrixCases.all());
         out.addAll(R445MatrixCases.all());
+        out.addAll(R446MatrixCases.all());
         return out;
     }
 

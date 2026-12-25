@@ -165,6 +165,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R442MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R443MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R444MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R445MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R446MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -461,7 +462,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 518;
+    private static final int MATRIX_CELLS = 521;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2200,6 +2201,29 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-first edition's reference-binding cells are green on both halves")
+    void theHundredAndThirtyFirstEditionCellsAreGreen() {
+        // A C++ reference binding binds a second NAME to the storage of a
+        // local variable, so the load through the reference reads that
+        // variable's cell - and the cell of a plain local variable holds
+        // the variable's OWN value.  The cell model collected only stores
+        // THROUGH a pointer, so the cell of a local variable came out
+        // empty: the value that flowed through the reference was lost, the
+        // buffer it points at had no size, and the copy that overflowed it
+        // went unreported.
+        //
+        // The first cell is the corpus's own shape, the second gives the
+        // variable a buffer TWICE - it holds ONE value, so the LAST
+        // assignment is the one that counts - and the third has the inner
+        // declaration that SHADOWS the outer variable: that is a DIFFERENT
+        // variable that carries the same source name, and its value must
+        // not be read as the outer variable's.
+        assertCellGreen("c122-r446-reference-binding", 1);
+        assertCellGreen("c122-r446-reference-binding-last-assignment", 1);
+        assertCellGreen("c122-r446-reference-binding-shadow", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3190,6 +3214,7 @@ class MatrixRegressionTest {
         out.addAll(R443MatrixCases.all());
         out.addAll(R444MatrixCases.all());
         out.addAll(R445MatrixCases.all());
+        out.addAll(R446MatrixCases.all());
         return out;
     }
 

@@ -675,9 +675,52 @@ final class BufferSizeResolver {
                     Unit viaAssign = effectiveUnitForVar(s, fn, src, visited);
                     if (viaAssign != Unit.UNKNOWN) return viaAssign;
                 }
+                // R446: a C++ REFERENCE BINDING (`int * &r = data;`) is
+                // lowered as `r_0 = &data` plus a LOAD through `r_0`, and
+                // that load reads the cell of the variable the reference
+                // is bound to - the cell of a plain local variable holds
+                // the variable's OWN value.  So the unit of the value that
+                // comes out of the load is the unit of the bound
+                // variable's value.
+                //
+                // Without this the unit was UNKNOWN, and an unknown unit
+                // counts ELEMENTS (R363 v6): a ten-BYTE buffer was read as
+                // ten elements, multiplied by the element size, and became
+                // forty bytes - so the copy that overflowed it fitted
+                // exactly and went unreported.
+                if (ins instanceof TacInstruction.Load ld
+                        && ld.target() instanceof TacOperand.TacVar dst
+                        && dst.name().equals(v.name())
+                        && dst.version() == v.version()
+                        && ld.address() instanceof TacOperand.TacVar addr
+                        && addr.type() instanceof TacType.Reference) {
+                    Unit viaRef = referenceBindingUnit(s, fn, ld, visited);
+                    if (viaRef != Unit.UNKNOWN) return viaRef;
+                }
             }
         }
         return Unit.UNKNOWN;
+    }
+
+    /**
+     * R446: the unit of the value a C++ reference binding reads.
+     *
+     * <p>The same channel the size travels ({@link
+     * #referenceBindingSize}) - the reference names the variable it is
+     * bound to, and that variable's value is what comes out of the load.
+     * The size and the unit are two facets of ONE value, so they travel
+     * together.</p>
+     */
+    private static Unit referenceBindingUnit(BufferSizeResolver s, TacFunction fn,
+                                             TacInstruction.Load ld,
+                                             java.util.Set<String> visited) {
+        if (s == null || s.ownerFn == null) return Unit.UNKNOWN;
+        AddressCells cells = s.cells();
+        String object = cells.designatedObject(ld.address());
+        if (object == null) return Unit.UNKNOWN;
+        TacOperand.TacVar bound = cells.localCellValue(object);
+        if (bound == null) return Unit.UNKNOWN;
+        return effectiveUnitForVar(s, fn, bound, visited);
     }
 
     /** {@code name#version} key for the exact-SSA size table
@@ -1479,9 +1522,50 @@ final class BufferSizeResolver {
                     if (sz < best) best = sz;
                 }
                 if (best != UNKNOWN_BOUND) return best;
+                // R446: a C++ REFERENCE BINDING (`int * &r = data;`) reads
+                // the cell of the variable it is bound to, and the cell of
+                // a plain local variable holds the variable's OWN value.
+                // The store-based cell above is empty for such a variable
+                // - the value was assigned directly, not through a
+                // pointer - so the value that flows through the reference
+                // was lost, and the buffer it points at had no size.
+                Long refLen = referenceBindingSize(ld, object, visited);
+                if (refLen != null) return refLen;
             }
         }
         return null;
+    }
+
+    /**
+     * R446: the size of the buffer a C++ reference binding reads.
+     *
+     * <p>A reference binding is the one shape where the ADDRESS of a local
+     * variable is taken and then dereferenced: the front end lowers
+     * {@code int * &amp;r = data;} as {@code r_0 = &amp;data}, and every
+     * read of {@code r} as a load through {@code r_0}.  The load reads the
+     * cell of the bound variable, and that cell holds the variable's own
+     * value - the value the program assigned to it.</p>
+     *
+     * <p>The REFERENCE type on the address operand is what tells this shape
+     * apart from an ordinary {@code &amp;x} - a pointer to a pointer, whose
+     * cell is written through a store and is therefore already covered by
+     * {@link #addressCellSize}.  Without that discriminator the new path
+     * would change what the pre-existing one says.</p>
+     *
+     * <p>Conservative: when the bound variable's value cannot be resolved
+     * the answer is {@code null} - the caller stays silent rather than
+     * inventing a bound.</p>
+     */
+    private Long referenceBindingSize(TacInstruction.Load ld, String object,
+                                      java.util.Set<String> visited) {
+        if (ownerFn == null) return null;
+        if (!(ld.address() instanceof TacOperand.TacVar addr)) return null;
+        if (!(addr.type() instanceof TacType.Reference)) return null;
+        TacOperand.TacVar value = cells().localCellValue(object);
+        if (value == null) return null;
+        long sz = sizeOfInternal(value, visited);
+        if (sz == UNKNOWN_BOUND || sz <= 0) return null;
+        return sz;
     }
 
     /** Look up the size via a single Assign hop. The

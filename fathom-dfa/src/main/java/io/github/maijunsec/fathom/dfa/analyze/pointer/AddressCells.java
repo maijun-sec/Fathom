@@ -71,6 +71,17 @@ import java.util.Map;
  * ambiguity, because the address was taken of one specific
  * declaration.</p>
  *
+ * <p><b>R446 (2026-12-31): the direct assignments came back — but only
+ * where the shadowing is decidable.</b>  The paragraph above says the
+ * direct assignments would confuse the shadowed variables, and that is
+ * true as long as a reader only knows the NAME.  R388 put the missing
+ * fact into the IR: a declaration that shadows a visible variable is
+ * recorded as such, so a reader can tell the two variables apart.
+ * {@link #localCellValue(String)} uses that fact: it answers "what does
+ * the local variable hold" for the reader that needs it — the C++
+ * reference binding, whose load reads the cell of the variable it is
+ * bound to, and that cell holds the variable's own value.</p>
+ *
  * <p><b>Scope.</b> The model is per-function and not flow-sensitive:
  * it answers "which object does this address name" and "what was
  * written into that object <em>somewhere in this function</em>". It is
@@ -143,6 +154,93 @@ public final class AddressCells {
     public TacOperand.TacVar cellValue(String object) {
         List<TacOperand.TacVar> values = cellValues(object);
         return values.isEmpty() ? null : values.get(0);
+    }
+
+    /**
+     * R446: the value a LOCAL VARIABLE holds.
+     *
+     * <p>A C++ reference binding ({@code int * &amp;r = data;}) is
+     * lowered (R282) as {@code r_0 = &amp;data} plus a load through
+     * {@code r_0} for every read of {@code r}.  That load reads the
+     * CELL of the variable the reference is bound to - and the cell of a
+     * plain local variable holds the variable's OWN value.  This model
+     * collects only stores THROUGH a pointer, so the cell of a local
+     * variable came out empty and the value that flows through the
+     * reference was lost.</p>
+     *
+     * <p><b>Which definitions belong to the variable.</b>  Not all of
+     * them: a declaration that shadows an outer variable introduces a
+     * DIFFERENT variable that carries the same source name (R388's
+     * fact - see {@link TacFunction#isShadowing}), and those
+     * definitions are excluded.  Without that, the inner declaration's
+     * value would be read as the outer variable's.  The Juliet
+     * {@code _33} flow is exactly that shape:</p>
+     *
+     * <pre>{@code
+     * int *data;                 // data_1, data_2 - the outer variable
+     * int * &amp;dataRef = data;
+     * data = (int *)malloc(10);
+     * {
+     *     int *data = dataRef;  // data_3 - a NEW variable
+     * }
+     * }</pre>
+     *
+     * <p><b>Which one wins.</b>  The variable holds ONE value, and the
+     * TAC mints the SSA versions of a name in program order, so the LAST
+     * definition (the highest version) is the value the variable
+     * holds.  Taking the last one - rather than the smallest of them -
+     * keeps the reading exact: a variable that is given a bigger buffer
+     * later holds the bigger buffer.</p>
+     *
+     * @param object the source-level name of the variable
+     * @return the variable the name denotes, or {@code null} when the
+     *         function does not define it
+     */
+    public TacOperand.TacVar localCellValue(String object) {
+        if (fn == null || object == null) return null;
+        TacOperand.TacVar best = null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                TacOperand.TacVar target = definitionOf(ins);
+                if (target == null) continue;
+                if (!target.name().equals(object)) continue;
+                // R388: a shadowing declaration is a DIFFERENT variable
+                // that carries the same source name.
+                if (fn.isShadowing(target)) continue;
+                if (best == null || target.version() > best.version()) best = target;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * The variable an instruction defines, or {@code null} when it
+     * defines none.
+     */
+    private static TacOperand.TacVar definitionOf(TacInstruction ins) {
+        if (ins instanceof TacInstruction.Assign a) return varOf(a.target());
+        if (ins instanceof TacInstruction.Cast c) return varOf(c.target());
+        if (ins instanceof TacInstruction.Phi p) return varOf(p.target());
+        if (ins instanceof TacInstruction.LoopPhi p) return varOf(p.target());
+        if (ins instanceof TacInstruction.Call c) return varOf(c.target());
+        if (ins instanceof TacInstruction.Invoke c) return varOf(c.target());
+        if (ins instanceof TacInstruction.VariadicCall c) return varOf(c.target());
+        if (ins instanceof TacInstruction.Load l) return varOf(l.target());
+        if (ins instanceof TacInstruction.GetElementPtr g) return g.target();
+        if (ins instanceof TacInstruction.BinaryOp b) return varOf(b.target());
+        if (ins instanceof TacInstruction.UnaryOp u) return varOf(u.target());
+        if (ins instanceof TacInstruction.Alloc a) return varOf(a.target());
+        if (ins instanceof TacInstruction.Alloca a) return a.target();
+        if (ins instanceof TacInstruction.ArrayLoad a) return varOf(a.target());
+        if (ins instanceof TacInstruction.MemberLoad m) return varOf(m.target());
+        if (ins instanceof TacInstruction.ExtractValue e) return e.target();
+        if (ins instanceof TacInstruction.InsertValue i) return i.target();
+        return null;
+    }
+
+    /** The variable an operand denotes, or {@code null}. */
+    private static TacOperand.TacVar varOf(TacOperand op) {
+        return op instanceof TacOperand.TacVar v ? v : null;
     }
 
     /** The producer map this model was built from (for diagnostics). */
