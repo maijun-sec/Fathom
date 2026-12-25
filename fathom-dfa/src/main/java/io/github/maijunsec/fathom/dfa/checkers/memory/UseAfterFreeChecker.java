@@ -50,6 +50,7 @@ import io.github.maijunsec.fathom.dfa.analyze.pointer.AddressOfResolver;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.HeapModel;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.LiveVariable;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.MemoryOps;
+import io.github.maijunsec.fathom.dfa.analyze.pointer.ParamUses;
 import io.github.maijunsec.fathom.reporter.format.Severity;
 
 /**
@@ -204,6 +205,18 @@ public class UseAfterFreeChecker extends DfaChecker {
      *  the version has to be found at the point of the use. */
     private final Map<TacFunction, LiveVariable> liveVariables = new LinkedHashMap<>();
 
+    /** R441: {@code TacInstruction -> the callee of that call}. The
+     *  address of a pointer variable is only a defect when the callee
+     *  READS the pointer out of it, and that is a question about the
+     *  callee. */
+    private final Map<TacInstruction, GlobalFunctionId> calleeByCall = new LinkedHashMap<>();
+
+    /** R441: {@code GlobalFunctionId -> the parameters whose read-out
+     *  value the callee USES}. The answer is a property of the callee's
+     *  own body, so it is kept. */
+    private final java.util.concurrent.ConcurrentHashMap<GlobalFunctionId, Set<Integer>>
+            usedReadParamsMemo = new java.util.concurrent.ConcurrentHashMap<>();
+
     public UseAfterFreeChecker() {
         declareKinds(freedKind, pointerUseKind);
     }
@@ -316,6 +329,16 @@ public class UseAfterFreeChecker extends DfaChecker {
         // reads them.
         addressProducers.put(fn, AddressOfResolver.producerMap(fn));
         liveVariables.put(fn, LiveVariable.of(fn, insnIdx));
+
+        // R441: the callee of every call site of this function, so the
+        // walk can ask the callee what it does with the argument.
+        GlobalCallGraph cg = fs.callGraph();
+        if (cg != null && fs.functionId() != null) {
+            for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
+                if (cs.callInstruction() == null) continue;   // synthetic
+                calleeByCall.put(cs.callInstruction(), cs.callee());
+            }
+        }
 
         // The TAC builder lowers C `free(p)` as a Call whose
         // callee name is the literal string "free_0" (or "free");
@@ -553,15 +576,17 @@ public class UseAfterFreeChecker extends DfaChecker {
             addr = gep.base();
         }
         if (addr != null) {
-            checkUseOfOperand(s, addr);
+            checkUseOfOperand(s, addr, -1);
         }
         if (ins instanceof TacInstruction.Call call) {
-            for (TacOperand arg : call.arguments()) {
-                checkUseOfOperand(s, arg);
+            List<TacOperand> args = call.arguments();
+            for (int i = 0; i < args.size(); i++) {
+                checkUseOfOperand(s, args.get(i), i);
             }
         } else if (ins instanceof TacInstruction.Invoke inv) {
-            for (TacOperand arg : inv.arguments()) {
-                checkUseOfOperand(s, arg);
+            List<TacOperand> args = inv.arguments();
+            for (int i = 0; i < args.size(); i++) {
+                checkUseOfOperand(s, args.get(i), i);
             }
         }
     }
@@ -573,12 +598,14 @@ public class UseAfterFreeChecker extends DfaChecker {
      * <p>The operand of a use is either the pointer itself or an
      * address - and the two are different shapes, so they are read
      * differently.</p>
+     *
+     * @param argIndex the position of the operand among the arguments
      */
-    private void checkUseOfOperand(DfaState s, TacOperand arg) {
+    private void checkUseOfOperand(DfaState s, TacOperand arg, int argIndex) {
         if (arg instanceof TacOperand.TacVar tv) {
             checkUseOfTacVar(s, tv);
         }
-        checkUseOfAddress(s, arg);
+        checkUseOfAddress(s, arg, argIndex);
     }
 
     /**
@@ -614,19 +641,64 @@ public class UseAfterFreeChecker extends DfaChecker {
      * released, is the use after the release, was it given a new value
      * since - is the check the variable shaped use already makes.</p>
      */
-    private void checkUseOfAddress(DfaState s, TacOperand arg) {
+    private void checkUseOfAddress(DfaState s, TacOperand arg, int argIndex) {
         TacFunction fn = s.functionState().function();
         TacOperand.AddressOf leaf = AddressOfResolver.addressLeaf(
                 arg, addressProducers.get(fn));
         if (leaf == null) return;
-        // The slot of the pointer itself is not a place inside the
-        // object the pointer reaches.
-        if (leaf.memberPath().isEmpty()) return;
         LiveVariable live = liveVariables.get(fn);
         if (live == null) return;
+        if (leaf.memberPath().isEmpty()) {
+            // The address names the SLOT of the variable, not a place
+            // inside it.  The slot survives the release of the block it
+            // pointed at, so reading the slot is not a use of the
+            // block - but handing the slot to a callee that READS the
+            // pointer out of it and USES it is.
+            checkUseOfSlot(s, leaf, live, argIndex);
+            return;
+        }
         TacOperand.TacVar tv = live.at(leaf.baseName(), s.instruction());
         if (tv == null) return;
         checkUseOfTacVar(s, tv);
+    }
+
+    /**
+     * R441: a call that hands over the SLOT of a released pointer.
+     *
+     * <p>{@code badSink(&data)} hands the callee a slot, not the
+     * pointer.  The slot holds the pointer the caller released, and a
+     * callee that reads the pointer out of the slot and USES it reads
+     * released memory.  The finding belongs to the caller - it is the
+     * caller that combined the release with the hand-over - and it
+     * belongs to the call, because that is where the two halves meet.</p>
+     *
+     * <p>A callee that reads the slot and stops there never touches
+     * the block, so the call is not a defect; the reader that decides
+     * this is {@link ParamUses#usedReadParams}.</p>
+     */
+    private void checkUseOfSlot(DfaState s, TacOperand.AddressOf leaf,
+                                LiveVariable live, int argIndex) {
+        if (argIndex < 0) return;   // not a call argument
+        GlobalFunctionId calleeId = calleeByCall.get(s.instruction());
+        if (calleeId == null) return;
+        TacFunction callee = s.functionState().store().function(calleeId).orElse(null);
+        if (callee == null) return;
+        if (!usedReadParams(calleeId, callee).contains(argIndex)) return;
+        TacOperand.TacVar tv = live.at(leaf.baseName(), s.instruction());
+        if (tv == null) return;
+        checkUseOfTacVar(s, tv);
+    }
+
+    /**
+     * R441: the parameters whose read-out value the callee uses. The
+     * answer is a property of the callee's own body, so it is kept.
+     */
+    private Set<Integer> usedReadParams(GlobalFunctionId fid, TacFunction callee) {
+        Set<Integer> known = usedReadParamsMemo.get(fid);
+        if (known != null) return known;
+        Set<Integer> answer = ParamUses.usedReadParams(callee);
+        usedReadParamsMemo.put(fid, answer);
+        return answer;
     }
 
     /**

@@ -160,6 +160,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R437MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R438MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R439MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R440MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R441MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -456,7 +457,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 502;
+    private static final int MATRIX_CELLS = 505;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2093,6 +2094,25 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-sixth edition's slot cells are green on both halves")
+    void theHundredAndTwentySixthEditionCellsAreGreen() {
+        // A caller that hands over the ADDRESS of its own pointer
+        // variable hands over a SLOT, not the pointer, and the callee
+        // reads the pointer out of that slot.  The slot survives the
+        // release of the block it named, so the hand-over on its own is
+        // not a defect - the defect is the USE of what the slot holds,
+        // and the use happens in the callee.
+        //
+        // The first cell is the hand-over across two files, the second
+        // one's quiet half is a callee that reads the slot and stops
+        // there, and the third is the same hand-over with a void * in
+        // between.
+        assertCellGreen("c416-r441-slot-handover", 1);
+        assertCellGreen("c416-r441-slot-unused", 1);
+        assertCellGreen("c416-r441-slot-void", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3078,6 +3098,7 @@ class MatrixRegressionTest {
         out.addAll(R438MatrixCases.all());
         out.addAll(R439MatrixCases.all());
         out.addAll(R440MatrixCases.all());
+        out.addAll(R441MatrixCases.all());
         return out;
     }
 
