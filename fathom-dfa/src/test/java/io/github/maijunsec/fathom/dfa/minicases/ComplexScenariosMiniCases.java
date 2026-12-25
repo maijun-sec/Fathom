@@ -197,18 +197,31 @@ public final class ComplexScenariosMiniCases {
                 .build());
 
         // ── CWE-416: the free happens two frames deep ───────────────
-        // The engine stays silent: the use-after-free summary reaches
-        // one frame, not two.
+        // R438: the summary of "which parameters does this callee
+        // free" is now a fixed point over the call graph, so the free
+        // reaches the caller through two frames.
         out.add(MiniCase.builder("c416-complex-two-frames-report", "CWE-416",
                         UseAfterFreeChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("PointerUse reached Freed")
                 .source(io
                         + "extern void use(char *p);\n"
                         + "static void drop(char *p) { free(p); }\n"
                         + "static void release(char *p) { drop(p); }\n"
                         + "void f(void) { char *p = (char *)malloc(10); "
                         + "release(p); use(p); }\n")
+                .build());
+
+        // ── CWE-416: two frames deep, but the pointer is not used ───
+        out.add(MiniCase.builder("c416-complex-two-frames-quiet", "CWE-416",
+                        UseAfterFreeChecker.class)
+                .expect(0)
+                .source(io
+                        + "extern void use(char *p);\n"
+                        + "static void drop(char *p) { free(p); }\n"
+                        + "static void release(char *p) { drop(p); }\n"
+                        + "void f(void) { char *p = (char *)malloc(10); "
+                        + "release(p); }\n")
                 .build());
 
         // ── CWE-415: the free is in the callee, the free is in the

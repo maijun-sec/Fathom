@@ -157,6 +157,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R434MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R435MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R436MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R437MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R438MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -453,7 +454,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 493;
+    private static final int MATRIX_CELLS = 496;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2028,6 +2029,29 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-third edition's free cells are green on both halves")
+    void theHundredAndTwentyThirdEditionCellsAreGreen() {
+        // R269's summary of "which parameters does this callee free"
+        // was ONE FRAME deep: it scanned the callee's own body for a
+        // `Free` instruction or a `free(...)` call.  A chain like
+        // `caller -> release -> drop -> free` therefore produced an
+        // EMPTY summary for `release`, and the caller's use of the
+        // pointer after `release(p)` was never a use after free.
+        //
+        // The summary is now the fixed point of "frees it itself" and
+        // "hands a parameter to a function that frees that parameter",
+        // and the hand-over is matched BY POSITION.
+        //
+        // The first cell is the free two frames deep, the second the
+        // free three frames deep - the closure is a fixed point, not a
+        // two-hop shortcut - and the third the free that travels
+        // through the SECOND argument position.
+        assertCellGreen("c416-r438-two-frames", 1);
+        assertCellGreen("c416-r438-three-frames", 1);
+        assertCellGreen("c416-r438-second-position", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3010,6 +3034,7 @@ class MatrixRegressionTest {
         out.addAll(R435MatrixCases.all());
         out.addAll(R436MatrixCases.all());
         out.addAll(R437MatrixCases.all());
+        out.addAll(R438MatrixCases.all());
         return out;
     }
 

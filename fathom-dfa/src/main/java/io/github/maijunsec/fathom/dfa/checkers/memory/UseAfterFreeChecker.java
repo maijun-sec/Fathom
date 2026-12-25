@@ -22,6 +22,7 @@
 package io.github.maijunsec.fathom.dfa.checkers.memory;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,6 +36,7 @@ import io.github.maijunsec.fathom.tac.ir.TacOperand;
 import io.github.maijunsec.fathom.dfa.cg.CallSite;
 import io.github.maijunsec.fathom.dfa.cg.GlobalCallGraph;
 import io.github.maijunsec.fathom.dfa.store.GlobalFunctionId;
+import io.github.maijunsec.fathom.dfa.store.GlobalTACStore;
 import io.github.maijunsec.fathom.reporter.Finding;
 import io.github.maijunsec.fathom.dfa.analyze.CommonKinds;
 import io.github.maijunsec.fathom.dfa.analyze.Condition;
@@ -152,8 +154,22 @@ public class UseAfterFreeChecker extends DfaChecker {
     // <em>parameter name</em> — the call site needs to know which
     // argument position corresponds to a parameter the callee
     // frees, and the name is the only thing that links the two.
-    private final java.util.concurrent.ConcurrentHashMap<TacFunction, Map<String, TacInstruction>>
-            calleeFreedParamsByFunction = new java.util.concurrent.ConcurrentHashMap<>();
+    //
+    // R438: the summary is no longer one frame deep. The cache is
+    // keyed by the callee's <em>global function id</em>, and the
+    // value is the set of that function's parameter names which it
+    // frees — directly or through the functions it calls.
+    private final java.util.concurrent.ConcurrentHashMap<GlobalFunctionId, Set<String>>
+            freedParamsByCallee = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** R438: the names the TAC uses for a release. C {@code free(p)}
+     *  lowers to a call named {@code free_0}, C++ {@code delete p}
+     *  lowers to a {@link TacInstruction.Free}. R269 kept the list
+     *  in two places; R438 needs it in three (the direct summary
+     *  and the closure), so it lives here once. */
+    private static final java.util.Set<String> FREE_CALL_NAMES = java.util.Set.of(
+            "free", "free_0", "_free",
+            "delete", "operator delete", "operator delete[]");
 
     /** R6.M4: lazy heap model, used to verify that the freed pointer and
      *  the current use pointer reference the same heap allocation. Two
@@ -274,9 +290,7 @@ public class UseAfterFreeChecker extends DfaChecker {
         // callee name is the literal string "free_0" (or "free");
         // C++ `delete p` becomes TacInstruction.Free. Accept
         // both forms.
-        java.util.Set<String> freeCall = java.util.Set.of(
-                "free", "free_0", "_free",
-                "delete", "operator delete", "operator delete[]");
+        java.util.Set<String> freeCall = FREE_CALL_NAMES;
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Free f
@@ -590,22 +604,22 @@ public class UseAfterFreeChecker extends DfaChecker {
         Map<TacOperand.TacVar, List<InterProcFree>> out = new LinkedHashMap<>();
         GlobalCallGraph cg = fs.callGraph();
         if (cg == null || fs.functionId() == null) return out;
-        java.util.Set<String> freeCall = java.util.Set.of(
-                "free", "free_0", "_free",
-                "delete", "operator delete", "operator delete[]");
         for (CallSite cs : cg.callSitesFrom(fs.functionId())) {
             TacInstruction callIns = cs.callInstruction();
             if (callIns == null) continue;   // synthetic call site
             TacFunction callee = fs.store().function(cs.callee()).orElse(null);
             if (callee == null || callee == fn) continue;
-            Map<String, TacInstruction> freedParams =
-                    calleeFreedParamsByFunction.computeIfAbsent(callee,
-                            k -> computeCalleeFreedParams(k, freeCall));
+            // R438: the summary is the CLOSURE over the call graph —
+            // a callee that frees a parameter through a function it
+            // calls frees it just as directly as one that frees it
+            // itself.
+            Set<String> freedParams = freedParamsOf(cs.callee(), callee,
+                    fs.store(), cg, new java.util.LinkedHashSet<>());
             if (freedParams.isEmpty()) continue;
             List<TacOperand> args = argumentsOf(callIns);
             List<TacOperand.TacVar> params = callee.parameters();
             for (int i = 0; i < params.size() && i < args.size(); i++) {
-                if (!freedParams.containsKey(params.get(i).name())) continue;
+                if (!freedParams.contains(params.get(i).name())) continue;
                 if (args.get(i) instanceof TacOperand.TacVar v) {
                     out.computeIfAbsent(v, kk -> new java.util.ArrayList<>())
                             .add(new InterProcFree(cs.callee(), callIns));
@@ -613,6 +627,78 @@ public class UseAfterFreeChecker extends DfaChecker {
             }
         }
         return out;
+    }
+
+    /**
+     * R438: the parameters a function frees — directly, or through the
+     * functions it calls.
+     *
+     * <p>R269's summary scanned the callee's <em>own</em> body for a
+     * {@link TacInstruction.Free} or a {@code free(...)} call.  That
+     * is one frame deep, so a chain like
+     * {@code caller -> release -> drop -> free} produced an <em>empty</em>
+     * summary for {@code release}: the pointer was freed, but the
+     * summary that was supposed to carry the fact one level up the
+     * chain did not know it.  The caller's use of the pointer after
+     * {@code release(p)} was therefore never a use after free.</p>
+     *
+     * <p>The closure is the fixed point of two rules:</p>
+     * <ul>
+     *   <li>a function frees a parameter it frees itself;</li>
+     *   <li>a function frees a parameter it hands to a function that
+     *       frees <em>that</em> parameter — the hand-over is matched
+     *       <em>by position</em> (argument {@code i} to parameter
+     *       {@code i}), and the hand-over has to be of one of the
+     *       caller's own parameters, matched by name <em>and</em>
+     *       version.</li>
+     * </ul>
+     *
+     * <p>The recursion is bounded by {@code inProgress}: a function
+     * already on the stack contributes only its direct frees, and the
+     * partial answer is not memoized.  A cycle therefore costs
+     * precision — it can only ever under-report, never invent a
+     * free.</p>
+     */
+    private Set<String> freedParamsOf(GlobalFunctionId fid,
+                                      TacFunction body,
+                                      GlobalTACStore store,
+                                      GlobalCallGraph cg,
+                                      Set<GlobalFunctionId> inProgress) {
+        Set<String> memo = freedParamsByCallee.get(fid);
+        if (memo != null) return memo;
+        Set<String> out = new LinkedHashSet<>(directFreedParamNames(body));
+        if (!inProgress.add(fid)) return out;   // cycle: direct frees only
+        for (CallSite cs : cg.callSitesFrom(fid)) {
+            TacInstruction callIns = cs.callInstruction();
+            if (callIns == null) continue;        // synthetic call site
+            if (inProgress.contains(cs.callee())) continue;   // cycle
+            TacFunction calleeBody = store.function(cs.callee()).orElse(null);
+            if (calleeBody == null) continue;     // library / indirect callee
+            Set<String> calleeFreed = freedParamsOf(cs.callee(), calleeBody,
+                    store, cg, inProgress);
+            if (calleeFreed.isEmpty()) continue;
+            List<TacOperand> args = argumentsOf(callIns);
+            List<TacOperand.TacVar> calleeParams = calleeBody.parameters();
+            List<TacOperand.TacVar> callerParams = body.parameters();
+            for (int i = 0; i < calleeParams.size() && i < args.size(); i++) {
+                if (!calleeFreed.contains(calleeParams.get(i).name())) continue;
+                if (!(args.get(i) instanceof TacOperand.TacVar v)) continue;
+                // The hand-over must be of one of the CALLER's own
+                // parameters.  A local that happens to share the name
+                // is a different variable and must not make the
+                // caller's parameter look freed.
+                for (TacOperand.TacVar p : callerParams) {
+                    if (p.name().equals(v.name()) && p.version() == v.version()) {
+                        out.add(p.name());
+                        break;
+                    }
+                }
+            }
+        }
+        inProgress.remove(fid);
+        Set<String> frozen = java.util.Collections.unmodifiableSet(out);
+        freedParamsByCallee.put(fid, frozen);
+        return frozen;
     }
 
     /**
@@ -635,9 +721,14 @@ public class UseAfterFreeChecker extends DfaChecker {
      * buildInterProcFreesMap. R269: only names that really are
      * parameters of the callee are kept, so the call site can match
      * an argument position against it.
+     *
+     * <p>R438: the summary became the CLOSURE over the call graph
+     * ({@link #freedParamsOf}); this method is now only its direct
+     * half, and it hands back the parameter <em>names</em> rather
+     * than the free instructions — the free instruction was never
+     * read by any caller of the summary.</p>
      */
-    private static Map<String, TacInstruction> computeCalleeFreedParams(
-            TacFunction callee, java.util.Set<String> freeCall) {
+    private static Set<String> directFreedParamNames(TacFunction callee) {
         Map<String, TacInstruction> freed = new LinkedHashMap<>();
         for (TacBasicBlock block : callee.blocks()) {
             for (TacInstruction ins : block.instructions()) {
@@ -645,17 +736,16 @@ public class UseAfterFreeChecker extends DfaChecker {
                         && f.operand() instanceof TacOperand.TacVar v) {
                     freed.putIfAbsent(v.name(), ins);
                 } else if (ins instanceof TacInstruction.Call c
-                        && isFreeCall(c, freeCall)
+                        && isFreeCall(c, FREE_CALL_NAMES)
                         && !c.arguments().isEmpty()
                         && c.arguments().get(0) instanceof TacOperand.TacVar cv) {
                     freed.putIfAbsent(cv.name(), ins);
                 }
             }
         }
-        Map<String, TacInstruction> out = new LinkedHashMap<>();
+        Set<String> out = new java.util.LinkedHashSet<>();
         for (TacOperand.TacVar p : callee.parameters()) {
-            TacInstruction ins = freed.get(p.name());
-            if (ins != null) out.put(p.name(), ins);
+            if (freed.containsKey(p.name())) out.add(p.name());
         }
         return out;
     }

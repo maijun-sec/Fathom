@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1564
-as-expected=1533
-known-gaps=24
+cases=1571
+as-expected=1541
+known-gaps=23
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -612,7 +612,8 @@ case=c415-xproc-use-quiet AS_EXPECTED 0
 case=c415-xtu-report AS_EXPECTED 1
 case=c415narrow-quiet AS_EXPECTED 0
 case=c415narrow-report AS_EXPECTED 1
-case=c416-complex-two-frames-report KNOWN_GAP 0
+case=c416-complex-two-frames-quiet AS_EXPECTED 0
+case=c416-complex-two-frames-report AS_EXPECTED 1
 case=c416-quiet AS_EXPECTED 0
 case=c416-r370-merge-free-after-quiet AS_EXPECTED 0
 case=c416-r370-merge-free-after-report AS_EXPECTED 0
@@ -622,6 +623,12 @@ case=c416-r370-merge-switch-quiet AS_EXPECTED 0
 case=c416-r370-merge-switch-report AS_EXPECTED 1
 case=c416-r370-merge-two-loops-quiet AS_EXPECTED 0
 case=c416-r370-merge-two-loops-report AS_EXPECTED 1
+case=c416-r438-second-position-quiet AS_EXPECTED 0
+case=c416-r438-second-position-report AS_EXPECTED 1
+case=c416-r438-three-frames-quiet AS_EXPECTED 0
+case=c416-r438-three-frames-report AS_EXPECTED 1
+case=c416-r438-two-frames-quiet AS_EXPECTED 0
+case=c416-r438-two-frames-report AS_EXPECTED 1
 case=c416-report AS_EXPECTED 1
 case=c416-xproc-report AS_EXPECTED 1
 case=c416-xtu-report AS_EXPECTED 1
