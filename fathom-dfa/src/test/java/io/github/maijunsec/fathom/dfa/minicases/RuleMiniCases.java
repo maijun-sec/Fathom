@@ -948,9 +948,11 @@ public final class RuleMiniCases {
                 + "void f(void) { char *p = malloc(10); (void)p; }\n", 1));
 
         // ── CWE-457: use of an uninitialized variable ──────────────
-        // No triggering shape found: a local that was never written is
-        // not tracked as uninitialized.
-        out.add(MiniCase.gap("c457-report", "CWE-457",
+        // R447: the shape fires.  A local with automatic storage that the
+        // function never gives a value is read before it is written, and
+        // the storage duration - not the pointer-ness of the argument - is
+        // what says so.
+        out.add(MiniCase.one("c457-report", "CWE-457",
                 UninitializedReadChecker.class,
                 "extern int use(int v);\n"
                 + "void f(void) { int x; use(x); }\n"));

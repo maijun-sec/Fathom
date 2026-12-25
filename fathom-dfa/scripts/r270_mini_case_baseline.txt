@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1625
-as-expected=1595
-known-gaps=23
+cases=1636
+as-expected=1607
+known-gaps=22
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -689,7 +689,18 @@ case=c416-xtu-report AS_EXPECTED 1
 case=c416narrow-quiet AS_EXPECTED 0
 case=c416narrow-report KNOWN_GAP 0
 case=c457-quiet AS_EXPECTED 0
-case=c457-report KNOWN_GAP 0
+case=c457-r447-call-result AS_EXPECTED 0
+case=c457-r447-file-scope-object-quiet AS_EXPECTED 0
+case=c457-r447-file-scope-object-report AS_EXPECTED 1
+case=c457-r447-parameter AS_EXPECTED 0
+case=c457-r447-reference-write-pointer AS_EXPECTED 0
+case=c457-r447-reference-write-quiet AS_EXPECTED 0
+case=c457-r447-reference-write-report AS_EXPECTED 2
+case=c457-r447-scalar-local-quiet AS_EXPECTED 0
+case=c457-r447-scalar-local-report AS_EXPECTED 1
+case=c457-r447-static-local-quiet AS_EXPECTED 0
+case=c457-r447-static-local-report AS_EXPECTED 1
+case=c457-report AS_EXPECTED 1
 case=c467-quiet AS_EXPECTED 0
 case=c467-r330-calloc-sizeof-pointer-quiet AS_EXPECTED 0
 case=c467-r330-calloc-sizeof-pointer-report AS_EXPECTED 1

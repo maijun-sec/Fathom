@@ -166,6 +166,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R443MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R444MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R445MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R446MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R447MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -462,7 +463,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 521;
+    private static final int MATRIX_CELLS = 525;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2224,6 +2225,31 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-second edition's storage-duration cells are green on both halves")
+    void theHundredAndThirtySecondEditionCellsAreGreen() {
+        // A local that the function never gives a value is read before it is
+        // written.  The call-argument pattern used to ask "is the argument
+        // pointer-like?", and that proxy was wrong in both directions: a
+        // SCALAR local is not pointer-like, so the whole Juliet CWE-457
+        // int / long / int64_t / double family was silent - and a file-scope
+        // pointer IS pointer-like, so it was reported although a file-scope
+        // object is zero-initialised and reading it is defined behaviour.
+        //
+        // The discriminator is the storage duration the front end records
+        // for the declaration: only an AUTOMATIC local can be
+        // uninitialised.
+        //
+        // The fourth cell is the CROSS-FUNCTION half of the round: a
+        // callee that writes THROUGH a reference parameter writes the
+        // caller's object, so the value the caller reads afterwards is
+        // the callee's business.
+        assertCellGreen("c457-r447-scalar-local", 1);
+        assertCellGreen("c457-r447-file-scope-object", 1);
+        assertCellGreen("c457-r447-static-local", 1);
+        assertCellGreen("c457-r447-reference-write", 2);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3215,6 +3241,7 @@ class MatrixRegressionTest {
         out.addAll(R444MatrixCases.all());
         out.addAll(R445MatrixCases.all());
         out.addAll(R446MatrixCases.all());
+        out.addAll(R447MatrixCases.all());
         return out;
     }
 

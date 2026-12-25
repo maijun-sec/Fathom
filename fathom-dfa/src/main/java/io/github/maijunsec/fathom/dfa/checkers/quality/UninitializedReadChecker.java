@@ -30,6 +30,9 @@ import io.github.maijunsec.fathom.tac.ir.TacOperand;
 
 import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.DfaChecker;
+import io.github.maijunsec.fathom.dfa.analyze.ReferenceWrites;
+import io.github.maijunsec.fathom.dfa.cg.CallSite;
+import io.github.maijunsec.fathom.dfa.store.GlobalFunctionId;
 import io.github.maijunsec.fathom.dfa.checkers.util.ParamUtil;
 import io.github.maijunsec.fathom.dfa.analyze.DfaFunctionState;
 import io.github.maijunsec.fathom.dfa.analyze.DfaState;
@@ -46,7 +49,6 @@ import java.util.List;
 import java.util.Map;
 import io.github.maijunsec.fathom.dfa.analyze.SinkFamilyRegistry;
 import io.github.maijunsec.fathom.reporter.format.Severity;
-import io.github.maijunsec.fathom.tac.ir.TacType;
 
 /**
  * CWE-457: use of uninitialized variable.
@@ -100,6 +102,39 @@ import io.github.maijunsec.fathom.tac.ir.TacType;
  * {@link #MAX_INIT_CHAIN_DEPTH}. This is exactly what the recursive
  * formulation computed, so the R614 rewrite changes no verdicts
  * &mdash; only the cost of reaching them.</p>
+ *
+ * <h2>R447: the storage duration decides</h2>
+ * <p>Pattern 2 (the call-argument pattern) used to ask "is the
+ * argument <em>pointer-like</em>?".  That was a proxy for the
+ * question it really meant to ask &mdash; "is this a local this
+ * function owns, and did the function ever give it a value?" &mdash;
+ * and the proxy was wrong in both directions.</p>
+ *
+ * <p>Wrong the first way: a <em>scalar</em> local that is never
+ * written ({@code int x; use(x);}) is not pointer-like, so it was
+ * never reported.  That is Juliet's CWE-457 {@code int} /
+ * {@code long} / {@code int64_t} / {@code double} family - a local
+ * of a scalar type that is read before it is written - and the whole
+ * family was silent.</p>
+ *
+ * <p>Wrong the second way: a file-scope pointer ({@code char *g;
+ * use(g);}) <em>is</em> pointer-like, so it was reported - although a
+ * file-scope object has static storage duration and is therefore
+ * zero-initialised, and reading it is defined behaviour.  A block
+ * scope {@code static} pointer had the same problem.</p>
+ *
+ * <p>The real discriminator is the storage duration the front end
+ * records for the declaration (R369's {@code localStorage()}): only
+ * an <em>automatic</em> local can be uninitialised.  A file-scope
+ * object and a block-scope {@code static} are zero-initialised, and
+ * a parameter is initialised by the caller (the R174 C-ABI rule).</p>
+ *
+ * <p>The storage duration has a SECOND source, because a TAC that was
+ * built by hand has no declaration table: the {@code Alloca} carries
+ * the duration as a flag, and a slot that is not static is automatic.
+ * The canonical CWE-457 shape - the promotion pass leaves a slot and
+ * the UNINIT sentinel behind - is exactly such a TAC, and it has to
+ * keep firing.</p>
  */
 public class UninitializedReadChecker extends DfaChecker {
 
@@ -208,6 +243,17 @@ public class UninitializedReadChecker extends DfaChecker {
          * {@link #MAX_INIT_CHAIN_DEPTH} depth budget.
          */
         final Set<String> initialized = new HashSet<>();
+
+        /**
+         * R447: the locals this function hands to a callee that writes
+         * THROUGH the reference parameter the argument is bound to.
+         *
+         * <p>The write lands in the caller's object, so the value the
+         * caller reads afterwards is the callee's business, not the
+         * caller's: a local that a callee may have written is not a
+         * local the caller can call uninitialised.</p>
+         */
+        final Set<String> writtenThrough = new HashSet<>();
     }
 
     /**
@@ -215,7 +261,7 @@ public class UninitializedReadChecker extends DfaChecker {
      * the function state.
      */
     private static FnIndex indexOf(DfaFunctionState fs) {
-        return fs.scratch(INDEX_KEY, FnIndex.class, () -> buildIndex(fs.function()));
+        return fs.scratch(INDEX_KEY, FnIndex.class, () -> buildIndex(fs));
     }
 
     /**
@@ -233,8 +279,87 @@ public class UninitializedReadChecker extends DfaChecker {
      *       into the set of initialised variables.</li>
      * </ol>
      */
+    private static FnIndex buildIndex(DfaFunctionState fs) {
+        return buildIndex(fs.function(), fs);
+    }
+
+    /**
+     * R447: the index of a function that has no call graph to consult
+     * (the equivalence test's hook builds one on its own).
+     */
     private static FnIndex buildIndex(TacFunction fn) {
+        return buildIndex(fn, null);
+    }
+
+    /**
+     * R447: the call sites of the function being indexed, by
+     * instruction.
+     *
+     * <p>The call graph is the ONE resolver of "which function does
+     * this call reach", and the checker has to agree with it: a
+     * call-graph-wide name lookup would answer a different question
+     * than the one the rest of the engine asks.</p>
+     */
+    private static Map<TacInstruction, List<CallSite>> callSitesOf(
+            DfaFunctionState fs) {
+        Map<TacInstruction, List<CallSite>> out = new HashMap<>();
+        if (fs == null || fs.callGraph() == null) return out;
+        for (CallSite site : fs.callGraph().callSitesFrom(fs.functionId())) {
+            TacInstruction ins = site.callInstruction();
+            if (ins == null) continue;
+            out.computeIfAbsent(ins, k -> new ArrayList<>()).add(site);
+        }
+        return out;
+    }
+
+    /**
+     * R447: does the callee of {@code c} write through the reference
+     * parameter that {@code c}'s argument at {@code argIndex} is bound
+     * to?
+     *
+     * <p>The binding is by POSITION: the argument at index i is the
+     * callee's formal parameter i.  The callee's statement about itself
+     * ({@link ReferenceWrites}) says whether that parameter is written
+     * through.</p>
+     *
+     * <p>A callee the program does not contain - a library function, an
+     * unresolved indirect call - is taken to take its arguments BY
+     * VALUE: the C ABI passes them by value, and a C++ reference
+     * parameter needs a function of the program, which the program
+     * would then contain.  So an unknown callee cannot write through
+     * the caller's variable, and the caller's variable stays
+     * uninitialised.</p>
+     */
+    private static boolean calleeWritesThrough(DfaFunctionState fs,
+                                                Map<TacInstruction, List<CallSite>> sites,
+                                                TacInstruction.Call c,
+                                                int argIndex) {
+        if (fs == null || sites == null) return false;
+        List<CallSite> at = sites.get(c);
+        if (at == null) return false;
+        for (CallSite site : at) {
+            for (GlobalFunctionId id : site.candidates()) {
+                TacFunction callee = fs.store().function(id).orElse(null);
+                if (callee == null) continue;
+                if (ReferenceWrites.writesThrough(callee, argIndex)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R614: build the per-function index.
+     *
+     * @param fn the function
+     * @param fs the function's state, or null when there is no call
+     *           graph to consult
+     */
+    private static FnIndex buildIndex(TacFunction fn,
+                                      DfaFunctionState fs) {
         FnIndex idx = new FnIndex();
+        Map<TacInstruction, List<CallSite>> sites = callSitesOf(fs);
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
 
         Set<String> baseCases = new HashSet<>();
@@ -315,6 +440,21 @@ public class UninitializedReadChecker extends DfaChecker {
                         && allocated.contains(rv.name())) {
                     baseCases.add(rv.name());
                 }
+                // R447: the callee may write THROUGH a reference
+                // parameter, and that write lands in the caller's
+                // object.  The argument at position i is the callee's
+                // formal parameter i.
+                if (ins instanceof TacInstruction.Call c) {
+                    List<TacOperand> args = c.arguments();
+                    for (int i = 0; i < args.size(); i++) {
+                        if (!(args.get(i) instanceof TacOperand.TacVar av)) {
+                            continue;
+                        }
+                        if (calleeWritesThrough(fs, sites, c, i)) {
+                            idx.writtenThrough.add(av.name());
+                        }
+                    }
+                }
                 // Cast / Assign: a constant initialiser, or a value
                 // derived from another variable.
                 if (ins instanceof TacInstruction.Cast ca
@@ -385,11 +525,22 @@ public class UninitializedReadChecker extends DfaChecker {
                         .put(e.getKey(), s.getValue());
             }
         }
-        // Shortest path from every variable to its nearest base case,
-        // where the path weight is the depth cost of the edges. The
-        // weights are 1 (a Cast / Assign source) and 2 (a merge
-        // incoming value), so a bucketed Dijkstra over the depth budget
-        // is exact and cheap.
+        idx.initialized.addAll(resolveReachable(baseCases, edgeCost));
+        return idx;
+    }
+
+    /**
+     * The names whose definition chain reaches one of the base cases
+     * within the depth budget.
+     *
+     * <p>Shortest path from every variable to its nearest base case,
+     * where the path weight is the depth cost of the edges. The
+     * weights are 1 (a Cast / Assign source) and 2 (a merge
+     * incoming value), so a bucketed Dijkstra over the depth budget
+     * is exact and cheap.</p>
+     */
+    private static Set<String> resolveReachable(Set<String> baseCases,
+                                                Map<String, Map<String, Integer>> edgeCost) {
         Map<String, Integer> distance = new HashMap<>();
         List<List<String>> buckets = new ArrayList<>();
         for (int i = 0; i <= MAX_INIT_CHAIN_DEPTH; i++) {
@@ -417,8 +568,7 @@ public class UninitializedReadChecker extends DfaChecker {
                 }
             }
         }
-        idx.initialized.addAll(distance.keySet());
-        return idx;
+        return distance.keySet();
     }
 
     /**
@@ -563,15 +713,18 @@ public class UninitializedReadChecker extends DfaChecker {
         // (a *local* `data` that's never written is
         // still uninit because it's not in the param
         // list).
+        //
+        // R447: the question is no longer "is the argument
+        // pointer-like?" but "is it a local with automatic
+        // storage that this function never initialises?" -
+        // see {@link #isUninitialisedLocal} and the class
+        // comment.
         if (ins instanceof TacInstruction.Call c) {
             TacOperand first = c.arguments().isEmpty() ? null : c.arguments().get(0);
-            if (first instanceof TacOperand.TacVar fv) {
-                if (isPointerLike(fv)
-                        && !isParameter(s.functionState().function(), fv)) {
-                    if (hasNoPriorInit(index, fv)) {
-                        s.annotate(uninitKind);
-                    }
-                }
+            if (first instanceof TacOperand.TacVar fv
+                    && isUninitialisedLocal(s.functionState().function(),
+                            index, fv)) {
+                s.annotate(uninitKind);
             }
         }
         // Pattern 3 (R6): member-load from an uninitialized
@@ -830,12 +983,76 @@ public class UninitializedReadChecker extends DfaChecker {
         return index.aggregateConsumers.contains(target.name());
     }
 
-    private static boolean isPointerLike(TacOperand op) {
-        if (!(op instanceof TacOperand.TacVar v)) return false;
-        io.github.maijunsec.fathom.tac.ir.TacType t = v.type();
-        if (t == null) return false;
-        return t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Pointer
-                || t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Array;
+    /**
+     * R447: is {@code v} a local with automatic storage that this
+     * function declares and never initialises?
+     *
+     * <p>Four facts decide it, and all four are in the IR:</p>
+     * <ol>
+     *   <li>a <em>parameter</em> is initialised by the caller (the
+     *       R174 C-ABI rule) - so a parameter is never an
+     *       uninitialised read;</li>
+     *   <li>the <em>storage duration</em> the front end recorded for
+     *       the declaration (R369's {@code localStorage()}) says
+     *       whether the object is zero-initialised before the
+     *       function starts.  Only an automatic local is; a
+     *       file-scope object and a block-scope {@code static} are,
+     *       and reading either is defined behaviour;</li>
+     *   <li>the R296 {@code globalRefs()} table says whether the name
+     *       denotes a <em>file-scope</em> object: a variable the
+     *       function declares itself is never in it, so a hit there
+     *       means the read is not of a local at all.  It is kept
+     *       because it is the fact that says "the read is of a
+     *       LOCAL", and the two vocabularies have to agree on which
+     *       object a name denotes;</li>
+     *   <li>the function's own <em>initialisation evidence</em>
+     *       (R614's {@code FnIndex}) says whether the function ever
+     *       gave the variable a value.</li>
+     * </ol>
+     */
+    private static boolean isUninitialisedLocal(TacFunction fn,
+                                                FnIndex index,
+                                                TacOperand.TacVar v) {
+        if (isParameter(fn, v)) return false;
+        if (!hasAutomaticStorage(fn, index, v)) return false;
+        if (fn.globalRefOf(v) != null) return false;
+        // R447: a callee that writes THROUGH a reference parameter
+        // writes the caller's object, so the value the caller reads
+        // afterwards is not the caller's to judge.
+        if (index.writtenThrough.contains(v.name())) return false;
+        return hasNoPriorInit(index, v);
+    }
+
+    /**
+     * R447: does {@code v} live in AUTOMATIC storage?
+     *
+     * <p>Two sources say so, and the first one that knows wins:</p>
+     * <ol>
+     *   <li>the front end's statement about the DECLARATION (R369's
+     *       {@code localStorage()}): a block-scope {@code static} is
+     *       not automatic, and a plain local is;</li>
+     *   <li>the STACK SLOT: an {@code Alloca} carries the storage
+     *       duration as a flag, and a slot that is not static is
+     *       automatic.  This second source matters because a TAC that
+     *       was built BY HAND - a test that pins a shape without a
+     *       front end - has no declaration table at all, and the
+     *       canonical CWE-457 shape
+     *       ({@code char *data; printLine(data);} lowered by the
+     *       promotion pass into a slot plus the UNINIT sentinel) is
+     *       exactly such a TAC.</li>
+     * </ol>
+     *
+     * <p>A name the declaration table does not know and that has no slot
+     * is not automatic: "I do not know" has to stay "I do not know".</p>
+     */
+    private static boolean hasAutomaticStorage(TacFunction fn, FnIndex index,
+                                               TacOperand.TacVar v) {
+        TacFunction.StorageDuration storage = fn.localStorage().get(v.name());
+        if (storage != null) {
+            return storage == TacFunction.StorageDuration.AUTOMATIC;
+        }
+        TacInstruction def = index.defByName.get(v.name());
+        return def instanceof TacInstruction.Alloca al && !al.staticLocal();
     }
 
     /**
@@ -1009,3 +1226,4 @@ public class UninitializedReadChecker extends DfaChecker {
                 || calleeName.startsWith("WSARecv");
     }
 }
+
