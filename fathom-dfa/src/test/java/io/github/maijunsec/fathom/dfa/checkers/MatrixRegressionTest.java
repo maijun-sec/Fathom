@@ -155,6 +155,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R432MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R433MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R434MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R435MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R436MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -451,7 +452,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 487;
+    private static final int MATRIX_CELLS = 490;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1986,6 +1987,25 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-first edition's returned-buffer cells are green on both halves")
+    void theHundredAndTwentyFirstEditionCellsAreGreen() {
+        // A buffer can come BACK through a return value instead of being
+        // handed over as an argument:
+        //   static char *pick(void) { char buf[8]; return buf; }
+        //   char *p = pick(); p[16] = 1;
+        // The reader of a capacity reads the body of ONE function, so the
+        // size of the buffer that was made in another function did not
+        // travel, and the write past its end was measured against nothing.
+        //
+        // The first cell is the returned buffer indexed past its end, the
+        // second the buffer that comes back through TWO return values, and
+        // the third the returned buffer that comes from the heap.
+        assertCellGreen("c121-r436-return-buffer-index", 1);
+        assertCellGreen("c121-r436-return-buffer-chain", 1);
+        assertCellGreen("c121-r436-return-buffer-heap", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2966,6 +2986,7 @@ class MatrixRegressionTest {
         out.addAll(R433MatrixCases.all());
         out.addAll(R434MatrixCases.all());
         out.addAll(R435MatrixCases.all());
+        out.addAll(R436MatrixCases.all());
         return out;
     }
 

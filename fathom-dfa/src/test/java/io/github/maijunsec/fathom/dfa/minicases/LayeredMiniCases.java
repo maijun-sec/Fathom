@@ -275,13 +275,26 @@ public final class LayeredMiniCases {
         // ── CWE-121: the buffer that came back ──────────────────────
         // The size of the buffer is lost when it comes back through a
         // return value, so the write past its end is not seen.
+        //
+        // R436: the size travels BACK with the value.  The function that
+        // makes the buffer says what it returns, and the caller that
+        // received it measures its write against that size.
         out.add(MiniCase.builder("c121-layer-return-buffer-oob-report", "CWE-121",
                         OutOfBoundsChecker.class)
-                .expect(0)
-                .verdict(MiniCase.Verdict.KNOWN_GAP)
+                .expect(1)
+                .message("ArrayIndex")
                 .source("extern void *malloc(unsigned long n);\n"
                         + "static char *pick(void) { char buf[8]; return buf; }\n"
                         + "void f(void) { char *p = pick(); p[16] = 1; }\n")
+                .build());
+
+        // The twin: the same buffer, written INSIDE it.
+        out.add(MiniCase.builder("c121-layer-return-buffer-oob-quiet", "CWE-121",
+                        OutOfBoundsChecker.class)
+                .expect(0)
+                .source("extern void *malloc(unsigned long n);\n"
+                        + "static char *pick(void) { char buf[8]; return buf; }\n"
+                        + "void f(void) { char *p = pick(); p[4] = 1; }\n")
                 .build());
 
         // The same buffer, copied into a four-byte buffer.

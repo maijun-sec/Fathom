@@ -24,6 +24,7 @@ package io.github.maijunsec.fathom.dfa.checkers.memory;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.maijunsec.fathom.dfa.analyze.CalleeTargets;
 import io.github.maijunsec.fathom.dfa.analyze.ElementSizes;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.AddressCells;
 import io.github.maijunsec.fathom.tac.ir.TacBasicBlock;
@@ -174,6 +175,110 @@ final class BufferSizeResolver {
      */
     void setGlobalCapacities(GlobalBufferCapacities capacities) {
         this.globalCapacities = capacities;
+    }
+
+    /** R436: the capacities of the buffers the program's functions RETURN -
+     *  the table that lets a capacity established in ANOTHER function travel
+     *  back to the caller.  Null when the caller did not provide one, and
+     *  then the resolver knows only what its own function says. */
+    private ReturnedBufferSizes returnedSizes;
+
+    /**
+     * R436: hand this resolver the program-level returned buffers.
+     *
+     * <p>The resolver reads the body of ONE function, so a buffer that was
+     * made in another function and handed back through a return value has no
+     * size here.  The table is the way that size travels.</p>
+     *
+     * @param sizes the capacities, or null to travel with nothing
+     */
+    void setReturnedSizes(ReturnedBufferSizes sizes) {
+        this.returnedSizes = sizes;
+    }
+
+    /**
+     * R436: the capacity of the buffer a CALL handed back, in bytes.
+     *
+     * <p>The shape is a variable whose value is the result of a call:
+     * {@code char *p = pick();}.  The call's target is found by the EXACT
+     * SSA name, so the answer belongs to this value and not to some other
+     * value that happens to carry the same base name.</p>
+     *
+     * <p>The value may be the call's result itself, or a copy of it - the
+     * walk follows a bounded number of assignments, so a chain of copies
+     * does not hide the call.</p>
+     *
+     * @param v the variable to read
+     * @return the capacity in bytes, or null when the program does not say
+     */
+    private Long returnedCapacityBytes(TacOperand.TacVar v) {
+        if (ownerFn == null || returnedSizes == null || v == null) {
+            return null;
+        }
+        TacInstruction.Call call = callBehind(ownerFn, v);
+        if (call == null) return null;
+        String name = CalleeTargets.operandName(call.function());
+        if (name == null) return null;
+        return returnedSizes.bytesOf(name);
+    }
+
+    /** R436: how many assignments the walk behind a value follows. */
+    private static final int MAX_RETURN_HOPS = 4;
+
+    /**
+     * R436: the call whose result a value carries.
+     *
+     * @param fn the function the value lives in
+     * @param v  the value
+     * @return the call, or null when the value does not come from one
+     */
+    private static TacInstruction.Call callBehind(TacFunction fn,
+                                                  TacOperand.TacVar v) {
+        TacOperand.TacVar current = v;
+        for (int hop = 0; hop < MAX_RETURN_HOPS; hop++) {
+            TacInstruction.Call call = callDefining(fn, current);
+            if (call != null) return call;
+            TacOperand.TacVar next = assignSourceOf(fn, current);
+            if (next == null) return null;
+            current = next;
+        }
+        return null;
+    }
+
+    /** R436: the call whose result is this value. */
+    private static TacInstruction.Call callDefining(TacFunction fn,
+                                                    TacOperand.TacVar v) {
+        if (fn == null || v == null) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                if (!(c.target() instanceof TacOperand.TacVar dst)) continue;
+                if (dst.name().equals(v.name())
+                        && dst.version() == v.version()) {
+                    return c;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** R436: the value this one was copied from. */
+    private static TacOperand.TacVar assignSourceOf(TacFunction fn,
+                                                     TacOperand.TacVar v) {
+        if (fn == null || v == null) return null;
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Assign a)) continue;
+                if (!(a.target() instanceof TacOperand.TacVar dst)) continue;
+                if (!dst.name().equals(v.name())
+                        || dst.version() != v.version()) {
+                    continue;
+                }
+                if (a.source() instanceof TacOperand.TacVar src) return src;
+                return null;
+            }
+        }
+        return null;
     }
 
     /**
@@ -879,6 +984,26 @@ final class BufferSizeResolver {
                 // element count - so the element size of the pointer turns
                 // one into the other.  A pointer whose element size the
                 // program does not say keeps its unknown.
+                int esz = elementSizeOfBuffer(v.type());
+                if (esz > 0) {
+                    return new SizeResult(bytes / esz, Unit.ELEMENTS);
+                }
+            }
+        }
+        // R436: the capacity may have been established in ANOTHER function
+        // and travelled back here through a RETURN VALUE.  This is a
+        // FALLBACK as well: it is asked only when the function itself says
+        // nothing, so it can turn an unknown into a number and can never
+        // overrule a number the function already knows.
+        if (size == UNKNOWN_BOUND) {
+            Long bytes = returnedCapacityBytes(v);
+            if (bytes != null && bytes > 0) {
+                // The table answers in BYTES and the index is an ELEMENT
+                // count, so the element size turns one into the other.  A
+                // pointer whose element size the program does not say is
+                // counted as one byte per element - the reading that makes
+                // the bound LARGER, so a defect is hidden rather than
+                // invented.
                 int esz = elementSizeOfBuffer(v.type());
                 if (esz > 0) {
                     return new SizeResult(bytes / esz, Unit.ELEMENTS);

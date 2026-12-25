@@ -135,6 +135,15 @@ public final class OutOfBoundsChecker extends DfaChecker {
     /** R431: the program the {@link #capacities} table was built for. */
     private GlobalTACStore capacitiesStore;
 
+    /** R436: the capacities of the buffers the program's functions RETURN -
+     *  the table that lets a capacity established in another function travel
+     *  BACK to the caller that received it.  Built lazily, once per run, and
+     *  reset by {@link #initEngine(CheckerContext)}. */
+    private ReturnedBufferSizes returnedSizes;
+
+    /** R436: the program the {@link #returnedSizes} table was built for. */
+    private GlobalTACStore returnedStore;
+
     /** R301: the callee's statement about itself - how many bytes it
      *  writes into each of its formal parameters. Cached per callee,
      *  because the answer depends on the callee's body alone. */
@@ -242,7 +251,12 @@ public final class OutOfBoundsChecker extends DfaChecker {
 
     @Override
     public void initFunction(DfaFunctionState fs) {
-        summaries.put(fs.function(), BufferSizeResolver.forFunction(fs.function()));
+        BufferSizeResolver summary =
+                BufferSizeResolver.forFunction(fs.function());
+        // R436: the summary reads the body of ONE function, so a buffer
+        // that came back through a return value needs the program's table.
+        summary.setReturnedSizes(returnedSizesOf(fs.context()));
+        summaries.put(fs.function(), summary);
         stringBounds.put(fs.function(), trackerFor(fs.function(), fs.context()));
     }
 
@@ -294,6 +308,33 @@ public final class OutOfBoundsChecker extends DfaChecker {
     }
 
     /**
+     * R436: the capacities of the buffers the program's functions return.
+     *
+     * <p>Built lazily and once per run: the table walks every function of
+     * the program, so a program that never receives a buffer never pays for
+     * it.  The table belongs to one program, and the summaries are cached
+     * across runs, so the table is reset by
+     * {@link #initEngine(CheckerContext)}.</p>
+     *
+     * @param ctx the run's context, or null when there is none
+     * @return the table, or null when the run cannot answer
+     */
+    private ReturnedBufferSizes returnedSizesOf(CheckerContext ctx) {
+        if (ctx == null || ctx.store() == null) return null;
+        if (returnedSizes != null && returnedStore == ctx.store()) {
+            return returnedSizes;
+        }
+        java.util.List<TacFunction> functions = new java.util.ArrayList<>();
+        for (var gid : ctx.store().allFunctionIds()) {
+            TacFunction fn = ctx.store().function(gid).orElse(null);
+            if (fn != null) functions.add(fn);
+        }
+        returnedSizes = ReturnedBufferSizes.of(functions);
+        returnedStore = ctx.store();
+        return returnedSizes;
+    }
+
+    /**
      * R460-47 (2026-08-17): build the
      * {@code calleeByName} map for cross-function
      * constant return-value propagation. Iterates
@@ -320,6 +361,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // table of another program would be a wrong answer.
         capacities = null;
         capacitiesStore = null;
+        // R436: the same holds for the buffers the functions return.
+        returnedSizes = null;
+        returnedStore = null;
         // R432: the same holds for the statements of the functions: they
         // are transitive, so they are a fact about the PROGRAM.
         programWrites = buildProgramWrites(ctx);
@@ -455,6 +499,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
             summary = BufferSizeResolver.forFunction(s.functionState().function());
             summaries.put(s.functionState().function(), summary);
         }
+        // R436: the summary may have been made here rather than in
+        // initFunction, and it still needs the program's returned buffers.
+        summary.setReturnedSizes(returnedSizesOf(s.functionState().context()));
         // R615 (2026-11-17): the index below is an ELEMENT count, so
         // the bound has to be in elements too — a BYTES bound (heap /
         // stack allocation) is divided by the element size first.

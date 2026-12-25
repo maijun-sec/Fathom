@@ -22,9 +22,9 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1551
-as-expected=1519
-known-gaps=25
+cases=1558
+as-expected=1527
+known-gaps=24
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
 case=badeq-report KNOWN_GAP 0
@@ -194,7 +194,8 @@ case=c121-complex-nested-array-report AS_EXPECTED 1
 case=c121-complex-struct-member-report AS_EXPECTED 2
 case=c121-constant-index-report AS_EXPECTED 1
 case=c121-layer-return-buffer-copy-report AS_EXPECTED 1
-case=c121-layer-return-buffer-oob-report KNOWN_GAP 0
+case=c121-layer-return-buffer-oob-quiet AS_EXPECTED 0
+case=c121-layer-return-buffer-oob-report AS_EXPECTED 1
 case=c121-loop-bound-report AS_EXPECTED 1
 case=c121-r336-copy-into-array-quiet AS_EXPECTED 0
 case=c121-r336-copy-into-array-report AS_EXPECTED 1
@@ -210,6 +211,12 @@ case=c121-r368-short-circuit-guard-quiet AS_EXPECTED 0
 case=c121-r368-short-circuit-guard-report AS_EXPECTED 2
 case=c121-r368-short-circuit-other-var-quiet AS_EXPECTED 0
 case=c121-r368-short-circuit-other-var-report AS_EXPECTED 2
+case=c121-r436-return-buffer-chain-quiet AS_EXPECTED 0
+case=c121-r436-return-buffer-chain-report AS_EXPECTED 1
+case=c121-r436-return-buffer-heap-quiet AS_EXPECTED 0
+case=c121-r436-return-buffer-heap-report AS_EXPECTED 1
+case=c121-r436-return-buffer-index-quiet AS_EXPECTED 0
+case=c121-r436-return-buffer-index-report AS_EXPECTED 1
 case=c121loop-quiet KNOWN_FALSE_POSITIVE 1
 case=c121loop-report AS_EXPECTED 1
 case=c122-r336-copy-into-heap-field-quiet AS_EXPECTED 0
