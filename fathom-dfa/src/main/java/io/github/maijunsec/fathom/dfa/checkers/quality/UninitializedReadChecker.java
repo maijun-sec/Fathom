@@ -23,6 +23,7 @@ package io.github.maijunsec.fathom.dfa.checkers.quality;
 
 import java.util.Set;
 
+import io.github.maijunsec.fathom.tac.ir.TacAddresses;
 import io.github.maijunsec.fathom.tac.ir.TacBasicBlock;
 import io.github.maijunsec.fathom.tac.ir.TacFunction;
 import io.github.maijunsec.fathom.tac.ir.TacInstruction;
@@ -31,6 +32,7 @@ import io.github.maijunsec.fathom.tac.ir.TacOperand;
 import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.DfaChecker;
 import io.github.maijunsec.fathom.dfa.analyze.ReferenceWrites;
+import io.github.maijunsec.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import io.github.maijunsec.fathom.dfa.cg.CallSite;
 import io.github.maijunsec.fathom.dfa.store.GlobalFunctionId;
 import io.github.maijunsec.fathom.dfa.checkers.util.ParamUtil;
@@ -44,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -135,6 +138,44 @@ import io.github.maijunsec.fathom.reporter.format.Severity;
  * The canonical CWE-457 shape - the promotion pass leaves a slot and
  * the UNINIT sentinel behind - is exactly such a TAC, and it has to
  * keep firing.</p>
+ *
+ * <h2>R448: the value the callee reads is the caller's</h2>
+ * <p>R447 made the call-argument pattern fire on a SCALAR local, and
+ * that exposed a second gap: the value a callee reads through a
+ * parameter is the CALLER's object.</p>
+ *
+ * <pre>
+ *   /&#47; caller                         /&#47; callee
+ *   int data;                            int copy = *dataPtr;
+ *   sink(&amp;data);                       use(copy);
+ * </pre>
+ *
+ * <p>{@code copy} holds the caller's {@code data}.  Whether that
+ * object holds a value is the caller's business - the callee cannot
+ * see it - so the callee must not judge it.  Judging it anyway is
+ * what produced the false positives: the Juliet CWE-773 family hands
+ * an initialised descriptor to its sink, and the sink reported the
+ * copy as an uninitialised local.</p>
+ *
+ * <p>The rule is therefore a MUST over the call sites: the copy counts
+ * as initialised only when EVERY known call site hands over an object
+ * the caller initialised.  One call site that hands over an
+ * uninitialised object leaves the copy uninitialised - and that is
+ * where the finding belongs, because the uninitialised object is the
+ * caller's.</p>
+ *
+ * <p>The binding is by POSITION (the argument at index i is the
+ * callee's formal parameter i) and it needs the argument to be the
+ * ADDRESS of the caller's object.  An argument that is a plain pointer
+ * hands over the POINTEE, whose identity the caller does not own as a
+ * local, and says nothing.</p>
+ *
+ * <p>The same round widened the evidence table: a call's RESULT is a
+ * value the callee produced, so the variable that holds it is
+ * initialised.  Only the allocating calls and the output-buffer
+ * sources counted before, and a call like {@code open()} - which
+ * returns a file descriptor - produced a value the analysis could not
+ * tell from a variable that was never written.</p>
  */
 public class UninitializedReadChecker extends DfaChecker {
 
@@ -241,8 +282,26 @@ public class UninitializedReadChecker extends DfaChecker {
          * The variables proven initialised: those whose definition
          * chain reaches a base case within the
          * {@link #MAX_INIT_CHAIN_DEPTH} depth budget.
+         *
+         * <p>R448: this is the STORAGE question - "is the storage this
+         * pointer designates initialised?" - and it is the question the
+         * load / member-load / extract-value patterns ask.</p>
          */
         final Set<String> initialized = new HashSet<>();
+
+        /**
+         * R448: the variables that hold a DEFINED VALUE - "is the value
+         * this variable holds defined?" - and it is the question the
+         * call-argument pattern asks.
+         *
+         * <p>The two questions have different base cases.  A call's result
+         * is a value the callee produced, so it answers the value
+         * question; it says nothing about the storage behind it, because
+         * an allocation returns uninitialised storage.  A value read
+         * through a parameter is the caller's object, so the caller's
+         * state answers it.</p>
+         */
+        final Set<String> valueInitialized = new HashSet<>();
 
         /**
          * R447: the locals this function hands to a callee that writes
@@ -254,6 +313,18 @@ public class UninitializedReadChecker extends DfaChecker {
          * local the caller can call uninitialised.</p>
          */
         final Set<String> writtenThrough = new HashSet<>();
+
+        /**
+         * R448: the locals whose value was read THROUGH a parameter, and
+         * the position of that parameter.
+         *
+         * <p>{@code int data = *dataPtr;} copies the CALLER's object into
+         * a local of the callee.  Whether that object holds a value is the
+         * caller's business - the callee cannot see it - so the fact has
+         * to be carried across the call instead of being guessed at the
+         * callee's side.</p>
+         */
+        final Map<String, Integer> readThroughParam = new HashMap<>();
     }
 
     /**
@@ -363,6 +434,7 @@ public class UninitializedReadChecker extends DfaChecker {
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
 
         Set<String> baseCases = new HashSet<>();
+        Set<String> callTargets = new HashSet<>();
         Set<String> allocaNames = new HashSet<>();
         Set<String> uninitSentinels = new HashSet<>();
         List<TacInstruction.InsertValue> inserts = new ArrayList<>();
@@ -422,12 +494,29 @@ public class UninitializedReadChecker extends DfaChecker {
                 if (ins instanceof TacInstruction.Alloca a) {
                     allocaNames.add(a.target().name());
                 }
-                // malloc / calloc / ... and the output-buffer sources
-                // initialise their result variable.
+                // R448: a call's RESULT is a value the callee produced,
+                // so the variable that holds it holds a DEFINED VALUE.
+                //
+                // That is the VALUE question, and it is a different
+                // question from the one the other patterns ask.  An
+                // allocation returns a defined pointer and UNINITIALISED
+                // storage, so the call's result says nothing about the
+                // storage behind it - and the Juliet CWE-457
+                // `*_array_alloca_no_init` family is exactly that: a
+                // buffer that was allocated and never written.  The value
+                // set and the storage set therefore have different base
+                // cases, and the call's target is a base case of the VALUE
+                // set only.
                 if (ins instanceof TacInstruction.Call c
                         && c.target() instanceof TacOperand.TacVar dst) {
+                    callTargets.add(dst.name());
+                    // malloc / calloc / ... and the output-buffer sources
+                    // are also evidence that the STORAGE behind the
+                    // pointer is initialised - the pre-R448 rule, kept
+                    // exactly as it was.
                     String callee = calleeNameOf(c.function());
-                    if (matchesAnyPrefix(callee, alloc) || isOutputBufferSource(callee)) {
+                    if (matchesAnyPrefix(callee, alloc)
+                            || isOutputBufferSource(callee)) {
                         baseCases.add(dst.name());
                     }
                 }
@@ -526,12 +615,30 @@ public class UninitializedReadChecker extends DfaChecker {
             }
         }
         idx.initialized.addAll(resolveReachable(baseCases, edgeCost));
+
+        // Pass 4 (R448): the CALLER's object.
+        //
+        // A local that was read through a parameter is a COPY of the
+        // caller's object, so the caller's state decides whether it holds
+        // a value.  The two passes have to run in this order: the first
+        // one needs the definition map, the second one needs the evidence
+        // graph and produces one more base case.
+        collectReadThroughParams(fn, idx);
+        Set<String> valueBaseCases = new HashSet<>(baseCases);
+        valueBaseCases.addAll(callTargets);
+        applyCallerState(fs, idx, valueBaseCases);
+
+        // Pass 5 (R448): the VALUE question.  Its base cases are the
+        // storage ones plus every call's result plus the locals the
+        // caller initialised - and the answer is a different set, because
+        // the questions are different.
+        idx.valueInitialized.addAll(resolveReachable(valueBaseCases, edgeCost));
         return idx;
     }
 
     /**
-     * The names whose definition chain reaches one of the base cases
-     * within the depth budget.
+     * R448: the names whose definition chain reaches one of the base
+     * cases within the depth budget.
      *
      * <p>Shortest path from every variable to its nearest base case,
      * where the path weight is the depth cost of the edges. The
@@ -569,6 +676,171 @@ public class UninitializedReadChecker extends DfaChecker {
             }
         }
         return distance.keySet();
+    }
+
+    /**
+     * R448: record the locals whose value was read THROUGH a parameter,
+     * and the position of that parameter.
+     *
+     * <p>Two shapes, and they are the same fact:</p>
+     * <ul>
+     *   <li>{@code Load(d, param)} - the load reads the parameter's
+     *       pointee, so {@code d} is a copy of what the caller pointed
+     *       at;</li>
+     *   <li>{@code Assign(d, x)} where {@code x} is such a load - the
+     *       copy inherits the origin.</li>
+     * </ul>
+     *
+     * <p>The second shape is a CHAIN, so the inheritance is a fixpoint:
+     * {@code d = x; x = y; y = *param;} makes {@code d} a copy too.</p>
+     */
+    private static void collectReadThroughParams(TacFunction fn, FnIndex idx) {
+        Map<String, Integer> paramPos = new HashMap<>();
+        List<TacOperand.TacVar> params = fn.parameters();
+        for (int i = 0; i < params.size(); i++) {
+            paramPos.putIfAbsent(params.get(i).name(), i);
+        }
+        if (paramPos.isEmpty()) return;
+
+        // the loads that read a parameter
+        for (Map.Entry<String, TacInstruction> e : idx.defByName.entrySet()) {
+            if (!(e.getValue() instanceof TacInstruction.Load ld)) continue;
+            if (!(ld.address() instanceof TacOperand.TacVar addr)) continue;
+            Integer pos = paramPos.get(addr.name());
+            if (pos != null) idx.readThroughParam.putIfAbsent(e.getKey(), pos);
+        }
+        // the copies inherit the origin
+        boolean changed = true;
+        int guard = 0;
+        while (changed && guard++ <= idx.sources.size() + 1) {
+            changed = false;
+            for (Map.Entry<String, Map<String, Integer>> e : idx.sources.entrySet()) {
+                if (idx.readThroughParam.containsKey(e.getKey())) continue;
+                for (String src : e.getValue().keySet()) {
+                    Integer pos = idx.readThroughParam.get(src);
+                    if (pos == null) continue;
+                    idx.readThroughParam.put(e.getKey(), pos);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * R448: let the CALLER decide the value of a local that was read
+     * through a parameter.
+     *
+     * <p>The binding is by POSITION: the argument at index i is the
+     * callee's formal parameter i.  The argument has to be the ADDRESS of
+     * the caller's object ({@code &data}); an argument that is a plain
+     * pointer hands over the POINTEE, whose identity the caller does not
+     * own as a local, and says nothing about it.</p>
+     *
+     * <p>The verdict is a MUST: the local counts as initialised only when
+     * EVERY known call site hands over an object the caller initialised.
+     * One call site that hands over an uninitialised object is enough to
+     * leave the local uninitialised, and that is the direction the
+     * finding belongs to - the caller is where the uninitialised object
+     * lives.</p>
+     *
+     * <p>A callee with no known call site keeps the verdict it had: the
+     * caller says nothing, so nothing changes.</p>
+     */
+    private static void applyCallerState(DfaFunctionState fs, FnIndex idx,
+                                         Set<String> valueBaseCases) {
+        if (fs == null || fs.callGraph() == null) return;
+        if (idx.readThroughParam.isEmpty()) return;
+        List<CallSite> sites = fs.callGraph().callSitesTo(fs.functionId());
+        if (sites == null || sites.isEmpty()) return;
+
+        GlobalVarScopes scopes = fs.context().programTables().scopes();
+        Map<GlobalFunctionId, FnIndex> callerIndexes = new HashMap<>();
+        // parameter position -> every known call site hands over an
+        // initialised object
+        Map<Integer, Boolean> every = new LinkedHashMap<>();
+        for (CallSite site : sites) {
+            if (!(site.callInstruction() instanceof TacInstruction.Call c)) continue;
+            List<TacOperand> args = c.arguments();
+            TacFunction callerFn = fs.store().function(site.caller()).orElse(null);
+            if (callerFn == null) continue;
+            FnIndex ci = callerIndexes.computeIfAbsent(site.caller(),
+                    k -> buildIndex(callerFn, null));
+            for (Map.Entry<String, Integer> e : idx.readThroughParam.entrySet()) {
+                int pos = e.getValue();
+                if (pos >= args.size()) continue;
+                String obj = TacAddresses.rootVariable(args.get(pos));
+                if (obj == null) continue;
+                boolean init = callerObjectInitialised(callerFn, ci, obj,
+                                                       scopes);
+                Boolean prev = every.get(pos);
+                every.put(pos, prev == null ? init : (prev && init));
+            }
+        }
+        for (Map.Entry<String, Integer> e : idx.readThroughParam.entrySet()) {
+            Boolean all = every.get(e.getValue());
+            if (all != null && all) valueBaseCases.add(e.getKey());
+        }
+    }
+
+    /**
+     * R448: did the CALLER give the object a value?
+     *
+     * <p>Four ways to know, and they all say "yes":</p>
+     * <ul>
+     *   <li>the caller's own evidence table says the object was
+     *       written;</li>
+     *   <li>the object is one of the caller's PARAMETERS - the caller
+     *       received a value (the R174 C-ABI rule);</li>
+     *   <li>the object has STATIC storage duration - it is
+     *       zero-initialised before the program starts;</li>
+     *   <li>the object is a file-scope variable - it is zero-initialised
+     *       too.</li>
+     * </ul>
+     *
+     * <p>The last one needs a reader of its own.  The front end's
+     * {@code globalRefs()} table records the file-scope variables the
+     * function <em>uses</em>, and taking an object's ADDRESS is not a
+     * use - so a caller that only hands {@code &g_data} to the callee
+     * leaves no trace there, and the object looked like one the caller
+     * never wrote.  The program's scope table
+     * ({@link GlobalVarScopes}) is the reader that answers it, and it
+     * is the same vocabulary the taint side uses for a file-scope
+     * object.</p>
+     *
+     * <p>The order matters: a name the caller DECLARES is the caller's
+     * own object, and a local that shadows a file-scope variable of the
+     * same name is a different object - so the declaration table is
+     * asked before the scope table, and a declared AUTOMATIC local ends
+     * the question (the caller's evidence table already said no).</p>
+     */
+    private static boolean callerObjectInitialised(TacFunction fn,
+                                                   FnIndex index,
+                                                   String name,
+                                                   GlobalVarScopes scopes) {
+        if (fn == null || name == null || name.isEmpty()) return false;
+        if (index.valueInitialized.contains(name)) return true;
+        for (TacOperand.TacVar p : fn.parameters()) {
+            if (p.name().equals(name)) return true;
+        }
+        TacFunction.StorageDuration storage = fn.localStorage().get(name);
+        if (storage == TacFunction.StorageDuration.STATIC) {
+            return true;
+        }
+        if (storage == TacFunction.StorageDuration.AUTOMATIC) {
+            // the caller declares the name: it is the caller's own
+            // object, and the caller's evidence table already said the
+            // caller never gave it a value.
+            return false;
+        }
+        // R448: the caller does not declare the name - it may be a
+        // file-scope object of the caller's file, which has static
+        // storage duration and is zero-initialised before the program
+        // starts.
+        if (scopes != null && scopes.keyOfInFunction(fn.name(), name) != null) {
+            return true;
+        }
+        return fn.globalRefs().containsValue(name);
     }
 
     /**
@@ -1020,7 +1292,12 @@ public class UninitializedReadChecker extends DfaChecker {
         // writes the caller's object, so the value the caller reads
         // afterwards is not the caller's to judge.
         if (index.writtenThrough.contains(v.name())) return false;
-        return hasNoPriorInit(index, v);
+        // R448: the call-argument pattern asks whether the local holds a
+        // DEFINED VALUE, so it reads the value set - not the storage set.
+        // A call's result is a value, and a value read through a
+        // parameter is the caller's object; neither of them says anything
+        // about the storage behind a pointer.
+        return !index.valueInitialized.contains(v.name());
     }
 
     /**

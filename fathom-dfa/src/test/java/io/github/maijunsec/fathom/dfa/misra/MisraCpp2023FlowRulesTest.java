@@ -286,6 +286,17 @@ class MisraCpp2023FlowRulesTest {
                 + "void uninit_case(void) {\n"
                 + "    char *e = getenv(\"PATH\");\n"
                 + "    system(e);\n"
+                + "}\n"
+                // R448: the value of a local and the storage behind a
+                // pointer are two things, and a call's RESULT is a value:
+                // `uninit_case` above is not a read-before-write defect
+                // (the value comes from getenv), so the rule needs a
+                // defect that really reads an object that was never
+                // written.  Before R448 the rule fired on the getenv
+                // case, which was a false positive.
+                + "void uninit_write_case(void) {\n"
+                + "    char *e;\n"
+                + "    system(e);\n"
                 + "}\n";
         List<Finding> built = run(DefaultCheckerRegistry.all(), source);
         List<Finding> profiled = run(rules.profile(DefaultCheckerRegistry.all()),

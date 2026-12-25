@@ -167,6 +167,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R444MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R445MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R446MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R447MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R448MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -463,7 +464,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 525;
+    private static final int MATRIX_CELLS = 527;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2250,6 +2251,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-third edition's value-and-storage cells are green on both halves")
+    void theHundredAndThirtyThirdEditionCellsAreGreen() {
+        // The value a local holds and the storage behind a pointer are two
+        // things, and the checker was answering both with one mechanism.
+        //
+        // The first cell is the CALLER'S OBJECT: the callee reads the
+        // caller's object through a pointer parameter, so the caller's
+        // state decides - the two halves are the same program with the
+        // caller initialising the object or not.
+        //
+        // The second cell is ONE LOCAL, TWO QUESTIONS: read as a value it
+        // is defined (a call's result), read THROUGH it the storage behind
+        // it is not initialised.
+        assertCellGreen("c457-r448-caller-object", 1);
+        assertCellGreen("c457-r448-value-and-storage", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3242,6 +3261,7 @@ class MatrixRegressionTest {
         out.addAll(R445MatrixCases.all());
         out.addAll(R446MatrixCases.all());
         out.addAll(R447MatrixCases.all());
+        out.addAll(R448MatrixCases.all());
         return out;
     }
 
