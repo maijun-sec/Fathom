@@ -162,6 +162,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R439MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R440MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R441MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R442MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R443MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -458,7 +459,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 509;
+    private static final int MATRIX_CELLS = 512;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2136,6 +2137,24 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-eighth edition's reference cells are green on both halves")
+    void theHundredAndTwentyEighthEditionCellsAreGreen() {
+        // A buffer can come back through a C++ REFERENCE parameter, and
+        // then the capacity has to travel with it: the reference is the
+        // caller's own variable, so after the call the caller holds the
+        // buffer the callee made - and the write past its end happens in
+        // the CALLER.
+        //
+        // The first cell's callee makes the buffer with malloc, the
+        // second with new[] (the corpus's own shape), and the third sits
+        // in another translation unit, so the capacity has to cross the
+        // file boundary.  Each quiet half is the twin that fits.
+        assertCellGreen("c121-r443-reference-malloc", 1);
+        assertCellGreen("c121-r443-reference-new", 1);
+        assertCellGreen("c121-r443-reference-crossfile", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3123,6 +3142,7 @@ class MatrixRegressionTest {
         out.addAll(R440MatrixCases.all());
         out.addAll(R441MatrixCases.all());
         out.addAll(R442MatrixCases.all());
+        out.addAll(R443MatrixCases.all());
         return out;
     }
 

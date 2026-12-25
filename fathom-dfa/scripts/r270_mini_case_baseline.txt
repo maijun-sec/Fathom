@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1597
-as-expected=1567
+cases=1603
+as-expected=1573
 known-gaps=23
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -223,6 +223,12 @@ case=c121-r437-cast-wide-alloca-quiet AS_EXPECTED 0
 case=c121-r437-cast-wide-alloca-report AS_EXPECTED 1
 case=c121-r437-cast-wide-malloc-quiet AS_EXPECTED 0
 case=c121-r437-cast-wide-malloc-report AS_EXPECTED 1
+case=c121-r443-reference-crossfile-quiet AS_EXPECTED 0
+case=c121-r443-reference-crossfile-report AS_EXPECTED 1
+case=c121-r443-reference-malloc-quiet AS_EXPECTED 0
+case=c121-r443-reference-malloc-report AS_EXPECTED 1
+case=c121-r443-reference-new-quiet AS_EXPECTED 0
+case=c121-r443-reference-new-report AS_EXPECTED 1
 case=c121loop-quiet KNOWN_FALSE_POSITIVE 1
 case=c121loop-report AS_EXPECTED 1
 case=c122-r336-copy-into-heap-field-quiet AS_EXPECTED 0

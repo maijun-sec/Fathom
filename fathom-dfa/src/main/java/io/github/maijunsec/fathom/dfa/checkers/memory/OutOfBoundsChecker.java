@@ -144,6 +144,16 @@ public final class OutOfBoundsChecker extends DfaChecker {
     /** R436: the program the {@link #returnedSizes} table was built for. */
     private GlobalTACStore returnedStore;
 
+    /** R443: the capacities of the buffers the program's functions hand
+     *  back through a REFERENCE parameter - the table that lets a capacity
+     *  established in another function travel to the caller that receives
+     *  the buffer.  Built lazily, once per run, and reset by
+     *  {@link #initEngine(CheckerContext)}. */
+    private ReferencedBufferSizes referencedSizes;
+
+    /** R443: the program the {@link #referencedSizes} table was built for. */
+    private GlobalTACStore referencedStore;
+
     /** R301: the callee's statement about itself - how many bytes it
      *  writes into each of its formal parameters. Cached per callee,
      *  because the answer depends on the callee's body alone. */
@@ -256,6 +266,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // R436: the summary reads the body of ONE function, so a buffer
         // that came back through a return value needs the program's table.
         summary.setReturnedSizes(returnedSizesOf(fs.context()));
+        // R443: the same holds for a buffer that came back through a
+        // reference parameter.
+        summary.setReferencedSizes(referencedSizesOf(fs.context()));
         summaries.put(fs.function(), summary);
         stringBounds.put(fs.function(), trackerFor(fs.function(), fs.context()));
     }
@@ -335,6 +348,36 @@ public final class OutOfBoundsChecker extends DfaChecker {
     }
 
     /**
+     * R443: the capacities of the buffers the program's functions hand back
+     * through a reference parameter.
+     *
+     * <p>Built lazily and once per run: the table walks every function of
+     * the program, so a program that never receives a buffer never pays for
+     * it - and a program without a single reference parameter stops at the
+     * cheap question the table asks first.  The table belongs to one
+     * program, and the summaries are cached across runs, so the table is
+     * reset by {@link #initEngine(CheckerContext)}.</p>
+     *
+     * @param ctx the run's context, or null when there is none
+     * @return the table, or null when the run cannot answer
+     */
+    private ReferencedBufferSizes referencedSizesOf(CheckerContext ctx) {
+        if (ctx == null || ctx.store() == null) return null;
+        if (referencedSizes != null && referencedStore == ctx.store()) {
+            return referencedSizes;
+        }
+        java.util.List<TacFunction> functions = new java.util.ArrayList<>();
+        for (var gid : ctx.store().allFunctionIds()) {
+            TacFunction fn = ctx.store().function(gid).orElse(null);
+            if (fn != null) functions.add(fn);
+        }
+        referencedSizes = ReferencedBufferSizes.of(functions,
+                returnedSizesOf(ctx));
+        referencedStore = ctx.store();
+        return referencedSizes;
+    }
+
+    /**
      * R460-47 (2026-08-17): build the
      * {@code calleeByName} map for cross-function
      * constant return-value propagation. Iterates
@@ -364,6 +407,10 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // R436: the same holds for the buffers the functions return.
         returnedSizes = null;
         returnedStore = null;
+        // R443: the same holds for the buffers the functions hand back
+        // through a reference parameter.
+        referencedSizes = null;
+        referencedStore = null;
         // R432: the same holds for the statements of the functions: they
         // are transitive, so they are a fact about the PROGRAM.
         programWrites = buildProgramWrites(ctx);
@@ -502,10 +549,13 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // R436: the summary may have been made here rather than in
         // initFunction, and it still needs the program's returned buffers.
         summary.setReturnedSizes(returnedSizesOf(s.functionState().context()));
+        // R443: the same holds for the buffers the functions hand back
+        // through a reference parameter.
+        summary.setReferencedSizes(referencedSizesOf(s.functionState().context()));
         // R615 (2026-11-17): the index below is an ELEMENT count, so
         // the bound has to be in elements too — a BYTES bound (heap /
         // stack allocation) is divided by the element size first.
-        long bound = elementBound(summary, baseOp);
+        long bound = elementBound(summary, baseOp, s.instruction());
         // R45: walk the def-use chain for a BinaryOp
         // (e.g. `binop_3 = 100 - 1` for `data[100-1]`) and
         // fold to a constant when both sides are concrete.
@@ -914,7 +964,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
             summary = BufferSizeResolver.forFunction(fn);
             summaries.put(fn, summary);
         }
-        BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(base);
+        BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(base, ins);
         long bound = sr.size;
         if (bound == BufferSizeResolver.UNKNOWN_BOUND) return;
 
@@ -1028,7 +1078,21 @@ public final class OutOfBoundsChecker extends DfaChecker {
      */
     private static long elementBound(BufferSizeResolver summary,
                                      TacOperand base) {
-        BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(base);
+        return elementBound(summary, base, null);
+    }
+
+    /**
+     * R443: the bound of the buffer the access indexes into, with the
+     * instruction the question is asked at.
+     *
+     * @param summary the caller's buffer summary
+     * @param base    the buffer
+     * @param at      the instruction the question is asked at, or null
+     * @return the bound
+     */
+    private static long elementBound(BufferSizeResolver summary,
+                                     TacOperand base, TacInstruction at) {
+        BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(base, at);
         long bound = sr.size;
         if (bound == BufferSizeResolver.UNKNOWN_BOUND) return bound;
         if (sr.unit != BufferSizeResolver.Unit.BYTES) return bound;
@@ -1184,6 +1248,9 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // file-scope pointer has no size here, and the copy is measured
         // against nothing.
         summary.setGlobalCapacities(capacitiesOf(s.functionState().context()));
+        // R443: the same holds for a buffer that came back through a
+        // reference parameter.
+        summary.setReferencedSizes(referencedSizesOf(s.functionState().context()));
         StringBoundTracker sbt = stringBounds.get(s.functionState().function());
         if (sbt == null) {
             sbt = trackerFor(s.functionState().function(),
@@ -1217,7 +1284,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // incorrectly *drop* the 400-byte BadSink memcpy
         // (400 <= 800 true) and silently miss the
         // overflow.
-        BufferSizeResolver.SizeResult sr0 = summary.sizeOfWithUnit(dstVar);
+        BufferSizeResolver.SizeResult sr0 = summary.sizeOfWithUnit(dstVar, c);
         long bound = sr0.size;
         long boundBytes = bound;
         // R363 v6: when sizeOfWithUnit returns UNKNOWN
@@ -1261,7 +1328,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
         if (info != null && info.base != null
                 && info.totalOffset < 0
                 && !(info.base.equals(dstVar) && info.totalOffset == 0)) {
-            BufferSizeResolver.SizeResult baseSr = summary.sizeOfWithUnit(info.base);
+            BufferSizeResolver.SizeResult baseSr = summary.sizeOfWithUnit(info.base, c);
             long baseBound = baseSr.size;
             if (baseBound != BufferSizeResolver.UNKNOWN_BOUND) {
                 long baseBoundBytes = baseBound;

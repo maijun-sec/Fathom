@@ -196,6 +196,96 @@ final class BufferSizeResolver {
         this.returnedSizes = sizes;
     }
 
+    /** R443: the capacities of the buffers the program's functions hand
+     *  back through a REFERENCE parameter - the table that lets a capacity
+     *  established in ANOTHER function travel to the caller that receives
+     *  the buffer.  Null when the caller did not provide one, and then the
+     *  resolver knows only what its own function says. */
+    private ReferencedBufferSizes referencedSizes;
+
+    /**
+     * R443: hand this resolver the program-level referenced buffers.
+     *
+     * <p>The resolver reads the body of ONE function, so a buffer that a
+     * callee made and handed back through a reference parameter has no size
+     * here.  The table is the way that size travels.</p>
+     *
+     * @param sizes the capacities, or null to travel with nothing
+     */
+    void setReferencedSizes(ReferencedBufferSizes sizes) {
+        this.referencedSizes = sizes;
+    }
+
+    /** R443: the position of every instruction of the function, in program
+     *  order.  The order is what tells a write that happens BEFORE the use
+     *  from one that happens after it. */
+    private java.util.IdentityHashMap<TacInstruction, Integer> positions;
+
+    /** The positions of the function's instructions, built on first use. */
+    private java.util.IdentityHashMap<TacInstruction, Integer> positions() {
+        if (positions == null) {
+            positions = new java.util.IdentityHashMap<>();
+            if (ownerFn != null) {
+                int index = 0;
+                for (TacBasicBlock block : ownerFn.blocks()) {
+                    for (TacInstruction ins : block.instructions()) {
+                        positions.put(ins, index++);
+                    }
+                }
+            }
+        }
+        return positions;
+    }
+
+    /**
+     * R443: the capacity of the buffer a CALLEE handed back through a
+     * reference parameter, when this variable IS the variable it was
+     * handed.
+     *
+     * <p>The shape is a variable that is passed to a callee whose formal
+     * parameter at that position is a reference: after the call the
+     * variable holds the buffer the callee made.  The argument is matched
+     * by the EXACT SSA name, so the answer belongs to this value and not to
+     * some other value that happens to carry the same base name.</p>
+     *
+     * <p>The call has to happen BEFORE the use: a call that comes after the
+     * use has not written anything into the variable yet.  The order is
+     * read from the instruction positions of the function; a use whose
+     * position is not known accepts any call.</p>
+     *
+     * @param v  the variable to read
+     * @param at the instruction the question is asked at, or null
+     * @return the capacity in bytes, or null when the program does not say
+     */
+    private Long referencedCapacityBytes(TacOperand.TacVar v, TacInstruction at) {
+        if (ownerFn == null || referencedSizes == null || v == null) {
+            return null;
+        }
+        Integer atIndex = at == null ? null : positions().get(at);
+        Long tightest = null;
+        for (TacBasicBlock block : ownerFn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call c)) continue;
+                if (atIndex != null) {
+                    Integer callIndex = positions().get(ins);
+                    if (callIndex == null || callIndex >= atIndex) continue;
+                }
+                String name = CalleeTargets.operandName(c.function());
+                if (name == null) continue;
+                java.util.List<TacOperand> args = c.arguments();
+                for (int i = 0; i < args.size(); i++) {
+                    if (!(args.get(i) instanceof TacOperand.TacVar av)) continue;
+                    if (!av.toString().equals(v.toString())) continue;
+                    Long capacity = referencedSizes.bytesOf(name, i);
+                    if (capacity == null || capacity <= 0) continue;
+                    tightest = tightest == null ? capacity
+                            : Math.min(tightest, capacity);
+                }
+            }
+        }
+        return tightest;
+    }
+
     /**
      * R436: the capacity of the buffer a CALL handed back, in bytes.
      *
@@ -968,6 +1058,24 @@ final class BufferSizeResolver {
      *  the pointee's element size before comparing to an
      *  array-access element-index. */
     public SizeResult sizeOfWithUnit(TacOperand base) {
+        return sizeOfWithUnit(base, null);
+    }
+
+    /**
+     * R443: like {@link #sizeOfWithUnit(TacOperand)}, but the question
+     * carries the instruction it is asked at.
+     *
+     * <p>The position matters for the channel that lets a capacity travel
+     * from another function: a callee that hands a buffer back through a
+     * reference parameter has to have done so BEFORE the use - a call
+     * that comes after the use has written nothing yet.</p>
+     *
+     * @param base the buffer to measure
+     * @param at   the instruction the question is asked at, or null when
+     *             the caller does not know it
+     * @return the size and its unit
+     */
+    public SizeResult sizeOfWithUnit(TacOperand base, TacInstruction at) {
         if (!(base instanceof TacOperand.TacVar v)) {
             return new SizeResult(UNKNOWN_BOUND, Unit.UNKNOWN);
         }
@@ -1004,6 +1112,21 @@ final class BufferSizeResolver {
                 // counted as one byte per element - the reading that makes
                 // the bound LARGER, so a defect is hidden rather than
                 // invented.
+                int esz = elementSizeOfBuffer(v.type());
+                if (esz > 0) {
+                    return new SizeResult(bytes / esz, Unit.ELEMENTS);
+                }
+            }
+        }
+        // R443: the capacity may have been established in ANOTHER function
+        // and travelled back here through a REFERENCE PARAMETER.  This is
+        // the LAST fallback: it is asked only when the function itself and
+        // the other two channels say nothing, so it can turn an unknown
+        // into a number and can never overrule a number that is already
+        // known.
+        if (size == UNKNOWN_BOUND) {
+            Long bytes = referencedCapacityBytes(v, at);
+            if (bytes != null && bytes > 0) {
                 int esz = elementSizeOfBuffer(v.type());
                 if (esz > 0) {
                     return new SizeResult(bytes / esz, Unit.ELEMENTS);
