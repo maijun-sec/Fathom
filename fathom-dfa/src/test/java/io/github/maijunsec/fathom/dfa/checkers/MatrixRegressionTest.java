@@ -159,6 +159,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R436MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R437MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R438MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R439MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R440MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -455,7 +456,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 499;
+    private static final int MATRIX_CELLS = 502;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2071,6 +2072,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twenty-fifth edition's address cells are green on both halves")
+    void theHundredAndTwentyFifthEditionCellsAreGreen() {
+        // A use of a released block does not have to name the pointer.
+        // The address of a place INSIDE the block - `&data[0]`,
+        // `&data->field` - is a use of the block too, and the operand
+        // the IR carries for it is the address, not the pointer.  The
+        // checker read the variable operands only, so every flow that
+        // hands an element to a sink was silent.
+        //
+        // The first cell is the address of an element, the second the
+        // address of a field - and its quiet half is the address of the
+        // pointer's OWN slot, which is not a place inside the block and
+        // survives the release.  The third cell is the address carried
+        // by a variable, and its quiet half gives the pointer a new
+        // value after the release.
+        assertCellGreen("c416-r440-address-element", 1);
+        assertCellGreen("c416-r440-address-field", 1);
+        assertCellGreen("c416-r440-address-carried", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3055,6 +3077,7 @@ class MatrixRegressionTest {
         out.addAll(R437MatrixCases.all());
         out.addAll(R438MatrixCases.all());
         out.addAll(R439MatrixCases.all());
+        out.addAll(R440MatrixCases.all());
         return out;
     }
 

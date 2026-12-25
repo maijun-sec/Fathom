@@ -109,6 +109,66 @@ public final class AddressOfResolver {
     }
 
     /**
+     * R440: the address leaf an operand carries.
+     *
+     * <p>The leaf is the {@link TacOperand.AddressOf} payload, so the
+     * caller can ask the two questions the payload answers SEPARATELY:
+     * which object the address names, and whether it names a place
+     * <em>inside</em> that object ({@code &p[0]}, {@code &p->field}) or
+     * the object's own storage ({@code &p}).  The two are different
+     * questions and the readers that answer them together cannot tell
+     * them apart.</p>
+     *
+     * <p>The producer chain is followed - through an assignment, a
+     * cast or a pointer arithmetic - so an address that was copied
+     * into a variable resolves to the same leaf as the bare
+     * address.</p>
+     *
+     * <p>The legacy {@code "&name"} string shape is deliberately NOT
+     * returned: it cannot say which of the two it is - the legacy
+     * reader truncates the path at the first {@code '['} or
+     * {@code '.'} - and a reader that cannot tell them apart would
+     * answer "a place inside" for an address that names the object's
+     * own storage.</p>
+     *
+     * @param op        the operand
+     * @param producers the producer map of the function
+     * @return the leaf, or null when the operand carries no address
+     */
+    public static TacOperand.AddressOf addressLeaf(TacOperand op,
+                                                    Map<String, TacInstruction> producers) {
+        return addressLeaf(op, producers, 0);
+    }
+
+    /** Depth-tracking worker for {@link #addressLeaf}. */
+    private static TacOperand.AddressOf addressLeaf(TacOperand op,
+                                                     Map<String, TacInstruction> producers,
+                                                     int depth) {
+        if (op == null || depth > MAX_DEPTH) return null;
+        TacOperand.AddressOf leaf = TacAddresses.addressOf(op);
+        if (leaf != null) return leaf.designatesNamedObject() ? leaf : null;
+        if (!(op instanceof TacOperand.TacVar tv)) return null;
+        if (producers == null) return null;
+        TacInstruction producer = producers.get(tv.toString());
+        if (producer == null) return null;
+        if (producer instanceof TacInstruction.Assign a) {
+            return addressLeaf(a.source(), producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.Cast c) {
+            return addressLeaf(c.source(), producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.BinaryOp b) {
+            TacOperand.AddressOf left = addressLeaf(b.left(), producers, depth + 1);
+            if (left != null) return left;
+            return addressLeaf(b.right(), producers, depth + 1);
+        }
+        if (producer instanceof TacInstruction.GetElementPtr g) {
+            return addressLeaf(g.base(), producers, depth + 1);
+        }
+        return null;
+    }
+
+    /**
      * The variable whose storage {@code op} designates, or {@code null}
      * when {@code op} is not an address.
      *

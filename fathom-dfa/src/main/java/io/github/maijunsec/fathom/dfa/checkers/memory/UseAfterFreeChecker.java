@@ -46,7 +46,9 @@ import io.github.maijunsec.fathom.dfa.analyze.DfaState;
 import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.SinkFamilyRegistry;
 import io.github.maijunsec.fathom.dfa.analyze.SuspiciousPath;
+import io.github.maijunsec.fathom.dfa.analyze.pointer.AddressOfResolver;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.HeapModel;
+import io.github.maijunsec.fathom.dfa.analyze.pointer.LiveVariable;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.MemoryOps;
 import io.github.maijunsec.fathom.reporter.format.Severity;
 
@@ -191,6 +193,17 @@ public class UseAfterFreeChecker extends DfaChecker {
     private HeapModel heapModel;
     private boolean heapModelBuilt = false;
 
+    /** R440: {@code TacFunction -> the producer map of the function}.
+     *  The address shaped use needs it: an address is often wrapped -
+     *  {@code (char *)&data[0]} - and the wrapper has to be followed
+     *  back to the address underneath. */
+    private final Map<TacFunction, Map<String, TacInstruction>> addressProducers = new LinkedHashMap<>();
+
+    /** R440: {@code TacFunction -> the live variable of a name}. An
+     *  address carries its object by BASE NAME - no SSA version - so
+     *  the version has to be found at the point of the use. */
+    private final Map<TacFunction, LiveVariable> liveVariables = new LinkedHashMap<>();
+
     public UseAfterFreeChecker() {
         declareKinds(freedKind, pointerUseKind);
     }
@@ -297,6 +310,12 @@ public class UseAfterFreeChecker extends DfaChecker {
             }
         }
         insnIdxByFunction.put(fn, insnIdx);
+
+        // R440: the two tables the address shaped use needs.  Both are
+        // built here, before the instruction walk, so the walk only
+        // reads them.
+        addressProducers.put(fn, AddressOfResolver.producerMap(fn));
+        liveVariables.put(fn, LiveVariable.of(fn, insnIdx));
 
         // The TAC builder lowers C `free(p)` as a Call whose
         // callee name is the literal string "free_0" (or "free");
@@ -514,8 +533,11 @@ public class UseAfterFreeChecker extends DfaChecker {
         //     Store)
         // share the same freed-status check + position comparison.
         // Call/Invoke arguments() may also contain non-TacVar operands
-        // (const / TacConst); those are not freed candidates and are
-        // simply skipped.
+        // (const / TacConst); those are not freed candidates - with one
+        // exception: R440, an operand that carries an ADDRESS names a
+        // place inside an object, and that object may have been
+        // released.  Both readings are tried, and each one is silent
+        // when it does not apply.
         TacOperand addr = null;
         if (ins instanceof TacInstruction.Load ld) {
             addr = ld.address();
@@ -530,22 +552,81 @@ public class UseAfterFreeChecker extends DfaChecker {
         } else if (ins instanceof TacInstruction.GetElementPtr gep) {
             addr = gep.base();
         }
-        if (addr instanceof TacOperand.TacVar tv1) {
-            checkUseOfTacVar(s, tv1);
+        if (addr != null) {
+            checkUseOfOperand(s, addr);
         }
         if (ins instanceof TacInstruction.Call call) {
             for (TacOperand arg : call.arguments()) {
-                if (arg instanceof TacOperand.TacVar tv) {
-                    checkUseOfTacVar(s, tv);
-                }
+                checkUseOfOperand(s, arg);
             }
         } else if (ins instanceof TacInstruction.Invoke inv) {
             for (TacOperand arg : inv.arguments()) {
-                if (arg instanceof TacOperand.TacVar tv) {
-                    checkUseOfTacVar(s, tv);
-                }
+                checkUseOfOperand(s, arg);
             }
         }
+    }
+
+    /**
+     * R440: a use of a pointer, or of an address that reaches through
+     * one.
+     *
+     * <p>The operand of a use is either the pointer itself or an
+     * address - and the two are different shapes, so they are read
+     * differently.</p>
+     */
+    private void checkUseOfOperand(DfaState s, TacOperand arg) {
+        if (arg instanceof TacOperand.TacVar tv) {
+            checkUseOfTacVar(s, tv);
+        }
+        checkUseOfAddress(s, arg);
+    }
+
+    /**
+     * R440: a use that reaches into an object through an ADDRESS.
+     *
+     * <p>{@code printStructLine(&data[0])} reads the block that
+     * {@code data} points at, and the operand the IR carries is the
+     * address - not the pointer.  A checker that only reads the
+     * variable operands sees no use at all, and the flow that reads
+     * memory that was released stays silent: the Juliet families
+     * {@code malloc_free_struct} and {@code new_delete_array_struct}
+     * are exactly that shape, and their non-array twin
+     * ({@code printStructLine(data)}) was reported all along.</p>
+     *
+     * <p>The address may also be carried by a variable - {@code char
+     * *q = &data[0]; use(q);} - and then the operand is a pointer whose
+     * designation is a place inside the object.  That is the same
+     * question one step later, so the producer chain is followed back
+     * to the address underneath.</p>
+     *
+     * <p>The address has to name a place INSIDE the object the pointer
+     * reaches: {@code &p[0]} and {@code &p->field} do, and they touch
+     * the released block.  {@code &p} does not - it names the pointer's
+     * own slot, and that slot survives the release of the block it
+     * pointed at.  The address constant says which of the two it is:
+     * the member path is empty for the slot and not empty for a place
+     * inside.</p>
+     *
+     * <p>The address names its object by base name only - the IR's
+     * address constant carries no SSA version - so the version is the
+     * one the name has at the use, which is what the live-variable
+     * reader answers.  The rest of the check - was that version
+     * released, is the use after the release, was it given a new value
+     * since - is the check the variable shaped use already makes.</p>
+     */
+    private void checkUseOfAddress(DfaState s, TacOperand arg) {
+        TacFunction fn = s.functionState().function();
+        TacOperand.AddressOf leaf = AddressOfResolver.addressLeaf(
+                arg, addressProducers.get(fn));
+        if (leaf == null) return;
+        // The slot of the pointer itself is not a place inside the
+        // object the pointer reaches.
+        if (leaf.memberPath().isEmpty()) return;
+        LiveVariable live = liveVariables.get(fn);
+        if (live == null) return;
+        TacOperand.TacVar tv = live.at(leaf.baseName(), s.instruction());
+        if (tv == null) return;
+        checkUseOfTacVar(s, tv);
     }
 
     /**
