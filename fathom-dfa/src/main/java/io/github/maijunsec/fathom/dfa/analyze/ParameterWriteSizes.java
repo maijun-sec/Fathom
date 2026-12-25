@@ -120,7 +120,8 @@ public final class ParameterWriteSizes {
                 if (!(ins instanceof TacInstruction.Call c)) continue;
                 String name = CalleeTargets.sinkOperandName(c.function());
                 if (name == null) continue;
-                int sizeArg = sizeArgumentOf(name);
+                SizeArguments.Family family = SizeArguments.familyOf(name);
+                int sizeArg = sizeArgumentOf(family);
                 Long size;
                 if (sizeArg >= 0) {
                     if (c.arguments().size() <= sizeArg) continue;
@@ -138,6 +139,27 @@ public final class ParameterWriteSizes {
                                 fn, sizeOp, tracker(bounds, fn),
                                 CopySizes.sourceElementBytes(c));
                         size = bound > 0 ? bound : null;
+                    } else if (SizeArguments.sizeUnit(family)
+                            == SizeArguments.Unit.ELEMENTS) {
+                        // R435: the size of the WIDE bounded-string family
+                        // is a count of WIDE CHARACTERS, and the statement
+                        // of this class is in BYTES - the capacity it is
+                        // compared with is in bytes too.  Counting elements
+                        // against bytes compares a hundred characters with
+                        // two hundred bytes and never fires.
+                        int esz = CopySizes.sourceElementBytes(c);
+                        if (esz <= 1) {
+                            // The element size is not known: the count of
+                            // elements is all that is known, and it is not
+                            // a count of bytes.
+                            size = null;
+                        } else {
+                            try {
+                                size = Math.multiplyExact(size, esz);
+                            } catch (ArithmeticException overflow) {
+                                size = null;
+                            }
+                        }
                     }
                 } else {
                     // R423: a copy whose size is the length of its
@@ -361,10 +383,10 @@ public final class ParameterWriteSizes {
      * different statement from "this many bytes are written into the
      * buffer", and the two statements belong to different mechanisms.</p>
      */
-    private static int sizeArgumentOf(String name) {
-        SizeArguments.Family family = SizeArguments.familyOf(name);
+    private static int sizeArgumentOf(SizeArguments.Family family) {
         if (family != SizeArguments.Family.MEMCPY
-                && family != SizeArguments.Family.STRNCPY) {
+                && family != SizeArguments.Family.STRNCPY
+                && family != SizeArguments.Family.WSTRNCPY) {
             return -1;
         }
         return SizeArguments.sizeIndex(family);

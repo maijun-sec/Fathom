@@ -67,10 +67,16 @@ public final class SizeArguments {
         /** A copy of bytes: {@code memcpy} / {@code memmove} / {@code wmemcpy}
          *  / {@code wmemmove}. The size is the third argument, in BYTES. */
         MEMCPY,
-        /** A copy of a bounded string: {@code strncpy} / {@code strncat} /
-         *  {@code wcsncpy} / {@code wcsncat}. The size is the third
-         *  argument, in BYTES. */
+        /** A copy of a bounded NARROW string: {@code strncpy} /
+         *  {@code strncat}. The size is the third argument, in BYTES -
+         *  a narrow character is one byte. */
         STRNCPY,
+        /** A copy of a bounded WIDE string: {@code wcsncpy} /
+         *  {@code wcsncat}. The size is the third argument, in ELEMENTS
+         *  - WIDE CHARACTERS, not bytes.  R435: the family used to be
+         *  one family with the narrow one, and a reader that forgets
+         *  the difference counts wide characters as bytes. */
+        WSTRNCPY,
         /** A copy of a WHOLE string: {@code strcpy} / {@code strcat} /
          *  {@code wcscpy} / {@code wcscat}. There is NO size argument -
          *  the write is as long as the source. */
@@ -108,8 +114,10 @@ public final class SizeArguments {
                 || low.startsWith("wmemcpy") || low.startsWith("wmemmove")) {
             return Family.MEMCPY;
         }
-        if (low.startsWith("strncpy") || low.startsWith("strncat")
-                || low.startsWith("wcsncpy") || low.startsWith("wcsncat")) {
+        if (low.startsWith("wcsncpy") || low.startsWith("wcsncat")) {
+            return Family.WSTRNCPY;
+        }
+        if (low.startsWith("strncpy") || low.startsWith("strncat")) {
             return Family.STRNCPY;
         }
         if (low.startsWith("strcpy") || low.startsWith("strcat")
@@ -134,7 +142,7 @@ public final class SizeArguments {
     public static int sizeIndex(Family family) {
         if (family == null) return -1;
         return switch (family) {
-            case MEMCPY, STRNCPY -> 2;
+            case MEMCPY, STRNCPY, WSTRNCPY -> 2;
             case NARROW_PRINTF, WIDE_PRINTF -> 1;
             case STRCPY, NONE -> -1;
         };
@@ -149,7 +157,7 @@ public final class SizeArguments {
     public static Unit sizeUnit(Family family) {
         if (family == null) return Unit.BYTES;
         return switch (family) {
-            case WIDE_PRINTF -> Unit.ELEMENTS;
+            case WIDE_PRINTF, WSTRNCPY -> Unit.ELEMENTS;
             default -> Unit.BYTES;
         };
     }

@@ -69,4 +69,33 @@ public final class ElementSizes {
         }
         return 1;
     }
+
+    /**
+     * R435: the size of ONE element of the buffer a type names.
+     *
+     * <p>A pointer to an array names the array's <em>elements</em>, not the
+     * array: {@code wchar_t (*p)[100]} is a pointer to a hundred WIDE
+     * characters, and one of them is four bytes.  {@link #elementByteSize}
+     * answers the other question - "how big is the thing this pointer
+     * points at" - and for a pointer to an array that is the whole array,
+     * which is the wrong number to multiply an ELEMENT COUNT with.</p>
+     *
+     * <p>The two questions meet wherever a count of elements has to be
+     * turned into a count of bytes: the size of {@code new wchar_t[100]}
+     * is a hundred elements, and a hundred elements are four hundred
+     * bytes.</p>
+     *
+     * @param t the type
+     * @return the size of one element, at least one
+     */
+    public static int elementSizeOfBuffer(TacType t) {
+        if (t instanceof TacType.Pointer) {
+            TacType.Pointer pt = (TacType.Pointer) t;
+            if (pt.pointee() instanceof TacType.Array arr) {
+                if (arr.element() == null) return 1;
+                return Math.max(1, arr.element().sizeBytes());
+            }
+        }
+        return elementByteSize(t);
+    }
 }

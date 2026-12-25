@@ -154,6 +154,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R431MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R432MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R433MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R434MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R435MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -450,7 +451,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 483;
+    private static final int MATRIX_CELLS = 487;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -1964,6 +1965,27 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-twentieth edition's underwrite cells are green on both halves")
+    void theHundredAndTwentiethEditionCellsAreGreen() {
+        // The corpus moves the pointer BEFORE the buffer it came from:
+        //   data = dataBuffer - 8;
+        // The pointer then names a region that is eight bytes SHORTER than
+        // the allocation, and the helper writes into that region.  The
+        // copy at the call site has known the offset since R49/R367; the
+        // copy inside a helper did not - the caller compared the write
+        // with the size of the ALLOCATION, and the family was silent.
+        //
+        // The first cell is the copy of bytes, the second the copy of a
+        // string (whose size is the length of its source), the third the
+        // buffer that comes from the stack allocator, and the fourth the
+        // pointer that travels through two helpers.
+        assertCellGreen("c119-r435-underwrite-memcpy", 1);
+        assertCellGreen("c119-r435-underwrite-strcpy", 1);
+        assertCellGreen("c119-r435-underwrite-alloca", 1);
+        assertCellGreen("c119-r435-underwrite-chain", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -2943,6 +2965,7 @@ class MatrixRegressionTest {
         out.addAll(R432MatrixCases.all());
         out.addAll(R433MatrixCases.all());
         out.addAll(R434MatrixCases.all());
+        out.addAll(R435MatrixCases.all());
         return out;
     }
 

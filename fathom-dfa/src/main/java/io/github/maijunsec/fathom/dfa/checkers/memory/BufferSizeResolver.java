@@ -276,7 +276,12 @@ final class BufferSizeResolver {
                             // R301: a declared array is counted in
                             // elements, so the byte size needs the
                             // element size - which the type carries.
-                            int esz = elementByteSize(src.type());
+                            // R435: for the C++ `new T[N]` shape the
+                            // type is a POINTER to the array, and one
+                            // element of that buffer is one T - not
+                            // the whole array.  The reader that knows
+                            // the difference is elementSizeOfBuffer.
+                            int esz = elementSizeOfBuffer(src.type());
                             if (esz > 0) srcBytes = srcLen * esz;
                         }
                     } else if (srcBytes == null) {
@@ -676,7 +681,21 @@ final class BufferSizeResolver {
             if (len != null) {
                 s.sizesByName.putIfAbsent(acDst.name(), len);
                 s.sizesBySsa.putIfAbsent(ssaKey(acDst), len);
-                s.unitsByName.putIfAbsent(acDst.name(), Unit.BYTES);
+                // R435: `new T[N]` counts ELEMENTS - a hundred wide
+                // characters are four hundred bytes.  Tagging the count
+                // BYTES made a wide `new[]` buffer a quarter of its size,
+                // and a copy that fitted it was reported as an overflow.
+                // A size that is already a byte count (a struct, a union)
+                // stays in bytes.
+                boolean counted = acDst.type() instanceof TacType.Array
+                        || (acDst.type() instanceof TacType.Pointer p
+                                && p.pointee() instanceof TacType.Array);
+                s.unitsByName.putIfAbsent(acDst.name(),
+                        counted ? Unit.ELEMENTS : Unit.BYTES);
+                // R435: the byte size of the allocation, for the callers
+                // that ask about a PLACE and not about a count.
+                long esz = Math.max(1, elementSizeOfBuffer(acDst.type()));
+                s.bytesByName.putIfAbsent(acDst.name(), len * esz);
             }
             return;
         }
@@ -860,7 +879,7 @@ final class BufferSizeResolver {
                 // element count - so the element size of the pointer turns
                 // one into the other.  A pointer whose element size the
                 // program does not say keeps its unknown.
-                int esz = elementByteSize(v.type());
+                int esz = elementSizeOfBuffer(v.type());
                 if (esz > 0) {
                     return new SizeResult(bytes / esz, Unit.ELEMENTS);
                 }
@@ -905,7 +924,7 @@ final class BufferSizeResolver {
      *
      * <p>An array is counted in elements and a pointer in bytes, so the
      * two have to meet somewhere; this is that place. The OOB checker
-     * reads it through {@link OutOfBoundsChecker#elementByteSize} so
+     * reads it through {@link OutOfBoundsChecker#elementSizeOfBuffer} so
      * that one reader answers for both.</p>
      *
      * <p>R426: the reader moved UP to the analysis layer
@@ -915,6 +934,22 @@ final class BufferSizeResolver {
      */
     static int elementByteSize(TacType t) {
         return ElementSizes.elementByteSize(t);
+    }
+
+    /**
+     * R435: the size of ONE element of the buffer a type names.
+     *
+     * <p>The other reader answers "how big is the thing this pointer points
+     * at"; this one answers "how big is one element of that thing".  The two
+     * differ for a pointer to an ARRAY - the C++ {@code new T[N]} shape -
+     * where the first answers for the whole array and the second for one
+     * {@code T}.</p>
+     *
+     * @param t the type
+     * @return the size of one element, at least one
+     */
+    static int elementSizeOfBuffer(TacType t) {
+        return ElementSizes.elementSizeOfBuffer(t);
     }
 
     private long sizeOfInternal(TacOperand.TacVar v,

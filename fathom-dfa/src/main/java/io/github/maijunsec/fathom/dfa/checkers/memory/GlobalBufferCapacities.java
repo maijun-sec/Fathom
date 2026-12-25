@@ -189,7 +189,11 @@ public final class GlobalBufferCapacities {
         }
         if (sr.unit == BufferSizeResolver.Unit.BYTES) return sr.size;
         if (sr.unit == BufferSizeResolver.Unit.ELEMENTS) {
-            int esz = BufferSizeResolver.elementByteSize(source.type());
+            // R435: the count is a count of ELEMENTS, so it is turned into
+            // bytes with the size of one element of the buffer.  For the
+            // C++ `new T[N]` shape - a POINTER to the array - the element
+            // is one T, not the whole array.
+            int esz = BufferSizeResolver.elementSizeOfBuffer(source.type());
             if (esz <= 0) return null;
             return sr.size * esz;
         }

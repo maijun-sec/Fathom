@@ -804,6 +804,52 @@ public final class RuleMiniCases {
                 + "  char buf[11];\n"
                 + "  r434_mid(buf);\n"
                 + "}\n"));
+        // -- CWE-119: the pointer that starts BEFORE the buffer it names --
+        // The corpus moves the pointer before the buffer it came from:
+        //   data = dataBuffer - 8;
+        // The pointer then names a region that is eight bytes SHORTER than
+        // the allocation, and the helper writes into that region.  The copy
+        // at the call site has known the offset since R49/R367; the copy
+        // inside a helper did not, so the caller compared the write with
+        // the size of the ALLOCATION and the family was silent.
+        out.add(MiniCase.one("c119-underwrite-report", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern void *memset(void *s, int c, unsigned long n);\n"
+                + "static void r435_sink(char * data) {\n"
+                + "  char source[20];\n"
+                + "  memset(source, 'C', 19);\n"
+                + "  source[19] = '\\0';\n"
+                + "  memcpy(data, source, 20);\n"
+                + "}\n"
+                + "void r435_writer(void) {\n"
+                + "  char dataBuffer[20];\n"
+                + "  memset(dataBuffer, 'A', 19);\n"
+                + "  dataBuffer[19] = '\\0';\n"
+                + "  {\n"
+                + "    char * data = dataBuffer - 4;\n"
+                + "    r435_sink(data);\n"
+                + "  }\n"
+                + "}\n"));
+        out.add(MiniCase.quiet("c119-underwrite-quiet", "CWE-119",
+                OutOfBoundsChecker.class,
+                "extern void *memcpy(void *d, const void *s, unsigned long n);\n"
+                + "extern void *memset(void *s, int c, unsigned long n);\n"
+                + "static void r435_sink(char * data) {\n"
+                + "  char source[20];\n"
+                + "  memset(source, 'C', 19);\n"
+                + "  source[19] = '\\0';\n"
+                + "  memcpy(data, source, 20);\n"
+                + "}\n"
+                + "void r435_writer(void) {\n"
+                + "  char dataBuffer[20];\n"
+                + "  memset(dataBuffer, 'A', 19);\n"
+                + "  dataBuffer[19] = '\\0';\n"
+                + "  {\n"
+                + "    char * data = dataBuffer;\n"
+                + "    r435_sink(data);\n"
+                + "  }\n"
+                + "}\n"));
         out.add(MiniCase.quiet("c119-globallength-quiet", "CWE-119",
                 OutOfBoundsChecker.class,
                 "extern void *alloca(unsigned long n);\n"

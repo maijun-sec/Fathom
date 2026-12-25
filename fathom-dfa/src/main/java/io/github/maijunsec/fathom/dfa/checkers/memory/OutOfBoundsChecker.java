@@ -1118,7 +1118,8 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // family of the corpus was silent.
         SizeArguments.Family sizeFamily = SizeArguments.familyOf(calleeName);
         boolean isMemcpy = sizeFamily == SizeArguments.Family.MEMCPY;
-        boolean isStrncpy = sizeFamily == SizeArguments.Family.STRNCPY;
+        boolean isStrncpy = sizeFamily == SizeArguments.Family.STRNCPY
+                || sizeFamily == SizeArguments.Family.WSTRNCPY;
         boolean isStrcpy = sizeFamily == SizeArguments.Family.STRCPY;
         boolean isPrintf = sizeFamily == SizeArguments.Family.NARROW_PRINTF
                 || sizeFamily == SizeArguments.Family.WIDE_PRINTF;
@@ -1187,7 +1188,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
             u0 = BufferSizeResolver.Unit.ELEMENTS;
         }
         if (u0 == BufferSizeResolver.Unit.ELEMENTS) {
-            int eszBB = elementByteSize(dstVar.type());
+            int eszBB = elementSizeOfBuffer(dstVar.type());
             if (eszBB > 1) {
                 boundBytes = bound * eszBB;
             }
@@ -1218,7 +1219,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
             if (baseBound != BufferSizeResolver.UNKNOWN_BOUND) {
                 long baseBoundBytes = baseBound;
                 if (baseSr.unit == BufferSizeResolver.Unit.ELEMENTS) {
-                    int eszBB2 = elementByteSize(info.base.type());
+                    int eszBB2 = elementSizeOfBuffer(info.base.type());
                     if (eszBB2 > 1) {
                         baseBoundBytes = baseBound * eszBB2;
                     }
@@ -1249,7 +1250,7 @@ public final class OutOfBoundsChecker extends DfaChecker {
         // the element count of the destination.  The EXPLICIT-size
         // families (memcpy and friends) are left alone - their size
         // argument is already in bytes.
-        int eszLen = elementByteSize(dstVar.type());
+        int eszLen = elementSizeOfBuffer(dstVar.type());
         long boundElements = eszLen > 1 ? boundBytes / eszLen : boundBytes;
 
         if (isStrcpy) {
@@ -1327,11 +1328,14 @@ public final class OutOfBoundsChecker extends DfaChecker {
                         this,
                         arrayAccessKind,
                         indexKind,
-                        // R363: sourceName uses the byte-sized
-                        // bound (R200 reverse-validate needs
-                        // matching units — strlenBound is in
-                        // characters, boundBytes is in bytes).
-                        calleeName + "-strlen=" + strlenBound + " bound=" + boundBytes,
+                        // R435: the sourceName carries the length and the
+                        // capacity in the SAME unit - the number the check
+                        // above compared against.  A WIDE string's length
+                        // is a count of wide characters, and the byte
+                        // capacity of the destination is four times that:
+                        // "strlen=100 bound=392" says "it fits", and the
+                        // reverse-validate would drop a real finding.
+                        calleeName + "-strlen=" + strlenBound + " bound=" + boundElements,
                         null,
                         java.util.List.of(),
                         Condition.ge(bound),
@@ -1397,8 +1401,20 @@ public final class OutOfBoundsChecker extends DfaChecker {
                 // the constant-vs-bound shape we can do
                 // the check synchronously here without
                 // missing any precision.
+                // R435: the sourceName carries the size and the capacity
+                // in the SAME unit.  The size of the WIDE bounded-string
+                // family is a count of WIDE CHARACTERS, and the byte
+                // capacity of the destination is four times that - so
+                // "size=99 bound=392" says "it fits", and the reverse
+                // validate drops a real finding.  The narrow families
+                // count bytes, and the byte capacity is what they are
+                // measured against.
+                boolean sizeInBytes =
+                        SizeArguments.sizeUnit(sizeFamily)
+                                == SizeArguments.Unit.BYTES;
+                long sizeBound = sizeInBytes ? boundBytes : bound;
                 String sourceName = calleeName + "-size="
-                        + ConstDomain.lengthText(concreteSize) + " bound=" + boundBytes;
+                        + ConstDomain.lengthText(concreteSize) + " bound=" + sizeBound;
                 if (!OobReverseValidate.isProvablyInBounds(
                         sourceName, java.util.List.of())) {
                     s.addSuspiciousPath(new SuspiciousPath(
@@ -1698,7 +1714,8 @@ public final class OutOfBoundsChecker extends DfaChecker {
         for (int i = 0; i < c.arguments().size(); i++) {
             Long written = writes.bytesFor(i);
             if (written == null) continue;
-            long capacity = argumentCapacity(c.arguments().get(i), summary);
+            long capacity = argumentCapacity(c.arguments().get(i), summary,
+                    caller);
             if (capacity < 0) continue;
             if (written <= capacity) continue;
             s.annotate(arrayAccessKind);
@@ -1722,18 +1739,101 @@ public final class OutOfBoundsChecker extends DfaChecker {
      * <p>An argument is either an operand - and the summary knows its
      * size - or an address, and an address carries a name and nothing
      * else. For the address the byte size is looked up by that name.</p>
+     *
+     * <p>R435: the pointer may be OFFSET from the allocation it comes from,
+     * and the offset shortens the region it names.  See
+     * {@link #capacityOfPointer}.</p>
+     *
+     * @param arg     the argument of the call
+     * @param summary the caller's buffer summary
+     * @param caller  the function the call is in
+     * @return the capacity in bytes, or -1 when it is not known
      */
-    private long argumentCapacity(TacOperand arg, BufferSizeResolver summary) {
+    private long argumentCapacity(TacOperand arg, BufferSizeResolver summary,
+                                  TacFunction caller) {
         if (arg instanceof TacOperand.TacVar v) {
-            BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(v);
-            if (sr.size == BufferSizeResolver.UNKNOWN_BOUND) return -1;
-            if (sr.unit == BufferSizeResolver.Unit.BYTES) return sr.size;
-            return sr.size * Math.max(1, elementByteSize(v.type()));
+            return capacityOfPointer(summary, v, caller);
         }
         String root = TacAddresses.rootVariable(arg);
         if (root == null) return -1;
         Long bytes = summary.bytesOfNamed(root);
         return bytes == null ? -1 : bytes;
+    }
+
+    /**
+     * R435: the capacity of the buffer a pointer names, with the offset the
+     * pointer carries taken into account.
+     *
+     * <p><b>One reader for the shape.</b>  A pointer that is offset from
+     * the allocation it comes from names a SHORTER region: a pointer that
+     * starts eight bytes before the allocation names a region that is
+     * eight bytes shorter, and a write that fills the allocation leaves
+     * that region.  The copy at the call site (R49/R367) and the copy
+     * inside a callee (R435) ask the same question, and
+     * {@link #resolvePointerChain} is the one reader that says where the
+     * pointer sits relative to its allocation.</p>
+     *
+     * <p>Only a pointer that starts BEFORE its allocation shortens the
+     * region.  A pointer that starts inside it names the rest of it, and
+     * the write that runs past the end is a different question - the one
+     * the store path asks.</p>
+     *
+     * <p>The size is read in BYTES: the offset is counted in bytes, and
+     * the two have to be the same quantity to be subtracted from one
+     * another.  A size the program counts in elements is converted with
+     * the element size of the place.</p>
+     *
+     * @param summary the caller's buffer summary
+     * @param v       the pointer
+     * @param caller  the function the pointer lives in
+     * @return the capacity in bytes, or -1 when it is not known
+     */
+    private static long capacityOfPointer(BufferSizeResolver summary,
+                                           TacOperand.TacVar v,
+                                           TacFunction caller) {
+        PointerInfo info = resolvePointerChain(caller, v, 0);
+        if (info != null && info.base != null && info.totalOffset < 0) {
+            long base = capacityInBytes(summary, info.base);
+            if (base > 0) {
+                long shortened = base - Math.abs(info.totalOffset);
+                // A region with no size at all names nothing, so the
+                // answer is "not known" - and "not known" keeps the
+                // caller quiet.
+                return shortened > 0 ? shortened : -1;
+            }
+        }
+        return capacityInBytes(summary, v);
+    }
+
+    /**
+     * R435: the size of the buffer a place holds, in bytes.
+     *
+     * <p>The summary counts a call-allocated buffer in bytes and a
+     * declared one in elements, and the two have to meet before they can
+     * be compared with a write size.</p>
+     *
+     * <p>A size whose unit the summary does not say is counted in
+     * ELEMENTS - the convention the other readers of a bound already
+     * follow (see {@code checkCallSize}).  Reading it as bytes instead
+     * made a wide buffer four times smaller than it is, and a copy that
+     * fitted it was reported as an overflow.</p>
+     *
+     * <p>The count is turned into bytes with the size of ONE ELEMENT of
+     * the buffer: for {@code new wchar_t[50]} the element is a wide
+     * character, four bytes - not the hundred elements the
+     * pointer-to-array type would otherwise suggest.</p>
+     *
+     * @param summary the caller's buffer summary
+     * @param op      the place
+     * @return the size in bytes, or -1 when it is not known
+     */
+    private static long capacityInBytes(BufferSizeResolver summary,
+                                         TacOperand op) {
+        if (!(op instanceof TacOperand.TacVar v)) return -1;
+        BufferSizeResolver.SizeResult sr = summary.sizeOfWithUnit(v);
+        if (sr.size == BufferSizeResolver.UNKNOWN_BOUND) return -1;
+        if (sr.unit == BufferSizeResolver.Unit.BYTES) return sr.size;
+        return sr.size * Math.max(1, elementSizeOfBuffer(v.type()));
     }
 
     /**
@@ -2953,17 +3053,20 @@ public final class OutOfBoundsChecker extends DfaChecker {
         return null;
     }
 
-    /** R363 v3: extract the per-element byte size of a
-     *  pointer-or-array type so the sourceName emission
-     *  can convert an element-count bound to a byte-size
-     *  bound. Returns 1 when the type is opaque (void,
-     *  unknown), when the pointee is null, or when the
-     *  shape is neither {@link TacType.Pointer} nor
-     *  {@link TacType.Array}. */
-    private static int elementByteSize(TacType t) {
-        // R301: the reader lives with the size tables, which are the
-        // ones that have to convert a count into bytes.
-        return BufferSizeResolver.elementByteSize(t);
+    /**
+     * R435: the size of ONE ELEMENT of the buffer a type names.
+     *
+     * <p>Where the reader this replaces answered for the whole thing a
+     * pointer points at, this answers for one element of it.  The two
+     * differ for a pointer to an array - the C++ {@code new T[N]} shape -
+     * and the count that has to be turned into bytes is a count of
+     * ELEMENTS.</p>
+     *
+     * @param t the type
+     * @return the size of one element, at least one
+     */
+    private static int elementSizeOfBuffer(TacType t) {
+        return BufferSizeResolver.elementSizeOfBuffer(t);
     }
 
     private static TacBasicBlock findBlockOf(TacFunction fn, TacInstruction target) {
