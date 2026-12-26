@@ -1898,7 +1898,27 @@ public final class ExpressionTranslator {
         }
         // R370: the allocation names the buffer it is built in, when it
         // is a placement new.
-        ctx.emit(new TacInstruction.Alloc(dst, typeName, args, placement));
+        //
+        // R456: the allocation also says whether its ELEMENTS were
+        // given a value.  CDT's DOM tells the two C++ spellings apart
+        // and the front end had the fact in hand already: `new int[10]`
+        // has NO new-initializer (default-initialised - a scalar
+        // element's value is indeterminate), `new int[10]()` has an
+        // EMPTY one (value-initialised - a scalar element is zero),
+        // and `new Widget(1, 2)` has a non-empty one (the constructor
+        // arguments).  The front end used to collect the arguments and
+        // drop the difference between "no initializer" and "an empty
+        // initializer", so the two spellings reached the analysis as
+        // one instruction - and an analysis could not tell a block of
+        // zeroes from a block of garbage.
+        //
+        // The three-valued shape: the clang side cannot read the fact
+        // (its sidecar does not carry it) and leaves it unknown, which
+        // the analysis reads as "do not know" rather than "not
+        // initialised".
+        boolean valueInitialised = ne.getNewInitializer() != null;
+        ctx.emit(new TacInstruction.Alloc(dst, typeName, args, placement,
+                valueInitialised));
         return dst;
     }
 

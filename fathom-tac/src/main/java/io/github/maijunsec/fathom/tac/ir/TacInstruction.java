@@ -343,9 +343,30 @@ public sealed interface TacInstruction extends java.io.Serializable
      * and the analysis then treats the allocation as a plain one, which
      * is the conservative reading (it can only lose a finding, never
      * manufacture one).</p>
+     *
+     * <p>R456: {@code valueInitialised} says whether the allocation
+     * gave its ELEMENTS a value.  C++ has two spellings and they mean
+     * different things: {@code new int[10]} <em>default-initialises</em>
+     * the elements (a scalar element's value is indeterminate), while
+     * {@code new int[10]()} <em>value-initialises</em> them (a scalar
+     * element is zero).  The front end could tell the two apart - CDT's
+     * DOM has the new-initializer for one and not for the other - but
+     * it dropped the fact, so the two spellings reached the analysis
+     * as the same instruction and a value-initialised array could not
+     * be told from an uninitialised one.</p>
+     *
+     * <p>The value is three-valued on purpose.  {@link Boolean#TRUE}
+     * means "the elements were given a value"; {@link Boolean#FALSE}
+     * means "they were not" (default-initialised); {@code null} means
+     * <em>not known</em> - a front end that cannot read the fact (the
+     * clang side, whose sidecar does not carry it) leaves it null, and
+     * an analysis that treats "not known" as "not initialised" would
+     * manufacture findings on programs it cannot read.  "Not known" is
+     * not a guess.</p>
      */
     record Alloc(TacOperand target, String typeName, List<TacOperand> ctorArgs,
-                 TacOperand placement) implements TacInstruction {
+                 TacOperand placement, Boolean valueInitialised)
+            implements TacInstruction {
         public Alloc {
             requireVar("Alloc.target", target);
             Objects.requireNonNull(typeName, "Alloc.typeName");
@@ -353,13 +374,38 @@ public sealed interface TacInstruction extends java.io.Serializable
         }
         /** Backward-compatible constructor: no placement argument. */
         public Alloc(TacOperand target, String typeName, List<TacOperand> ctorArgs) {
-            this(target, typeName, ctorArgs, null);
+            this(target, typeName, ctorArgs, null, null);
+        }
+        /**
+         * Backward-compatible constructor: a placement argument but no
+         * initialiser fact (the fact did not exist before R456).
+         */
+        public Alloc(TacOperand target, String typeName, List<TacOperand> ctorArgs,
+                     TacOperand placement) {
+            this(target, typeName, ctorArgs, placement, null);
         }
         /**
          * True when the object is built inside a buffer the caller
          * supplies.
          */
         public boolean isPlacement() { return placement != null; }
+        /**
+         * R456: were the elements given a value?
+         *
+         * <p>★ {@code false} means EITHER "no" or "not known" - a reader
+         * that wants the answer itself must ask the three-valued
+         * {@link #valueInitialised()}, because a {@code false} there
+         * means "the elements were NOT given a value" (which is a
+         * finding) while a {@code null} means "not known" (which is
+         * not).</p>
+         */
+        public boolean isValueInitialised() {
+            return Boolean.TRUE.equals(valueInitialised);
+        }
+        /**
+         * R456: did the front end read the initialiser fact at all?
+         */
+        public boolean valueInitialisedKnown() { return valueInitialised != null; }
         @Override public String toString() {
             StringBuilder sb = new StringBuilder();
             sb.append(target).append(" = new ");

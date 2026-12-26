@@ -175,6 +175,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R452MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R453MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R454MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R455MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R456MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -484,7 +485,7 @@ class MatrixRegressionTest {
      *
      *  R455: three more - the stack allocator is an allocation, so the
      *  block behind it is judged the way a heap block is judged. */
-    private static final int MATRIX_CELLS = 542;
+    private static final int MATRIX_CELLS = 544;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2387,6 +2388,20 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-forty-second edition's C++ new cells are green on both halves")
+    void theHundredAndFortySecondEditionCellsAreGreen() {
+        // The C++ `new` is an allocation: its result is a defined pointer,
+        // and the block behind it is uninitialised storage - so the first
+        // half of the elements written and the whole length read is a read
+        // of elements nobody wrote.  The block that is never written is
+        // reported too, but the finding that names it is the one that says
+        // the CONTENT is uninitialised, not the one that says the ADDRESS
+        // is: the address a `new` hands back is defined.
+        assertCellGreen("c457-r456-new-partial-init", 1);
+        assertCellGreen("c457-r456-new-no-init", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3387,6 +3402,7 @@ class MatrixRegressionTest {
         out.addAll(R453MatrixCases.all());
         out.addAll(R454MatrixCases.all());
         out.addAll(R455MatrixCases.all());
+        out.addAll(R456MatrixCases.all());
         return out;
     }
 

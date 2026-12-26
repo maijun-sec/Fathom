@@ -28,6 +28,7 @@ import io.github.maijunsec.fathom.tac.ir.TacBasicBlock;
 import io.github.maijunsec.fathom.tac.ir.TacFunction;
 import io.github.maijunsec.fathom.tac.ir.TacInstruction;
 import io.github.maijunsec.fathom.tac.ir.TacOperand;
+import io.github.maijunsec.fathom.tac.ir.TacType;
 
 import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.DfaChecker;
@@ -229,6 +230,31 @@ import io.github.maijunsec.fathom.reporter.format.Severity;
  * read is a read of an uninitialised VALUE until something writes into
  * the element).  R455 adds the family {@code stack.uninit-alloc} and
  * teaches the two questions about it.</p>
+ *
+ * <h2>R456: the C++ {@code new} is an allocation too - but only some of them</h2>
+ * <p>The C++ {@code new} lowers to an {@code Alloc} instruction, which
+ * is neither a stack slot nor a call, so the block behind it was in
+ * neither of the two branches and never reached the interval criterion:
+ * a {@code new int[10]} whose first half was written and whose whole
+ * length was read was taken to be initialised, and the Juliet CWE-457
+ * {@code *_array_new_partial_init} family was silent for exactly that
+ * reason.</p>
+ *
+ * <p>★ Not every {@code new} is the same, and the difference is one the
+ * front end had in hand and dropped.  C++ has two spellings:
+ * {@code new int[10]} DEFAULT-initialises the elements (a scalar
+ * element's value is indeterminate), {@code new int[10]()}
+ * VALUE-initialises them (a scalar element is zero).  CDT's DOM tells
+ * the two apart - the first has no new-initializer, the second has an
+ * empty one - and R456 puts that fact into the IR
+ * ({@code TacInstruction.Alloc.valueInitialised()}, three-valued,
+ * because "not known" must not be read as "not initialised").</p>
+ *
+ * <p>So the branch asks three questions, and the answer has to be yes
+ * to all three: is it an ARRAY allocation; did the allocation give its
+ * elements no value; is the element type a SCALAR (for a class element
+ * the default constructor decides what the members hold, which is not
+ * knowable here - and "not knowable" is not a finding).</p>
  */
 public class UninitializedReadChecker extends DfaChecker {
 
@@ -1585,17 +1611,146 @@ public class UninitializedReadChecker extends DfaChecker {
      * family was silent for exactly that reason.  The C++ {@code new} is
      * not a call at all - it lowers to an {@code Alloc} instruction - so
      * it is not in scope here either.</p>
+     *
+     * <p>R456: the C++ {@code new} IS in scope now.  It is neither a
+     * stack slot nor a call, so it was in neither branch - and the
+     * block behind it never reached the interval criterion.  What the
+     * branch needs is not "is this an allocation" but "are the
+     * ELEMENTS of this allocation uninitialised storage", which is
+     * three facts: it is an array allocation, the front end read the
+     * initialiser fact and the allocation did not give the elements a
+     * value, and the element type is a scalar.  See
+     * {@link #isUninitialisedNewStorage}.</p>
      */
     private static boolean isStorageObject(TacFunction fn, FnIndex idx,
                                            TacOperand.TacVar v) {
         if (isArraySlot(fn, idx, v)) return true;
         TacInstruction def = idx.defByVersion.get(v.toString());
         if (def == null) def = idx.callResults.get(v.toString());
+        // R456: the C++ `new` lowers to an Alloc instruction - neither
+        // a stack slot nor a call - so it was in neither branch below,
+        // and the block behind it never reached the interval criterion:
+        // a block whose first half was written and whose whole length
+        // was read was taken to be initialised.
+        if (def instanceof TacInstruction.Alloc alloc) {
+            return isUninitialisedNewStorage(alloc, v);
+        }
         if (!(def instanceof TacInstruction.Call call)) return false;
         String name = calleeNameOf(call.function());
         if (name == null) return false;
         return HEAP_ALLOC_FAMILY.contains(name)
                 || STACK_ALLOC_FAMILY.contains(name);
+    }
+
+    /**
+     * R456: is the block behind a C++ {@code new} a block of
+     * UNINITIALISED elements?
+     *
+     * <p>Three facts, and all three have to say yes:</p>
+     * <ol>
+     *   <li>the allocation is an ARRAY one - a single {@code new T} is
+     *       one object, not a block of elements;</li>
+     *   <li>the front end read the initialiser fact and the allocation
+     *       did NOT give its elements a value - so a scalar element
+     *       holds an indeterminate value (that is what C++'s default
+     *       initialisation means for a scalar);</li>
+     *   <li>the element type is a SCALAR - for a class element the
+     *       default constructor decides what the members hold, and that
+     *       is not knowable here, so the answer is "not known", and
+     *       "not known" is not a finding.</li>
+     * </ol>
+     *
+     * <p>★ The ADDRESS question is a separate one: the pointer a {@code new}
+     * hands back is defined whether the elements are zero or garbage.  But
+     * the address path may only be closed when somebody ELSE answers the
+     * content question - and for an array that is always the case (the
+     * object mechanism for a scalar element, the field check for a class
+     * element, "the elements are zero" for a value-initialised one),
+     * while for a single object it is not.  See
+     * {@link #isNewAllocationRoot}.</p>
+     */
+    private static boolean isUninitialisedNewStorage(TacInstruction.Alloc alloc,
+                                                     TacOperand.TacVar v) {
+        Boolean initialised = alloc.valueInitialised();
+        // "Not known" is NOT "not initialised": a front end that could
+        // not read the fact (the clang side) leaves it unknown, and the
+        // conservative reading of "unknown" is "say nothing".
+        if (initialised == null || initialised) return false;
+        if (!isArrayAllocation(alloc)) return false;
+        return isScalarElementType(elementTypeOf(v));
+    }
+
+    /**
+     * R456: is this allocation an ARRAY one?  The front end puts the
+     * dimension in the type name ({@code int[10]}, {@code int[]}).
+     */
+    private static boolean isArrayAllocation(TacInstruction.Alloc alloc) {
+        String tn = alloc.typeName();
+        return tn != null && tn.indexOf('[') >= 0;
+    }
+
+    /**
+     * R456: the type of the ELEMENTS of the block.
+     *
+     * <p>The target's type carries it when the front end could map it:
+     * {@code Pointer(Array(int, 10))} for an array whose size is a
+     * constant, {@code Pointer(int)} for one whose size is not (the
+     * dimension is then in the type name only).</p>
+     */
+    private static TacType elementTypeOf(TacOperand.TacVar v) {
+        TacType t = v.type();
+        if (t instanceof TacType.Pointer p) {
+            TacType pointee = p.pointee();
+            if (pointee instanceof TacType.Array arr) return arr.element();
+            return pointee;
+        }
+        return null;
+    }
+
+    /**
+     * R456: is {@code t} a scalar?  {@code TacType.UNKNOWN} is a
+     * Primitive whose size is zero, and a type the front end could not
+     * map is not a scalar - it is not known.
+     */
+    private static boolean isScalarElementType(TacType t) {
+        if (t == null) return false;
+        if (t instanceof TacType.Primitive p) return p.sizeBytes() > 0;
+        if (t instanceof TacType.Enum e) return e.sizeBytes() > 0;
+        return false;
+    }
+
+    /**
+     * R456: is the block behind {@code v} one a {@code new} allocated?
+     *
+     * <p>The ADDRESS such an allocation hands back is DEFINED - the
+     * object exists (or the program threw) - so a read of an element of
+     * the block is a read of its CONTENT, not of its address.  The old
+     * rule blamed the address, which is why the C++ families
+     * {@code *_array_new_*} were reported as "load from uninitialized
+     * local: gep_0" - a mis-attribution, because {@code gep_0} is
+     * {@code data + i} and {@code data} is a pointer the program holds.
+     * </p>
+     *
+     * <p>The root is found by the SAME walk the object mechanism uses,
+     * so the two agree on which variable names the block.</p>
+     */
+    private static boolean isNewAllocationRoot(FnIndex index,
+                                                TacOperand.TacVar v) {
+        TacOperand.TacVar root = findVarRoot(index, v);
+        if (root == null) return false;
+        TacInstruction def = index.defByVersion.get(root.toString());
+        if (!(def instanceof TacInstruction.Alloc alloc)) return false;
+        // ★ Only an ARRAY allocation.  For a single object the read of
+        //   a member is judged by the LOAD pattern itself - there is no
+        //   field pattern for `p->v` when it lowers to a plain load -
+        //   so closing the address path there would lose the report
+        //   (R238's gate test pins exactly that: an allocated object
+        //   that no constructor ran on is still uninitialised).
+        //   For an ARRAY, somebody else answers the content question:
+        //   the object mechanism (a scalar element) or the field check
+        //   (a class element) - and for a value-initialised array the
+        //   answer is "the elements are zero".
+        return isArrayAllocation(alloc);
     }
 
     /**
@@ -1793,6 +1948,22 @@ public class UninitializedReadChecker extends DfaChecker {
             // read in zlib triggers an uninit FP.
             if (isGepOnInit(index, s.functionState().function(), tv, 0)) {
                 return; // GEP result of an init base: defined
+            }
+            // R456: the address a `new` hands back is DEFINED - the
+            // object exists (or the program threw) - so a read of an
+            // element of the block is a read of its CONTENT, not of its
+            // address.  Without this the C++ families reported the
+            // ADDRESS as uninitialised ("load from uninitialized local:
+            // gep_0"), while the address was perfectly defined and the
+            // content was not.
+            //
+            // ★ The content is then judged by the object mechanism (for
+            // the allocations whose elements are uninitialised storage)
+            // or by the field check (for a class element), so closing
+            // this path does not lose the report - it moves it to the
+            // finding that names the right thing.
+            if (isNewAllocationRoot(index, tv)) {
+                return; // the address is defined; the content is the question
             }
             if (hasNoPriorInit(index, tv)) {
                 s.annotate(uninitKind);
@@ -2188,6 +2359,14 @@ public class UninitializedReadChecker extends DfaChecker {
         // the variable looked like it had no definition at all.
         if (ins instanceof TacInstruction.Phi p) return p.target();
         if (ins instanceof TacInstruction.LoopPhi lp) return lp.target();
+        // R456: the C++ `new` DEFINES its target - the pointer the
+        // program holds after the allocation.  Without this the
+        // definition chain stops AT the allocation, and neither the
+        // storage question ("are the elements of this block
+        // uninitialised?") nor the address question ("is the address
+        // defined?") can see it: the chain's end was a variable with no
+        // definition at all.
+        if (ins instanceof TacInstruction.Alloc a) return a.target();
         return null;
     }
 

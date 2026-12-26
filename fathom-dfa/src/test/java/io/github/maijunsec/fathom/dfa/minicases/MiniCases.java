@@ -271,6 +271,11 @@ public final class MiniCases {
         // must not change.  They are not cells (a cell has a reporting half),
         // so they are not in the matrix's own list.
         out.addAll(R455MatrixCases.guards());
+        // R456: the C++ `new` is an allocation too - but only the ones
+        // whose elements are uninitialised storage.  The guards are the
+        // shapes whose verdict the mechanism must not change.
+        out.addAll(R456MatrixCases.all());
+        out.addAll(R456MatrixCases.guards());
         return out;
     }
 
@@ -427,6 +432,7 @@ public final class MiniCases {
         out.addAll(R453MatrixCases.all());
         out.addAll(R454MatrixCases.all());
         out.addAll(R455MatrixCases.all());
+        out.addAll(R456MatrixCases.all());
         return out;
     }
 
