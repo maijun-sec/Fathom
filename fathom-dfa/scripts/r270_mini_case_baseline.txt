@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1652
-as-expected=1623
+cases=1663
+as-expected=1634
 known-gaps=22
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -716,6 +716,17 @@ case=c457-r449-reference-write-report AS_EXPECTED 1
 case=c457-r449-static-slot AS_EXPECTED 0
 case=c457-r449-whole-assignment AS_EXPECTED 0
 case=c457-r449-whole-reference-write AS_EXPECTED 0
+case=c457-r450-array-slot-quiet AS_EXPECTED 0
+case=c457-r450-array-slot-report AS_EXPECTED 1
+case=c457-r450-array-through-pointer-quiet AS_EXPECTED 0
+case=c457-r450-array-through-pointer-report AS_EXPECTED 1
+case=c457-r450-initializer-list AS_EXPECTED 0
+case=c457-r450-static-array AS_EXPECTED 0
+case=c457-r450-string-initializer AS_EXPECTED 0
+case=c457-r450-struct-array-slot-quiet AS_EXPECTED 0
+case=c457-r450-struct-array-slot-report AS_EXPECTED 1
+case=c457-r450-write-through-address AS_EXPECTED 0
+case=c457-r450-write-through-pointer AS_EXPECTED 0
 case=c457-report AS_EXPECTED 1
 case=c467-quiet AS_EXPECTED 0
 case=c467-r330-calloc-sizeof-pointer-quiet AS_EXPECTED 0

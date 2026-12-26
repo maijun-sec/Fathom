@@ -169,6 +169,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R446MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R447MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R448MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R449MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R450MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -465,7 +466,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 530;
+    private static final int MATRIX_CELLS = 533;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2293,6 +2294,23 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-sixth edition's array-slot cells are green on both halves")
+    void theHundredAndThirtySixthEditionCellsAreGreen() {
+        // An ARRAY SLOT exists from the first instruction; its STORAGE
+        // does not.  The value that comes out of `*(gep(arr, i))` lives
+        // in the slot's storage, and the storage holds nothing until
+        // something stores into it.
+        //
+        // The first cell is the scalar shape, the second the shape the
+        // corpus uses (the address copied into a pointer), the third the
+        // aggregate one - which was already green before the round and
+        // pins that the new mechanism does not report it twice.
+        assertCellGreen("c457-r450-array-slot", 1);
+        assertCellGreen("c457-r450-array-through-pointer", 1);
+        assertCellGreen("c457-r450-struct-array-slot", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3287,6 +3305,7 @@ class MatrixRegressionTest {
         out.addAll(R447MatrixCases.all());
         out.addAll(R448MatrixCases.all());
         out.addAll(R449MatrixCases.all());
+        out.addAll(R450MatrixCases.all());
         return out;
     }
 

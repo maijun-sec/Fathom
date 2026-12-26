@@ -386,6 +386,37 @@ public class UninitializedReadChecker extends DfaChecker {
          * call site that did not write it keeps the object undefined.</p>
          */
         final Set<TacOperand.TacVar> refNotWritten = new HashSet<>();
+
+        /**
+         * R450: the ARRAY SLOT a value was read out of.
+         *
+         * <p>An array local lowers to a stack slot, and the value that
+         * comes out of {@code *(gep(arr, i))} lives in that slot's
+         * storage - not in the load's own storage.  The key is the
+         * VERSIONED name of the loaded variable, the value the array's
+         * root.</p>
+         */
+        final Map<String, TacOperand.TacVar> arrayReadRoots = new HashMap<>();
+
+        /**
+         * R450: the array slots that were WRITTEN to.
+         *
+         * <p>The slot of an array exists from the first instruction; the
+         * storage behind it holds nothing until something stores into
+         * it.  This set says which slots got a store.</p>
+         */
+        final Set<TacOperand.TacVar> storedArrayRoots = new HashSet<>();
+
+        /**
+         * R450: the array slots whose contents are NOT KNOWABLE in this
+         * function, because their address escaped to a callee.
+         *
+         * <p>{@code strcpy(a, "x")} and {@code fill(a)} write into the
+         * array without a {@code Store} in this function.  The storage
+         * may well be defined - but this function cannot say so, so the
+         * answer is UNKNOWN, and UNKNOWN is not a finding.</p>
+         */
+        final Set<TacOperand.TacVar> unknownArrayRoots = new HashSet<>();
     }
 
     /**
@@ -703,6 +734,10 @@ public class UninitializedReadChecker extends DfaChecker {
         // ones the callee makes.
         collectReferenceWrites(fs, idx, sites);
 
+        // Pass 4c (R450): the ARRAY slots - which of them were read out
+        // of, and which of them were written into.
+        collectArraySlots(fn, idx);
+
         // Pass 5 (R448): the VALUE question.  Its base cases are the
         // storage ones plus every call's result plus the locals the
         // caller initialised - and the answer is a different set, because
@@ -936,6 +971,149 @@ public class UninitializedReadChecker extends DfaChecker {
                 }
             }
         }
+    }
+
+    /**
+     * R450: the array slots of the function - the ones a value was read
+     * out of, and the ones that were written into.
+     *
+     * <p>An array local lowers to a stack slot:</p>
+     *
+     * <pre>
+     *   int a[10];          -&gt;  a_0 = alloca int[10], a
+     *   printIntLine(a[i]); -&gt;  gep_0 = gep a_1, i_1
+     *                           load_0 = *(gep_0)
+     * </pre>
+     *
+     * <p>The value that comes out of the load lives in the SLOT's
+     * storage - the slot exists from the first instruction, and the
+     * storage behind it holds nothing until something stores into it.
+     * So the question about {@code load_0} is not "is the load
+     * initialised" (it never is - a load has no value of its own) but
+     * "was the ARRAY written into".</p>
+     *
+     * <p>Only a stack array is in scope here: an array behind a pointer
+     * ({@code malloc}) is a different question - the storage belongs to
+     * the heap, not to a slot - and it stays out of this round.</p>
+     */
+    private static void collectArraySlots(TacFunction fn, FnIndex idx) {
+        // The array slots of this function, by BASE name - the second pass
+        // needs them to recognise an address-of constant (`&a`, `&a[0]`).
+        Map<String, TacOperand.TacVar> byBaseName = new HashMap<>();
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (ins instanceof TacInstruction.Load ld
+                        && ld.target() instanceof TacOperand.TacVar lv) {
+                    TacOperand.TacVar root = findVarRoot(idx, lv);
+                    if (root != null && isArraySlot(fn, idx, root)) {
+                        idx.arrayReadRoots.put(lv.toString(), root);
+                        byBaseName.put(root.name(), root);
+                    }
+                    continue;
+                }
+                TacOperand address = null;
+                if (ins instanceof TacInstruction.Store st) {
+                    address = st.address();
+                } else if (ins instanceof TacInstruction.ArrayStore as) {
+                    address = as.base();
+                } else if (ins instanceof TacInstruction.MemberStore ms) {
+                    address = ms.base();
+                }
+                if (address instanceof TacOperand.TacVar av) {
+                    TacOperand.TacVar root = findVarRoot(idx, av);
+                    if (root != null && isArraySlot(fn, idx, root)) {
+                        idx.storedArrayRoots.add(root);
+                        byBaseName.put(root.name(), root);
+                    }
+                }
+                // R450: the WHOLE array written at once.  `char a[10] =
+                // "hello";` lowers to `a_0 = "hello"` - an Assign whose
+                // target is the slot itself, not a store into an element.
+                if (ins instanceof TacInstruction.Assign as
+                        && as.target() instanceof TacOperand.TacVar tv
+                        && isArraySlot(fn, idx, tv)) {
+                    idx.storedArrayRoots.add(tv);
+                    byBaseName.put(tv.name(), tv);
+                }
+            }
+        }
+        // R450: the array may be written THROUGH a call - the callee gets
+        // the address and fills the storage in, and the write is not a
+        // `Store` in this function:
+        //
+        //   char a[64];  strcpy(a, "x");  use(a[0]);
+        //   int  a[10];  fill(a);        use(a[0]);
+        //
+        // The first pass cannot see that write, so the storage looks empty
+        // and the read would be reported - a false positive on a correct
+        // program.  The array's address ESCAPED to the callee, so what the
+        // storage holds is not knowable here: that is UNKNOWN, and UNKNOWN
+        // is not a finding.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Call call)) continue;
+                for (TacOperand arg : call.arguments()) {
+                    TacOperand.TacVar root = writtenThroughRoot(idx, arg, byBaseName);
+                    if (root != null) {
+                        idx.unknownArrayRoots.add(root);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * R450: the array slot a call argument can WRITE THROUGH, or
+     * {@code null}.
+     *
+     * <p>Two shapes carry a write-through:</p>
+     * <ul>
+     *   <li>a POINTER argument whose def chain leads back to the array -
+     *       {@code data = a; fill(data);};</li>
+     *   <li>an ADDRESS-OF constant naming the array - {@code fill(&a);}
+     *       and {@code fill(&a[0]);}.</li>
+     * </ul>
+     *
+     * <p>A plain VALUE argument does not: {@code use(a[0])} hands over the
+     * element, and the element's value is the caller's business.</p>
+     */
+    private static TacOperand.TacVar writtenThroughRoot(
+            FnIndex idx, TacOperand arg,
+            Map<String, TacOperand.TacVar> byBaseName) {
+        if (arg instanceof TacOperand.TacVar av) {
+            io.github.maijunsec.fathom.tac.ir.TacType t = av.type();
+            boolean carriesAnAddress =
+                    t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Pointer
+                            || t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Array;
+            if (!carriesAnAddress) return null;
+            return findVarRoot(idx, av);
+        }
+        String base = io.github.maijunsec.fathom.tac.ir.TacAddresses
+                .rootVariable(arg);
+        if (base == null) return null;
+        return byBaseName.get(base);
+    }
+
+    /**
+     * R450: is {@code v} the SLOT of an array local?
+     *
+     * <p>Three facts, and all three have to hold: the definition is an
+     * {@code Alloca} (a stack slot), the type is an array, and the
+     * storage duration is not STATIC (a static array is zero-initialised
+     * before the program starts).</p>
+     */
+    private static boolean isArraySlot(TacFunction fn, FnIndex idx,
+                                      TacOperand.TacVar v) {
+        if (fn != null
+                && fn.localStorage().get(v.name())
+                        == TacFunction.StorageDuration.STATIC) {
+            return false;
+        }
+        TacInstruction def = idx.defByVersion.get(v.toString());
+        if (!(def instanceof TacInstruction.Alloca a)) return false;
+        if (a.staticLocal()) return false;
+        return a.target().type()
+                instanceof io.github.maijunsec.fathom.tac.ir.TacType.Array;
     }
 
     /**
@@ -1535,6 +1713,18 @@ public class UninitializedReadChecker extends DfaChecker {
                                                 FnIndex index,
                                                 TacOperand.TacVar v) {
         if (isParameter(fn, v)) return false;
+        // R450: a value read OUT OF an array slot lives in that slot's
+        // storage, so the question is whether the ARRAY was written into
+        // - not whether the load itself carries a value (a load never
+        // does) and not whether the slot's name is in the value table.
+        TacOperand.TacVar arrayRoot = index.arrayReadRoots.get(v.toString());
+        if (arrayRoot != null) {
+            // The address escaped to a callee: what the storage holds is
+            // not knowable in this function, so the answer is UNKNOWN -
+            // and UNKNOWN is not a finding.
+            if (index.unknownArrayRoots.contains(arrayRoot)) return false;
+            return !index.storedArrayRoots.contains(arrayRoot);
+        }
         if (!hasAutomaticStorage(fn, index, v)) return false;
         if (fn.globalRefOf(v) != null) return false;
         // R447: a callee that writes THROUGH a reference parameter
