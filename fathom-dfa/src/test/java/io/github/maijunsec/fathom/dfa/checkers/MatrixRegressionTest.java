@@ -168,6 +168,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R445MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R446MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R447MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R448MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R449MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -464,7 +465,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 527;
+    private static final int MATRIX_CELLS = 530;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2269,6 +2270,29 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-fourth edition's aggregate-slot cells are green on both halves")
+    void theHundredAndThirtyFourthEditionCellsAreGreen() {
+        // A SLOT exists from the first instruction; its CONTENTS do not.
+        // An aggregate local lowers to a stack slot, and the old rule
+        // took the Alloca as evidence that the variable was initialised -
+        // so the member read was never questioned.
+        //
+        // The first cell is the C shape (a struct local), the second the
+        // C++ shape (a class object).
+        assertCellGreen("c457-r449-aggregate-slot", 1);
+        assertCellGreen("c457-r449-class-slot", 1);
+    }
+
+    @Test
+    @DisplayName("the hundred-and-thirty-fifth edition's reference-write cells are green on both halves")
+    void theHundredAndThirtyFifthEditionCellsAreGreen() {
+        // The caller hands its object over; the CALLEE decides what
+        // happens to the content.  The two halves differ only in the
+        // callee - the caller's own body is byte for byte the same.
+        assertCellGreen("c457-r449-reference-write", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3262,6 +3286,7 @@ class MatrixRegressionTest {
         out.addAll(R446MatrixCases.all());
         out.addAll(R447MatrixCases.all());
         out.addAll(R448MatrixCases.all());
+        out.addAll(R449MatrixCases.all());
         return out;
     }
 

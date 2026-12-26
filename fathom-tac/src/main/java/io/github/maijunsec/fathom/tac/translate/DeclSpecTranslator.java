@@ -561,10 +561,27 @@ public final class DeclSpecTranslator {
      * report them as dangling.
      */
     public boolean isStatic(IASTDeclSpecifier spec) {
-        if (spec instanceof IASTSimpleDeclSpecifier s) {
-            return s.getStorageClass() == IASTDeclSpecifier.sc_static;
-        }
-        return false;
+        if (spec == null) return false;
+        if (spec.getStorageClass() == IASTDeclSpecifier.sc_static) return true;
+        // R449: CDT exposes the storage class only on a SIMPLE decl
+        // specifier (`static int x;` - one node carrying both the type
+        // and the storage class).  A declaration with a NAMED type
+        // (`static struct S s;`) has an elaborated type specifier, and
+        // that node has no storage-class field at all - so the API
+        // answered "not static" for every static aggregate, and the
+        // storage duration the IR published for such an object was wrong
+        // (AUTOMATIC for a STATIC object).
+        //
+        // The keyword is therefore read from the specifier's own text,
+        // which is where CDT left it.  The check is on the FIRST word
+        // only, so a type whose name starts with "static" is not
+        // mistaken for a static declaration.
+        String sig = spec.getRawSignature();
+        if (sig == null) return false;
+        String trimmed = sig.trim();
+        if (!trimmed.startsWith("static")) return false;
+        return trimmed.length() == 6
+                || !Character.isJavaIdentifierPart(trimmed.charAt(6));
     }
 
     // ───────────────────────── R223 standard-typedef map ─────────────────────────

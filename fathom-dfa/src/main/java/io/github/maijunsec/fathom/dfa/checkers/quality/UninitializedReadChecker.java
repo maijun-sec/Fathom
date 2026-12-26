@@ -256,6 +256,24 @@ public class UninitializedReadChecker extends DfaChecker {
         final Map<String, TacInstruction> defByName = new HashMap<>();
 
         /**
+         * R449: the VERSIONED name &rarr; the instruction that defines it.
+         *
+         * <p>{@link #defByName} is keyed by the BASE name, so the SSA
+         * versions of one variable share one entry - which is what the
+         * R614 name-only matching wanted for the initialisation chain.
+         * The FIELD-WRITE side needs the opposite: the chain
+         * {@code data_2 = insertvalue data_1, ...} carries three versions
+         * of one name, and a base-name map cannot tell them apart - so the
+         * field check could not see the write at all, and the whole
+         * CWE-457 struct / class family stayed silent.</p>
+         *
+         * <p>The two maps answer two different questions and both are
+         * kept: the base-name map for the initialisation chain (R614's
+         * rule), the versioned one for the field chain (R449's).</p>
+         */
+        final Map<String, TacInstruction> defByVersion = new HashMap<>();
+
+        /**
          * Names consumed as an aggregate: the {@code aggregate} of an
          * {@code ExtractValue} or the {@code base} of a
          * {@code MemberLoad}. Used as the "is this a struct / array
@@ -325,6 +343,49 @@ public class UninitializedReadChecker extends DfaChecker {
          * callee's side.</p>
          */
         final Map<String, Integer> readThroughParam = new HashMap<>();
+
+        /**
+         * R449: the variables that were assigned AS A WHOLE.
+         *
+         * <p>An aggregate slot ({@code struct S s;}) exists the moment the
+         * function starts, and the slot is not the aggregate's CONTENTS.
+         * The contents are defined when a field is written, or when the
+         * whole object is assigned ({@code struct S s = other;}).  This
+         * set says which of the two happened for a given slot.</p>
+         */
+        final Set<String> wholeAssigned = new HashSet<>();
+
+        /**
+         * R449: the fields a CALLEE writes through a reference parameter
+         * of the caller's object.
+         *
+         * <p>The caller hands its object over; the callee may fill parts
+         * of it.  Which parts is the callee's statement about itself
+         * ({@link ReferenceWrites}), and the key is the caller's
+         * aggregate root.</p>
+         */
+        final Map<TacOperand.TacVar, Set<Integer>> refFieldsWritten =
+                new HashMap<>();
+
+        /**
+         * R449: the caller's objects whose content a callee may change in
+         * a way this program cannot see.
+         *
+         * <p>Two reasons: the callee lives in another translation unit
+         * (so the program does not contain it), or the callee writes the
+         * object as a whole (so nothing is known about the fields).</p>
+         */
+        final Set<TacOperand.TacVar> refContentUnknown = new HashSet<>();
+
+        /**
+         * R449: the caller's objects that a callee was given and did NOT
+         * write through.
+         *
+         * <p>The judgement is a MUST one: the content counts as defined
+         * only when EVERY call site that got the object wrote it, so a
+         * call site that did not write it keeps the object undefined.</p>
+         */
+        final Set<TacOperand.TacVar> refNotWritten = new HashSet<>();
     }
 
     /**
@@ -473,6 +534,10 @@ public class UninitializedReadChecker extends DfaChecker {
                 TacOperand target = insTarget(ins);
                 if (target instanceof TacOperand.TacVar tv) {
                     idx.defByName.putIfAbsent(tv.name(), ins);
+                    // R449: the same definition, keyed by the VERSIONED
+                    // name, so that the field chain can walk the SSA
+                    // versions apart.
+                    idx.defByVersion.putIfAbsent(tv.toString(), ins);
                 }
                 // Aggregate consumers.
                 if (ins instanceof TacInstruction.ExtractValue ev
@@ -558,6 +623,10 @@ public class UninitializedReadChecker extends DfaChecker {
                 }
                 if (ins instanceof TacInstruction.Assign asg
                         && asg.target() instanceof TacOperand.TacVar ad) {
+                    // R449: an assignment to the WHOLE object gives the
+                    // aggregate's contents a value.  The slot alone does
+                    // not - the slot exists, its contents do not.
+                    idx.wholeAssigned.add(ad.name());
                     if (asg.source() instanceof TacOperand.TacConst tc) {
                         if (tc.value() == TacOperand.TacConst.UNINIT) {
                             uninitSentinels.add(ad.name());
@@ -627,6 +696,12 @@ public class UninitializedReadChecker extends DfaChecker {
         Set<String> valueBaseCases = new HashSet<>(baseCases);
         valueBaseCases.addAll(callTargets);
         applyCallerState(fs, idx, valueBaseCases);
+
+        // Pass 4b (R449): what a CALLEE does to the caller's object when
+        // the caller hands it over through a reference parameter.  The
+        // caller's own writes are already in the index; this pass adds the
+        // ones the callee makes.
+        collectReferenceWrites(fs, idx, sites);
 
         // Pass 5 (R448): the VALUE question.  Its base cases are the
         // storage ones plus every call's result plus the locals the
@@ -780,6 +855,86 @@ public class UninitializedReadChecker extends DfaChecker {
         for (Map.Entry<String, Integer> e : idx.readThroughParam.entrySet()) {
             Boolean all = every.get(e.getValue());
             if (all != null && all) valueBaseCases.add(e.getKey());
+        }
+    }
+
+    /**
+     * R449: what a CALLEE does to the caller's object when the caller
+     * hands it over through a reference parameter.
+     *
+     * <p>The caller cannot say what the callee does to its own object -
+     * the callee's statement about itself decides it.  Three answers are
+     * possible, and the caller needs all three:</p>
+     *
+     * <ul>
+     *   <li>the callee writes FIELDS of the object =&gt; those fields
+     *       have a value afterwards ({@code refFieldsWritten});</li>
+     *   <li>the callee writes NOTHING through the parameter =&gt; the
+     *       object keeps the content it had ({@code refNotWritten});</li>
+     *   <li>the callee writes the object as a WHOLE, or the callee is
+     *       not in this program =&gt; the content is UNKNOWN
+     *       ({@code refContentUnknown}).</li>
+     * </ul>
+     *
+     * <p>The "callee is not in this program" case is the Juliet flow 62
+     * shape: the callee lives in ANOTHER translation unit, so the
+     * program does not contain it and cannot say whether it took the
+     * object by reference.  An unknown content is not a finding - the
+     * engine does not manufacture a false positive out of what it cannot
+     * see - so the caller's read of that object stays silent.</p>
+     */
+    private static void collectReferenceWrites(
+            DfaFunctionState fs, FnIndex idx,
+            Map<TacInstruction, List<CallSite>> sites) {
+        if (fs == null || sites == null || sites.isEmpty()) return;
+        for (Map.Entry<TacInstruction, List<CallSite>> e : sites.entrySet()) {
+            TacInstruction call = e.getKey();
+            if (!(call instanceof TacInstruction.Call c)) continue;
+            List<TacOperand> args = c.arguments();
+            for (int i = 0; i < args.size(); i++) {
+                TacOperand arg = args.get(i);
+                if (!(arg instanceof TacOperand.TacVar av)) continue;
+                TacOperand.TacVar root = findVarRoot(idx, av);
+                if (root == null) continue;
+                // Only an AGGREGATE has the "slot vs contents" question;
+                // a scalar's value is the value.
+                boolean aggregate = isAggregateSlot(idx, fs.function(), root);
+                for (CallSite site : e.getValue()) {
+                    for (GlobalFunctionId id : site.candidates()) {
+                        TacFunction callee = fs.store().function(id).orElse(null);
+                        if (callee == null) {
+                            // The callee is not in this program: it lives in
+                            // another translation unit.  It may take the
+                            // object by reference (a C++ reference
+                            // parameter), and this program cannot say what
+                            // it does with it.
+                            if (aggregate) idx.refContentUnknown.add(root);
+                            continue;
+                        }
+                        List<TacOperand.TacVar> params = callee.parameters();
+                        if (i >= params.size()) continue;
+                        TacOperand.TacVar p = params.get(i);
+                        if (p == null) continue;
+                        if (!(p.type()
+                                instanceof io.github.maijunsec.fathom.tac.ir.TacType.Reference)) {
+                            continue;   // by value: the callee gets a copy
+                        }
+                        if (ReferenceWrites.writesWholeThrough(callee, i)) {
+                            idx.refContentUnknown.add(root);
+                            continue;
+                        }
+                        Set<Integer> fields =
+                                ReferenceWrites.fieldsWrittenThrough(callee, i);
+                        if (fields.isEmpty()) {
+                            idx.refNotWritten.add(root);
+                        } else {
+                            idx.refFieldsWritten
+                                    .computeIfAbsent(root, k -> new HashSet<>())
+                                    .addAll(fields);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1076,6 +1231,52 @@ public class UninitializedReadChecker extends DfaChecker {
                 if (isLoadOfParameter(index, s.functionState().function(), av)) {
                     return; // struct-pointer param: pointee is defined by contract
                 }
+                // R449: an aggregate SLOT is not the aggregate's CONTENTS.
+                //
+                // `struct S s;` lowers to `s_0 = alloca struct S{...}`
+                // and the slot exists from the start - but its fields are
+                // undefined until something writes them.  The old rule
+                // took the Alloca as evidence that the variable was
+                // initialised, so the field read was never questioned and
+                // the whole CWE-457 struct / class family was silent.
+                //
+                // The contents are defined when a FIELD was written (the
+                // R88D-3 field check) or when the whole object was
+                // assigned (`struct S s = other;` - the R449
+                // `wholeAssigned` fact).  Either one ends the question.
+                TacOperand.TacVar aggRoot = findVarRoot(index, av);
+                if (aggRoot != null && isAggregateSlot(index,
+                        s.functionState().function(), aggRoot)) {
+                    // The contents are defined when a FIELD was written (the
+                    // R88D-3 field check) or when the whole object was
+                    // assigned (`struct S s = other;` - the R449
+                    // `wholeAssigned` fact).  Either one ends the question.
+                    if (index.wholeAssigned.contains(aggRoot.name())
+                            || isStructFieldInitializedInFunction(
+                                    index, av, ev.indices())) {
+                        return;
+                    }
+                    // R449: the callee may have written the content.  The
+                    // caller cannot say so on its own - the callee's
+                    // statement about itself decides it.
+                    //
+                    // The order matters: the caller's OWN write is a fact
+                    // about this function, while the callee's write is a
+                    // fact about another one, and the caller's own write
+                    // already ends the question.
+                    if (index.refContentUnknown.contains(aggRoot)) {
+                        return;   // the content is not knowable here
+                    }
+                    Set<Integer> written = index.refFieldsWritten.get(aggRoot);
+                    if (written != null && !written.isEmpty()
+                            && !index.refNotWritten.contains(aggRoot)) {
+                        for (Integer i : ev.indices()) {
+                            if (written.contains(i)) return;
+                        }
+                    }
+                    s.annotate(uninitKind);
+                    return;
+                }
                 if (hasNoPriorInit(index, av)) {
                     if (isStructFieldInitializedInFunction(
                             index, av,
@@ -1101,6 +1302,44 @@ public class UninitializedReadChecker extends DfaChecker {
         if (!(def instanceof TacInstruction.Load ld)) return false;
         if (!(ld.address() instanceof TacOperand.TacVar addr)) return false;
         return isParameter(fn, addr);
+    }
+
+    /**
+     * R449: is {@code v} an aggregate SLOT - a local whose storage was
+     * reserved for a struct, a class or a union?
+     *
+     * <p>The slot exists from the first instruction of the function, and
+     * the slot is not the aggregate's CONTENTS.  This is the
+     * discriminator between the two questions:</p>
+     *
+     * <ul>
+     *   <li>the SLOT: reserved, addressable, and (for an automatic
+     *       storage duration) holding undefined bytes;</li>
+     *   <li>the CONTENTS: defined only when something wrote them.</li>
+     * </ul>
+     *
+     * <p>A slot with STATIC storage duration is zero-initialised before
+     * the program starts, so its contents are defined and the question
+     * does not arise.</p>
+     */
+    private static boolean isAggregateSlot(FnIndex index, TacFunction fn,
+                                           TacOperand.TacVar v) {
+        // R369: a slot with STATIC storage duration is zero-initialised
+        // before the program starts, so its contents are defined and the
+        // question does not arise.  The front end's declaration table is
+        // the fact that says so - the Alloca of a static local does NOT
+        // carry the flag (it lowers exactly like an automatic one).
+        if (fn != null
+                && fn.localStorage().get(v.name())
+                        == TacFunction.StorageDuration.STATIC) {
+            return false;
+        }
+        TacInstruction def = index.defByVersion.get(v.toString());
+        if (!(def instanceof TacInstruction.Alloca a)) return false;
+        if (a.staticLocal()) return false;
+        io.github.maijunsec.fathom.tac.ir.TacType t = a.target().type();
+        return t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Struct
+                || t instanceof io.github.maijunsec.fathom.tac.ir.TacType.Union;
     }
 
     /**
@@ -1152,15 +1391,25 @@ public class UninitializedReadChecker extends DfaChecker {
      * is the struct being modified. The aggregate is
      * the side that carries the load-from-memory chain,
      * so we follow the aggregate.</p>
+     *
+     * <p>R449: the walk is keyed by the VERSIONED name.  The base name
+     * is the same for every SSA version of a variable, so a base-name
+     * walk stops at the first version it meets - and the chain
+     * {@code data_2 = insertvalue data_1 = insertvalue data_0} is three
+     * versions of one name.  That is why the field check could not see
+     * the write, and why the CWE-457 struct / class family was silent.
+     * The versioned map ({@link FnIndex#defByVersion}) tells the
+     * versions apart; the base-name map stays for the initialisation
+     * chain (R614's rule).</p>
      */
     private static TacOperand.TacVar findVarRoot(
             FnIndex index, TacOperand.TacVar start) {
         if (start == null) return null;
         java.util.Set<String> visited = new java.util.HashSet<>();
         TacOperand.TacVar v = start;
-        while (v != null && !visited.contains(v.name())) {
-            visited.add(v.name());
-            TacInstruction def = index.defByName.get(v.name());
+        while (v != null && !visited.contains(v.toString())) {
+            visited.add(v.toString());
+            TacInstruction def = index.defByVersion.get(v.toString());
             if (def == null) return v;
             if (def instanceof TacInstruction.Load ld
                     && ld.address() instanceof TacOperand.TacVar addr) {

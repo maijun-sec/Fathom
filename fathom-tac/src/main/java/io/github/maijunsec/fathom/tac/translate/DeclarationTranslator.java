@@ -813,13 +813,19 @@ public final class DeclarationTranslator {
                 // all, so the address of a scalar local carried no
                 // storage duration and a release of it could not be
                 // judged.
-                ctx.noteLocalStorage(name, declSpecs.isStatic(spec));
+                //
+                // R449: the `static` storage class of a NAMED type
+                // (`static struct S s;`) is not on a simple decl
+                // specifier, so the old test published AUTOMATIC for a
+                // STATIC aggregate.
+                boolean staticLocal = declSpecs.isStatic(spec);
+                ctx.noteLocalStorage(name, staticLocal);
                 if (enumTypeName != null) {
                     ctx.tagEnumRef(v0, enumTypeName);
                 }
                 if (needsAlloca(varType)) {
                     ctx.emit(new TacInstruction.Alloca(v0, varType, name, /* alignment */ 0,
-                            /* staticLocal */ declSpecs.isStatic(spec)));
+                            /* staticLocal */ staticLocal));
                 }
                 initializers.apply(v0, init, name);
             }
