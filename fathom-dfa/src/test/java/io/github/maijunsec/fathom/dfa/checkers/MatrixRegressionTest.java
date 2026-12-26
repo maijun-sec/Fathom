@@ -172,6 +172,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R449MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R450MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R451MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R452MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R453MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -471,8 +472,11 @@ class MatrixRegressionTest {
      *  R452: one more - the BOUNDS of an index are known on ONE side at a
      *  time, and a side that is not there has to stay "no bound": the
      *  reader combines two fact sets, and the missing end used to be
-     *  unboxed on the way. */
-    private static final int MATRIX_CELLS = 535;
+     *  unboxed on the way.
+     *
+     *  R453: two more - a write covers a RANGE of an object's elements,
+     *  not the whole object. */
+    private static final int MATRIX_CELLS = 537;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2343,6 +2347,16 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-ninth edition's partial-initialisation cells are green on both halves")
+    void theHundredAndThirtyNinthEditionCellsAreGreen() {
+        // A write covers a RANGE of an object's elements, not the whole
+        // object: the first half written and the whole length read is a
+        // read of elements nobody wrote.
+        assertCellGreen("c457-r453-partial-init", 1);
+        assertCellGreen("c457-r453-heap-partial-init", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3340,6 +3354,7 @@ class MatrixRegressionTest {
         out.addAll(R450MatrixCases.all());
         out.addAll(R451MatrixCases.all());
         out.addAll(R452MatrixCases.all());
+        out.addAll(R453MatrixCases.all());
         return out;
     }
 

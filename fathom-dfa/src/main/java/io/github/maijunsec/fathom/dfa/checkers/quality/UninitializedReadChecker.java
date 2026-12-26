@@ -32,6 +32,7 @@ import io.github.maijunsec.fathom.tac.ir.TacOperand;
 import io.github.maijunsec.fathom.dfa.analyze.FactKind;
 import io.github.maijunsec.fathom.dfa.analyze.DfaChecker;
 import io.github.maijunsec.fathom.dfa.analyze.ReferenceWrites;
+import io.github.maijunsec.fathom.dfa.analyze.dataflow.IndexBounds;
 import io.github.maijunsec.fathom.dfa.analyze.pointer.GlobalVarScopes;
 import io.github.maijunsec.fathom.dfa.cg.CallSite;
 import io.github.maijunsec.fathom.dfa.store.GlobalFunctionId;
@@ -404,28 +405,30 @@ public class UninitializedReadChecker extends DfaChecker {
         final Set<TacOperand.TacVar> refNotWritten = new HashSet<>();
 
         /**
-         * R451 (R450's array table, generalised): the OBJECT a value was
-         * read out of.
+         * R453 (R451's table, generalised): the OBJECT a value was read out
+         * of - and WHICH ELEMENT of it.
          *
          * <p>A value that comes out of {@code *(gep(arr, i))} lives in
-         * the object's storage - not in the load's own storage.  The key
-         * is the VERSIONED name of the loaded variable, the value the
-         * object's root.</p>
+         * the object's storage - not in the load's own storage.  R453
+         * adds the second half: the read is of the element at index
+         * {@code i}, so "was this element written" needs the index and
+         * the place the access happened.</p>
          *
-         * <p>R450 knew one kind of object - a stack array slot.  R451
-         * adds the second: a HEAP allocation, whose result IS the
-         * object.</p>
+         * <p>The key is the VERSIONED name of the loaded variable.</p>
          */
-        final Map<String, TacOperand.TacVar> objectReadRoots = new HashMap<>();
+        final Map<String, ObjectRead> objectReads = new HashMap<>();
 
         /**
-         * R451 (R450's table, generalised): the objects that were
-         * WRITTEN to.
+         * R453: the objects that were WRITTEN to, and WHICH ELEMENTS
+         * each write covered.
          *
          * <p>An object's storage holds nothing until something stores
-         * into it.  This set says which objects got a store.</p>
+         * into it - but a write into element 3 does not define element
+         * 7.  So the table carries the index interval every write
+         * covered.</p>
          */
-        final Set<TacOperand.TacVar> storedObjectRoots = new HashSet<>();
+        final Map<TacOperand.TacVar, List<IndexRange>> objectWriteRanges =
+                new HashMap<>();
 
         /**
          * R451 (R450's table, generalised): the objects whose contents
@@ -460,6 +463,46 @@ public class UninitializedReadChecker extends DfaChecker {
          */
         final Map<String, TacInstruction> callResults = new HashMap<>();
     }
+
+    /**
+     * R453: one read of an element of an object.
+     *
+     * <p>The object the value was read out of, the index it was read
+     * at, the block the read happened in (the index's bounds are a
+     * property of the place, not of the variable), and the interval of
+     * indices the read can have - {@code null} when the path condition
+     * says nothing about the index.</p>
+     */
+    private record ObjectRead(TacOperand.TacVar root, TacOperand index,
+                              TacBasicBlock block, IndexRange range) { }
+
+    /**
+     * R453: the interval of element indices a write covered.
+     *
+     * <p>The bounds are INCLUSIVE.  A null lower bound means "no limit in
+     * that direction" (unbounded below), a null upper bound means
+     * unbounded above.  An interval that is unbounded above is the one
+     * that covers every element - which is the conservative direction:
+     * the analysis then never claims that an element was left out.</p>
+     */
+    private record IndexRange(Long lo, Long hi) {
+
+        /** The interval that covers every index. */
+        static final IndexRange EVERY = new IndexRange(null, null);
+
+        /** Whether this interval reaches the top (its upper bound is open). */
+        boolean reachesTop() {
+            return hi == null;
+        }
+    }
+
+    /**
+     * R453: the element an access addresses - its index and its base.
+     *
+     * <p>The base is what the element count is asked about: a stack
+     * array's length is in the IR, a heap block's is not.</p>
+     */
+    private record ElementAccess(TacOperand index, TacOperand base) { }
 
     /**
      * R614: the per-function index, built on first use and cached on
@@ -566,6 +609,12 @@ public class UninitializedReadChecker extends DfaChecker {
         FnIndex idx = new FnIndex();
         Map<TacInstruction, List<CallSite>> sites = callSitesOf(fs);
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        // R453: the index bounds of the accesses - the reader that answers
+        // "which indices can this access have".  It lives in the program's
+        // table, so it is computed once per function and shared with the
+        // other checkers that need it.
+        IndexBounds bounds = fs == null ? null
+                : fs.context().programTables().indexBounds(fn);
 
         Set<String> baseCases = new HashSet<>();
         Set<String> callTargets = new HashSet<>();
@@ -786,8 +835,9 @@ public class UninitializedReadChecker extends DfaChecker {
 
         // Pass 4c (R450/R451): the OBJECTS - which of them were read out
         // of, which of them were written into, and which of them are not
-        // knowable here.
-        collectStorages(fn, idx);
+        // knowable here.  R453 adds the ELEMENT: which index a read is
+        // of, and which indices a write covered.
+        collectStorages(fn, idx, bounds);
 
         // Pass 5 (R448): the VALUE question.  Its base cases are the
         // storage ones plus every call's result plus the locals the
@@ -1046,7 +1096,8 @@ public class UninitializedReadChecker extends DfaChecker {
      * <p>R450 knew the stack array; R451 adds the heap allocation - the
      * same question about a different kind of storage.</p>
      */
-    private static void collectStorages(TacFunction fn, FnIndex idx) {
+    private static void collectStorages(TacFunction fn, FnIndex idx,
+                                         IndexBounds bounds) {
         // The objects of this function, by BASE name - the escape pass
         // needs them to recognise an address-of constant (`&a`, `&a[0]`).
         Map<String, TacOperand.TacVar> byBaseName = new HashMap<>();
@@ -1076,7 +1127,14 @@ public class UninitializedReadChecker extends DfaChecker {
                         && ld.target() instanceof TacOperand.TacVar lv) {
                     TacOperand.TacVar root = findVarRoot(idx, lv);
                     if (root != null && isStorageObject(fn, idx, root)) {
-                        idx.objectReadRoots.put(lv.toString(), root);
+                        // R453: the read is of ONE element - keep the index
+                        // and the place, so the write side can be compared
+                        // in the same terms.
+                        ElementAccess el = elementOf(idx, ld.address());
+                        idx.objectReads.put(lv.toString(), new ObjectRead(
+                                root, el == null ? null : el.index(),
+                                block,
+                                readRangeOf(idx, ld.address(), block, bounds)));
                         byBaseName.put(root.name(), root);
                     }
                     continue;
@@ -1096,7 +1154,10 @@ public class UninitializedReadChecker extends DfaChecker {
                     TacOperand.TacVar root = findVarRoot(idx, av);
                     if (root != null) {
                         if (isStorageObject(fn, idx, root)) {
-                            idx.storedObjectRoots.add(root);
+                            // R453: the write covers an INTERVAL of the
+                            // object's elements, not the whole object.
+                            recordWrite(idx, root,
+                                    writeRange(idx, address, block, bounds));
                             byBaseName.put(root.name(), root);
                         } else {
                             // R451: the write's chain went through a
@@ -1142,7 +1203,8 @@ public class UninitializedReadChecker extends DfaChecker {
                 if (ins instanceof TacInstruction.Assign as
                         && as.target() instanceof TacOperand.TacVar tv
                         && isStorageObject(fn, idx, tv)) {
-                    idx.storedObjectRoots.add(tv);
+                    // R453: the whole object ⇒ every element is covered.
+                    recordWrite(idx, tv, IndexRange.EVERY);
                     byBaseName.put(tv.name(), tv);
                 }
             }
@@ -1170,6 +1232,151 @@ public class UninitializedReadChecker extends DfaChecker {
                 }
             }
         }
+    }
+
+    /**
+     * R453: the interval of element indices a write covered.
+     *
+     * <p>The bounds come from the path condition at the place of the
+     * access ({@link IndexBounds}): in a canonical loop the condition
+     * of the loop header is the fact that bounds the index, so
+     *
+     * <pre>
+     *   for (i = 0; i &lt; 5; i++) a[i] = i;   // covers the indices 0..4
+     *   for (i = 0; i &lt; 10; i++) use(a[i]);  // reads the indices 0..9
+     * </pre>
+     *
+     * <p>is exactly the difference the Juliet "partial initialisation"
+     * family is made of.</p>
+     *
+     * <p>Everything the analysis cannot pin down gets the interval that
+     * covers EVERY index - a write through a pointer, a write to a
+     * field, a write whose index the path condition says nothing
+     * about.  That is the conservative direction: the analysis then
+     * never claims that an element was left out.</p>
+     */
+    private static IndexRange writeRange(FnIndex idx, TacOperand address,
+                                         TacBasicBlock block,
+                                         IndexBounds bounds) {
+        ElementAccess el = elementOf(idx, address);
+        if (el == null || bounds == null) return IndexRange.EVERY;
+        IndexBounds.Bounds b = bounds.boundsAt(block, el.index());
+        if (b == null || b.isEmpty()) return IndexRange.EVERY;
+        return rangeOf(bounds, el, b);
+    }
+
+    /**
+     * R453: the interval of element indices a READ can have, or
+     * {@code null} when the path condition says nothing about it.
+     *
+     * <p>A {@code null} answer means "the index of this read is not
+     * known" - and then the analysis does not compare the read with the
+     * writes at all: the object was written into, and whether THIS
+     * element was among the written ones is beyond what the facts
+     * support.  That is the conservative direction.</p>
+     */
+    private static IndexRange readRangeOf(FnIndex idx, TacOperand address,
+                                          TacBasicBlock block,
+                                          IndexBounds bounds) {
+        ElementAccess el = elementOf(idx, address);
+        if (el == null || bounds == null) return null;
+        IndexBounds.Bounds b = bounds.boundsAt(block, el.index());
+        if (b == null || b.isEmpty()) return null;
+        return rangeOf(bounds, el, b);
+    }
+
+    /**
+     * R453: the element an access addresses - its index and its base.
+     *
+     * <p>Only a ONE-dimensional element access names an index this
+     * analysis can speak about: {@code a[i]} lowers to a GEP with a
+     * single index.  A multi-dimensional access
+     * ({@code a[i][j]}) names a place, not an interval - the analysis
+     * does not model it, and a multi-dimensional access is therefore
+     * treated as "no index known".</p>
+     */
+    private static ElementAccess elementOf(FnIndex idx, TacOperand address) {
+        if (!(address instanceof TacOperand.TacVar av)) return null;
+        TacInstruction def = idx.defByVersion.get(av.toString());
+        if (!(def instanceof TacInstruction.GetElementPtr gep)) return null;
+        List<TacOperand> indices = gep.indices();
+        if (indices.size() != 1) return null;
+        return new ElementAccess(indices.get(0), gep.base());
+    }
+
+    /**
+     * R453: the interval of the element indices, clamped to the elements
+     * that EXIST.
+     *
+     * <p>The lower end is clamped to 0: an index below 0 addresses no
+     * element of the object - it is an out-of-bounds access, not an
+     * uninitialised element - so it must not be counted as "an element
+     * nobody wrote".</p>
+     *
+     * <p>The upper end is clamped to the last element when the object's
+     * length is known - a stack array's length is in the IR (the
+     * {@code Alloca}'s type).  When the length is not known (a heap
+     * block), the upper end stays open: that is a leave-behind.</p>
+     */
+    private static IndexRange rangeOf(IndexBounds bounds, ElementAccess el,
+                                      IndexBounds.Bounds b) {
+        Long hi = b.upper();
+        if (hi == null) {
+            // The index may be any value: the access may have addressed
+            // any element.  That is the conservative direction - nothing
+            // can be said about the element it missed.
+            return IndexRange.EVERY;
+        }
+        Long lo = b.lower();
+        if (lo == null || lo < 0L) lo = 0L;
+        Long count = bounds.elementCount(el.base());
+        if (count != null && count > 0L) {
+            long last = count - 1L;
+            if (hi > last) hi = last;
+        }
+        if (lo > hi) return IndexRange.EVERY;
+        return new IndexRange(lo, hi);
+    }
+
+    /**
+     * R453: record that a write covered an interval of an object's
+     * elements.
+     */
+    private static void recordWrite(FnIndex idx, TacOperand.TacVar root,
+                                    IndexRange range) {
+        idx.objectWriteRanges.computeIfAbsent(root,
+                k -> new ArrayList<>()).add(range);
+    }
+
+    /**
+     * R453: whether the writes covered the WHOLE interval the read can
+     * have.
+     *
+     * <p>Both intervals are inclusive and clamped to the elements that
+     * exist.  A read interval that is NOT covered means: there is an
+     * element the read can reach that nobody wrote - and that element
+     * still holds whatever was there before.</p>
+     */
+    private static boolean coveredBy(List<IndexRange> writes,
+                                      IndexRange read) {
+        long rlo = read.lo() == null ? 0L : read.lo();
+        long rhi = read.hi();
+        if (rhi < rlo) return true;
+        List<long[]> spans = new ArrayList<>();
+        for (IndexRange w : writes) {
+            long wlo = w.lo() == null ? 0L : w.lo();
+            long whi = w.hi();
+            spans.add(new long[] { wlo, whi });
+        }
+        spans.sort((a, b) -> Long.compare(a[0], b[0]));
+        long cursor = rlo;
+        for (long[] s : spans) {
+            if (s[1] < cursor) continue;        // ends before the cursor
+            if (s[0] > cursor) return false;     // a gap
+            if (s[1] > cursor) cursor = s[1];
+            if (cursor >= rhi) return true;      // the whole range is covered
+        }
+        return cursor >= rhi;
     }
 
     /**
@@ -1857,14 +2064,34 @@ public class UninitializedReadChecker extends DfaChecker {
         // storage, so the question is whether the ARRAY was written into
         // - not whether the load itself carries a value (a load never
         // does) and not whether the slot's name is in the value table.
-        TacOperand.TacVar arrayRoot = index.objectReadRoots.get(v.toString());
-        if (arrayRoot != null) {
+        // R453: the question is about the ELEMENT, not the object:
+        // a write into element 3 does not define element 7.
+        ObjectRead read = index.objectReads.get(v.toString());
+        if (read != null) {
+            TacOperand.TacVar root = read.root();
             // The address escaped to a callee, into a container, or
             // through a merge: what the storage holds is not knowable in
             // this function, so the answer is UNKNOWN - and UNKNOWN is
             // not a finding.
-            if (index.unknownObjectRoots.contains(arrayRoot)) return false;
-            return !index.storedObjectRoots.contains(arrayRoot);
+            if (index.unknownObjectRoots.contains(root)) return false;
+            List<IndexRange> writes = index.objectWriteRanges.get(root);
+            // Nothing was ever written into this object: every element
+            // of it is still undefined.
+            if (writes == null || writes.isEmpty()) return true;
+            // R453: the read is of ONE element.  The question is whether
+            // the writes covered it.
+            IndexRange rr = read.range();
+            // The read's index is not known, or it may be out of bounds:
+            // the element it reads is not identifiable, so nothing can
+            // be said about it.
+            if (rr == null || rr.reachesTop()) return false;
+            // A write whose index is not known may have covered EVERY
+            // element, so it cannot be said which element it missed.
+            for (IndexRange w : writes) {
+                if (w.reachesTop()) return false;
+            }
+            // The read can reach an element that no write covered.
+            return !coveredBy(writes, rr);
         }
         if (!hasAutomaticStorage(fn, index, v)) return false;
         if (fn.globalRefOf(v) != null) return false;

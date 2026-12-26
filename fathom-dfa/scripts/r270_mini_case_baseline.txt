@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1674
-as-expected=1645
+cases=1682
+as-expected=1653
 known-gaps=22
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -173,10 +173,10 @@ case=c119-r435-underwrite-memcpy-report AS_EXPECTED 1
 case=c119-r435-underwrite-strcpy-quiet AS_EXPECTED 0
 case=c119-r435-underwrite-strcpy-report AS_EXPECTED 1
 case=c119-r452-constant-index AS_EXPECTED 0
+case=c119-r452-join-one-sided AS_EXPECTED 1
 case=c119-r452-missing-bound-quiet AS_EXPECTED 0
 case=c119-r452-missing-bound-report AS_EXPECTED 1
 case=c119-r452-single-bound AS_EXPECTED 1
-case=c119-r452-two-variables AS_EXPECTED 1
 case=c119-report AS_EXPECTED 1
 case=c119-strcat-report AS_EXPECTED 1
 case=c119-strlenplusone-quiet AS_EXPECTED 0
@@ -738,6 +738,14 @@ case=c457-r451-heap-merge AS_EXPECTED 0
 case=c457-r451-heap-slot-quiet AS_EXPECTED 0
 case=c457-r451-heap-slot-report AS_EXPECTED 1
 case=c457-r451-heap-write-through-call AS_EXPECTED 0
+case=c457-r453-full-write AS_EXPECTED 0
+case=c457-r453-heap-partial-init-quiet AS_EXPECTED 0
+case=c457-r453-heap-partial-init-report AS_EXPECTED 1
+case=c457-r453-partial-init-quiet AS_EXPECTED 0
+case=c457-r453-partial-init-report AS_EXPECTED 1
+case=c457-r453-unknown-read-index AS_EXPECTED 0
+case=c457-r453-unknown-write-index AS_EXPECTED 0
+case=c457-r453-write-through-call AS_EXPECTED 0
 case=c457-report AS_EXPECTED 1
 case=c467-quiet AS_EXPECTED 0
 case=c467-r330-calloc-sizeof-pointer-quiet AS_EXPECTED 0
