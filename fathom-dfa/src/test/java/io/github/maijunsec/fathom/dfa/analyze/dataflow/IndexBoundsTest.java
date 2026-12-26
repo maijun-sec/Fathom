@@ -166,6 +166,42 @@ public class IndexBoundsTest {
     }
 
     @Test
+    @DisplayName("two facts that bound the index from above meet without losing the lower end")
+    void twoUpperBoundsMeet() {
+        // R452: the reader combines two fact sets with "the tighter bound
+        // wins", and a fact set that bounds the index only from ABOVE has
+        // no lower bound at all.  The combination used to run through a
+        // conditional expression over a boxed and an unboxed number, so
+        // the missing end was UNBOXED - and unboxing a missing bound
+        // throws instead of answering "no bound".
+        //
+        // The whole fact set of the function was lost with it: the reader
+        // is asked for the bounds of every access, so one throw took the
+        // access with it - and with the access the finding that was on it.
+        TacFunction fn = functionOf(
+                "extern int atoi(const char *s);\n"
+                + "void f(void) {\n"
+                + "  int data = atoi(\"7\");\n"
+                + "  int buffer[10] = { 0 };\n"
+                + "  if (data < 5) {\n"
+                + "    if (data < 8) {\n"
+                + "      int value = buffer[data];\n"
+                + "      (void)value;\n"
+                + "    }\n"
+                + "  }\n"
+                + "}\n", "f");
+        IndexBounds bounds = IndexBounds.forFunction(fn);
+        Access access = firstAccess(fn);
+        assertNotNull(access);
+        IndexBounds.Bounds b = bounds.boundsAt(access.block(),
+                (TacOperand.TacVar) access.index());
+        assertNotNull(b, "the path condition bounds the index");
+        assertNull(b.lower(), "nothing bounds the index from below");
+        assertEquals(4L, b.upper(),
+                "the tighter of the two upper bounds wins");
+    }
+
+    @Test
     @DisplayName("an array whose length is unknown proves nothing")
     void anArrayWithoutAKnownLength() {
         TacFunction fn = functionOf(

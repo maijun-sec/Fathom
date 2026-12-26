@@ -62,7 +62,15 @@ public final class IndexBounds {
         /** No bound at all. */
         public static final Bounds NONE = new Bounds(null, null);
 
-        /** The tighter of two bound sets; a null bound means "no bound". */
+        /**
+         * The tighter of two bound sets; a null bound means "no bound".
+         *
+         * <p>The two ends are combined one at a time and never through a
+         * conditional expression: a ternary over a {@code Long} and a
+         * primitive {@code long} has the primitive type, so the
+         * {@code Long} branch is unboxed - and unboxing a null bound
+         * throws instead of answering "no bound".</p>
+         */
         static Bounds tighter(Bounds a, Bounds b) {
             if (a == null) {
                 return b == null ? NONE : b;
@@ -70,11 +78,30 @@ public final class IndexBounds {
             if (b == null) {
                 return a;
             }
-            Long lo = a.lower() == null ? b.lower()
-                    : (b.lower() == null ? a.lower() : Math.max(a.lower(), b.lower()));
-            Long hi = a.upper() == null ? b.upper()
-                    : (b.upper() == null ? a.upper() : Math.min(a.upper(), b.upper()));
-            return new Bounds(lo, hi);
+            return new Bounds(tighterLower(a.lower(), b.lower()),
+                    tighterUpper(a.upper(), b.upper()));
+        }
+
+        /** The tighter lower bound: the larger one; null means "no bound". */
+        private static Long tighterLower(Long a, Long b) {
+            if (a == null) {
+                return b;
+            }
+            if (b == null) {
+                return a;
+            }
+            return a >= b ? a : b;
+        }
+
+        /** The tighter upper bound: the smaller one; null means "no bound". */
+        private static Long tighterUpper(Long a, Long b) {
+            if (a == null) {
+                return b;
+            }
+            if (b == null) {
+                return a;
+            }
+            return a <= b ? a : b;
         }
 
         /** True when the bounds contradict each other (nothing is known). */

@@ -171,6 +171,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R448MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R449MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R450MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R451MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R452MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -466,8 +467,12 @@ class MatrixRegressionTest {
      *  R413: four more - the SINK may sit behind a function pointer.
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
-     *  the call reaches. */
-    private static final int MATRIX_CELLS = 534;
+     *  the call reaches.
+     *  R452: one more - the BOUNDS of an index are known on ONE side at a
+     *  time, and a side that is not there has to stay "no bound": the
+     *  reader combines two fact sets, and the missing end used to be
+     *  unboxed on the way. */
+    private static final int MATRIX_CELLS = 535;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2321,6 +2326,23 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-eighth edition's missing-bound cells are green on both halves")
+    void theHundredAndThirtyEighthEditionCellsAreGreen() {
+        // A bound that is NOT THERE is "no bound", not a value to be
+        // unboxed.  The reader that answers "is this index inside the
+        // array?" combines two fact sets with "the tighter bound wins",
+        // and a fact set bounds the index from ONE side at a time - so
+        // the missing end has to stay missing.
+        //
+        // The combination ran through a conditional expression over a
+        // boxed and an unboxed number, so the missing end was unboxed -
+        // and unboxing a missing bound throws instead of answering "no
+        // bound".  The engine caught the throw, the whole function was
+        // dropped, and the buffer error on that function went with it.
+        assertCellGreen("c119-r452-missing-bound", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3317,6 +3339,7 @@ class MatrixRegressionTest {
         out.addAll(R449MatrixCases.all());
         out.addAll(R450MatrixCases.all());
         out.addAll(R451MatrixCases.all());
+        out.addAll(R452MatrixCases.all());
         return out;
     }
 
