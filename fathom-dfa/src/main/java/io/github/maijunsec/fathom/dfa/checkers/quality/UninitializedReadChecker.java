@@ -177,6 +177,35 @@ import io.github.maijunsec.fathom.reporter.format.Severity;
  * sources counted before, and a call like {@code open()} - which
  * returns a file descriptor - produced a value the analysis could not
  * tell from a variable that was never written.</p>
+ *
+ * <h2>R454: a field is written on an ELEMENT, not on an object</h2>
+ * <p>R453 made the OBJECT-level criterion an interval: a write into
+ * element 3 does not define element 7.  The FIELD-level criterion
+ * (R88D-3 / R449) was still a boolean - "was this field written on this
+ * root" - and the Juliet "partial initialisation" families for structs
+ * and classes were silent because of it:</p>
+ *
+ * <pre>
+ *   for (i = 0; i &lt; 5; i++) data[i].intOne = i;   // writes the elements 0..4
+ *   for (i = 0; i &lt; 10; i++) use(data[i].intOne);  // reads the elements 0..9
+ * </pre>
+ *
+ * <p>The write named the field, so the read of the same field was taken
+ * to be initialised - on every element.</p>
+ *
+ * <p>The facts are on both sides already: the aggregate of an
+ * {@code insertvalue} (the write) and of an {@code extractvalue} (the
+ * read) is the LOADED element, and the address of that load is the GEP
+ * that names the element.  So the element range of the write and the
+ * element range of the read come from the same reader
+ * ({@link IndexBounds}), and the comparison is the same one R453 makes
+ * for a whole object.</p>
+ *
+ * <p>Where a fact is missing the answer stays PERMISSIVE: a write whose
+ * element is not identifiable may have covered every element, a read
+ * whose element is not identifiable is not compared at all, and a
+ * field that was written on any element counts as written when the
+ * read's element cannot be named.</p>
  */
 public class UninitializedReadChecker extends DfaChecker {
 
@@ -299,11 +328,36 @@ public class UninitializedReadChecker extends DfaChecker {
         final Set<String> aggregateConsumers = new HashSet<>();
 
         /**
-         * Root variable &rarr; the field indices written by an
-         * {@code InsertValue} on that root. Used by the field-sensitive
-         * CWE-457 check.
+         * R454: root variable &rarr; the field ordinal &rarr; the ELEMENT
+         * RANGES the writes of that field covered.
+         *
+         * <p>R449's table said only WHICH FIELDS were written on a root:
+         * a write of field {@code f} into element 3 was recorded as "field
+         * {@code f} was written", and every later read of {@code f} - on
+         * any element - was taken to be initialised.  That is the
+         * boolean mistake R453 removed for whole objects, and the field
+         * mechanism still made it: a write on element 3 does not define
+         * element 7.</p>
+         *
+         * <p>R454 keeps the ELEMENT.  The aggregate of an insert is the
+         * LOADED element, and the address of that load is the GEP that
+         * names the element - so both sides of the comparison name the
+         * same place, and the same interval comparison R453 uses for an
+         * object decides the field.</p>
          */
-        final Map<TacOperand.TacVar, Set<Integer>> insertedFields = new HashMap<>();
+        final Map<TacOperand.TacVar, Map<Integer, List<IndexRange>>> fieldWriteRanges =
+                new HashMap<>();
+
+        /**
+         * R454: the aggregate a FIELD was read out of &rarr; the element
+         * range the read can reach.
+         *
+         * <p>The key is the VERSIONED name of the aggregate - the loaded
+         * struct value.  A {@code null} range means "the element of this
+         * read is not identifiable", and then the comparison is not made
+         * at all: that is the conservative direction.</p>
+         */
+        final Map<String, IndexRange> fieldReadRanges = new HashMap<>();
 
         /**
          * Variable name &rarr; the names it derives its value from
@@ -621,6 +675,9 @@ public class UninitializedReadChecker extends DfaChecker {
         Set<String> allocaNames = new HashSet<>();
         Set<String> uninitSentinels = new HashSet<>();
         List<TacInstruction.InsertValue> inserts = new ArrayList<>();
+        // R454: the block of every insert - the PLACE of the write, and
+        // the place is what the path condition bounds.
+        Map<TacInstruction, TacBasicBlock> insertBlocks = new HashMap<>();
 
         // R237: the receiver of a member function is initialised by the
         // caller, exactly like a parameter.  It is not one of the
@@ -778,6 +835,7 @@ public class UninitializedReadChecker extends DfaChecker {
                 }
                 if (ins instanceof TacInstruction.InsertValue iv) {
                     inserts.add(iv);
+                    insertBlocks.put(iv, block);
                 }
             }
         }
@@ -792,14 +850,47 @@ public class UninitializedReadChecker extends DfaChecker {
 
         // Pass 2: the field-write map. Needs the definition map to
         // resolve a variable's root.
+        //
+        // R454: the map carries the ELEMENT RANGE every write covered,
+        // not just the field ordinal.  The aggregate of an insert is the
+        // LOADED element; the address of that load is the GEP that
+        // names the element, so the element - and the interval it can
+        // have - is on both sides of the comparison.
         for (TacInstruction.InsertValue iv : inserts) {
             if (iv.indices() == null || iv.indices().isEmpty()) continue;
             if (!(iv.aggregate() instanceof TacOperand.TacVar ivAgg)) continue;
             TacOperand.TacVar root = findVarRoot(idx, ivAgg);
             if (root == null) continue;
-            idx.insertedFields
-               .computeIfAbsent(root, k -> new HashSet<>())
-               .add(iv.indices().get(0));
+            // A write whose element is not identifiable may have covered
+            // EVERY element - the conservative direction.
+            IndexRange range = IndexRange.EVERY;
+            TacOperand address = loadAddressOf(idx, ivAgg);
+            if (address != null) {
+                range = writeRange(idx, address, insertBlocks.get(iv), bounds);
+            }
+            idx.fieldWriteRanges
+               .computeIfAbsent(root, k -> new HashMap<>())
+               .computeIfAbsent(iv.indices().get(0), k -> new ArrayList<>())
+               .add(range);
+        }
+
+        // Pass 2b (R454): the READ side of the field comparison - which
+        // elements a field read can reach.
+        //
+        // The aggregate of an extract is the loaded element too, and its
+        // address is the same GEP the write side reads, so the two sides
+        // name the same place.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.ExtractValue ev)) continue;
+                if (!(ev.aggregate() instanceof TacOperand.TacVar av)) continue;
+                TacOperand address = loadAddressOf(idx, av);
+                if (address == null) continue;
+                IndexRange range = readRangeOf(idx, address, block, bounds);
+                if (range != null) {
+                    idx.fieldReadRanges.put(av.toString(), range);
+                }
+            }
         }
 
         // Pass 3: resolve the evidence graph.
@@ -1868,6 +1959,22 @@ public class UninitializedReadChecker extends DfaChecker {
     }
 
     /**
+     * R454: the ADDRESS a variable was loaded from, or null.
+     *
+     * <p>The aggregate of a field write ({@code insertvalue}) and of a
+     * field read ({@code extractvalue}) is the LOADED value, and the
+     * address of that load is the GEP that names the element the field
+     * lives in.  A value that was not loaded has no address, and then
+     * the element is not identifiable.</p>
+     */
+    private static TacOperand loadAddressOf(FnIndex idx, TacOperand.TacVar v) {
+        if (v == null) return null;
+        TacInstruction def = idx.defByVersion.get(v.toString());
+        if (!(def instanceof TacInstruction.Load ld)) return null;
+        return ld.address();
+    }
+
+    /**
      * R88D-3: was any field in {@code indices} written to a
      * struct loaded from the same root as {@code aggregate}?
      * Walks the def chain of {@code aggregate} to find the
@@ -1876,15 +1983,20 @@ public class UninitializedReadChecker extends DfaChecker {
      * matches any index in {@code indices} and whose
      * aggregate's def chain also leads to the same root.
      *
-     * <p>This is intentionally permissive: any matching
-     * {@code InsertValue} in the function (in any block,
-     * under any control flow) suppresses the uninit
-     * finding. The CWE-457 partial_init bad case (which
-     * writes only a prefix of an array via a bounded loop)
-     * is a known FN cost of this relaxation &mdash; we
-     * don't model loop bounds, so the prefix-writes are
-     * indistinguishable from the full-writes. The
-     * trade-off is documented in the R88D-3 doc.</p>
+     * <p>R454: the field has to be written <em>on the elements the read
+     * can reach</em>.  R88D-3 only asked whether the field was written
+     * SOMEWHERE on the root, so a write into element 3 of a ten-element
+     * array was taken to define element 9 as well - the boolean mistake
+     * R453 removed for whole objects.  The element range of the write
+     * and the element range of the read come from the same reader
+     * ({@link IndexBounds}), and the comparison is the same one R453
+     * makes for an object.</p>
+     *
+     * <p>The answer stays PERMISSIVE wherever a fact is missing: a write
+     * whose element is not identifiable may have covered every element,
+     * a read whose element is not identifiable is not compared at all,
+     * and a field that was written on any element counts as written when
+     * the read's element cannot be named.</p>
      */
     private static boolean isStructFieldInitializedInFunction(
             FnIndex index, TacOperand.TacVar aggregate,
@@ -1892,10 +2004,26 @@ public class UninitializedReadChecker extends DfaChecker {
         if (indices == null || indices.isEmpty()) return false;
         TacOperand.TacVar aggRoot = findVarRoot(index, aggregate);
         if (aggRoot == null) return false;
-        Set<Integer> written = index.insertedFields.get(aggRoot);
+        Map<Integer, List<IndexRange>> written =
+                index.fieldWriteRanges.get(aggRoot);
         if (written == null) return false;
+        // R454: the elements the READ can reach.
+        IndexRange read = index.fieldReadRanges.get(aggregate.toString());
         for (Integer i : indices) {
-            if (written.contains(i)) return true;
+            List<IndexRange> spans = written.get(i);
+            if (spans == null || spans.isEmpty()) continue;
+            // The element of the read is not identifiable: the comparison
+            // is not made, and the permissive answer stands.
+            if (read == null || read.reachesTop()) return true;
+            // A write whose element is not known may have covered EVERY
+            // element, so it cannot be said which element it missed.
+            for (IndexRange w : spans) {
+                if (w.reachesTop()) return true;
+            }
+            // R454: the writes have to COVER the elements the read can
+            // reach - a write of this field on other elements does not
+            // define this one.
+            if (coveredBy(spans, read)) return true;
         }
         return false;
     }

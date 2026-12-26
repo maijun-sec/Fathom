@@ -173,6 +173,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R450MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R451MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R452MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R453MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R454MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -475,8 +476,11 @@ class MatrixRegressionTest {
      *  unboxed on the way.
      *
      *  R453: two more - a write covers a RANGE of an object's elements,
-     *  not the whole object. */
-    private static final int MATRIX_CELLS = 537;
+     *  not the whole object.
+     *
+     *  R454: two more - a FIELD is written on an ELEMENT, not on an
+     *  object. */
+    private static final int MATRIX_CELLS = 539;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2357,6 +2361,16 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-fortieth edition's field-level partial-initialisation cells are green on both halves")
+    void theHundredAndFortiethEditionCellsAreGreen() {
+        // A field is written on an ELEMENT, not on an object: the first
+        // half of the elements written and the whole length read is a
+        // read of a field nobody wrote on those elements.
+        assertCellGreen("c457-r454-struct-partial-init", 1);
+        assertCellGreen("c457-r454-struct-heap-partial-init", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3355,6 +3369,7 @@ class MatrixRegressionTest {
         out.addAll(R451MatrixCases.all());
         out.addAll(R452MatrixCases.all());
         out.addAll(R453MatrixCases.all());
+        out.addAll(R454MatrixCases.all());
         return out;
     }
 
