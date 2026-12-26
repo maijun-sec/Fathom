@@ -247,6 +247,22 @@ public class UninitializedReadChecker extends DfaChecker {
     private static final int EDGE_COST_MERGE = 2;
 
     /**
+     * R451: the calls whose result IS a fresh block of UNINITIALISED
+     * memory.
+     *
+     * <p>Read from the sink-family table ({@code heap.uninit-alloc}) -
+     * the family holds exactly the allocators whose result the program
+     * has to fill in: {@code malloc} hands back whatever the allocator
+     * finds.  The other allocators are not in it because their result is
+     * already defined ({@code calloc} zeroes the block, {@code strdup}
+     * copies a string, {@code realloc} keeps the old content), and the
+     * C++ {@code new} does not come through as a call at all - it lowers
+     * to an {@code Alloc} instruction.</p>
+     */
+    private static final Set<String> HEAP_ALLOC_FAMILY =
+            SinkFamilyRegistry.defaults().family("heap.uninit-alloc");
+
+    /**
      * R614: the facts about one function that the uninitialised-read
      * analysis needs, computed once and then read many times.
      */
@@ -388,35 +404,61 @@ public class UninitializedReadChecker extends DfaChecker {
         final Set<TacOperand.TacVar> refNotWritten = new HashSet<>();
 
         /**
-         * R450: the ARRAY SLOT a value was read out of.
+         * R451 (R450's array table, generalised): the OBJECT a value was
+         * read out of.
          *
-         * <p>An array local lowers to a stack slot, and the value that
-         * comes out of {@code *(gep(arr, i))} lives in that slot's
-         * storage - not in the load's own storage.  The key is the
-         * VERSIONED name of the loaded variable, the value the array's
-         * root.</p>
+         * <p>A value that comes out of {@code *(gep(arr, i))} lives in
+         * the object's storage - not in the load's own storage.  The key
+         * is the VERSIONED name of the loaded variable, the value the
+         * object's root.</p>
+         *
+         * <p>R450 knew one kind of object - a stack array slot.  R451
+         * adds the second: a HEAP allocation, whose result IS the
+         * object.</p>
          */
-        final Map<String, TacOperand.TacVar> arrayReadRoots = new HashMap<>();
+        final Map<String, TacOperand.TacVar> objectReadRoots = new HashMap<>();
 
         /**
-         * R450: the array slots that were WRITTEN to.
+         * R451 (R450's table, generalised): the objects that were
+         * WRITTEN to.
          *
-         * <p>The slot of an array exists from the first instruction; the
-         * storage behind it holds nothing until something stores into
-         * it.  This set says which slots got a store.</p>
+         * <p>An object's storage holds nothing until something stores
+         * into it.  This set says which objects got a store.</p>
          */
-        final Set<TacOperand.TacVar> storedArrayRoots = new HashSet<>();
+        final Set<TacOperand.TacVar> storedObjectRoots = new HashSet<>();
 
         /**
-         * R450: the array slots whose contents are NOT KNOWABLE in this
-         * function, because their address escaped to a callee.
+         * R451 (R450's table, generalised): the objects whose contents
+         * are NOT KNOWABLE in this function.
          *
          * <p>{@code strcpy(a, "x")} and {@code fill(a)} write into the
-         * array without a {@code Store} in this function.  The storage
+         * object without a {@code Store} in this function.  The storage
          * may well be defined - but this function cannot say so, so the
          * answer is UNKNOWN, and UNKNOWN is not a finding.</p>
          */
-        final Set<TacOperand.TacVar> unknownArrayRoots = new HashSet<>();
+        final Set<TacOperand.TacVar> unknownObjectRoots = new HashSet<>();
+
+        /**
+         * R451: the objects that reach a MERGE (a phi), by the phi's
+         * versioned name.
+         *
+         * <p>A write whose address chain goes through a merge is a write
+         * we cannot attribute: the merge may have carried the object.
+         * So the objects behind a merge are "possibly written" - which
+         * is UNKNOWN, not a finding.</p>
+         */
+        final Map<String, Set<TacOperand.TacVar>> phiObjects = new HashMap<>();
+
+        /**
+         * R451: the calls and the VARIABLE each of them produced.
+         *
+         * <p>The definition table above is built from the instructions
+         * that define a variable, and a call is not one of them - so a
+         * call's result is not in it.  For the heap case that result IS
+         * the object ({@code malloc} hands back the block), so the call
+         * results get a table of their own.</p>
+         */
+        final Map<String, TacInstruction> callResults = new HashMap<>();
     }
 
     /**
@@ -569,6 +611,14 @@ public class UninitializedReadChecker extends DfaChecker {
                     // name, so that the field chain can walk the SSA
                     // versions apart.
                     idx.defByVersion.putIfAbsent(tv.toString(), ins);
+                }
+                // R451: a call's RESULT - the definition table does not
+                // carry it (a call is not one of the instructions that
+                // define a variable), and for the heap case that result
+                // IS the object.
+                if (ins instanceof TacInstruction.Call call
+                        && call.target() instanceof TacOperand.TacVar cv) {
+                    idx.callResults.putIfAbsent(cv.toString(), call);
                 }
                 // Aggregate consumers.
                 if (ins instanceof TacInstruction.ExtractValue ev
@@ -734,9 +784,10 @@ public class UninitializedReadChecker extends DfaChecker {
         // ones the callee makes.
         collectReferenceWrites(fs, idx, sites);
 
-        // Pass 4c (R450): the ARRAY slots - which of them were read out
-        // of, and which of them were written into.
-        collectArraySlots(fn, idx);
+        // Pass 4c (R450/R451): the OBJECTS - which of them were read out
+        // of, which of them were written into, and which of them are not
+        // knowable here.
+        collectStorages(fn, idx);
 
         // Pass 5 (R448): the VALUE question.  Its base cases are the
         // storage ones plus every call's result plus the locals the
@@ -985,45 +1036,104 @@ public class UninitializedReadChecker extends DfaChecker {
      *                           load_0 = *(gep_0)
      * </pre>
      *
-     * <p>The value that comes out of the load lives in the SLOT's
-     * storage - the slot exists from the first instruction, and the
+     * <p>The value that comes out of the load lives in the OBJECT's
+     * storage - the object exists from the first instruction, and the
      * storage behind it holds nothing until something stores into it.
      * So the question about {@code load_0} is not "is the load
      * initialised" (it never is - a load has no value of its own) but
-     * "was the ARRAY written into".</p>
+     * "was the OBJECT written into".</p>
      *
-     * <p>Only a stack array is in scope here: an array behind a pointer
-     * ({@code malloc}) is a different question - the storage belongs to
-     * the heap, not to a slot - and it stays out of this round.</p>
+     * <p>R450 knew the stack array; R451 adds the heap allocation - the
+     * same question about a different kind of storage.</p>
      */
-    private static void collectArraySlots(TacFunction fn, FnIndex idx) {
-        // The array slots of this function, by BASE name - the second pass
+    private static void collectStorages(TacFunction fn, FnIndex idx) {
+        // The objects of this function, by BASE name - the escape pass
         // needs them to recognise an address-of constant (`&a`, `&a[0]`).
         Map<String, TacOperand.TacVar> byBaseName = new HashMap<>();
+        // R451: the objects that reach a MERGE.  A write through the
+        // merged variable cannot be attributed, so the objects behind a
+        // merge are "possibly written".  This pass comes FIRST: the
+        // write pass asks the table, so the table has to be there.
+        for (TacBasicBlock block : fn.blocks()) {
+            for (TacInstruction ins : block.instructions()) {
+                if (!(ins instanceof TacInstruction.Phi phi)) continue;
+                Set<TacOperand.TacVar> objects = new HashSet<>();
+                for (TacInstruction.Phi.Incoming inc : phi.incoming()) {
+                    if (!(inc.source() instanceof TacOperand.TacVar iv)) continue;
+                    TacOperand.TacVar root = findVarRoot(idx, iv);
+                    if (root != null && isStorageObject(fn, idx, root)) {
+                        objects.add(root);
+                    }
+                }
+                if (!objects.isEmpty()) {
+                    idx.phiObjects.put(phi.target().toString(), objects);
+                }
+            }
+        }
         for (TacBasicBlock block : fn.blocks()) {
             for (TacInstruction ins : block.instructions()) {
                 if (ins instanceof TacInstruction.Load ld
                         && ld.target() instanceof TacOperand.TacVar lv) {
                     TacOperand.TacVar root = findVarRoot(idx, lv);
-                    if (root != null && isArraySlot(fn, idx, root)) {
-                        idx.arrayReadRoots.put(lv.toString(), root);
+                    if (root != null && isStorageObject(fn, idx, root)) {
+                        idx.objectReadRoots.put(lv.toString(), root);
                         byBaseName.put(root.name(), root);
                     }
                     continue;
                 }
                 TacOperand address = null;
+                TacOperand storedValue = null;
                 if (ins instanceof TacInstruction.Store st) {
                     address = st.address();
                 } else if (ins instanceof TacInstruction.ArrayStore as) {
                     address = as.base();
+                    storedValue = as.value();
                 } else if (ins instanceof TacInstruction.MemberStore ms) {
                     address = ms.base();
+                    storedValue = ms.value();
                 }
                 if (address instanceof TacOperand.TacVar av) {
                     TacOperand.TacVar root = findVarRoot(idx, av);
-                    if (root != null && isArraySlot(fn, idx, root)) {
-                        idx.storedArrayRoots.add(root);
-                        byBaseName.put(root.name(), root);
+                    if (root != null) {
+                        if (isStorageObject(fn, idx, root)) {
+                            idx.storedObjectRoots.add(root);
+                            byBaseName.put(root.name(), root);
+                        } else {
+                            // R451: the write's chain went through a
+                            // MERGE.  The merge may have carried the
+                            // object, so the object may have been the
+                            // one written => UNKNOWN, not a finding.
+                            Set<TacOperand.TacVar> behind =
+                                    idx.phiObjects.get(root.toString());
+                            if (behind != null) {
+                                idx.unknownObjectRoots.addAll(behind);
+                            }
+                        }
+                    }
+                }
+                // R451: the object's ADDRESS went into a CONTAINER - a
+                // struct member or an array element now holds it, and
+                // somebody may write through that copy:
+                //
+                //   s.p = buf;  s.p[0] = 1;  use(buf[0]);
+                //
+                // The write above is not a write we can see, so the
+                // object's contents are not knowable here.  The
+                // container holds it in two shapes: a `MemberStore` /
+                // `ArrayStore` (the front end's direct form) and an
+                // `InsertValue` (the form the aggregate builder uses:
+                // `h_1 = insertvalue h_0, buf, 0`).
+                if (storedValue instanceof TacOperand.TacVar sv) {
+                    TacOperand.TacVar root = findVarRoot(idx, sv);
+                    if (root != null && isStorageObject(fn, idx, root)) {
+                        idx.unknownObjectRoots.add(root);
+                    }
+                }
+                if (ins instanceof TacInstruction.InsertValue iv
+                        && iv.value() instanceof TacOperand.TacVar ivv) {
+                    TacOperand.TacVar root = findVarRoot(idx, ivv);
+                    if (root != null && isStorageObject(fn, idx, root)) {
+                        idx.unknownObjectRoots.add(root);
                     }
                 }
                 // R450: the WHOLE array written at once.  `char a[10] =
@@ -1031,13 +1141,13 @@ public class UninitializedReadChecker extends DfaChecker {
                 // target is the slot itself, not a store into an element.
                 if (ins instanceof TacInstruction.Assign as
                         && as.target() instanceof TacOperand.TacVar tv
-                        && isArraySlot(fn, idx, tv)) {
-                    idx.storedArrayRoots.add(tv);
+                        && isStorageObject(fn, idx, tv)) {
+                    idx.storedObjectRoots.add(tv);
                     byBaseName.put(tv.name(), tv);
                 }
             }
         }
-        // R450: the array may be written THROUGH a call - the callee gets
+        // R450: the object may be written THROUGH a call - the callee gets
         // the address and fills the storage in, and the write is not a
         // `Store` in this function:
         //
@@ -1046,7 +1156,7 @@ public class UninitializedReadChecker extends DfaChecker {
         //
         // The first pass cannot see that write, so the storage looks empty
         // and the read would be reported - a false positive on a correct
-        // program.  The array's address ESCAPED to the callee, so what the
+        // program.  The object's address ESCAPED to the callee, so what the
         // storage holds is not knowable here: that is UNKNOWN, and UNKNOWN
         // is not a finding.
         for (TacBasicBlock block : fn.blocks()) {
@@ -1055,7 +1165,7 @@ public class UninitializedReadChecker extends DfaChecker {
                 for (TacOperand arg : call.arguments()) {
                     TacOperand.TacVar root = writtenThroughRoot(idx, arg, byBaseName);
                     if (root != null) {
-                        idx.unknownArrayRoots.add(root);
+                        idx.unknownObjectRoots.add(root);
                     }
                 }
             }
@@ -1063,14 +1173,14 @@ public class UninitializedReadChecker extends DfaChecker {
     }
 
     /**
-     * R450: the array slot a call argument can WRITE THROUGH, or
+     * R451: the object a call argument can WRITE THROUGH, or
      * {@code null}.
      *
      * <p>Two shapes carry a write-through:</p>
      * <ul>
-     *   <li>a POINTER argument whose def chain leads back to the array -
+     *   <li>a POINTER argument whose def chain leads back to the object -
      *       {@code data = a; fill(data);};</li>
-     *   <li>an ADDRESS-OF constant naming the array - {@code fill(&a);}
+     *   <li>an ADDRESS-OF constant naming the object - {@code fill(&a);}
      *       and {@code fill(&a[0]);}.</li>
      * </ul>
      *
@@ -1092,6 +1202,36 @@ public class UninitializedReadChecker extends DfaChecker {
                 .rootVariable(arg);
         if (base == null) return null;
         return byBaseName.get(base);
+    }
+
+    /**
+     * R451: does {@code v} name an object with its OWN storage?
+     *
+     * <p>Two kinds, and the question about them is the same - "was this
+     * storage written into?":</p>
+     * <ul>
+     *   <li>R450: a stack ARRAY SLOT - the slot exists from the first
+     *       instruction, but its contents do not;</li>
+     *   <li>R451: a HEAP ALLOCATION - the call's result IS a fresh
+     *       object, and nothing has written into it yet.</li>
+     * </ul>
+     *
+     * <p>The heap family is read from the sink-family table
+     * ({@code heap.uninit-alloc} - the allocators whose result is
+     * uninitialised memory), and {@code alloca} is deliberately NOT in
+     * it: an {@code alloca} array is already judged by another path, and
+     * a second report on the same read would be a duplicate.  The C++
+     * {@code new} is not a call at all - it lowers to an {@code Alloc}
+     * instruction - so it is not in scope here either.</p>
+     */
+    private static boolean isStorageObject(TacFunction fn, FnIndex idx,
+                                           TacOperand.TacVar v) {
+        if (isArraySlot(fn, idx, v)) return true;
+        TacInstruction def = idx.defByVersion.get(v.toString());
+        if (def == null) def = idx.callResults.get(v.toString());
+        if (!(def instanceof TacInstruction.Call call)) return false;
+        String name = calleeNameOf(call.function());
+        return name != null && HEAP_ALLOC_FAMILY.contains(name);
     }
 
     /**
@@ -1717,13 +1857,14 @@ public class UninitializedReadChecker extends DfaChecker {
         // storage, so the question is whether the ARRAY was written into
         // - not whether the load itself carries a value (a load never
         // does) and not whether the slot's name is in the value table.
-        TacOperand.TacVar arrayRoot = index.arrayReadRoots.get(v.toString());
+        TacOperand.TacVar arrayRoot = index.objectReadRoots.get(v.toString());
         if (arrayRoot != null) {
-            // The address escaped to a callee: what the storage holds is
-            // not knowable in this function, so the answer is UNKNOWN -
-            // and UNKNOWN is not a finding.
-            if (index.unknownArrayRoots.contains(arrayRoot)) return false;
-            return !index.storedArrayRoots.contains(arrayRoot);
+            // The address escaped to a callee, into a container, or
+            // through a merge: what the storage holds is not knowable in
+            // this function, so the answer is UNKNOWN - and UNKNOWN is
+            // not a finding.
+            if (index.unknownObjectRoots.contains(arrayRoot)) return false;
+            return !index.storedObjectRoots.contains(arrayRoot);
         }
         if (!hasAutomaticStorage(fn, index, v)) return false;
         if (fn.globalRefOf(v) != null) return false;

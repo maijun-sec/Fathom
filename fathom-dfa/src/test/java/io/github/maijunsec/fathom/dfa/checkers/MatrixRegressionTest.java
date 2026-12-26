@@ -170,6 +170,7 @@ import io.github.maijunsec.fathom.dfa.minicases.R447MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R448MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R449MatrixCases;
 import io.github.maijunsec.fathom.dfa.minicases.R450MatrixCases;
+import io.github.maijunsec.fathom.dfa.minicases.R451MatrixCases;
 import io.github.maijunsec.fathom.reporter.Finding;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -466,7 +467,7 @@ class MatrixRegressionTest {
      *  Then the call carries the name of the POINTER and not the name of
      *  the sink, so the pointer's value has to be read to know which sink
      *  the call reaches. */
-    private static final int MATRIX_CELLS = 533;
+    private static final int MATRIX_CELLS = 534;
 
     @Test
     @DisplayName("every matrix cell has a reporting half and a quiet half")
@@ -2311,6 +2312,15 @@ class MatrixRegressionTest {
     }
 
     @Test
+    @DisplayName("the hundred-and-thirty-seventh edition's heap cells are green on both halves")
+    void theHundredAndThirtySeventhEditionCellsAreGreen() {
+        // A HEAP BLOCK is an object with its own storage, and that
+        // storage holds nothing until something stores into it.  The
+        // block was allocated and read, and nothing ever wrote into it.
+        assertCellGreen("c457-r451-heap-slot", 1);
+    }
+
+    @Test
     @DisplayName("the sixty-eighth edition's class cells are green on both halves")
     void theSixtyEighthEditionCellsAreGreen() {
         // A class whose constructor releases one of its members
@@ -3306,6 +3316,7 @@ class MatrixRegressionTest {
         out.addAll(R448MatrixCases.all());
         out.addAll(R449MatrixCases.all());
         out.addAll(R450MatrixCases.all());
+        out.addAll(R451MatrixCases.all());
         return out;
     }
 
