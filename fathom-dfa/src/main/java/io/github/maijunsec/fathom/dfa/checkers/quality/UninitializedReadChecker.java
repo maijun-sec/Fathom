@@ -206,6 +206,29 @@ import io.github.maijunsec.fathom.reporter.format.Severity;
  * whose element is not identifiable is not compared at all, and a
  * field that was written on any element counts as written when the
  * read's element cannot be named.</p>
+ *
+ * <h2>R455: the stack allocator is an allocation</h2>
+ * <p>R453's interval criterion only reaches the objects the checker
+ * knows to be objects with their OWN storage: a stack array slot and a
+ * heap block.  The stack allocator was in neither - its result was
+ * neither one of them - so the block behind an {@code alloca} was
+ * judged by the older BOOLEAN criterion ("was the block written into at
+ * all"), and a block whose first half was written and whose whole length
+ * was read was taken to be initialised:</p>
+ *
+ * <pre>
+ *   data = (int *)ALLOCA(10 * sizeof(int));
+ *   for (i = 0; i &lt; 5; i++) data[i] = i;    // writes the elements 0..4
+ *   for (i = 0; i &lt; 10; i++) use(data[i]);  // reads the elements 0..9
+ * </pre>
+ *
+ * <p>Two facts make the stack allocator an allocation, and they are the
+ * two the heap one already had: its RESULT is a defined pointer (so a
+ * read of an element of the block is not a read of an uninitialised
+ * ADDRESS), and the block behind it is UNINITIALISED storage (so the
+ * read is a read of an uninitialised VALUE until something writes into
+ * the element).  R455 adds the family {@code stack.uninit-alloc} and
+ * teaches the two questions about it.</p>
  */
 public class UninitializedReadChecker extends DfaChecker {
 
@@ -291,6 +314,29 @@ public class UninitializedReadChecker extends DfaChecker {
      */
     private static final Set<String> HEAP_ALLOC_FAMILY =
             SinkFamilyRegistry.defaults().family("heap.uninit-alloc");
+
+    /**
+     * R455: the STACK allocators whose result IS a fresh block of
+     * UNINITIALISED memory.
+     *
+     * <p>Read from the sink-family table ({@code stack.uninit-alloc}).
+     * The question this family answers is the same one the heap family
+     * answers - "was this block written into before it was read?" - and
+     * the answer is the same too: an {@code alloca} block holds whatever
+     * the stack frame happened to hold, so the program has to fill it in
+     * before it reads it.  The storage is on the stack instead of the
+     * heap, but that does not change what the READ sees.</p>
+     *
+     * <p>The list unions the POSIX {@code alloca} / the glibc
+     * {@code __builtin_alloca} with the Windows {@code ALLOCA} macro
+     * (which {@code std_testcase.h} defines to {@code _alloca} on Win32
+     * and to {@code alloca} elsewhere) - the same union the
+     * {@code no-free-needed} family carries.  The macro spelling is a
+     * NAME the front end keeps, so a family that only listed the
+     * function spelling would not see the macro at all.</p>
+     */
+    private static final Set<String> STACK_ALLOC_FAMILY =
+            SinkFamilyRegistry.defaults().family("stack.uninit-alloc");
 
     /**
      * R614: the facts about one function that the uninitialised-read
@@ -663,6 +709,18 @@ public class UninitializedReadChecker extends DfaChecker {
         FnIndex idx = new FnIndex();
         Map<TacInstruction, List<CallSite>> sites = callSitesOf(fs);
         Set<String> alloc = SinkFamilyRegistry.defaults().family("alloc");
+        // R455: the STACK allocator's result is a DEFINED pointer - the
+        // address it hands back is as defined as the one `malloc` hands
+        // back.  So the stack allocator belongs to the VALUE base cases
+        // exactly like the heap one, and the read of an element of the
+        // block is not a read of an uninitialised ADDRESS.
+        //
+        // The union is LOCAL to this checker on purpose: the shared
+        // `alloc` family is read by the leak and free checkers as well,
+        // and adding the macro spelling to it would move those families
+        // - which this round does not measure.
+        Set<String> valueAllocs = new HashSet<>(alloc);
+        valueAllocs.addAll(STACK_ALLOC_FAMILY);
         // R453: the index bounds of the accesses - the reader that answers
         // "which indices can this access have".  It lives in the program's
         // table, so it is computed once per function and shared with the
@@ -767,7 +825,7 @@ public class UninitializedReadChecker extends DfaChecker {
                     // pointer is initialised - the pre-R448 rule, kept
                     // exactly as it was.
                     String callee = calleeNameOf(c.function());
-                    if (matchesAnyPrefix(callee, alloc)
+                    if (matchesAnyPrefix(callee, valueAllocs)
                             || isOutputBufferSource(callee)) {
                         baseCases.add(dst.name());
                     }
@@ -1516,11 +1574,17 @@ public class UninitializedReadChecker extends DfaChecker {
      *
      * <p>The heap family is read from the sink-family table
      * ({@code heap.uninit-alloc} - the allocators whose result is
-     * uninitialised memory), and {@code alloca} is deliberately NOT in
-     * it: an {@code alloca} array is already judged by another path, and
-     * a second report on the same read would be a duplicate.  The C++
-     * {@code new} is not a call at all - it lowers to an {@code Alloc}
-     * instruction - so it is not in scope here either.</p>
+     * uninitialised memory), and R455 adds the STACK one
+     * ({@code stack.uninit-alloc}): the question about the block behind
+     * an {@code alloca} is the same question, and the answer is the same
+     * too - the program has to fill the block in before it reads it.
+     * Before R455 the stack allocator was judged by a BOOLEAN criterion
+     * ("was the block written into at all"), so a block whose first half
+     * was written and whose whole length was read was taken to be
+     * initialised - the Juliet CWE-457 {@code *_array_alloca_partial_init}
+     * family was silent for exactly that reason.  The C++ {@code new} is
+     * not a call at all - it lowers to an {@code Alloc} instruction - so
+     * it is not in scope here either.</p>
      */
     private static boolean isStorageObject(TacFunction fn, FnIndex idx,
                                            TacOperand.TacVar v) {
@@ -1529,7 +1593,9 @@ public class UninitializedReadChecker extends DfaChecker {
         if (def == null) def = idx.callResults.get(v.toString());
         if (!(def instanceof TacInstruction.Call call)) return false;
         String name = calleeNameOf(call.function());
-        return name != null && HEAP_ALLOC_FAMILY.contains(name);
+        if (name == null) return false;
+        return HEAP_ALLOC_FAMILY.contains(name)
+                || STACK_ALLOC_FAMILY.contains(name);
     }
 
     /**

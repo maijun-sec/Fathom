@@ -22,8 +22,8 @@
 # is an error rather than a default.
 #
 # Written by fathom-dfa/scripts/r270_mini_case_gate.py --update-baseline
-cases=1690
-as-expected=1661
+cases=1700
+as-expected=1671
 known-gaps=22
 known-false-positives=7
 case=badeq-quiet AS_EXPECTED 0
@@ -754,6 +754,16 @@ case=c457-r454-struct-partial-init-quiet AS_EXPECTED 0
 case=c457-r454-struct-partial-init-report AS_EXPECTED 1
 case=c457-r454-unknown-read-index AS_EXPECTED 0
 case=c457-r454-unknown-write-index AS_EXPECTED 0
+case=c457-r455-alloca-constant-index AS_EXPECTED 0
+case=c457-r455-alloca-full-write AS_EXPECTED 0
+case=c457-r455-alloca-macro-partial-init-quiet AS_EXPECTED 0
+case=c457-r455-alloca-macro-partial-init-report AS_EXPECTED 1
+case=c457-r455-alloca-no-init-quiet AS_EXPECTED 0
+case=c457-r455-alloca-no-init-report AS_EXPECTED 1
+case=c457-r455-alloca-partial-init-quiet AS_EXPECTED 0
+case=c457-r455-alloca-partial-init-report AS_EXPECTED 1
+case=c457-r455-alloca-unknown-read-index AS_EXPECTED 0
+case=c457-r455-alloca-unknown-write-index AS_EXPECTED 0
 case=c457-report AS_EXPECTED 1
 case=c467-quiet AS_EXPECTED 0
 case=c467-r330-calloc-sizeof-pointer-quiet AS_EXPECTED 0

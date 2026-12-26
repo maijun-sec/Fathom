@@ -266,6 +266,11 @@ public final class MiniCases {
         // must not change.  They are not cells (a cell has a reporting half),
         // so they are not in the matrix's own list.
         out.addAll(R454MatrixCases.guards());
+        out.addAll(R455MatrixCases.all());
+        // R455: the guards of the round - shapes whose verdict the mechanism
+        // must not change.  They are not cells (a cell has a reporting half),
+        // so they are not in the matrix's own list.
+        out.addAll(R455MatrixCases.guards());
         return out;
     }
 
@@ -421,6 +426,7 @@ public final class MiniCases {
         out.addAll(R452MatrixCases.all());
         out.addAll(R453MatrixCases.all());
         out.addAll(R454MatrixCases.all());
+        out.addAll(R455MatrixCases.all());
         return out;
     }
 
